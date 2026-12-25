@@ -115,6 +115,7 @@ impl Simulation {
             level: death.level(),
         });
         self.announce_death(player);
+        self.retire_summon(player);
     }
 
     fn close_windows(&mut self, player: PlayerId) {

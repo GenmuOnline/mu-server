@@ -32,6 +32,7 @@ mod relocation;
 pub(crate) mod shop;
 mod snapshot;
 pub(crate) mod stats;
+mod summons;
 mod teleport;
 mod trade;
 mod trade_offers;
@@ -1611,6 +1612,7 @@ impl Simulation {
         self.clients.get_mut(&player)?.take_connection();
         self.world.set_connected(player, false);
         self.stop_walking(player);
+        self.retire_summon(player);
         Some(self.world.is_in_a_safe_zone(player))
     }
 
@@ -1770,8 +1772,11 @@ impl Simulation {
         let mut lost_npcs = Vec::new();
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
+        let summon_blows = summons::blows_in(&facts);
         self.land_monster_blows(facts);
-        let moved = self.play_movements(&mut lost_npcs);
+        // After the monsters, so that a fallen owner's summon lands nothing.
+        let felled = self.land_summon_blows(summon_blows);
+        let moved = self.play_movements(felled, &mut lost_npcs);
         // Paid before the wear, which may announce the values again.
         self.keep_payments(moved.paid);
         self.wear_weapons(moved.struck);
@@ -1793,8 +1798,7 @@ impl Simulation {
     }
 
     /// Each player's share of the turn; a jump ends it, so that what follows sees the new cell.
-    fn play_movements(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
-        let mut moved = Moved::default();
+    fn play_movements(&mut self, mut moved: Moved, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
         let mut deliveries = Deliveries::new(
             &self.clients,
             &self.ground_items,

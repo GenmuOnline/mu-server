@@ -55,6 +55,8 @@ mod scrolls;
 #[cfg(test)]
 mod skills;
 #[cfg(test)]
+mod summons;
+#[cfg(test)]
 mod support;
 #[cfg(test)]
 mod teleport;

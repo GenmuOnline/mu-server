@@ -47,6 +47,14 @@ impl QueuedCast {
 
 /// The world decides whether the skill is cast; a refusal tells the client nothing.
 pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, facts: &mut Vec<Fact>) {
+    // A summon names no monster, so it is taken before a target is required.
+    if let Some(skill) = queued
+        .skill
+        .as_ref()
+        .filter(|skill| super::summons::brings_monster(&actor, skill))
+    {
+        return super::summons::resolve(world, actor, (skill, queued.received), facts);
+    }
     let (Some(target), Some(skill), Some(combat), Some(rules)) =
         (queued.target, &queued.skill, actor.combat, &actor.attacks.rules)
     else {

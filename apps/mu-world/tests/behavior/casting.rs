@@ -30,7 +30,7 @@ async fn soft_monster(pool: &PgPool) {
 }
 
 /// Leaves the monsters already published without defense or evasion, with this life.
-async fn soft_monster_with_life(pool: &PgPool, life: u32) {
+pub(crate) async fn soft_monster_with_life(pool: &PgPool, life: u32) {
     let database = database_of(pool).await;
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
     let mut monsters = catalog.monsters.clone();

@@ -430,7 +430,7 @@ impl Simulation {
     }
 
     /// The level the character has, even while its attributes are still being recalculated.
-    fn level_of(&self, player: PlayerId) -> Option<u16> {
+    pub(super) fn level_of(&self, player: PlayerId) -> Option<u16> {
         let combat = self.clients.get(&player)?.combat.as_ref()?;
         let progress = self.world.progress(player);
         Some(progress.map_or(combat.attributes().level, |progress| progress.level))

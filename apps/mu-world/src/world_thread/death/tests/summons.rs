@@ -1,0 +1,201 @@
+use std::collections::BTreeSet;
+use std::num::{NonZeroU8, NonZeroU32};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use game::items::ClassRequirement;
+use game::skills::{AreaLimits, ClientSkill, SkillAction, SkillBook, SkillCatalog, SkillKey, SkillKind, SkillTarget};
+use game::{AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, ClassKey, MonsterKind, PlayerId};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
+
+use super::{Arena, knight};
+use crate::combat::PlayerCombat;
+use crate::world_thread::cast::CastRequest;
+use crate::world_thread::{AttackRules, ToWorld};
+
+#[tokio::test]
+async fn reconnecting_before_the_next_turn_does_not_keep_the_summon() {
+    let (mut arena, player, _hero) = summoner().await;
+    let _socket = reconnect(&mut arena, player).await;
+    arena.sim.turn(Duration::from_secs(2));
+    assert_eq!(arena.sim.world.summon_of(player), None);
+}
+
+#[tokio::test]
+async fn a_lost_connection_shows_observers_the_summon_leaving() {
+    let (mut arena, player, _hero) = summoner().await;
+    let mut observer = arena.hero("Bobby", 2).await;
+    detach(&mut arena, player);
+    observer.expects(&[0xc1, 6, 0x14, 1, 0, 1]).await;
+}
+
+#[tokio::test]
+async fn a_summon_still_queued_does_not_arrive_after_reconnecting() {
+    let (mut arena, hero) = caster().await;
+    cast(&mut arena, hero.player);
+    let _socket = reconnect(&mut arena, hero.player).await;
+    arena.sim.turn(Duration::from_secs(1));
+    assert_eq!(arena.sim.world.summon_of(hero.player), None);
+}
+
+#[tokio::test]
+async fn an_owner_revived_by_the_next_turn_comes_back_without_the_summon() {
+    let (mut arena, player, _hero) = summoner().await;
+    arena.hit(player, 500);
+    arena.sim.turn(Duration::from_secs(10));
+    assert!(!arena.sim.is_dead(player), "the hero is back");
+    assert_eq!(arena.sim.world.summon_of(player), None);
+}
+
+#[tokio::test]
+async fn a_death_tells_the_owner_and_observers_at_once_that_the_summon_left() {
+    let (mut arena, player, mut owner) = summoner().await;
+    let mut observer = arena.hero("Bobby", 2).await;
+    arena.hit(player, 500);
+    owner.expects(&[0xc1, 5, 0xf3, 0x20, 0]).await;
+    observer.expects(&[0xc1, 6, 0x14, 1, 0, 1]).await;
+}
+
+fn detach(arena: &mut Arena, player: PlayerId) {
+    let (safe, _detached) = oneshot::channel();
+    arena.sim.handle(ToWorld::Detach { player, safe });
+}
+
+/// Both messages are handled with no turn between them; the socket keeps the new connection open.
+async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
+    let socket = TcpStream::connect(arena.address).await.expect("connect");
+    let outbox = arena.outboxes.recv().await.expect("outbox");
+    detach(arena, player);
+    let (attached, mut returned) = oneshot::channel();
+    arena.sim.handle(ToWorld::Reattach {
+        player,
+        player_index: 1,
+        outbox,
+        session: None,
+        introduce: Box::new(|_, _| true),
+        attached,
+    });
+    assert!(returned.try_recv().is_ok(), "the connection returns");
+    socket
+}
+
+/// A hero with a goblin already out, and the connection that keeps the hero.
+async fn summoner() -> (Arena, PlayerId, super::Hero) {
+    let (mut arena, hero) = caster().await;
+    let player = hero.player;
+    cast(&mut arena, player);
+    arena.sim.turn(Duration::from_secs(1));
+    assert!(arena.sim.world.summon_of(player).is_some(), "the goblin arrives");
+    (arena, player, hero)
+}
+
+/// A hero who holds the summon skill.
+async fn caster() -> (Arena, super::Hero) {
+    let mut arena = Arena::new().await;
+    assert!(
+        arena
+            .sim
+            .world
+            .set_monsters(&[goblin()], &[], &mut arena.sim.dice)
+            .is_ok()
+    );
+    arena.sim.attacks.rules = Some(rules());
+    let hero = arena.hero("Alice", 1).await;
+    let key = summon_key();
+    let mut book = SkillBook::new(20, BTreeSet::from([key.clone()]));
+    assert!(book.learn(&key, 0).is_some());
+    let client = arena.sim.clients.get_mut(&hero.player).expect("client");
+    client.combat = Some(PlayerCombat::entering(knight(), 110.0, 20.0).with_skills(book, rules().skills));
+    (arena, hero)
+}
+
+fn cast(arena: &mut Arena, player: PlayerId) {
+    arena.sim.handle(ToWorld::Cast(CastRequest {
+        player,
+        player_index: 1,
+        skill: Some(summon_key()),
+        target: 1,
+        received: Instant::now(),
+    }));
+}
+
+fn summon_key() -> SkillKey {
+    SkillKey("summon_goblin".into())
+}
+
+fn rules() -> AttackRules {
+    let tenths = |value| NonZeroU8::new(value).expect("a positive reach");
+    let ms = Duration::from_millis;
+    let speed = AttackSpeedRules::new(
+        AttackSpeedMode::Observe,
+        NonZeroU8::MIN,
+        ms(800),
+        Duration::ZERO,
+        ms(200),
+    );
+    AttackRules {
+        speed: speed.expect("valid rules"),
+        reach: AttackReachRules {
+            hand: tenths(18),
+            spear: tenths(22),
+            bow: tenths(60),
+        },
+        skills: Arc::new(catalog()),
+        area_skills: AreaLimits {
+            window: ms(8000),
+            lists_per_cast: 5,
+            targets_per_list: 5,
+        },
+    }
+}
+
+fn catalog() -> SkillCatalog {
+    let mut catalog = SkillCatalog::default();
+    let skill = SkillKind {
+        key: summon_key(),
+        client: ClientSkill { number: 30 },
+        classes: vec![ClassRequirement {
+            key: ClassKey("dark_knight".into()),
+            promoted: false,
+        }],
+        requires: Default::default(),
+        mana: 0,
+        ag: 0,
+        range: 0,
+        target: SkillTarget::Caster,
+        action: SkillAction::Summon {
+            monster: "goblin".into(),
+        },
+    };
+    catalog.insert(skill).expect("one skill");
+    catalog
+}
+
+fn goblin() -> MonsterKind {
+    MonsterKind {
+        key: "goblin".into(),
+        number: 26,
+        attribute: Attribute(2),
+        level: 3,
+        life: NonZeroU32::MIN,
+        min_damage: 1,
+        max_damage: 2,
+        defense: 0,
+        magic_defense: 0,
+        accuracy: 1,
+        evasion: 0,
+        move_range: 0,
+        attack_type: 0,
+        attack_range: 1,
+        view_range: 5,
+        move_interval: Duration::from_millis(400),
+        attack_interval: Duration::from_millis(1600),
+        respawn: Duration::from_secs(600),
+        item_rate: NonZeroU32::MIN,
+        money_rate: NonZeroU32::MIN,
+        max_item_level: 0,
+        skill: 0,
+        resistances: [0; 4],
+    }
+}
