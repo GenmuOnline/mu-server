@@ -85,9 +85,9 @@ async fn enter(running: &Running, person: Who, there: &mut [(Who, &mut Player)])
     let near: Vec<_> = there.iter_mut().filter(|(other, _)| sees(*other, person)).collect();
     let names: Vec<_> = near.iter().map(|(other, _)| other.name).collect();
     for (_, other) in near {
-        sees_players(&mut other.client, &[person.name]).await;
+        reads_until(&mut other.client, &[person.name], false).await;
     }
-    sees_players(&mut player.client, &names).await;
+    reads_until(&mut player.client, &names, true).await;
     player
 }
 
@@ -95,7 +95,7 @@ async fn enter(running: &Running, person: Who, there: &mut [(Who, &mut Player)])
 pub(super) async fn come_back(running: &Running, person: Who, around: &[&str]) -> (Player, Vec<Packet>) {
     let mut player = Player::login(running, person.account, false).await;
     player.select(person.name).await;
-    let told = sees_players(&mut player.client, around).await;
+    let told = reads_until(&mut player.client, around, true).await;
     (player, told)
 }
 
@@ -117,14 +117,18 @@ pub(super) async fn gather<const COUNT: usize>(running: &Running, people: [Who; 
         .unwrap_or_else(|_| unreachable!("one player per person"))
 }
 
-/// Reads until every one of them has appeared, and returns the party packets met on the way.
-async fn sees_players(client: &mut Client, names: &[&str]) -> Vec<Packet> {
+/// Reads until those named appear and an entry is confirmed, and returns the party packets met.
+async fn reads_until(client: &mut Client, names: &[&str], entering: bool) -> Vec<Packet> {
     let mut missing = names.to_vec();
+    let mut unconfirmed = entering;
     let mut parties = Vec::new();
-    while !missing.is_empty() {
+    while unconfirmed || !missing.is_empty() {
         let packet = client.receive().await;
         if PARTY_CODES.contains(&packet.code()) {
             parties.push(packet.clone());
+        }
+        if is_entry(&packet) {
+            unconfirmed = false;
         }
         let Some(appeared) = PlayersAppear::read(&packet, TextEncoding::Ascii).unwrap() else {
             continue;
@@ -137,6 +141,10 @@ async fn sees_players(client: &mut Client, names: &[&str]) -> Vec<Packet> {
         });
     }
     parties
+}
+
+pub(super) fn is_entry(packet: &Packet) -> bool {
+    packet.code() == 0xf3 && packet.body().first() == Some(&3)
 }
 
 /// The next party packet, whatever else the world has to tell before it.
@@ -180,19 +188,34 @@ pub(super) fn result(code: u8) -> [u8; 4] {
     [0xc1, 4, 0x41, code]
 }
 
-/// The list of knights with all their 110 life, each in its place.
+/// The list of knights of level 1 with all their life, each in its place.
 pub(super) fn list_of(members: &[(u8, Who)]) -> Vec<u8> {
+    let members: Vec<_> = members.iter().map(|&(place, person)| (place, person, 110)).collect();
+    list_with_maximums(&members)
+}
+
+/// The list of knights with 110 life out of the maximum given for each.
+pub(super) fn list_with_maximums(members: &[(u8, Who, u32)]) -> Vec<u8> {
     let count = u8::try_from(members.len()).unwrap();
     let mut list = vec![0xc1, 5 + 24 * count, 0x42, u8::from(count > 0), count];
-    for &(place, person) in members {
+    for &(place, person, maximum) in members {
         let mut name = [0; 10];
         name[..person.name.len()].copy_from_slice(person.name.as_bytes());
         list.extend(name);
         list.extend([place, 0, person.cell[0], person.cell[1], 0, 0]);
         list.extend(110_u32.to_le_bytes());
-        list.extend(110_u32.to_le_bytes());
+        list.extend(maximum.to_le_bytes());
     }
     list
+}
+
+/// The next party packet that is not a result.
+pub(super) async fn told_after_results(player: &mut Player) -> Packet {
+    let mut packet = told(player).await;
+    while packet.code() == 0x41 {
+        packet = told(player).await;
+    }
+    packet
 }
 
 /// Anything told to this player about parties would arrive first, so it was told nothing else.
@@ -204,11 +227,7 @@ pub(super) async fn expect_party(player: &mut Player, members: &[(u8, Who)]) {
 /// For a request the world may or may not answer with a result before the list.
 pub(super) async fn expect_party_after_results(player: &mut Player, members: &[(u8, Who)]) {
     player.client.send(Packet::short(0x42, &[]).unwrap()).await;
-    let mut answer = told(player).await;
-    while answer.code() == 0x41 {
-        answer = told(player).await;
-    }
-    assert_eq!(answer.as_bytes(), list_of(members));
+    assert_eq!(told_after_results(player).await.as_bytes(), list_of(members));
 }
 
 pub(super) async fn expect_told(player: &mut Player, members: &[(u8, Who)]) {

@@ -5,8 +5,8 @@ use sqlx::PgPool;
 
 use super::table::{
     ANNA, BRUNO, CARLA, DARIO, ELENA, FABIO, GINA, accept, come_back, expect_party, expect_party_after_results,
-    expect_told, gather, invitation_from, invite, join, joined_notice, list_of, refuse, result, run,
-    run_with_short_invitations, seed_all, told,
+    expect_told, gather, invitation_from, invite, join, joined_notice, list_of, list_with_maximums, refuse, result,
+    run, run_with_short_invitations, seed_all, told,
 };
 use crate::world::Player;
 
@@ -97,9 +97,10 @@ async fn a_difference_of_130_levels_is_accepted(pool: PgPool) {
 
     expect_invitation(&mut bruno, anna.key).await;
     accept(&mut bruno, anna.key).await;
-    // The list carries the life the level gives, so only its count is compared.
-    assert_eq!(told(&mut anna).await.as_bytes()[2..5], [0x42, 1, 2]);
-    assert_eq!(told(&mut bruno).await.as_bytes()[2..5], [0x42, 1, 2]);
+    // F18 and the seeded class: 110, plus 2 for each of the 130 levels over 1.
+    let party = list_with_maximums(&[(0, ANNA, 110), (1, BRUNO, 370)]);
+    assert_eq!(told(&mut anna).await.as_bytes(), party);
+    assert_eq!(told(&mut bruno).await.as_bytes(), party);
 }
 
 #[sqlx::test]

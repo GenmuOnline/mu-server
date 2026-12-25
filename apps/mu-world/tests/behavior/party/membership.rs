@@ -4,10 +4,12 @@ use protocol::Packet;
 use sqlx::PgPool;
 
 use super::table::{
-    ANNA, BRUNO, CARLA, DARIO, ENDED, Who, come_back, expect_party, expect_told, gather, invitation_from, invite, join,
-    list_of, remove, result, run, run_with_short_grace, seed_all, told,
+    ANNA, BRUNO, CARLA, DARIO, ENDED, PARTY_CODES, Who, accept, come_back, expect_party, expect_party_after_results,
+    expect_told, gather, invitation_from, invite, is_entry, join, list_of, remove, result, run, run_with_short_grace,
+    seed_all, told, told_after_results,
 };
 use crate::program::Running;
+use crate::support::WAIT;
 use crate::world::Player;
 
 const THREE: [(u8, Who); 3] = [(0, ANNA), (1, BRUNO), (2, CARLA)];
@@ -158,11 +160,22 @@ async fn a_member_who_does_not_come_back_within_the_grace_loses_its_place(pool: 
     expect_told(&mut carla, &WITHOUT_BRUNO).await;
 }
 
-/// Asks to go back to the selection and waits for the world to let it.
+/// Asks to go back to the selection. The end of the party has to arrive before the world lets it.
 async fn to_the_selection(player: &mut Player) {
     let leave = Packet::encrypted_short(0xf1, &[2, 1]).unwrap();
     player.client.send(leave).await;
-    while player.client.receive().await.code() != 0xf1 {}
+    let mut packet = player.client.receive().await;
+    while packet.code() != 0xf1 && !PARTY_CODES.contains(&packet.code()) {
+        packet = player.client.receive().await;
+    }
+    assert_eq!(packet.as_bytes(), ENDED);
+    loop {
+        let packet = player.client.receive().await;
+        assert!(!PARTY_CODES.contains(&packet.code()), "{packet:?}");
+        if packet.code() == 0xf1 {
+            return;
+        }
+    }
 }
 
 /// Picks the character again and waits to be in the world.
@@ -171,8 +184,7 @@ async fn enter_again(player: &mut Player, who: Who) {
     while player.client.receive().await.code() != 0xf3 {}
     player.select(who.name).await;
     loop {
-        let packet = player.client.receive().await;
-        if packet.code() == 0xf3 && packet.body().first() == Some(&3) {
+        if is_entry(&player.client.receive().await) {
             return;
         }
     }
@@ -202,4 +214,73 @@ async fn the_leader_going_back_to_the_selection_dissolves_the_party(pool: PgPool
     expect_party(&mut anna, &[]).await;
     invite(&mut bruno, carla.key).await;
     assert_eq!(told(&mut carla).await.as_bytes(), invitation_from(bruno.key));
+}
+
+/// Anna leads Bruno and has invited Carla when one of the two leaves.
+async fn an_invitation_of_a_party_that_dissolves(pool: &PgPool, label: &str, leaving: u8) {
+    seed_all(pool, &[ANNA, BRUNO, CARLA]).await;
+    let running = run(pool, label).await;
+    let [mut anna, mut bruno, mut carla] = gather(&running, [ANNA, BRUNO, CARLA]).await;
+    join(&mut anna, &mut bruno, &mut [], &THREE[..2]).await;
+    invite(&mut anna, carla.key).await;
+    assert_eq!(told(&mut carla).await.as_bytes(), invitation_from(anna.key));
+
+    let leaver = if leaving == 0 { &mut anna } else { &mut bruno };
+    remove(leaver, leaving).await;
+
+    assert_eq!(told_after_results(&mut anna).await.as_bytes(), ENDED);
+    assert_eq!(told_after_results(&mut bruno).await.as_bytes(), ENDED);
+    assert_eq!(told(&mut carla).await.as_bytes(), result(0));
+    accept(&mut carla, anna.key).await;
+    expect_party_after_results(&mut carla, &[]).await;
+    expect_party_after_results(&mut anna, &[]).await;
+    expect_party_after_results(&mut bruno, &[]).await;
+}
+
+#[sqlx::test]
+async fn an_invitation_is_cancelled_when_the_inviting_leader_leaves_the_party(pool: PgPool) {
+    an_invitation_of_a_party_that_dissolves(&pool, "party-leader-invite-cancel", 0).await;
+}
+
+#[sqlx::test]
+async fn an_invitation_is_cancelled_when_the_only_other_member_leaves(pool: PgPool) {
+    an_invitation_of_a_party_that_dissolves(&pool, "party-member-invite-cancel", 1).await;
+}
+
+async fn wait_until_out_of_the_world(pool: &PgPool, account: &str) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let open: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM account_sessions
+                 JOIN accounts ON accounts.id = account_sessions.account_id
+                 WHERE accounts.login_name = $1",
+            )
+            .bind(account)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if open == 0 {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the world closes the session once the grace is over");
+}
+
+#[sqlx::test]
+async fn a_member_who_returns_after_the_grace_has_no_party(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO, CARLA]).await;
+    let running = run_with_short_grace(&pool, "party-return-late").await;
+    let [mut anna, bruno, mut carla] = three_in(&running).await;
+    drop(bruno);
+    expect_told(&mut anna, &WITHOUT_BRUNO).await;
+    expect_told(&mut carla, &WITHOUT_BRUNO).await;
+    wait_until_out_of_the_world(&pool, "Second").await;
+
+    let (mut bruno, told_on_entry) = come_back(&running, BRUNO, &["Anna", "Carla"]).await;
+
+    assert!(told_on_entry.is_empty(), "{told_on_entry:?}");
+    expect_party(&mut bruno, &[]).await;
 }
