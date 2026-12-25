@@ -375,20 +375,22 @@ fn a_death_without_a_worker_counts_even_when_nothing_was_drawn() {
     assert_eq!(losses(&arena), (0, 0));
 }
 
-/// The warnings of one death paid `experience` under this Zen rate.
-fn warnings_of_a_death(experience: u32, zen_rate: f64) -> Vec<String> {
+/// The warnings and the lost drops of one death paid `experience` under this Zen rate.
+fn warnings_of_a_death(experience: u32, zen_rate: f64) -> (Vec<String>, u64) {
     let (warnings, _guard) = capture("mu_world::world_thread::loot");
     let (mut arena, mut worker) = dropping(experience, true);
     let rates = KillRates::new(1.0, 1.0, zen_rate).expect("finite rates");
     arena.sim.world.set_kill_rates(rates);
     arena.kill(1, 1_000);
     answer_at(&mut arena, &mut worker, 1_050);
-    warnings.lock().expect("warnings").clone()
+    let told = warnings.lock().expect("warnings").clone();
+    (told, losses(&arena).1)
 }
 
 #[test]
 fn a_pile_above_the_cap_tells_which_pile_it_was_and_what_made_it() {
-    let warnings = warnings_of_a_death(1_000_000, 2_500.0);
+    let (warnings, drops_lost) = warnings_of_a_death(1_000_000, 2_500.0);
+    assert_eq!(drops_lost, 5);
 
     let (ordinary, extra): (Vec<_>, Vec<_>) = warnings.iter().partition(|told| told.contains("ordinary pile:"));
     assert_eq!((ordinary.len(), extra.len()), (1, 4), "{warnings:?}");
@@ -405,7 +407,8 @@ fn a_pile_above_the_cap_tells_which_pile_it_was_and_what_made_it() {
 
 #[test]
 fn a_fault_of_the_whole_death_is_told_once_as_such() {
-    let warnings = warnings_of_a_death(24, 1e20);
+    let (warnings, drops_lost) = warnings_of_a_death(24, 1e20);
+    assert_eq!(drops_lost, 1);
 
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     for value in [

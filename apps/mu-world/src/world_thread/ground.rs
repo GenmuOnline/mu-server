@@ -128,7 +128,7 @@ pub enum GroundCommand {
         cell: Cell,
         reply: oneshot::Sender<GroundDropReservation>,
     },
-    /// Only tests send it: a death drops its loot inside its own turn.
+    /// Only tests send it: the world places the Zen of a death itself, once its proposal is accepted.
     PlaceLoot {
         drop: LootDrop,
         reply: oneshot::Sender<Result<PlacedLoot, LootRefusal>>,
