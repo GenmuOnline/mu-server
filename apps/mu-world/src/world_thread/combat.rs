@@ -6,7 +6,7 @@ use game::skills::SkillKey;
 use game::{CombatAttributes, PlayerId};
 
 use super::movement::Movement;
-use super::{PlayerCombat, PlayerPosition, Simulation, Swing};
+use super::{PlayerCombat, PlayerPosition, Simulation};
 
 /// What a confirmed change of equipment means for the player and for those who see them.
 pub struct EquipmentChange {
@@ -50,19 +50,17 @@ impl Simulation {
         }
     }
 
-    /// Applies the change at once, but the shots already paid for keep the loaded values.
-    pub(super) fn empty_hand(&mut self, player: PlayerId, swing: &mut Swing, change: EquipmentChange) {
+    /// Applies the change at once, and returns the loaded values for the shots already paid.
+    pub(super) fn empty_hand(&mut self, player: PlayerId, change: EquipmentChange) -> Option<(CombatAttributes, u64)> {
         let armed = self.combat_of(player).map(|combat| *combat.attributes());
         self.change_equipment(player, change);
-        let (Some(armed), Some(revision)) = (armed, self.combat_of(player).map(PlayerCombat::revision)) else {
-            return;
-        };
-        swing.keep(armed, revision);
+        let (armed, revision) = (armed?, self.combat_of(player).map(PlayerCombat::revision)?);
         for queued in self.pending.get_mut(&player).into_iter().flatten() {
             if let Movement::Attack(queued) = queued {
                 queued.keep(armed, revision);
             }
         }
+        Some((armed, revision))
     }
 
     fn combat_of(&self, player: PlayerId) -> Option<&PlayerCombat> {

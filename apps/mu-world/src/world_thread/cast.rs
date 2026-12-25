@@ -11,6 +11,7 @@ use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::Mana;
 
+use super::arming::{Arming, unless_held};
 use super::attack::{Actor, AttackRules, Struck, attacker, report, wearing_blow};
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 
@@ -32,6 +33,7 @@ pub struct CastRequest {
 pub(super) struct QueuedCast {
     target: Option<MonsterTarget>,
     skill: Option<SkillKey>,
+    arming: Arming,
     pub(super) received: Instant,
 }
 
@@ -41,8 +43,14 @@ impl QueuedCast {
         Self {
             target: world.monster_at(request.player, request.target),
             skill: request.skill,
+            arming: Arming::bare(),
             received: request.received,
         }
+    }
+
+    pub(super) fn armed(mut self, arming: Arming) -> Self {
+        self.arming = arming;
+        self
     }
 }
 
@@ -58,8 +66,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     let attributes = *combat.attributes();
     let attacker = attacker(combat.life(), &attributes, rules.reach);
     let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
-    // Ammunition is not wired yet, so this refuses every skill that shoots, even Ice Arrow on its single target.
-    let caster = caster((combat, vitals), &attacker, &rules, Ok(None));
+    let caster = caster((combat, vitals), &attacker, &rules, queued.arming.shot);
     let cast = Cast {
         player: actor.player,
         skill,
@@ -74,7 +81,11 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         dice: actor.dice,
         pace: &mut paced,
     };
-    let Some(outcome) = judged(world.cast(cast, &caster, judges, facts)) else {
+    let outcome = match queued.arming.held {
+        Some(held) => unless_held(held, world.hold_cast(cast, &caster, judges, facts)),
+        None => world.cast(cast, &caster, judges, facts).inspect_err(report_cast).ok(),
+    };
+    let Some(outcome) = outcome else {
         return;
     };
     *actor.paid = Some(Vitals {
@@ -83,10 +94,6 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         ..caster.vitals
     });
     actor.struck.extend(struck(&outcome, defenses));
-}
-
-fn judged(result: Result<CastOutcome, CastRefusal>) -> Option<CastOutcome> {
-    result.inspect_err(report_cast).ok()
 }
 
 pub(super) fn report_cast(refusal: &CastRefusal) {

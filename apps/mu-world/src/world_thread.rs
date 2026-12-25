@@ -16,6 +16,7 @@ pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
 mod area;
+mod arming;
 mod attack;
 mod cast;
 mod combat;
@@ -41,6 +42,7 @@ pub use crate::combat::PlayerCombat;
 pub use crate::death::{DeathCause, DeathHandle};
 use area::QueuedArea;
 pub use area::{AreaOrder, AreaRequest};
+pub use arming::{Arming, LooseRequest};
 pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
 use attack::Struck;
@@ -155,6 +157,13 @@ pub enum ToWorld {
     Cast(CastRequest),
     /// An area skill or one of its lists, ordered like a basic attack.
     Area(AreaRequest),
+    /// A skill on one monster sent with a ranged weapon in hand.
+    ArmedCast {
+        request: CastRequest,
+        arming: Arming,
+    },
+    /// The ammunition of a held skill is spent.
+    Loose(LooseRequest),
     EquipmentChanged {
         player: PlayerId,
         change: EquipmentChange,
@@ -248,8 +257,9 @@ impl ToWorld {
             Self::TurnFrom { .. } => "standing turn",
             Self::Teleport { .. } => "teleport",
             Self::Attack(_) => "attack",
-            Self::Cast(_) => "skill",
+            Self::Cast(_) | Self::ArmedCast { .. } => "skill",
             Self::Area(_) => "area skill",
+            Self::Loose(_) => "shot skill",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
             Self::AddStatPoint(_) => "stat point",
@@ -325,7 +335,12 @@ impl WorldHandle {
         | ToWorld::Teleport { player, .. }
         | ToWorld::Attack(AttackRequest { player, .. })
         | ToWorld::Cast(CastRequest { player, .. })
-        | ToWorld::Area(AreaRequest { player, .. }) = message
+        | ToWorld::ArmedCast {
+            request: CastRequest { player, .. },
+            ..
+        }
+        | ToWorld::Area(AreaRequest { player, .. })
+        | ToWorld::Loose(LooseRequest { player, .. }) = message
         {
             return self
                 .movements
@@ -1142,8 +1157,9 @@ impl Simulation {
             | ToWorld::TurnFrom { .. }
             | ToWorld::Teleport { .. }) => self.handle_movement_message(message),
             ToWorld::Attack(request) => self.queue_attack(request),
-            ToWorld::Cast(request) => self.queue_cast(request),
-            ToWorld::Area(request) => self.queue_area(request),
+            message @ (ToWorld::Cast(_) | ToWorld::ArmedCast { .. } | ToWorld::Area(_) | ToWorld::Loose(_)) => {
+                self.handle_skill_message(message)
+            }
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
             ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
@@ -1517,7 +1533,11 @@ impl Simulation {
                 }
             }
             Movement::Teleport(_) => self.refuse_teleport(player),
-            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) | Movement::Area(_) => {}
+            Movement::Turn(_)
+            | Movement::Attack(_)
+            | Movement::Cast(_)
+            | Movement::Area(_)
+            | Movement::Loose { .. } => {}
         }
     }
 
@@ -1525,15 +1545,17 @@ impl Simulation {
     fn queue_attack(&mut self, mut request: AttackRequest) {
         let mut swing = Swing::admit(&self.world, &request);
         if let Some(change) = request.emptied.take() {
-            self.empty_hand(request.player, &mut swing, change);
+            if let Some((armed, revision)) = self.empty_hand(request.player, change) {
+                swing.keep(armed, revision);
+            }
         }
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
 
     /// Like an attack, the target is bound on arrival.
-    fn queue_cast(&mut self, request: CastRequest) {
+    fn queue_cast(&mut self, request: CastRequest, arming: Arming) {
         let (player, index) = (request.player, request.player_index);
-        let queued = QueuedCast::admit(&self.world, request);
+        let queued = QueuedCast::admit(&self.world, request).armed(arming);
         self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
@@ -1541,6 +1563,29 @@ impl Simulation {
         let (player, index) = (request.player, request.player_index);
         let queued = QueuedArea::admit(&self.world, request);
         self.queue_movement(player, Movement::Area(queued), Some(index));
+    }
+
+    fn queue_loose(&mut self, request: LooseRequest) {
+        let LooseRequest {
+            player,
+            player_index,
+            emptied,
+            announced,
+        } = request;
+        if let Some((armed, revision)) = emptied.and_then(|change| self.empty_hand(player, change)) {
+            self.attacks.keep_loaded(player, armed, revision);
+        }
+        self.queue_movement(player, Movement::Loose { announced }, Some(player_index));
+    }
+
+    fn handle_skill_message(&mut self, message: ToWorld) {
+        match message {
+            ToWorld::Cast(request) => self.queue_cast(request, Arming::bare()),
+            ToWorld::ArmedCast { request, arming } => self.queue_cast(request, arming),
+            ToWorld::Area(request) => self.queue_area(request),
+            ToWorld::Loose(request) => self.queue_loose(request),
+            _ => {}
+        }
     }
 
     fn enter(
@@ -1829,7 +1874,7 @@ impl Simulation {
                 let mut facts = Vec::new();
                 let (mut struck, mut paid) = (Vec::new(), None);
                 // An area skill tells what it cost before it is shown.
-                let cost_first = matches!(movement, Movement::Area(_));
+                let cost_first = matches!(movement, Movement::Area(_) | Movement::Loose { announced: true });
                 let actor = Actor {
                     player,
                     now: self.now,

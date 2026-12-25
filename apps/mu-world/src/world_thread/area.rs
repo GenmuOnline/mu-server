@@ -4,8 +4,12 @@ use std::time::Instant;
 
 use game::recovery::Vitals;
 use game::skills::SkillKey;
-use game::{AreaBlow, AreaCast, AreaList, AreaOutcome, AttackJudges, Cell, Fact, MonsterTarget, PlayerId, World};
+use game::{
+    AreaBlow, AreaCast, AreaList, AreaOutcome, AttackJudges, Caster, Cell, Fact, MonsterTarget, PlayerId, World,
+};
+use tokio::sync::oneshot;
 
+use super::arming::{Arming, unless_held};
 use super::attack::{Actor, Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
 
@@ -30,6 +34,7 @@ pub struct AreaRequest {
     pub player: PlayerId,
     pub player_index: u16,
     pub order: AreaOrder,
+    pub arming: Arming,
     /// When the session received it; the pace is measured on arrivals, not on turns.
     pub received: Instant,
 }
@@ -37,6 +42,7 @@ pub struct AreaRequest {
 /// A request waiting for its turn, its listed numbers already bound to the monster lives they named.
 pub(super) struct QueuedArea {
     order: AreaOrder,
+    arming: Arming,
     listed: Vec<Option<MonsterTarget>>,
     pub(super) received: Instant,
 }
@@ -52,6 +58,7 @@ impl QueuedArea {
         };
         Self {
             order: request.order,
+            arming: request.arming,
             listed,
             received: request.received,
         }
@@ -59,14 +66,18 @@ impl QueuedArea {
 }
 
 /// The world decides what is cast and hit; a refusal tells the client nothing.
-pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedArea, facts: &mut Vec<Fact>) {
+pub(super) fn resolve(world: &mut World, mut actor: Actor<'_>, queued: QueuedArea, facts: &mut Vec<Fact>) {
     let (Some(combat), Some(rules)) = (actor.combat, actor.attacks.rules.clone()) else {
         return;
     };
-    let attacker = attacker(combat.life(), combat.attributes(), rules.reach);
+    // Lists paid with the last arrow still hit with what the full quiver gave.
+    let attributes = match queued.order {
+        AreaOrder::Hits { .. } => actor.attacks.loaded(actor.player, combat),
+        AreaOrder::Announce { .. } => *combat.attributes(),
+    };
+    let attacker = attacker(combat.life(), &attributes, rules.reach);
     let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
-    // Ammunition is not wired yet, so this refuses every skill that shoots.
-    let caster = caster((combat, vitals), &attacker, &rules, Ok(None));
+    let caster = caster((combat, vitals), &attacker, &rules, queued.arming.shot);
     let blows = match queued.order {
         AreaOrder::Announce {
             skill: Some(skill),
@@ -80,14 +91,8 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedArea, f
                 heading,
                 now: actor.now,
             };
-            let worn = combat.attributes().attack_interval_speed;
-            let mut paced = actor.attacks.paced(actor.player, rules.speed, worn, queued.received);
-            let judges = AttackJudges {
-                dice: actor.dice,
-                pace: &mut paced,
-            };
-            let result = world.cast_area(cast, &caster, judges, facts);
-            let Some(outcome) = result.inspect_err(report_cast).ok() else {
+            let turn = (queued.arming.held, queued.received);
+            let Some(outcome) = announce(world, &mut actor, (cast, turn), &caster, facts) else {
                 return;
             };
             *actor.paid = Some(paid(&outcome, caster.vitals));
@@ -110,6 +115,48 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedArea, f
         AreaOrder::Announce { skill: None, .. } | AreaOrder::Hits { skill: None, .. } => return,
     };
     actor.struck.extend(blows.iter().filter_map(struck));
+}
+
+/// `None` when the announcement is refused or waits for its ammunition.
+fn announce(
+    world: &mut World,
+    actor: &mut Actor<'_>,
+    (cast, (held, received)): (AreaCast<'_>, (Option<oneshot::Sender<()>>, Instant)),
+    caster: &Caster<'_>,
+    facts: &mut Vec<Fact>,
+) -> Option<AreaOutcome> {
+    let speed = actor.attacks.rules.as_ref()?.speed;
+    let worn = actor.combat?.attributes().attack_interval_speed;
+    let mut paced = actor.attacks.paced(actor.player, speed, worn, received);
+    let judges = AttackJudges {
+        dice: &mut *actor.dice,
+        pace: &mut paced,
+    };
+    match held {
+        Some(held) => unless_held(held, world.hold_area(cast, caster, judges, facts)),
+        None => world
+            .cast_area(cast, caster, judges, facts)
+            .inspect_err(report_cast)
+            .ok(),
+    }
+}
+
+/// The ammunition is spent, so the held skill has its effect.
+pub(super) fn release(world: &mut World, actor: Actor<'_>, facts: &mut Vec<Fact>) {
+    let Some(combat) = actor.combat else {
+        return;
+    };
+    let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
+    let result = world.release(actor.player, (vitals, actor.now), actor.dice, facts);
+    let Some(released) = result.inspect_err(report_cast).ok().flatten() else {
+        return;
+    };
+    *actor.paid = Some(Vitals {
+        mana: released.mana,
+        ag: released.ag,
+        ..vitals
+    });
+    actor.struck.extend(released.blows.iter().filter_map(struck));
 }
 
 /// The numbers of a list, without those that no longer name the monster they did on arrival.

@@ -1,9 +1,10 @@
-//! The arrow or bolt that a ranged attack spends before the world resolves it.
+//! The arrow or bolt that a ranged attack or skill spends before it has any effect.
 
 use game::MonsterTarget;
-use game::ammunition::{Weapon, plan_shot};
+use game::ammunition::{NoAmmunition, Shot, Weapon, plan_shot};
 use runtime::Outbox;
 use storage::{InventoryOperation, SessionToken};
+use tokio::sync::oneshot;
 use tracing::warn;
 
 use super::consume::{Spend, Unit, inventory_reserved, spend_operation, unit_packet};
@@ -11,7 +12,7 @@ use super::inventory::{combat_attributes, equipment_change};
 use super::{Played, Playing, Presence, PresenceSession};
 use crate::character_inventory::CharacterInventory;
 use crate::profile::items::shown_equipment;
-use crate::world_thread::EquipmentChange;
+use crate::world_thread::{Arming, EquipmentChange, WorldGone};
 
 /// The mark the original puts on ammunition spent by shooting it.
 const SHOT: u8 = 0;
@@ -77,6 +78,56 @@ impl PresenceSession {
                     settle_shot(spend, played, &unit, &outbox, swing)
                 }
             }
+        });
+        task?.await.ok()?
+    }
+}
+
+impl PresenceSession {
+    /// Sends a skill with what the hands hold, and spends the shot only if the world then holds it.
+    pub(crate) async fn shoot_skill(
+        &self,
+        index: u16,
+        send: impl FnOnce(Arming) -> Result<(), WorldGone> + Send + 'static,
+        loose: impl FnOnce(Option<EquipmentChange>) -> Result<(), WorldGone> + Send + 'static,
+    ) -> Option<Result<(), WorldGone>> {
+        let wait = self.presence.0.limits.database_timeout;
+        let session = tokio::time::timeout(wait, self.link.playing.clone().lock_owned())
+            .await
+            .ok()?;
+        let presence = self.presence.clone();
+        let token = self.token;
+        let outbox = self.link.outbox.clone();
+        let task = self.presence.0.jobs.spawn(async move {
+            let Some(Playing::Active(played)) = session.as_ref() else {
+                return None;
+            };
+            let aimed = aim(&*played.inventory.state.lock().ok()?);
+            let unit = match aimed {
+                Aim::Melee => {
+                    return Some(send(Arming {
+                        shot: Ok(None),
+                        held: None,
+                    }));
+                }
+                Aim::Held => {
+                    let shot = Err(NoAmmunition);
+                    return Some(send(Arming { shot, held: None }));
+                }
+                Aim::Ranged(unit) => unit,
+            };
+            let (held, accepted) = oneshot::channel();
+            let shot = Ok(Some(Shot {
+                slot: unit.slot,
+                remaining: unit.remaining,
+            }));
+            let sent = send(Arming { shot, held: Some(held) });
+            // A dropped answer means the skill shoots nothing, or was refused.
+            if sent.is_err() || !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
+                return Some(sent);
+            }
+            let spend = presence.load_shot(played, token, index, &unit).await;
+            settle_shot(spend, played, &unit, &outbox, loose)
         });
         task?.await.ok()?
     }

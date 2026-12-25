@@ -7,6 +7,7 @@ use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::area::{self, AreaRequest, QueuedArea};
+use super::arming::LooseRequest;
 use super::attack::{self, Actor, AttackRequest, Swing};
 use super::cast::{self, CastRequest, QueuedCast};
 use super::teleport::Jump;
@@ -25,6 +26,10 @@ pub(super) enum Movement {
     Teleport(Jump),
     Cast(QueuedCast),
     Area(QueuedArea),
+    /// The held skill whose ammunition is spent.
+    Loose {
+        announced: bool,
+    },
 }
 
 /// A movement request occupies a slot until the world takes it for a turn.
@@ -67,7 +72,12 @@ impl MovementSlots {
             | ToWorld::Teleport { player_index, .. }
             | ToWorld::Attack(AttackRequest { player_index, .. })
             | ToWorld::Cast(CastRequest { player_index, .. })
+            | ToWorld::ArmedCast {
+                request: CastRequest { player_index, .. },
+                ..
+            }
             | ToWorld::Area(AreaRequest { player_index, .. })
+            | ToWorld::Loose(LooseRequest { player_index, .. })
             if player_index != available.index)
         {
             return undelivered(inbox, message);
@@ -88,10 +98,15 @@ impl MovementSlots {
     }
 }
 
-/// An attack that gets no turn still changes the hand it emptied, which is already stored.
+/// A shot that gets no turn still changes the hand it emptied, which is already stored.
 fn undelivered(inbox: &UnboundedSender<ToWorld>, message: ToWorld) -> Result<(), WorldGone> {
     match message {
         ToWorld::Attack(AttackRequest {
+            player,
+            emptied: Some(change),
+            ..
+        })
+        | ToWorld::Loose(LooseRequest {
             player,
             emptied: Some(change),
             ..
@@ -128,6 +143,10 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
         }
         Movement::Area(queued) => {
             area::resolve(world, actor, queued, facts);
+            false
+        }
+        Movement::Loose { .. } => {
+            area::release(world, actor, facts);
             false
         }
         // A jump needs the whole simulation; the turn takes it out before this.
