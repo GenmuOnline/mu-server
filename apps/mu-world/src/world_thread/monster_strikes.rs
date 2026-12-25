@@ -20,6 +20,7 @@ impl Simulation {
         for (monster, player) in orders {
             let mut results = Vec::new();
             let outcome = self.roll_blow(monster, player, &mut results);
+            self.show_softened(&mut results);
             self.send_facts(results, None);
             let Some(Hit::Damaged { amount, .. }) = outcome else {
                 continue;
@@ -29,6 +30,20 @@ impl Simulation {
                 && let Some(minimum) = self.world.monster_min_damage(monster)
             {
                 self.wear_received_hit(player, minimum);
+            }
+        }
+    }
+
+    // The number shown is what the supports let through.
+    fn show_softened(&self, facts: &mut [Fact]) {
+        for fact in facts {
+            if let Fact::PlayerDamaged {
+                to,
+                hit: Hit::Damaged { amount, .. },
+            } = fact
+                && let Some((left, _)) = self.softened(*to, *amount)
+            {
+                *amount = left;
             }
         }
     }

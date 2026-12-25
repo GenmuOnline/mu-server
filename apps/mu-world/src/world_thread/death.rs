@@ -59,6 +59,7 @@ impl Simulation {
 
     /// The only place that lowers life, so that no hit is taken twice.
     pub(super) fn damage_player(&mut self, player: PlayerId, amount: u32, cause: DeathCause) -> DamageOutcome {
+        let softened = self.softened(player, amount);
         let Some(client) = self.clients.get_mut(&player) else {
             return DamageOutcome::Ignored;
         };
@@ -69,13 +70,18 @@ impl Simulation {
         if leaving || client.fallen.is_some() || client.death.is_none() {
             return DamageOutcome::Ignored;
         }
-        if combat.damage(amount) {
+        let (amount, paid) = match softened {
+            Some((amount, mana)) => (amount, combat.keep_mana(mana)),
+            None => (amount, Ok(Vec::new())),
+        };
+        let killed = combat.damage(amount);
+        let life = resource_word(combat.life());
+        self.send_values(player, paid);
+        if killed {
             self.kill(player, cause);
             DamageOutcome::Killed
         } else {
-            DamageOutcome::Hurt {
-                life: resource_word(combat.life()),
-            }
+            DamageOutcome::Hurt { life }
         }
     }
 
@@ -115,6 +121,8 @@ impl Simulation {
             level: death.level(),
         });
         self.announce_death(player);
+        // The world dropped the supports of the fallen.
+        self.refresh_aid(player);
         self.retire_summon(player);
     }
 

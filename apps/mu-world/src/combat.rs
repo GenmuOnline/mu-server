@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
 use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
-use game::{CombatAttributes, Wizardry};
+use game::{Buffs, CombatAttributes, Wizardry};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{LevelUp, Life, Mana};
@@ -22,13 +22,17 @@ mod tests;
 const MAXIMUM: u8 = 0xfe;
 const CURRENT: u8 = 0xff;
 
-/// Attributes of the worn equipment and what the character has now: life, mana, AG and experience.
+/// Attributes of equipment and supports, and what the character has now: life, mana, AG and experience.
 #[derive(Debug, Clone)]
 pub struct PlayerCombat {
+    /// `gear` with the lasting supports added.
     attributes: CombatAttributes,
+    /// Attributes without supports, so that a support is never added twice.
+    gear: CombatAttributes,
+    aid: Buffs,
     /// Absent when nothing loaded it, so that a save never writes a made-up value.
     experience: Option<u64>,
-    /// Counts the changes of `attributes`, so that values kept aside can be told apart.
+    /// Counts the changes of `gear`, so that values kept aside can be told apart.
     revision: u64,
     resources: Resources,
     /// Maximums of the same character without equipment, which potions and pools tell apart.
@@ -79,6 +83,8 @@ impl PlayerCombat {
             catalog: Arc::default(),
             revision: 0,
             attributes,
+            gear: attributes,
+            aid: Buffs::default(),
             experience: None,
         }
     }
@@ -208,7 +214,7 @@ impl PlayerCombat {
         }
     }
 
-    /// The values calculated from the equipment worn now.
+    /// The values of the equipment worn now with the lasting supports.
     pub fn attributes(&self) -> &CombatAttributes {
         &self.attributes
     }
@@ -255,11 +261,54 @@ impl PlayerCombat {
     }
 
     /// Takes the attributes of new equipment and returns what the client has to be told.
-    pub(crate) fn refit(&mut self, attributes: CombatAttributes) -> Result<Vec<Packet>, WriteError> {
+    pub(crate) fn refit(&mut self, gear: CombatAttributes) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
-        if self.attributes != attributes {
+        if self.gear != gear {
             self.revision = self.revision.wrapping_add(1);
         }
+        self.gear = gear;
+        self.recalculate(before)
+    }
+
+    /// Takes the supports active now and returns what the client has to be told.
+    pub(crate) fn take_aid(&mut self, aid: Buffs) -> Result<Vec<Packet>, WriteError> {
+        let before = Shown::of(self);
+        self.aid = aid;
+        self.recalculate(before)
+    }
+
+    /// Maximum life from class, level and vitality alone.
+    pub(crate) fn support_base_health(&self) -> f32 {
+        self.base_life
+    }
+
+    /// Gives back life to a standing character and tells it, even when nothing changed.
+    pub(crate) fn heal(&mut self, points: u32) -> Result<Packet, WriteError> {
+        let mut vitals = self.vitals();
+        if vitals.life > Amount::default() {
+            let points = f32::from(u16::try_from(points).unwrap_or(u16::MAX));
+            let healed = (vitals.life.to_single() + points).min(self.attributes.max_health);
+            vitals.life = Amount::from_single(healed);
+            self.put(vitals);
+        }
+        Life {
+            slot: CURRENT,
+            amount: resource_word(self.life()),
+        }
+        .write()
+    }
+
+    /// Keeps the mana a barrier left and returns what the client has to be told.
+    pub(crate) fn keep_mana(&mut self, mana: Amount) -> Result<Vec<Packet>, WriteError> {
+        let before = Shown::of(self);
+        let mut vitals = self.vitals();
+        vitals.mana = mana;
+        self.put(vitals);
+        Shown::of(self).changes_since(before)
+    }
+
+    fn recalculate(&mut self, before: Shown) -> Result<Vec<Packet>, WriteError> {
+        let attributes = self.aid.boost(self.gear);
         self.attributes = attributes;
         let mut vitals = self.vitals();
         vitals.life = vitals.life.min(Amount::from_single(attributes.max_health));

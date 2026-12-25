@@ -1,9 +1,12 @@
-//! Keeps each player's combat values in step with what they wear.
+//! Keeps each player's combat values in step with what they wear and the supports on them.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use game::recovery::Amount;
 use game::skills::SkillKey;
 use game::{CombatAttributes, PlayerId};
+use protocol::Packet;
+use protocol::profiles::WriteError;
 
 use super::movement::Movement;
 use super::{PlayerCombat, PlayerPosition, Simulation};
@@ -86,9 +89,42 @@ impl Simulation {
         self.attacks
             .before_refit(player, combat.attributes().attack_interval_speed, oldest);
         self.attacks.retime(player, &attributes, Instant::now());
-        match combat.refit(attributes) {
+        let packets = combat.refit(attributes);
+        self.send_values(player, packets);
+    }
+
+    /// Follows the supports the world has on the player now.
+    pub(super) fn refresh_aid(&mut self, player: PlayerId) {
+        let Some(aid) = self.world.buffs(player).cloned() else {
+            return;
+        };
+        let Some(combat) = self.clients.get_mut(&player).and_then(|client| client.combat.as_mut()) else {
+            return;
+        };
+        let packets = combat.take_aid(aid);
+        self.send_values(player, packets);
+    }
+
+    /// Ends the supports that are over at `now`.
+    pub(super) fn expire_aid(&mut self, now: Duration) {
+        let players: Vec<_> = self.clients.keys().copied().collect();
+        for player in players {
+            if !self.world.expire_buffs(player, now).is_empty() {
+                self.refresh_aid(player);
+            }
+        }
+    }
+
+    /// What a blow takes through the supports, with the mana they leave; nothing is paid here.
+    pub(super) fn softened(&self, player: PlayerId, amount: u32) -> Option<(u32, Amount)> {
+        let mana = self.combat_of(player)?.vitals().mana;
+        Some(self.world.buffs(player)?.soften(amount, mana))
+    }
+
+    pub(super) fn send_values(&self, player: PlayerId, packets: Result<Vec<Packet>, WriteError>) {
+        match packets {
             Ok(packets) => {
-                if let Some(connection) = client.connection() {
+                if let Some(connection) = self.clients.get(&player).and_then(super::Client::connection) {
                     let _ = connection.outbox.push_all(packets);
                 }
             }
