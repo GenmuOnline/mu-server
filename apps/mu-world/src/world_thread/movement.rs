@@ -157,6 +157,7 @@ mod tests {
             excellent_rate: 0,
             damage_reduction: 0,
             damage_reflect: 0,
+            zen_bonus_percent: 0,
             damage_bonus: 0,
             resistances: [0; 4],
             substitutions: Default::default(),

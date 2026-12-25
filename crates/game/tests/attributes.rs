@@ -783,3 +783,44 @@ fn a_worn_staff_raises_less() {
     let staff = staff(8);
     assert_eq!(fire_ball_with(&[(0, &staff)]), DamageRange { min: 13, max: 24 });
 }
+
+fn excellent(group: u8, number: u8, durability: u8, mask: u8) -> Piece {
+    let mut piece = armor(group, number, 10);
+    piece.1.durability = durability;
+    option(piece, OptionKind::Excellent, mask)
+}
+
+fn zen_bonus(pieces: &[(usize, &Piece)]) -> u32 {
+    of(&knight(), knight_stats(), pieces).zen_bonus_percent
+}
+
+#[test]
+fn only_the_first_excellent_bit_of_armor_raises_zen() {
+    assert_eq!(zen_bonus(&[(3, &excellent(8, 5, 30, 0x01))]), 40);
+    assert_eq!(zen_bonus(&[(3, &excellent(8, 5, 30, 0x3e))]), 0);
+    assert_eq!(zen_bonus(&[(3, &excellent(8, 5, 30, 0x3f))]), 40);
+}
+
+#[test]
+fn a_broken_piece_and_a_weapon_raise_no_zen() {
+    assert_eq!(zen_bonus(&[(3, &excellent(8, 5, 0, 0x01))]), 0);
+    assert_eq!(zen_bonus(&[(0, &option(kris(), OptionKind::Excellent, 0x01))]), 0);
+}
+
+#[test]
+fn only_the_first_sixteen_shields_raise_zen() {
+    assert_eq!(zen_bonus(&[(1, &excellent(6, 15, 30, 0x01))]), 40);
+    assert_eq!(zen_bonus(&[(1, &excellent(6, 16, 30, 0x01))]), 0);
+}
+
+#[test]
+fn eight_pieces_at_most_raise_zen() {
+    let piece = excellent(8, 5, 30, 0x01);
+    let shield = excellent(6, 0, 30, 0x01);
+    let slots = [1, 2, 3, 4, 5, 6, 8, 10, 11];
+    let worn: Vec<_> = slots
+        .map(|slot| (slot, if slot == 1 { &shield } else { &piece }))
+        .to_vec();
+
+    assert_eq!(zen_bonus(&worn), 320);
+}

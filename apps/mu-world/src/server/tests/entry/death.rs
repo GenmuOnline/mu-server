@@ -636,10 +636,10 @@ async fn scrolls_and_fire_balls(pool: &PgPool) -> Result<(i64, i64), sqlx::Error
 }
 
 /// The packaged generation, copied for one test so that a skill can ask for a level.
-struct GenerationCopy(PathBuf);
+pub(super) struct GenerationCopy(pub(super) PathBuf);
 
 impl GenerationCopy {
-    fn of_the_packaged(label: &str) -> std::io::Result<Self> {
+    pub(super) fn of_the_packaged(label: &str) -> std::io::Result<Self> {
         let packaged = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1"));
         let copy = Self(std::env::temp_dir().join(format!("mu-{label}-{}", std::process::id())));
         copy_tree(&packaged, &copy.0)?;

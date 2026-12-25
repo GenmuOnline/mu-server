@@ -68,6 +68,7 @@ fn attacker(level: u16, attack_rating: u32, damage: PhysicalDamage) -> Attacker 
         damage,
         spellcasting: None,
         substitutions: Substitutions::default(),
+        zen_bonus_percent: 0,
     }
 }
 

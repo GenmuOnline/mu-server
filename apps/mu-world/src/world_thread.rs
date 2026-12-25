@@ -23,6 +23,7 @@ mod death;
 mod delivery;
 mod experience;
 mod ground;
+mod loot;
 mod monster_strikes;
 mod monsters;
 mod movement;
@@ -54,6 +55,7 @@ pub use ground::{
     GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, LootDrop, LootGoods, PickupGoods,
     PublishedGroundItem,
 };
+pub(crate) use loot::MonsterLoot;
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
@@ -295,6 +297,8 @@ pub struct WorldHandle {
     movements: Weak<MovementSlots>,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
+    /// Advances whenever a ground key may come to name something else for somebody.
+    ground_revision: Arc<AtomicU64>,
     completed: watch::Receiver<(Instant, Option<Duration>)>,
     experience: watch::Receiver<ExperienceStats>,
     last_message: watch::Receiver<&'static str>,
@@ -572,6 +576,8 @@ pub(crate) struct Features {
     pub(crate) shops: BTreeMap<String, Arc<ShopSnapshot>>,
     pub(crate) attacks: Option<AttackRules>,
     pub(crate) experience: Option<Experience>,
+    /// Absent when the game profile declares no `[loot.monsters]`.
+    pub(crate) monster_loot: Option<MonsterLoot>,
 }
 
 pub(crate) fn spawn_world_with(
@@ -609,6 +615,7 @@ fn simulation(
         movements: Arc::downgrade(&movements),
         stopping: Arc::default(),
         turns: Arc::clone(&turns),
+        ground_revision: Arc::default(),
         names,
         count,
         #[cfg(all(test, feature = "obfuscation"))]
@@ -624,6 +631,7 @@ fn simulation(
         movements,
         attacks: Attacks::new(features.attacks),
         experience: features.experience,
+        monster_loot: features.monster_loot,
         experience_stats,
         exiting: Vec::new(),
         publication: None,
@@ -631,6 +639,7 @@ fn simulation(
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
         loot: BTreeMap::new(),
+        ground_revision: Arc::clone(&handle.ground_revision),
         ground_holds: BTreeMap::new(),
         trades: game::trade::TradeBook::new(),
         trade_reservations: BTreeMap::new(),
@@ -872,6 +881,8 @@ struct Connection {
     index: u16,
     outbox: Outbox,
     relocation: Arc<Mutex<()>>,
+    /// Ground revision of the last move to another map, zero without one.
+    changed_map_at: u64,
     interaction: Option<NpcInteraction>,
     vault_selecting: bool,
     trade_link: Option<TradeLink>,
@@ -883,6 +894,7 @@ impl Connection {
             index,
             outbox,
             relocation: Arc::default(),
+            changed_map_at: 0,
             interaction: None,
             vault_selecting: false,
             trade_link: None,
@@ -950,13 +962,15 @@ struct Simulation {
     publication: Option<reload::Publication>,
     attacks: Attacks,
     experience: Option<Experience>,
+    monster_loot: Option<MonsterLoot>,
     experience_stats: watch::Sender<ExperienceStats>,
     /// Exits whose final state waits for experience already owed to the leaver.
     exiting: Vec<(PlayerId, oneshot::Sender<snapshot::SaveSnapshot>)>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<GroundIdentity, [u8; 7]>,
     ground_instances: BTreeMap<GroundIdentity, ground::GroundInstance>,
-    loot: BTreeMap<GroundIdentity, LootGoods>,
+    loot: BTreeMap<GroundIdentity, ground::FloorLoot>,
+    ground_revision: Arc<AtomicU64>,
     ground_holds: BTreeMap<PlayerId, u64>,
     trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
@@ -1769,6 +1783,7 @@ impl Simulation {
         }
         self.count_expired_experience(&moved.expired);
         self.request_experience(moved.kills);
+        self.drop_zen();
         self.release_exits();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();

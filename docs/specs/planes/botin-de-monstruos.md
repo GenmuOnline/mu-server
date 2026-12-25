@@ -2,7 +2,9 @@
 
 **Objetivo.** Definir quién puede levantar un ítem caído de un monstruo y cuándo desaparece. Este plan acompaña el trabajo de monstruos y grupos de la etapa 4.
 
-**Tarea 19 en curso.** El mundo valida el acceso y los plazos del equipo y del Zen al cargar el perfil. Puede colocar botín en el piso, retirarlo al vencer y guardar su recogida. Todavía falta conectar la muerte del monstruo con el sorteo y la aparición del botín en el mundo. Hasta que existan los grupos, el acceso de grupo se comporta como individual. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
+**Zen de monstruos.** Al morir el monstruo, el mundo sortea el montón ordinario y los cuatro extras. Los importes se calculan cuando llega una propuesta válida de experiencia. Los plazos corren desde que aparece cada montón. La [prueba de recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs) sigue una baja de Bull Fighter hasta el saldo guardado y el rechazo de un segundo pedido sobre el mismo montón.
+
+**Pendiente.** El equipo empieza a caer con [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems). Hasta que existan los grupos, la prioridad de grupo funciona como la individual. Las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) cubren ambos tipos de botín.
 
 **Base.** El [modelo de ítems](../items.md) define el catálogo y los ejemplares. La [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#13-tirar-y-levantar) aporta la interacción con el piso y la transacción de inventario. El servidor decide el destinatario, el instante de vencimiento y la única recogida que puede confirmarse.
 
@@ -53,6 +55,7 @@ Una caída que nace sin titular es de todos desde que aparece, cualquiera sea el
 ## Conductas conocidas
 
 - **Titular que sale del todo y vuelve.** Una reconexión dentro de la espera conserva la prioridad. Quien sale del mundo y vuelve a entrar es otro jugador para el piso: pierde la prioridad, no puede recoger la caída hasta que se hace pública y puede hacerlo desde entonces, como cualquiera.
+- **Pedido de recogida.** Desde que la sesión empieza a tramitarlo hasta la reserva, un cambio de mapa del personaje o un botín de monstruo nuevo con la misma clave invalidan el pedido. El nuevo montón queda disponible para una petición posterior. La aparición de otro montón en una clave distinta no afecta al pedido. El cliente solo envía la clave, por lo que el servidor no puede distinguir un reemplazo ocurrido mientras el paquete viajaba. Esta comprobación de antigüedad cubre el botín de monstruo. Los ítems tirados por personajes conservan su tratamiento anterior dentro del mismo mapa.
 - **Caída reservada con la base sin responder.** Sigue a la vista, aun pasada su vida, hasta conocer el resultado de la recogida. Nadie más puede pedirla.
 - **Personaje eliminado durante la recogida.** Si la base confirma que el personaje ya no existe, se cierra la sesión. Un rechazo confirmado deja el botín disponible hasta su vencimiento. Si la escritura se confirmó o queda en duda, el mundo retira el botín.
 - **Lugares del suelo.** Los 300 lugares de cada mapa se comparten con lo que tiran los jugadores: con el piso lleno de botín no entra una tirada, y al revés.

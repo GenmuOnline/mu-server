@@ -33,6 +33,8 @@ use crate::world_thread::{
     VisibleIndex, WorldHandle, WorldLimits, simulation, snapshot::SaveSnapshot,
 };
 
+mod zen;
+
 const MAP: MapNumber = MapNumber(0);
 const HERO: Cell = Cell { x: 100, y: 100 };
 
@@ -196,6 +198,7 @@ pub(super) fn knight() -> CombatAttributes {
         excellent_rate: 0,
         damage_reduction: 0,
         damage_reflect: 0,
+        zen_bonus_percent: 0,
         damage_bonus: 0,
         resistances: [0; 4],
         substitutions: Default::default(),

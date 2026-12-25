@@ -3,9 +3,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use game::loot::MonsterDropRules;
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
+use super::monster_drops::{MonsterDropDraft, MonsterDropLayer};
 use super::{Table, missing};
 use crate::{ContentError, Source, line_at};
 
@@ -75,12 +77,18 @@ pub struct LootRules {
     general: LootVariants,
     items: BTreeMap<ItemKey, LootVariants>,
     zen: LootRule,
+    monsters: Option<MonsterDropRules>,
 }
 
 impl LootRules {
     pub(crate) fn reload_items(&mut self, catalog: &ItemCatalog) -> Result<(), ContentError> {
         self.items = self.policy.item_variants(catalog)?;
         Ok(())
+    }
+
+    /// Absent when no layer declares `[loot.monsters]`, and then monsters leave nothing.
+    pub fn for_monsters(&self) -> Option<MonsterDropRules> {
+        self.monsters
     }
 
     /// Zen piles share the general access but never the equipment periods.
@@ -113,6 +121,7 @@ pub(crate) struct LootLayer {
     lifetime_seconds: Option<Spanned<u64>>,
     excellent: Option<Table<PeriodLayer>>,
     zen: Option<Table<PeriodLayer>>,
+    monsters: Option<Spanned<Table<MonsterDropLayer>>>,
     #[serde(default)]
     items: BTreeMap<String, Spanned<Table<PeriodLayer>>>,
 }
@@ -131,6 +140,7 @@ pub(super) struct LootDraft {
     excellent: PeriodDraft,
     items: BTreeMap<ItemKey, PeriodDraft>,
     zen: PeriodDraft,
+    monsters: MonsterDropDraft,
 }
 
 impl Default for LootDraft {
@@ -142,6 +152,7 @@ impl Default for LootDraft {
             excellent: PeriodDraft::default(),
             items: BTreeMap::new(),
             zen: PeriodDraft::default(),
+            monsters: MonsterDropDraft::default(),
         }
     }
 }
@@ -220,6 +231,9 @@ impl LootDraft {
         if let Some(Table(zen)) = layer.zen {
             self.zen.apply(self.now, source, "loot.zen", zen)?;
         }
+        if let Some(monsters) = layer.monsters {
+            self.monsters.apply(source, monsters)?;
+        }
         for (key, periods) in layer.items {
             let shown = crate::escape_controls(&key);
             let field = format!("loot.items.{shown}");
@@ -255,11 +269,13 @@ impl LootDraft {
         };
         let items = policy.item_variants(catalog)?;
         let zen = resolve_zen(self.zen, profile, &policy.access)?;
+        let monsters = self.monsters.resolve(profile)?;
         Ok(LootRules {
             policy,
             general,
             items,
             zen,
+            monsters,
         })
     }
 }

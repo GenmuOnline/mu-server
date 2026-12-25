@@ -201,6 +201,7 @@ fn knight() -> Attacker {
             critical_rate: 0,
             excellent_rate: 0,
         },
+        zen_bonus_percent: 0,
     }
 }
 
@@ -288,6 +289,8 @@ struct Field {
     limits: AreaLimits,
     energy: u16,
     shot: Result<Option<Shot>, NoAmmunition>,
+    /// What the lists told.
+    told: Vec<Fact>,
 }
 
 impl Field {
@@ -331,6 +334,7 @@ impl Field {
             },
             energy: 0,
             shot: Ok(None),
+            told: Vec::new(),
         }
     }
 
@@ -461,7 +465,7 @@ impl Field {
             now: Duration::from_millis(millis),
         };
         self.world
-            .area_hits(list, &caster, dice, &mut Vec::new())
+            .area_hits(list, &caster, dice, &mut self.told)
             .expect("rollable damage")
     }
 
@@ -777,6 +781,7 @@ fn a_monster_killed_by_a_list_takes_no_more_of_its_entries() {
     let mut field = Field::with(&[cell(101, 100)]);
     let index = field.index(cell(101, 100));
     field.attacker.damage.left = DamageRange { min: 200, max: 200 };
+    field.attacker.zen_bonus_percent = 40;
     field.announce(EVIL_SPIRIT, 0).expect("cast");
     // One blow: accuracy, both hands and the provocation.
     let mut one_blow = NoDice(VecDeque::from([41, 0, 0, 1]));
@@ -784,6 +789,8 @@ fn a_monster_killed_by_a_list_takes_no_more_of_its_entries() {
     let blows = field.list_with(EVIL_SPIRIT, 100, &[index; 5], &mut one_blow);
 
     assert_eq!(hit_indexes(&blows), [index]);
+    let kept = |fact: &Fact| matches!(fact, Fact::MonsterKilled(kill) if kill.finisher.zen_bonus_percent == 40);
+    assert!(field.told.iter().any(kept), "{:?}", field.told);
 }
 
 #[test]

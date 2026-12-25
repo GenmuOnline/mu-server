@@ -177,6 +177,7 @@ impl Simulation {
             return None;
         }
         self.world.facing(player)?;
+        let (from, _) = self.world.where_is(player)?;
         let destination = Location {
             map,
             cell,
@@ -199,12 +200,27 @@ impl Simulation {
                 outbox.close();
             })
             .ok()?;
+        // Once moved and before the new floor is shown: what was asked until now meant the old map.
+        if from != map {
+            self.date_map_change(player);
+        }
         if let Some(paths) = self.pending.remove(&player) {
             self.movements.release(player, paths.len());
         }
         self.clear_npc_interaction(player);
         self.send_facts(facts, None);
         Some(())
+    }
+
+    fn date_map_change(&mut self, player: PlayerId) {
+        let revision = self.advance_ground_revision();
+        if let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get_mut(&player)
+        {
+            connection.changed_map_at = revision;
+        }
     }
 }
 

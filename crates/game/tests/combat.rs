@@ -153,6 +153,7 @@ fn knight() -> Attacker {
             critical_rate: 0,
             excellent_rate: 0,
         },
+        zen_bonus_percent: 0,
     }
 }
 
@@ -733,4 +734,29 @@ fn a_swing_dropped_for_its_pace_rolls_nothing_and_shows_nothing() {
     assert_eq!(refusal.err(), Some(AttackRefusal::TooFast));
     assert!(facts.is_empty(), "nothing is shown: {facts:?}");
     assert_eq!(world.last_swing(player), None);
+}
+
+#[test]
+fn the_kill_keeps_the_zen_bonus_of_the_hand_that_finished_it() {
+    let (mut world, player, target, _) = duel();
+    let attacker = Attacker {
+        zen_bonus_percent: 40,
+        ..executioner()
+    };
+    let mut facts = Vec::new();
+
+    let landed = attack(
+        &mut world,
+        order(player, target, 0),
+        &attacker,
+        &mut lethal_rolls(),
+        &mut facts,
+    );
+
+    assert!(landed.is_ok(), "{landed:?}");
+    let bonus = facts.iter().find_map(|fact| match fact {
+        Fact::MonsterKilled(kill) => Some(kill.finisher.zen_bonus_percent),
+        _ => None,
+    });
+    assert_eq!(bonus, Some(40));
 }

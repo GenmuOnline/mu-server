@@ -197,6 +197,8 @@ fn elf() -> Attacker {
             critical_rate: 0,
             excellent_rate: 0,
         },
+        // The elf wears a Zen bonus, so a kill by the summon shows it took none of it.
+        zen_bonus_percent: 40,
     }
 }
 
@@ -1054,6 +1056,7 @@ fn a_summons_kill_belongs_to_its_elf() {
 
     assert_eq!((kill.finisher.player, kill.finisher.level), (arena.elf, 20));
     assert!(kill.finisher.summoned);
+    assert_eq!(kill.finisher.zen_bonus_percent, 0);
     assert_eq!(kill.top_damager, Some(arena.elf));
     let paid: Vec<_> = kill.contributions.iter().map(|one| one.player).collect();
     assert_eq!(paid, [arena.elf]);

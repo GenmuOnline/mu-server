@@ -2,7 +2,7 @@
 
 El [plan general de la etapa 4](2026-12-22-etapa-4-combate.md) ordena estas tareas junto con las de monstruos, combate, habilidades y grupos.
 
-**Estado tras la tarea 13.** El mundo ya resuelve las tasas al arrancar y registra una sola baja por vida del monstruo. Quedan pendientes el cálculo y la entrega de XP y botín. Ver las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) y el [relevo de combate](2026-12-22-stage-4-handoff.md).
+**Estado del juego individual.** El mundo registra una baja por vida del monstruo. Al resolver la propuesta de MUna, entrega XP y coloca el Zen sorteado. Una baja con base 24, Zen ×2500 y sin bono de dinero deja 60.007 de Zen si sale el montón ordinario, aunque la XP que recibe el personaje esté limitada por su nivel. Ver el [recorrido desde el golpe hasta la recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs). Las listas de equipo siguen vacías hasta [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).
 
 El servidor fija el contexto, el instante y la configuración al confirmar una muerte. Cada muerte tiene una sola resolución de XP y botín ordinario. La etapa 4 incorpora esas recompensas con tasas fijas configurables. La [etapa 5 de sistemas y eventos](../2026-12-15-servidor-rust-design.md#etapas) incorpora ventanas de tasas y condiciones de MUna.
 
@@ -34,6 +34,22 @@ zen_amount_multiplier = 1.0
 El 22 de diciembre de 2026 Emanuel confirmó los valores iniciales del [perfil `repack-1.02i`](../../../generations/season-1/profiles/repack-1.02i.toml). Aceptó la propuesta del coordinador de usar XP ×1000 y umbral de botín común 30, y confirmó Zen ×2500 independiente de la XP. Cada mundo puede reemplazar las tres tasas por separado.
 
 Sin ajustes del mundo ni bonos, una base de 100 da 100.000 XP. Para el botín ordinario, el factor `30/70` escala el umbral de referencia de 70 a 30 antes de limitar la probabilidad al 100 %. Con `ItemRate = 50` pasan los resultados 0–29: 30 de 50, el 60 %. Con `ItemRate = 100` pasan 30 de 100, el 30 %. Con `ItemRate = 130` pasan 30 de 130.
+
+### Cómo activar el Zen de los monstruos
+
+El [perfil incluido](../../../generations/season-1/profiles/repack-1.02i.toml) ya lo activa. En un perfil propio, se puede tomar de allí la tabla `[loot.monsters]` completa. El mundo combina los campos de la generación, el perfil y los ajustes del mundo, en ese orden. Si falta la tabla en las tres capas, el mundo arranca con un aviso y los monstruos no dejan botín. Si la tabla existe pero falta un campo obligatorio, el arranque falla e indica el campo.
+
+Para pagar Zen también hace falta `[progression]`. Si hay reglas de botín pero falta esa tabla, el mundo lo advierte una vez al arrancar. Cuenta cada muerte sin XP y, cuando el sorteo daba Zen, una pérdida por muerte. Si la progresión está habilitada y falla la propuesta, el registro identifica la baja afectada.
+
+Cada número se hereda por separado. Por ejemplo, con el perfil incluido, un mundo puede cambiar solo `extra_zen.one_in` a 200 y conservar el resto ganador y los desplazamientos. La lista `additional` se reemplaza entera. Omitir `excellent_one_in` o `extra_zen` conserva lo que ya se declaró. Para desactivar una de esas opciones hay que omitirla en todas las capas.
+
+- `[loot.monsters]` define los sorteos. Si no salió un ítem, el montón ordinario requiere una tirada de `MoneyRate` menor que `zen_threshold` (10). El mundo suma `zen_extra` (7) después del bono del rematador. `extra_zen` sortea por separado los cuatro montones extra, todos juntos, con una probabilidad de 1 en 400. Los extras no reciben ese bono ni los 7 de Zen.
+- `[rewards.loot.monsters]` define los multiplicadores. Para cambiar el importe hay que ajustar `zen_amount_multiplier`. Con cero se omiten ambos sorteos de Zen. Las tasas se pueden recargar y cada muerte conserva las que tenía cuando ocurrió.
+- `[loot.zen]` fija la prioridad y la vida de cada montón. El perfil incluido permite que cualquiera lo levante desde que aparece y lo retira a los 30 segundos. Los cambios de plazos y de sorteos requieren reiniciar el mundo.
+
+En el panel, `Lost loot` distingue las bajas que perdieron el Zen sorteado por falta de una propuesta válida de XP de las caídas que no se pudieron colocar. El registro identifica la baja y el motivo.
+
+### Ejemplos de tasas por mundo
 
 Los ejemplos con XP ×2500 y umbral 70 usan los valores leídos en la configuración de prueba de la VM. [F47–F48](../evidencia/etapa-4.md#experiencia-nivel-y-puntos) distinguen la tasa del archivo de los importes deducidos al aplicarla. La captura de octubre no confirma esa tasa.
 
@@ -98,7 +114,7 @@ La consola de 15b y el cálculo de `Z`, `P` y `E` siguen la misma regla. Entre l
 
 **Precisión.** Usar cada decimal canónico como fracción exacta. Conservar numerador y denominador enteros hasta cada uno de los dos truncamientos y allí dividir hacia cero. El bono porcentual conserva su fracción hasta sumar el extra fijo. Así, `100 × 0,29 = 2900 / 100 = 29`. Se evita que el redondeo binario quite o agregue Zen. Registrar esta diferencia con su prueba: con `M = 20.000.000`, sin bono y con extra 7, se entregan 20.000.007; el almacenamiento de 32 bits del ejemplo de [F83–F84](https://github.com/GenmuOnline/mu-server/blob/ad53f689710dce161f12ca40f1af9a1cc8ebc342/docs/specs/evidencia/etapa-4.md#L339-L340) daría 20.000.008 al redondear al par.
 
-Comprobar sumas y productos antes de convertir. Si la suma de partes base o el producto truncado no caben en `u64`, un resultado no es finito o el importe final supera `MAX_CARRIED_ZEN` (2.000.000.000), descartar el montón entero y conservar la XP válida. Si la base o `M` desbordan, se descarta todo el Zen de la muerte; si solo desborda el ordinario por su adicional, los extras válidos siguen. Registrar `KillId`, operación y valores y contar una caída perdida. Una tasa desmedida debe quedar a la vista del operador sin convertirse en un pago al jugador.
+Comprobar sumas y productos antes de convertir. Si la suma de partes base o el producto truncado no caben en `u64`, un resultado no es finito o el importe final supera `MAX_CARRIED_ZEN` (2.000.000.000), descartar el montón entero y conservar la XP válida. El desborde de la base o de `M` invalida el cálculo común y se cuenta una sola pérdida por la baja. Si los importes ya se pudieron calcular, se cuenta una pérdida por cada montón que supere el tope. Por ejemplo, si solo lo supera el ordinario por su adicional, los extras válidos siguen. Registrar `KillId`, operación y valores en cada caso. Una tasa desmedida debe quedar a la vista del operador sin convertirse en un pago al jugador.
 
 | Ejemplo sin bono de dinero, salvo indicación | Base | Zen |
 |---|---|---|

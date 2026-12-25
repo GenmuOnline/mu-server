@@ -460,6 +460,8 @@ impl Session for GameSession {
     }
 
     async fn handle(&mut self, packet: Packet) -> Flow {
+        // A pickup names only a key, so what it may mean is fixed before anything else is done.
+        let seen = self.services.game.playing.world.ground_revision();
         self.last_message = Some(packet.code());
         if let State::LoggedIn(session, _, _) = &self.state {
             session.received(packet.code());
@@ -485,23 +487,23 @@ impl Session for GameSession {
                 _ => {}
             }
         }
-        self.game_message(&packet).await
+        self.game_message(&packet, seen).await
     }
 }
 
 impl GameSession {
-    async fn game_message(&mut self, packet: &Packet) -> Flow {
+    async fn game_message(&mut self, packet: &Packet, seen: u64) -> Flow {
         let discard_bad_chat =
             packet.kind() == Kind::C1 && packet.code() == 0x00 && matches!(self.state, State::LoggedIn(_, _, Some(_)));
         match game::read(packet, self.services.encoding) {
-            Ok(Some(message)) if !self.exit.in_flight(&message) => self.dispatch_game_message(message).await,
+            Ok(Some(message)) if !self.exit.in_flight(&message) => self.dispatch_game_message(message, seen).await,
             Ok(_) => Flow::Ignore,
             Err(_) if discard_bad_chat => Flow::Ignore,
             Err(_) => Flow::Close(CloseReason::BadPacket),
         }
     }
 
-    async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
+    async fn dispatch_game_message(&mut self, message: ClientMessage, seen: u64) -> Flow {
         match message {
             message @ (ClientMessage::ActionRequest(_)
             | ClientMessage::Walk(_)
@@ -517,7 +519,7 @@ impl GameSession {
             | ClientMessage::BuyItem(_)
             | ClientMessage::SellItem(_)
             | ClientMessage::UseItem(_)
-            | ClientMessage::RepairItem(_)) => self.item_request(message).await,
+            | ClientMessage::RepairItem(_)) => self.item_request(message, seen).await,
             ClientMessage::AddStatPoint(request) => self.add_stat_point(request).await,
             message @ (ClientMessage::TradeInvite(_)
             | ClientMessage::TradeAnswer(_)
@@ -897,12 +899,12 @@ impl GameSession {
         }
     }
 
-    async fn item_request(&self, message: ClientMessage) -> Flow {
+    async fn item_request(&self, message: ClientMessage, seen: u64) -> Flow {
         match message {
             ClientMessage::MoveItem(request) => self.move_item(request).await,
             ClientMessage::DropItem(request) => self.drop_ground_item(request).await,
             ClientMessage::UseItem(request) => self.use_item(request).await,
-            ClientMessage::PickUpItem(request) => self.pick_up_ground_item(request).await,
+            ClientMessage::PickUpItem(request) => self.pick_up_ground_item(request, seen).await,
             ClientMessage::BuyItem(request) => {
                 self.shop_request(crate::presence::shop::ShopRequest::Buy(request.slot))
                     .await
@@ -1001,13 +1003,13 @@ impl GameSession {
         presence.drop_ground_item(request, slot.index(), open).await
     }
 
-    async fn pick_up_ground_item(&self, request: game::PickUpItem) -> Flow {
+    async fn pick_up_ground_item(&self, request: game::PickUpItem, seen: u64) -> Flow {
         let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
             return Flow::Close(CloseReason::BadPacket);
         };
         let _request = presence.handling_character_request();
         let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
-        presence.pick_up_ground_item(request, slot.index(), open).await
+        presence.pick_up_ground_item(request, slot.index(), open, seen).await
     }
 
     async fn turn(&self, request: game::ActionRequest) -> Flow {

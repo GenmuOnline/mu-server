@@ -24,7 +24,8 @@ const UNCONFIRMED: &str = "shut down before the transfer was confirmed";
 #[derive(Clone)]
 enum Request {
     Drop(DropItem),
-    PickUp(PickUpItem),
+    /// With the ground revision read as the request arrived.
+    PickUp(PickUpItem, u64),
 }
 
 struct ItemPlan {
@@ -104,7 +105,7 @@ impl Request {
     fn kind(&self) -> GroundRequestKind {
         match self {
             Self::Drop(_) => GroundRequestKind::Drop,
-            Self::PickUp(_) => GroundRequestKind::PickUp,
+            Self::PickUp(..) => GroundRequestKind::PickUp,
         }
     }
     fn response(&self, slot: u8, bytes: [u8; 7], applied: bool) -> Flow {
@@ -114,7 +115,7 @@ impl Request {
                 slot: request.slot,
             }
             .write(),
-            Self::PickUp(_) => PickUpResult {
+            Self::PickUp(..) => PickUpResult {
                 result: if applied { slot } else { 0xff },
                 item: if applied { bytes } else { [0; 7] },
             }
@@ -133,8 +134,8 @@ impl PresenceSession {
         self.ground_request(Request::Drop(request), index, open).await
     }
 
-    pub(crate) async fn pick_up_ground_item(&self, request: PickUpItem, index: u16, open: bool) -> Flow {
-        self.ground_request(Request::PickUp(request), index, open).await
+    pub(crate) async fn pick_up_ground_item(&self, request: PickUpItem, index: u16, open: bool, seen: u64) -> Flow {
+        self.ground_request(Request::PickUp(request, seen), index, open).await
     }
 
     async fn ground_request(&self, request: Request, index: u16, open: bool) -> Flow {
@@ -193,7 +194,7 @@ impl PresenceSession {
     ) -> Result<(MutexGuard<'_, Option<Playing>>, Arc<Played>), Flow> {
         let playing = match request {
             // A pickup names a key that another pile may take over, so it never waits its turn.
-            Request::PickUp(_) => self.link.playing.try_lock().map_err(|_| request.refused())?,
+            Request::PickUp(..) => self.link.playing.try_lock().map_err(|_| request.refused())?,
             Request::Drop(_) => {
                 let wait = self.presence.0.limits.database_timeout;
                 let locked = tokio::time::timeout(wait, self.link.playing.lock()).await;
@@ -214,13 +215,13 @@ impl PresenceSession {
 
     // Sent before this task can yield: a job scheduled late would find the key on another pile.
     fn queue_pickup(&self, request: &Request, player: PlayerId, index: u16, reply: oneshot::Sender<GroundPickupLease>) {
-        if let Request::PickUp(pickup) = request {
+        if let Request::PickUp(pickup, seen) = request {
             // A stopped world drops the sender, which the job reads as a refusal.
             let _ = self
                 .presence
                 .0
                 .world
-                .queue_ground_pickup(player, index, pickup.index, reply);
+                .queue_ground_pickup(player, index, (pickup.index, *seen), reply);
         }
     }
 }
@@ -287,7 +288,7 @@ impl Presence {
     ) -> Flow {
         match request {
             Request::Drop(wanted) => self.run_drop(played, request, wanted, attempt).await,
-            Request::PickUp(_) => self.run_pickup(played, request, attempt, reserved).await,
+            Request::PickUp(..) => self.run_pickup(played, request, attempt, reserved).await,
         }
     }
 

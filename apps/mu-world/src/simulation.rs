@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use content::Generation;
+use content::{Generation, LootRule, VipCatalog};
+use game::loot::MonsterDropRules;
 use game::skills::AreaLimits;
 use game::{ExperienceWaiting, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
@@ -14,7 +15,9 @@ use crate::dice::SystemDice;
 use crate::monster_experience::MonsterExperienceRule;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopSnapshot;
-use crate::world_thread::{AttackRules, Experience, Features, ToWorld, WorldHandle, WorldLimits, spawn_world_with};
+use crate::world_thread::{
+    AttackRules, Experience, Features, MonsterLoot, ToWorld, WorldHandle, WorldLimits, spawn_world_with,
+};
 use protocol::profiles::custom_1_02_09::game::{ContainerItems, ContainerItemsItem};
 
 pub(super) struct Simulation {
@@ -52,6 +55,12 @@ impl Simulation {
             shops,
             attacks,
             experience,
+            monster_loot: monster_loot(
+                generation.game_rules().loot.for_monsters(),
+                generation.game_rules().loot.for_zen(),
+                &generation.vip,
+                generation.game_rules().progression.is_some(),
+            ),
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
@@ -136,6 +145,29 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     Ok(world)
 }
 
+fn monster_loot(
+    drops: Option<MonsterDropRules>,
+    zen: LootRule,
+    vip: &VipCatalog,
+    pays_experience: bool,
+) -> Option<MonsterLoot> {
+    if let Some(warning) = loot_warning(drops.is_some(), pays_experience) {
+        tracing::warn!("{warning}");
+    }
+    Some(MonsterLoot::new(drops?, zen, vip.clone()))
+}
+
+// Told once at start, because the deaths only count the Zen they cannot pay.
+fn loot_warning(declares_drops: bool, pays_experience: bool) -> Option<&'static str> {
+    match (declares_drops, pays_experience) {
+        (false, _) => Some("the game profile declares no [loot.monsters]: monsters leave nothing"),
+        (true, false) => {
+            Some("the generation declares no [progression]: monster Zen cannot be paid and is only counted")
+        }
+        (true, true) => None,
+    }
+}
+
 /// Loading the generation already requires both tables of the game profile.
 fn attack_rules(generation: &Generation) -> Option<AttackRules> {
     let rules = generation.game_rules();
@@ -168,6 +200,7 @@ async fn tick(world: WorldHandle, every: Duration) {
 mod tests {
     use super::*;
     use crate::config;
+    use crate::luau_module::captured_warnings::capture;
 
     /// Every monster looks for a destination three cells south east.
     struct FarthestRoll;
@@ -202,6 +235,35 @@ mod tests {
                 .any(|fact| matches!(fact, game::Fact::MonsterWalking { .. }))
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_world_that_cannot_pay_the_zen_of_its_monsters_says_so_once_at_start() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+        let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+            .expect("season 1")
+            .generation;
+        let loot = &generation.game_rules().loot;
+        let (drops, zen, vip) = (loot.for_monsters(), loot.for_zen(), &generation.vip);
+        let told = |drops, pays_experience| {
+            let (warnings, _guard) = capture("mu_world::simulation");
+            let built = monster_loot(drops, zen, vip, pays_experience).is_some();
+            let warnings = warnings.lock().expect("warnings").clone();
+            (built, warnings)
+        };
+
+        assert_eq!(told(drops, true), (true, Vec::new()));
+        let (built, warnings) = told(drops, false);
+        assert!(built, "the drops are still drawn and counted");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("[progression]") && warnings[0].contains("Zen"),
+            "{warnings:?}"
+        );
+        let (built, warnings) = told(None, false);
+        assert!(!built);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("[loot.monsters]"), "{warnings:?}");
     }
 
     #[tokio::test]

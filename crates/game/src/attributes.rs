@@ -117,6 +117,8 @@ pub struct CombatAttributes {
     pub damage_reduction: u32,
     /// Percentage of received damage returned to the attacker.
     pub damage_reflect: u32,
+    /// Percent the worn excellent options add to the Zen of a kill.
+    pub zen_bonus_percent: u32,
     /// Flat damage added after defense by the buffs that are active.
     pub damage_bonus: u32,
     /// Ice, poison, lightning and fire resistance.
@@ -182,6 +184,7 @@ impl CombatAttributes {
             excellent_rate: excellent.rate,
             damage_reduction: armor.damage_reduction,
             damage_reflect: armor.damage_reflect,
+            zen_bonus_percent: armor.zen_bonus_percent,
             damage_bonus: 0,
             resistances: resistances(&gear),
             substitutions: substitutions(&gear),
@@ -616,6 +619,7 @@ struct ArmorExcellence {
     blocking_bonuses: u8,
     damage_reduction: u32,
     damage_reflect: u32,
+    zen_bonus_percent: u32,
 }
 
 impl ArmorExcellence {
@@ -638,6 +642,7 @@ impl ArmorExcellence {
             total.blocking_bonuses += u8::from(bit(0x02));
             total.damage_reduction += if bit(0x08) { 4 } else { 0 };
             total.damage_reflect += if bit(0x04) { 5 } else { 0 };
+            total.zen_bonus_percent += if bit(0x01) { 40 } else { 0 };
         }
         total
     }

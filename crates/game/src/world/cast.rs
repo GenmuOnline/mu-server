@@ -174,6 +174,7 @@ impl World {
             target: cast.target,
             index: aim.index,
             now: cast.now,
+            zen_bonus_percent: caster.attacker.zen_bonus_percent,
         };
         self.settle(blow, &attack, facts)?;
         if missed {

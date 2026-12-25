@@ -248,6 +248,7 @@ impl Arena {
             },
             spellcasting: None,
             substitutions: Substitutions::default(),
+            zen_bonus_percent: 0,
         };
         let mut dice = Quiet::script([(42, 3), (1, 0), (1, 0), (26, provocation)]);
         let judges = AttackJudges {

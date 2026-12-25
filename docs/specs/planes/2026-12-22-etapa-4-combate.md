@@ -2,7 +2,7 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por tarea. Las casillas indican resultados comprobados.
 
-**Estado al 24 de diciembre de 2026.** Las tareas 1 a 14 están en `main`. La [tarea 14](https://github.com/GenmuOnline/mu-server/commit/01db92c823bd482c6cf7c83c63d6fd1bfd489f10) calcula la experiencia por baja. La [tarea 15](#15-entregar-xp-y-subir-de-nivel) la entrega y guarda la subida. El [relevo](2026-12-22-stage-4-handoff.md) separa las entregas de las comprobaciones pendientes con el cliente.
+**Estado al 25 de diciembre de 2026.** Las tareas 1 a 14 ya están en `main`. También se integraron la [entrega de XP y las subidas](https://github.com/GenmuOnline/mu-server/pull/198), el [reparto de puntos](https://github.com/GenmuOnline/mu-server/pull/201), el [sorteo de botín](https://github.com/GenmuOnline/mu-server/pull/199) y la [recogida](https://github.com/GenmuOnline/mu-server/pull/200). La [tarea 18](#18-sortear-el-botín-ordinario-y-el-zen) conecta las bajas con el Zen en el piso. Las casillas de cada tarea distinguen los casos comprobados de los pendientes.
 
 Emanuel aprobó el [plan original](https://github.com/GenmuOnline/mu-server/pull/155) el 22 de diciembre, tomó por tarjeta las [seis decisiones](#decisiones) y sumó la pelea entre jugadores. Las propuestas nuevas para las tareas 15a y 15b y el Zen se distinguen de las decisiones ya tomadas.
 
@@ -715,12 +715,12 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 ### 18. Sortear el botín ordinario y el Zen
 
-**El [plan del catálogo](2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) propone dos entregas.**
+**Estado del botín.** El [sorteo](../../../crates/game/src/loot.rs) y la [colocación de Zen](../../../apps/mu-world/src/world_thread/loot.rs) se hacen en dos momentos de la misma baja. La muerte fija las tasas, los sorteos y las celdas. La propuesta válida aporta la base, antes del tope o del multiplicador de XP. Los [ensayos del mundo](../../../apps/mu-world/src/world_thread/experience/tests/zen.rs) cubren la entrega y las pérdidas. El [plan del catálogo](2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) separa la caída de equipo.
 
-- **Esta tarea** trae el sorteo completo y el Zen, con las listas de ítems vacías. Las comprobaciones con ítem usan listas de ensayo.
+- **Esta tarea** entrega Zen con el perfil del repack y las listas de ítems vacías. Las comprobaciones con ítem usan listas de ensayo.
 - **La unidad [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems)** llena las listas y activa la caída, cuando ese equipo ya se puede usar.
 
-**Qué cambia mientras tanto.** Ningún monstruo deja ítems. El Zen ordinario se intenta en todas las muertes, porque depende de que no haya salido un ítem. Con las listas llenas, unas 30 de cada 130 muertes de un Bull Fighter dejarían un ítem y no ese montón. El PR lo registra en [differences.md](../../differences.md) y E10 quita la fila.
+**Qué cambia mientras tanto.** Ningún monstruo deja ítems. El Zen ordinario se intenta en todas las muertes, porque depende de que no haya salido un ítem. Con las listas llenas, unas 30 de cada 130 muertes de un Bull Fighter dejarían un ítem y no ese montón. La [diferencia](../../differences.md) rige hasta E10.
 
 **Archivos.** `crates/game/src/loot.rs`. `crates/content/src/{loot.rs,profile/loot.rs}`. `generations/season-1/profiles/repack-1.02i.toml`. `apps/mu-world/src/world_thread/loot.rs`. `docs/differences.md`.
 
@@ -733,39 +733,39 @@ Hay dos compuertas de Zen, las dos solo con tasa de Zen positiva:
 
 El divisor, el resto ganador y la geometría se declaran en las reglas de botín del perfil. Los valores 400, 1, cuatro y los desplazamientos de −2 a 0 salen de F83. Con la ruta Excelente y la reserva vacía la muerte cuenta como «sin ítem válido» y se sigue con el sorteo del Zen, en las dos compuertas. Es una diferencia deliberada con el ejecutable histórico, que cortaba sin nada ([F79](../evidencia/etapa-4.md#ítems-y-zen-de-monstruos)), y se registra en [differences.md](../../differences.md) con su prueba.
 
-**Rematador y titular.** `P` es la suma de 40 por cada pieza defensiva Excelente con el bit `01` del rematador efectivo ([F84](../evidencia/etapa-4.md#ítems-y-zen-de-monstruos)). Se fija al confirmar la baja y se guarda separado de `top_damager`, que es el titular de la caída. Una invocación no aporta ese adicional.
+**Rematador y titular.** Cada pieza defensiva Excelente con el bit `01` y durabilidad positiva aporta 40 puntos de porcentaje a `P`. Se recorre el mismo conjunto de hasta ocho piezas que en el cálculo de defensa. Entre los escudos solo cuentan los números 0 a 15 ([F20](../evidencia/etapa-4.md#atributos-y-golpe) y [F123](../evidencia/etapa-4.md#del-catálogo-a-los-atributos)). El golpe mortal fija el bono del rematador. Cambiarse el equipo mientras se resuelve la XP no modifica el importe. Una invocación aporta cero. El titular de la caída sigue siendo quien más daño hizo (`top_damager`).
 
 **Grupo sin elegibles.** La lista vacía con `party_total = 0` es una propuesta válida: no cae Zen y no cuenta como pérdida. El equipo conserva su titular.
 
-Con alguna compuerta de Zen favorable, el hilo conserva el resultado hasta resolver ese `KillId`. Los dados y las ubicaciones quedan fijados en la vuelta de la muerte y solo el importe espera. Con propuesta válida, `loot::zen_amounts` toma la [base y los adicionales](stage-4-monster-rewards.md#importe-del-zen-ordinario) de esa muerte: suma en `u64` de las partes base positivas de `shares` antes de la tasa y del bono de XP en individual, o `party_total` en grupo. Con `M` igual a la base por la tasa de Zen, truncada, el ordinario vale `trunc(M + M × P / 100 + E)` y cada extra vale `M`, sin `P` ni `E`.
+Con alguna compuerta de Zen favorable, el hilo conserva el resultado hasta resolver ese `KillId`. Los dados y las ubicaciones quedan fijados en la vuelta de la muerte y solo el importe espera. Con propuesta válida, `loot::zen_amount` toma la [base y los adicionales](stage-4-monster-rewards.md#importe-del-zen-ordinario) de esa muerte: suma en `u64` de las partes base positivas de `shares` antes de la tasa y del bono de XP en individual, o `party_total` en grupo. Con `M` igual a la base por la tasa de Zen, truncada, el ordinario vale `trunc(M + M × P / 100 + E)` y cada extra vale `M`, sin `P` ni `E`.
 
 Usar el [decimal canónico](stage-4-monster-rewards.md#decimal-canónico) de cada factor como fracción exacta: el del multiplicador de Zen es el mismo que muestra la consola en `applied_zen`. Multiplicar la base una vez por `kill.rates.zen_amount_multiplier` y truncar a `u64`. Si da cero, no hay montones. Si es positivo, para el ordinario sumar el porcentaje de dinero y el extra fijo antes de truncar el total, en el orden de F83–F84. En ambos truncamientos dividir enteros hacia cero. Cada importe debe caber en `MAX_CARRIED_ZEN` (2.000.000.000). Una base o un `M` que desbordan descartan todo el Zen de la muerte. Si solo desborda el ordinario por su adicional, los extras de importe válido conservan su oportunidad. Se intenta en orden el ítem, el ordinario y los cuatro extras, y cada montón creado tiene identidad propia.
 
 Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida por muerte, sean uno o varios montones y también si solo era la oportunidad extra, incluso ante vencimiento. Las fallas de colocación se cuentan por cada objeto que debía caer. Un ítem válido queda en el piso. Ni una respuesta tardía ni un reintento vuelven a sortear. El PR registra en [differences.md](../../differences.md) la independencia de las tasas, la precisión del importe, la pérdida sin propuesta, la base individual sin tope ni tasa también para los extras, el sorteo anticipado y la política de colocación donde cambie frente al 1.02i, con sus pruebas.
 
-- [ ] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
-- [ ] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. En un ítem común se sortea primero la habilidad, que sale si el dado da menos de 6 sobre 100, y después la suerte, que sale si da menos de 4.
-- [ ] Con las listas vacías ninguna muerte deja un ítem, y el Zen ordinario y los extras siguen saliendo según sus compuertas.
-- [ ] Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide. Que un monstruo de nivel 6 solo deje ítems de su lista se comprueba en E10.
+- [x] Las comprobaciones de «Sortear el botín ordinario» del plan de recompensas: con umbral 70 y `item_rate` 100 pasa 69 y falla 70. `1/7 × 1.5 = 3/14` sin redondeo intermedio. Tope de 100 %.
+- [x] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. En un ítem común se sortea primero la habilidad, que sale si el dado da menos de 6 sobre 100, y después la suerte, que sale si da menos de 4.
+- [x] Con las listas vacías ninguna muerte deja un ítem, y el Zen ordinario y los extras siguen saliendo según sus compuertas.
+- [x] Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide. Que un monstruo de nivel 6 solo deje ítems de su lista se comprueba en E10.
 - [ ] Cargar `money_rate = 0` como en la tarea 4. Sin ítem, con base 3, Zen ×1 y sin bono, el resto con divisor 1 siempre es 0 y caen 10 de Zen.
-- [ ] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen y no se consume el dado de ninguna de las dos compuertas. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
+- [x] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen y no se consume el dado de ninguna de las dos compuertas. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
 - [ ] Con ítem válido, parte o total 24, Zen ×1, dado del extra 1 y los pares `(0,0)`, `(0,1)`, `(1,2)`, `(2,2)` desde `(100,100)`, caen el ítem y cuatro montones de 24 en `(98,98)`, `(98,99)`, `(99,100)` y `(100,100)`.
-- [ ] Con los mismos datos, sin ítem y con el ordinario favorable, caen 31 y cuatro de 24: 127 en total. Con resto extra 0 o 2 queda solo el ordinario.
+- [x] Con los mismos datos, sin ítem y con el ordinario favorable, caen 31 y cuatro de 24: 127 en total. Con resto extra 0 o 2 queda solo el ordinario.
 - [ ] Forzar los extras con ítem, vencer la espera de XP y devolver dos respuestas: un ítem, ningún montón, una muerte sin XP, una pérdida de Zen y un descarte.
-- [ ] Con A y B de la tarea 15b, umbral común 40 sobre 100 y candidato válido, 39 pasa y 40 falla para A. El mismo 50 falla para A y pasa para B. Para B pasa 59 y falla 60.
-- [ ] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
+- [x] Con A y B de la tarea 15b, umbral común 40 sobre 100 y candidato válido, 39 pasa y 40 falla para A. El mismo 50 falla para A y pasa para B. Para B pasa 59 y falla 60.
+- [x] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
 - [ ] Repetir con la tasa de Zen fija en 2500. Subir solo la tasa de XP de 1,5 a 5 con `reload`: la XP pasa de 4 a 15 y ambas muertes dejan 7.507 de Zen. Agregar solo un bono de XP también conserva los 7.507.
-- [ ] Con partes base individuales de 3 y 5, tasa de Zen 1 y sin bono de dinero, el ordinario es de 15 aunque haya rematado quien aportó 3. Una base de 3 a tasa 2 deja 13. Con tasa 1,5 y bono de dinero del 40 % deja 12.
-- [ ] Dos partes individuales de 1 a tasa de Zen 0,5, sin bono, dejan `trunc((1 + 1) × 0,5) + 7 = 8`. Truncar cada parte por separado perdería el montón.
-- [ ] Con base 100 y Zen ×0,29, sin bono, el producto truncado es 29 y caen 36. Con base 20.000.000 y Zen ×1 caen exactamente 20.000.007.
+- [x] Con partes base individuales de 3 y 5, tasa de Zen 1 y sin bono de dinero, el ordinario es de 15 aunque haya rematado quien aportó 3. Una base de 3 a tasa 2 deja 13. Con tasa 1,5 y bono de dinero del 40 % deja 12.
+- [x] Dos partes individuales de 1 a tasa de Zen 0,5, sin bono, dejan `trunc((1 + 1) × 0,5) + 7 = 8`. Truncar cada parte por separado perdería el montón.
+- [x] Con base 100 y Zen ×0,29, sin bono, el producto truncado es 29 y caen 36. Con base 20.000.000 y Zen ×1 caen exactamente 20.000.007.
 - [ ] En dos ensayos desde Zen ×1, aplicar con `reload` las tasas `2.9802322387695312e-8` y `2.9802322387695313e-8`, una por ensayo. Ambas recuperan `2⁻²⁵` con 17 cifras significativas y están a igual distancia. En ambos casos la consola muestra `applied_zen=2.9802322387695312e-8` por la última cifra par. Con Zen sorteado, `B = 33.554.432`, `P = 0` y `E = 7`, la misma tasa da `M = trunc(0,999999999999999983222784) = 0` y no aparece ningún montón. Elegir la otra daría 8 de Zen.
 - [ ] Con `M = 60.000` y `E = 7`, una pieza con el bit `01` solo en el rematador deja un ordinario de 84.007. La misma pieza solo en el mayor aportante deja 60.007.
 - [ ] Con la reserva Excelente vacía, tasa de Zen positiva y las dos compuertas ganadoras, no sale ítem y caen el ordinario y los cuatro extras.
 - [ ] Un grupo sin elegibles, con `top_damager` presente, da lista vacía y `party_total = 0`: el equipo conserva su titular, no cae Zen y no se cuenta una pérdida.
-- [ ] Con `M = 1`, `P = 50` y `E = 7,5`, caen `trunc(1 + 0,5 + 7,5) = 9` de Zen. Truncar el bono antes de sumar el extra daría 8.
-- [ ] Ni base cero, ni tasa `0.0`, ni producto truncado a cero generan un montón, aun con el extra de 7.
+- [x] Con `M = 1`, `P = 50` y `E = 7,5`, caen `trunc(1 + 0,5 + 7,5) = 9` de Zen. Truncar el bono antes de sumar el extra daría 8.
+- [x] Ni base cero, ni tasa `0.0`, ni producto truncado a cero generan un montón, aun con el extra de 7.
 - [ ] Con solo el ordinario sorteado, usar propuestas individuales de ensayo para jugadores de nivel 1 con XP inicial 0, XP ×1, sin bonos y extra 7. Probar por separado cuatro partes de `2^62` y Zen ×1 (suma `2^64`), una de `2^62` y Zen ×4 (producto `2^64`) y una de 1.999.999.994 y Zen ×1 (importe 2.000.000.001). En cada caso registrar la operación y los valores con `KillId`, perder un solo montón y conservar 100 de XP por destinatario tras el tope.
-- [ ] Con el ordinario y los extras sorteados, `M = 1.999.999.994`, `P = 0` y `E = 7`: el ordinario de 2.000.000.001 se descarta y cuenta una caída perdida, y los cuatro extras de 1.999.999.994 se conservan.
+- [x] Con el ordinario y los extras sorteados, `M = 1.999.999.994`, `P = 0` y `E = 7`: el ordinario de 2.000.000.001 se descarta y cuenta una caída perdida, y los cuatro extras de 1.999.999.994 se conservan.
 - [ ] Con Zen sorteado, probar cola llena, propuesta inválida, error de la regla y vencimiento sin respuesta. En cada caso hay una muerte sin XP y una pérdida de Zen. Dos respuestas posteriores cuentan un solo descarte y dejan el piso vacío.
 - [ ] Con ítem válido en el piso y sin extras, dejar vencer la espera del trabajador de XP. El ítem sigue disponible, se cuenta una muerte sin XP y ninguna pérdida de Zen.
 - [ ] Cada `KillId` sortea una vez, aunque no haya salido nada. Con el piso del mapa lleno, la caída se descarta y se cuenta.
@@ -782,14 +782,14 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 - [ ] Para equipo, las comprobaciones de «Aplicar los dos plazos» del plan de botín a 29,999 s, 30 s, 59,999 s y 60 s, para el dueño y para un tercero, en los modos individual y público.
 - [ ] Con espera de propuesta de ensayo de 3 s, hacer aparecer Zen 2 s después de la muerte. Un tercero puede recogerlo desde que aparece. Con reloj controlado, sigue disponible a los 29,999 s **de aparecer** y a los 30 s se retira y se avisa una sola vez. Probar aparte la reserva previa y un pedido nuevo simultáneo al vencimiento.
-- [ ] Bajar solo la vida del Zen a 20 s en otro mundo deja al equipo en 30/60 s. Rechazar vida cero, prioridad mayor que la vida y prioridad positiva con acceso público.
-- [ ] En los ajustes del mundo, subir la XP de 1,5 a 5 y bajar la prioridad del equipo de 30 a 20 s. Tras `reload`, una parte de 3 da 15 de XP y se ve `restart to apply: generation`. Un tercero ajeno al grupo aún no puede recoger el equipo a los 25 s.
+- [x] Bajar solo la vida del Zen a 20 s en otro mundo deja al equipo en 30/60 s. Rechazar vida cero, prioridad mayor que la vida y prioridad positiva con acceso público.
+- [x] En los ajustes del mundo, subir la XP de 1,5 a 5 y bajar la prioridad del equipo de 30 a 20 s. Tras `reload`, una parte de 3 da 15 de XP y se ve `restart to apply: generation`. Un tercero ajeno al grupo aún no puede recoger el equipo a los 25 s.
 - [ ] Las comprobaciones de «Confirmar una sola recogida» del plan de botín, con sus dos cortes.
-- [ ] El titular se reconecta antes de vencer: la caída conserva sus plazos. Aparte, el titular sale del mundo: la caída tampoco cambia de plazos y vence a su hora.
-- [ ] Una caída que nace sin titular la puede recoger cualquiera desde que aparece.
+- [x] El titular se reconecta antes de vencer: la caída conserva sus plazos. Aparte, el titular sale del mundo: la caída tampoco cambia de plazos y vence a su hora.
+- [x] Una caída que nace sin titular la puede recoger cualquiera desde que aparece.
 - [ ] Con un grupo sin elegibles, el equipo conserva su titular y sus plazos y no se cuenta ninguna pérdida de Zen.
 - [ ] Levantar Zen suma el importe una vez. Con la mochila llena, el ítem sigue en el piso y conserva sus plazos.
-- [ ] Con saldo 1.999.999.999, intentar recoger un montón de 10. El saldo queda igual y el mismo montón de 10 sigue en el piso con sus dos plazos intactos. Otro jugador habilitado con saldo 1.999.999.990 puede recogerlo y llega a 2.000.000.000.
+- [x] Con saldo 1.999.999.999, intentar recoger un montón de 10. El saldo queda igual y el mismo montón de 10 sigue en el piso con sus dos plazos intactos. Otro jugador habilitado con saldo 1.999.999.990 puede recogerlo y llega a 2.000.000.000.
 
 ## F. Habilidades
 

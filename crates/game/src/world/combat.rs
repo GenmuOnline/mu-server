@@ -33,6 +33,7 @@ pub(super) struct Blow {
     pub(super) target: MonsterTarget,
     pub(super) index: u16,
     pub(super) now: Duration,
+    pub(super) zen_bonus_percent: u32,
 }
 
 /// One attack request of a player.
@@ -113,6 +114,7 @@ impl World {
             target: order.target,
             index: aim.index,
             now: order.now,
+            zen_bonus_percent: attacker.zen_bonus_percent,
         };
         self.settle(blow, &outcome, facts)?;
         Ok(outcome)
@@ -133,7 +135,7 @@ impl World {
                     mode: blow.share,
                     damage: amount,
                 };
-                self.strike_monster(blow.target, strike, blow.now, facts)
+                self.strike_by_hand(blow.target, (strike, blow.zen_bonus_percent), blow.now, facts)
                     .map_err(|_| AttackRefusal::TargetDead)?;
             }
             Hit::Missed | Hit::Damaged { .. } => {}

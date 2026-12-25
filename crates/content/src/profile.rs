@@ -2,6 +2,7 @@ mod attack_reach;
 mod attack_speed;
 mod death;
 mod loot;
+mod monster_drops;
 mod progression;
 mod recovery;
 mod skills;
