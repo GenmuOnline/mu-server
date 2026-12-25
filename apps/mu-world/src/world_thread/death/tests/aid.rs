@@ -6,6 +6,7 @@ use game::items::Requirements;
 use game::skills::{Quantity, SkillKey, Terms};
 use game::{Barrier, CombatAttributes, Fact, Fortitude, PlayerId, Raise, Support, SupportCast};
 
+use super::super::super::EquipmentChange;
 use super::super::DamageOutcome;
 use super::strikes::with_bull_fighter;
 use super::{Arena, PlayerCombat, knight};
@@ -83,6 +84,25 @@ fn sturdier() -> CombatAttributes {
         max_health: 114.0,
         defense: knight().defense + 5,
         ..knight()
+    }
+}
+
+impl Arena {
+    /// The player's quiver empties, leaving `sturdier` worn and the paid lists with the full one.
+    fn empty_quiver(&mut self, player: PlayerId) {
+        let change = EquipmentChange {
+            equipment: [0xff; 17],
+            changes: Vec::new(),
+            attributes: sturdier(),
+            skills: Vec::new(),
+        };
+        let (armed, revision) = self.sim.empty_hand(player, change).expect("in the world");
+        self.sim.attacks.keep_loaded(player, armed, revision);
+    }
+
+    fn paid_values(&self, player: PlayerId) -> CombatAttributes {
+        let combat = self.sim.clients[&player].combat.as_ref().expect("combat");
+        self.sim.attacks.loaded(player, combat)
     }
 }
 
@@ -266,16 +286,40 @@ async fn a_buff_ends_on_time_while_its_owner_is_disconnected() {
 }
 
 #[tokio::test]
+async fn a_buff_that_ends_no_longer_counts_for_shots_already_paid() {
+    let mut arena = Arena::new().await;
+    let hero = arena.hero("Alice", 1).await;
+    let player = hero.player;
+    arena.buff(player, &greater_defense());
+    arena.empty_quiver(player);
+    assert_eq!(arena.paid_values(player).defense, knight().defense + 20);
+
+    arena.sim.expire_aid(END);
+
+    assert_eq!(arena.paid_values(player), knight());
+}
+
+#[tokio::test]
+async fn a_buff_cast_after_the_payment_counts_for_the_shots_already_paid() {
+    let mut arena = Arena::new().await;
+    let hero = arena.hero("Alice", 1).await;
+    let player = hero.player;
+    arena.empty_quiver(player);
+
+    arena.buff(player, &greater_defense());
+
+    assert_eq!(arena.paid_values(player).defense, knight().defense + 20);
+}
+
+#[tokio::test]
 async fn death_leaves_no_buff_in_the_values_kept_for_paid_shots() {
     let mut arena = Arena::new().await;
     let hero = arena.hero("Alice", 1).await;
     let player = hero.player;
     arena.buff(player, &greater_defense());
-    let (paid, revision) = (arena.values(player), arena.combat(player).revision());
-    arena.sim.attacks.keep_loaded(player, paid, revision);
+    arena.empty_quiver(player);
 
     arena.hit(player, 500);
 
-    let combat = arena.sim.clients[&player].combat.as_ref().expect("combat");
-    assert_eq!(arena.sim.attacks.loaded(player, combat), knight());
+    assert_eq!(arena.paid_values(player).defense, knight().defense);
 }
