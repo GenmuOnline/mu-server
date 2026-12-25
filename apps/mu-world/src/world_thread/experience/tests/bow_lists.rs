@@ -1,4 +1,4 @@
-//! A list paid with the last arrow, against the bow being taken off before its turn.
+//! A list paid with the last arrow, against what happens to the player before its turn.
 
 use game::MonsterTarget;
 use game::ammunition::{NoAmmunition, Shot};
@@ -19,8 +19,16 @@ fn archer(reach: WeaponReach) -> CombatAttributes {
     }
 }
 
-/// An elf with a bow who has just announced on the four monsters.
-fn announced() -> (Arena, Worker) {
+fn announcement() -> AreaOrder {
+    AreaOrder::Announce {
+        skill: Some(penetration()),
+        cell: Cell { x: 101, y: 100 },
+        heading: 0,
+    }
+}
+
+/// An elf with a bow and the skill that shoots at a list.
+fn elf() -> (Arena, Worker) {
     let (experience, jobs, replies) = Experience::new(Arc::new(season_one()), &budget(8));
     let mut arena = arena_as(experience, monster(), "fairy_elf");
     let generation = season_skills();
@@ -32,16 +40,21 @@ fn announced() -> (Arena, Worker) {
     let client = arena.sim.clients.get_mut(&arena.hero).expect("the hero's client");
     client.combat = Some(combat);
     arena.sim.attacks.rules.as_mut().expect("attack rules").skills = generation;
-    let order = AreaOrder::Announce {
-        skill: Some(penetration()),
-        cell: Cell { x: 101, y: 100 },
-        heading: 0,
-    };
-    queue(&mut arena, order, Ok(Some(Shot { slot: 0, remaining: 0 })));
-    arena.turn(1_000);
-    let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
-    assert_eq!(combat.vitals().mana.units(), 13, "Penetration must be paid first");
     (arena, Worker { jobs, replies })
+}
+
+/// An elf with a bow who has just announced on the four monsters.
+fn announced() -> (Arena, Worker) {
+    let (mut arena, worker) = elf();
+    queue(&mut arena, announcement(), Ok(Some(Shot { slot: 0, remaining: 0 })));
+    arena.turn(1_000);
+    assert_eq!(mana(&arena), 13, "Penetration must be paid first");
+    (arena, worker)
+}
+
+fn mana(arena: &Arena) -> u16 {
+    let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
+    combat.vitals().mana.units()
 }
 
 fn queue(arena: &mut Arena, order: AreaOrder, shot: Result<Option<Shot>, NoAmmunition>) {
@@ -53,12 +66,11 @@ fn queue(arena: &mut Arena, order: AreaOrder, shot: Result<Option<Shot>, NoAmmun
         received: Instant::now(),
     };
     let queued = QueuedArea::admit(&arena.sim.world, request);
-    arena
-        .sim
-        .pending
-        .entry(arena.hero)
-        .or_default()
-        .push_back(Movement::Area(queued));
+    push(arena, Movement::Area(queued));
+}
+
+fn push(arena: &mut Arena, movement: Movement) {
+    arena.sim.pending.entry(arena.hero).or_default().push_back(movement);
 }
 
 /// Queues the list the session read with an empty quiver.
@@ -110,4 +122,50 @@ fn a_waiting_list_does_not_hit_once_the_bow_is_taken_off() {
 
     assert_eq!(targets.len(), 4);
     assert_eq!(alive(&arena, &targets), 4);
+}
+
+#[test]
+fn a_reservation_keeps_the_waiting_list_of_a_paid_shot_and_drops_a_new_announcement() {
+    let (mut arena, _worker) = announced();
+    queue(&mut arena, announcement(), Ok(Some(Shot { slot: 0, remaining: 0 })));
+    let targets = list_all(&mut arena);
+
+    arena.sim.stop_reserved_walk(arena.hero);
+    arena.turn(2_000);
+    arena.turn(2_100);
+
+    assert_eq!(mana(&arena), 13, "nothing new is cast");
+    assert_eq!(targets.len(), 4);
+    assert_eq!(alive(&arena, &targets), 0);
+}
+
+#[test]
+fn a_reservation_keeps_a_spent_shot_ahead_of_its_list() {
+    let (mut arena, _worker) = elf();
+    let (held, mut accepted) = oneshot::channel();
+    let request = AreaRequest {
+        player: arena.hero,
+        player_index: 1,
+        order: announcement(),
+        arming: Arming {
+            shot: Ok(Some(Shot { slot: 0, remaining: 0 })),
+            held: Some(held),
+        },
+        received: Instant::now(),
+    };
+    let queued = QueuedArea::admit(&arena.sim.world, request);
+    push(&mut arena, Movement::Area(queued));
+    arena.turn(1_000);
+    assert_eq!(accepted.try_recv(), Ok(()));
+    push(&mut arena, Movement::Loose { announced: true });
+    let targets = list_all(&mut arena);
+
+    arena.sim.stop_reserved_walk(arena.hero);
+    // The test world takes one movement of each player a turn.
+    arena.turn(1_100);
+    arena.turn(1_200);
+
+    assert_eq!(mana(&arena), 13);
+    assert_eq!(targets.len(), 4);
+    assert_eq!(alive(&arena, &targets), 0);
 }
