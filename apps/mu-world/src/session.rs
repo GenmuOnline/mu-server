@@ -512,9 +512,7 @@ impl GameSession {
             | ClientMessage::SkillAttack(_)
             | ClientMessage::AreaSkill(_)
             | ClientMessage::AreaSkillHits(_)) => self.movement_message(message).await,
-            ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
-            ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
             ClientMessage::SaveClientSettings(request) => self.save_settings(request.settings).await,
             message @ (ClientMessage::MoveItem(_)
             | ClientMessage::DropItem(_)
@@ -535,11 +533,23 @@ impl GameSession {
             | ClientMessage::CloseVault(_)
             | ClientMessage::VaultPinAction(_)
             | ClientMessage::VaultZenRequest(_)) => self.dispatch_npc_message(message).await,
-            ClientMessage::QuestStateRequest(_) => self.quest_state(),
+            message => self.immediate_message(&message),
+        }
+    }
 
+    /// Answers what needs no waiting, and closes on a message that no dispatch claims.
+    fn immediate_message(&mut self, message: &ClientMessage) -> Flow {
+        match message {
+            ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
+            ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
+            ClientMessage::QuestStateRequest(_) => self.quest_state(),
             ClientMessage::PingReply(_) => self.ping_reply(),
-            ClientMessage::Teleport(request) => self.teleport(&request),
-            message => self.party_message(&message),
+            ClientMessage::Teleport(request) => self.teleport(request),
+            ClientMessage::PartyRequest(_)
+            | ClientMessage::PartyAnswer(_)
+            | ClientMessage::PartyListRequest(_)
+            | ClientMessage::PartyLeave(_) => self.party_message(message),
+            _ => Flow::Close(CloseReason::BadPacket),
         }
     }
 
