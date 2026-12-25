@@ -1,5 +1,6 @@
 //! Forming and leaving a party, from the client's packets to what each member is told.
 
+mod interactions;
 mod invitations;
 mod membership;
 mod table;

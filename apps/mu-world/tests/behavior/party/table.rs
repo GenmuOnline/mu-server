@@ -23,6 +23,13 @@ pub(super) struct Who {
     pub(super) cell: [u8; 2],
 }
 
+impl Who {
+    pub(super) const fn at(mut self, cell: [u8; 2]) -> Self {
+        self.cell = cell;
+        self
+    }
+}
+
 const fn who(account: &'static str, name: &'static str, cell: [u8; 2]) -> Who {
     Who { account, name, cell }
 }
@@ -52,19 +59,34 @@ pub(super) async fn run_with_short_grace(pool: &PgPool, label: &str) -> Running 
     start(pool, label, presence, delay_resources).await
 }
 
+/// A world started on a copy of the generation, changed by `edit`. The copy has to live as long as the world.
+pub(super) async fn run_edited(
+    pool: &PgPool,
+    label: &str,
+    presence: &str,
+    edit: impl FnOnce(&Generation),
+) -> (Generation, Running) {
+    let generation = Generation::copy(label);
+    edit(&generation);
+    let running = start(pool, label, presence, |config| generation.apply(config)).await;
+    (generation, running)
+}
+
+/// Replaces one passage of the repack profile, which has to be there.
+pub(super) fn edit_profile(generation: &Generation, from: &str, to: &str) {
+    let profile = include_str!("../../../../../generations/season-1/profiles/repack-1.02i.toml");
+    assert!(profile.contains(from), "the profile no longer says {from:?}");
+    generation.write("profiles/repack-1.02i.toml", &profile.replace(from, to));
+}
+
 /// A world whose invitations stand for one second. The generation has to live as long as the world.
 pub(super) async fn run_with_short_invitations(pool: &PgPool, label: &str) -> (Generation, Running) {
-    let generation = Generation::copy(label);
-    let profile = include_str!("../../../../../generations/season-1/profiles/repack-1.02i.toml");
-    assert!(profile.contains("invitation_seconds = 5"));
-    let shortened = profile.replace("invitation_seconds = 5", "invitation_seconds = 1");
-    generation.write("profiles/repack-1.02i.toml", &shortened);
     let presence = "[presence]\nleave_seconds = 1";
-    let running = start(pool, label, presence, |config| {
-        delay_resources(generation.apply(config))
+    let shortened = "invitation_seconds = 1";
+    run_edited(pool, label, presence, |generation| {
+        edit_profile(generation, "invitation_seconds = 5", shortened);
     })
-    .await;
-    (generation, running)
+    .await
 }
 
 /// The chat notice that names the other side of a new party.
