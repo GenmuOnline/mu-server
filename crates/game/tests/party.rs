@@ -186,17 +186,71 @@ fn an_invitation_expires_at_its_deadline() {
 }
 
 #[test]
-fn expired_invitations_are_forgotten_when_someone_invites_again() {
-    let [first, second, third, fourth] = players();
+fn both_sides_of_a_pending_invitation_can_find_it() {
+    let [leader, friend, stranger] = players();
     let mut parties = parties();
-    invite(&mut parties, first, second).unwrap();
+    invite(&mut parties, leader, friend).unwrap();
 
-    let later = NOW + TIMEOUT;
+    assert_eq!(parties.invitation_of(leader), Some(between(leader, friend)));
+    assert_eq!(parties.invitation_of(friend), Some(between(leader, friend)));
+    assert_eq!(parties.invitation_of(stranger), None);
+}
+
+#[test]
+fn an_answered_invitation_is_no_longer_pending() {
+    let [leader, friend] = players();
+    let mut parties = party_of([leader, friend]);
+
+    assert_eq!(parties.invitation_of(leader), None);
+    assert_eq!(parties.invitation_of(friend), None);
+    assert!(parties.expire(NOW + TIMEOUT).is_empty());
+}
+
+#[test]
+fn a_tick_before_the_deadline_expires_nothing() {
+    let [leader, friend] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+
+    let expired = parties.expire(NOW + TIMEOUT - Duration::from_millis(1));
+
+    assert!(expired.is_empty());
+    assert_eq!(parties.invitation_of(friend), Some(between(leader, friend)));
+}
+
+#[test]
+fn a_tick_reports_each_expired_invitation_once_in_deadline_order() {
+    let [first, second, third, fourth, fifth, sixth] = players();
+    let mut parties = parties();
+    let second_later = NOW + Duration::from_secs(1);
     parties
-        .invite(between(third, fourth), Reach::Available, same_level, later)
+        .invite(between(third, fourth), Reach::Available, same_level, second_later)
+        .unwrap();
+    invite(&mut parties, first, second).unwrap();
+    let much_later = NOW + Duration::from_secs(3);
+    parties
+        .invite(between(fifth, sixth), Reach::Available, same_level, much_later)
         .unwrap();
 
+    let expired = parties.expire(second_later + TIMEOUT);
+
+    assert_eq!(expired, [between(first, second), between(third, fourth)]);
+    assert!(parties.expire(second_later + TIMEOUT).is_empty());
     assert_eq!(parties.pending_invitations(), 1);
+    assert_eq!(parties.invitation_of(second), None);
+}
+
+#[test]
+fn players_can_be_invited_again_after_an_expiry() {
+    let [leader, friend] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+    let later = NOW + TIMEOUT;
+    parties.expire(later);
+
+    let again = parties.invite(between(friend, leader), Reach::Available, same_level, later);
+
+    assert_eq!(again, Ok(()));
 }
 
 #[test]
@@ -209,6 +263,8 @@ fn a_disconnection_cancels_the_invitation_from_either_side() {
         parties.cancel_invitation(gone);
         assert_eq!(accept(&mut parties, leader, friend), Err(PartyRefusal::NoInvitation));
         assert_eq!(parties.pending_invitations(), 0);
+        assert_eq!(parties.invitation_of(leader), None);
+        assert_eq!(parties.invitation_of(friend), None);
     }
 }
 
