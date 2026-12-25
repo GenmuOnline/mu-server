@@ -7,6 +7,8 @@ use runtime::Outbox;
 use super::{Attachment, Client, Simulation, ToWorld, WorldHandle};
 
 mod messages;
+#[cfg(test)]
+mod tests;
 
 // The numbers the client turns into its refusal notices.
 const BUSY: u8 = 0;
