@@ -215,6 +215,23 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 - In the example, a turn runs every 50 ms. Each player can use 20 movement requests per turn. Further requests wait in order. Exceeding `limits.pending_messages_per_player` (50) closes that player's connection. The generation controls the time per step independently.
 - Keep `supervision.watchdog_seconds` longer than the interval set by `limits.turn_milliseconds`. Otherwise startup logs a warning and the watchdog can stop a healthy world before the next turn.
 
+#### Configure parties
+
+The [Season 1 profile](generations/season-1/profiles/repack-1.02i.toml) enables parties with these settings.
+
+```toml
+[party]
+max_members = 5
+max_level_difference = 130
+invitation_seconds = 5
+```
+
+Each value comes from the world's content settings, then the gameplay profile, then the generation manifest. Leave all three absent to disable invitations. Otherwise supply all three across those files and restart the world after changes.
+
+Choose 2 to 5 members including the leader. A newcomer must be within the level limit of every member, both when invited and when accepting. Set the timeout to a positive number of seconds. Disconnecting cancels an invitation. An existing member keeps their place during the reconnection grace period. Leaving the world releases it. A party ends when the leader leaves or only one member would remain.
+
+This implements membership and the party list. Periodic life updates, shared experience and party loot rules are separate [combat tasks](docs/specs/planes/2026-12-22-etapa-4-combate.md#g-grupos).
+
 #### Upgrade a customized generation for combat
 
 Check each class for `[class.combat]` and supply `[attack_speed]` and `[attack_reach]` in the generation or gameplay profile. Use the [Season 1 profile](generations/season-1/profiles/repack-1.02i.toml) as a reference for recovery and death rules. Adapt potion keys and respawn maps to your catalog.
