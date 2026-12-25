@@ -9,7 +9,7 @@ use game::{
 };
 use tokio::sync::oneshot;
 
-use super::arming::{Arming, unless_held};
+use super::arming::{Arming, unless_held, wears_a_bow};
 use super::attack::{Actor, Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
 
@@ -143,7 +143,7 @@ fn announce(
 
 /// The ammunition is spent, so the held skill has its effect.
 pub(super) fn release(world: &mut World, actor: Actor<'_>, facts: &mut Vec<Fact>) {
-    let Some(combat) = actor.combat else {
+    let Some(combat) = actor.combat.filter(|combat| wears_a_bow(combat)) else {
         return;
     };
     let vitals = actor.purse.unwrap_or_else(|| combat.vitals());

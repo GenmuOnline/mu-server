@@ -1,11 +1,12 @@
 //! What a skill that shoots needs from the session: what the hands hold, and a second step once it is spent.
 
 use game::ammunition::{NoAmmunition, Shot};
-use game::{CastRefusal, PlayerId};
+use game::{CastRefusal, PlayerId, WeaponReach};
 use tokio::sync::oneshot;
 
 use super::EquipmentChange;
 use super::cast::report_cast;
+use crate::combat::PlayerCombat;
 
 /// What the hands held when the session sent a skill.
 pub struct Arming {
@@ -22,6 +23,11 @@ impl Arming {
             held: None,
         }
     }
+}
+
+/// Read when the skill takes effect, since the bow may be taken off after the session sends it.
+pub(super) fn wears_a_bow(combat: &PlayerCombat) -> bool {
+    combat.attributes().reach == WeaponReach::Bow
 }
 
 /// The ammunition of a held skill is spent and stored.

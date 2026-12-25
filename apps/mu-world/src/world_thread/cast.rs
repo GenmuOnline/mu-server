@@ -11,7 +11,7 @@ use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::Mana;
 
-use super::arming::{Arming, unless_held};
+use super::arming::{Arming, unless_held, wears_a_bow};
 use super::attack::{Actor, AttackRules, Struck, attacker, report, wearing_blow};
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 
@@ -118,7 +118,7 @@ pub(super) fn caster<'a>(
         book: combat.skills(),
         skills: &rules.skills,
         limits: rules.area_skills,
-        shot,
+        shot: if wears_a_bow(combat) { shot } else { Ok(None) },
     }
 }
 
