@@ -49,7 +49,7 @@ impl World {
         let generation = Generation::copy(label);
         generation.add_module("welcome", WELCOME);
         generation.write("world.toml", settings);
-        let path = generation.path().join("world.toml");
+        let path = generation.path("world.toml");
         let line = format!("[world]\ncontent_settings = '{}'\n", path.display());
         let mut running = start(pool, label, "[log]\ndirectory = \"logs\"", |config| {
             amend(generation.apply(config).replace("[world]\n", &line))
@@ -78,7 +78,7 @@ impl World {
     }
 
     fn edit(&self, file: &str, from: &str, to: &str) {
-        let path = self.generation.path().join(file);
+        let path = self.generation.path(file);
         let text = fs::read_to_string(&path).expect("read a file of the world");
         assert!(text.contains(from), "{file} lacks {from:?}");
         fs::write(path, text.replacen(from, to, 1)).expect("edit a file of the world");
@@ -230,7 +230,7 @@ async fn an_edited_module_applies_the_rules_and_keeps_the_rates(pool: PgPool) {
 async fn an_edited_experience_rule_applies_and_a_broken_one_is_refused(pool: PgPool) {
     let mut world = World::start(&pool, "reload-experience", "").await;
     let file = "scripts/monster_experience.luau";
-    let rule = fs::read_to_string(world.generation.path().join(file)).expect("the experience rule");
+    let rule = fs::read_to_string(world.generation.path(file)).expect("the experience rule");
     world.generation.write(file, "this is not Luau");
     let refused = world.reload();
     assert!(
@@ -267,7 +267,7 @@ async fn a_new_module_list_grants_its_kit_to_later_characters(pool: PgPool) {
 #[sqlx::test]
 async fn another_game_profile_waits_for_a_restart_with_everything_else(pool: PgPool) {
     let mut world = World::start(&pool, "reload-profile", "").await;
-    let profiles = world.generation.path().join("profiles");
+    let profiles = world.generation.path("profiles");
     fs::copy(profiles.join("repack-1.02i.toml"), profiles.join("other.toml")).expect("a second profile");
     world.edit(
         "profiles/other.toml",
@@ -416,7 +416,7 @@ async fn a_new_move_filter_rules_the_next_travel_of_the_same_session(pool: PgPoo
         "move",
         include_str!("../../../../generations/season-1/scripts/move.luau"),
     );
-    let script = generation.path().join("scripts/move.luau");
+    let script = generation.path("scripts/move.luau");
     let settings = format!(
         "[log]\ndirectory='logs'\n[commands.move]\nmodule='{}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n\
          [commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n\

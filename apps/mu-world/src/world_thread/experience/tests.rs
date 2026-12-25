@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use game::skills::{SkillAction, SkillBook, SkillCatalog, SkillKey};
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
     CountedHands, Dice, Direction, ExperienceWaiting, Fact, KillRates, LevelPoints, MapNumber, MapRules, MonsterKind,
@@ -21,8 +23,10 @@ use crate::monster_experience::tests::{custom, endless, season_one};
 use crate::monster_experience::{Job, MonsterExperienceRule, Reply};
 use crate::revision::{GameRevision, Published};
 use crate::vault_fee::VaultFees;
+use crate::world_thread::cast::{CastRequest, QueuedCast};
 use crate::world_thread::movement::Movement;
 use crate::world_thread::reload::Publication;
+use crate::world_thread::teleport::{Jump, TeleportSkill};
 use crate::world_thread::{
     Attachment, AttackRequest, AttackRules, Client, Features, Simulation, Swing, ToWorld, VisibleIndex, WorldHandle,
     WorldLimits, simulation, snapshot::SaveSnapshot,
@@ -93,11 +97,13 @@ fn await_at_most(world: &mut World, deaths: usize) {
         from_level: 2,
         points: 5,
     };
-    let points = LevelPoints::new(vec![tier]).expect("covers the first level");
+    let points = || LevelPoints::new(vec![tier]).expect("covers the first level");
     let rules = ProgressionRules {
         maximum_level: 400,
         maximum_stat_value: 64_000,
-        stat_points: BTreeMap::from([(ClassKey("dark_knight".into()), points)]),
+        stat_points: ["dark_knight", "dark_wizard"]
+            .map(|class| (ClassKey(class.into()), points()))
+            .into(),
     };
     let waiting = ExperienceWaiting {
         capacity: NonZeroUsize::new(deaths).expect("positive"),
@@ -111,6 +117,10 @@ fn arena(experience: Experience) -> Arena {
 }
 
 fn arena_of(experience: Experience, kind: MonsterKind) -> Arena {
+    arena_as(experience, kind, "dark_knight")
+}
+
+fn arena_as(experience: Experience, kind: MonsterKind, class: &str) -> Arena {
     let map = MapRules {
         terrain: Terrain::new(Box::new([0; 65_536])),
         view_cells: 15,
@@ -124,7 +134,7 @@ fn arena_of(experience: Experience, kind: MonsterKind) -> Arena {
     };
     let arrival = Arrival {
         name: "Hero".into(),
-        class: ClassKey("dark_knight".into()),
+        class: ClassKey(class.into()),
         map: MAP,
         cell: HERO,
         facing: Direction::South,
@@ -173,6 +183,8 @@ pub(super) fn knight() -> CombatAttributes {
         counted_hands: CountedHands::Left,
         reach: WeaponReach::Hand,
         magic_damage: [1, 2],
+        energy: 10,
+        magic_rise: 0,
         attack_rating: 1_000,
         defense: 3,
         dodge: 6,
@@ -183,6 +195,7 @@ pub(super) fn knight() -> CombatAttributes {
         excellent_rate: 0,
         damage_reduction: 0,
         damage_reflect: 0,
+        damage_bonus: 0,
         resistances: [0; 4],
         substitutions: Default::default(),
         max_health: 110.0,
@@ -207,6 +220,12 @@ pub(super) fn attack_rules() -> AttackRules {
             hand: tenths(18),
             spear: tenths(22),
             bow: tenths(60),
+        },
+        skills: Default::default(),
+        area_skills: game::skills::AreaLimits {
+            window: ms(8000),
+            lists_per_cast: 5,
+            targets_per_list: 5,
         },
     }
 }
@@ -308,6 +327,144 @@ fn a_kill_is_offered_to_the_rule_with_the_hero_as_they_are_alive() {
 
     assert_eq!(counts(&arena), (1, 0, 0));
     assert_eq!(arena.stats().queued, 0);
+}
+
+#[test]
+fn a_kill_by_a_skill_is_offered_to_the_rule_too() {
+    let (mut arena, _worker) = held(fixed_rule("cast"), 1);
+    let generation = season_skills();
+    let falling_slash = SkillKey("falling_slash".to_owned());
+    let mut book = SkillBook::new(20, BTreeSet::from([falling_slash.clone()]));
+    assert!(book.learn(&falling_slash, 0).is_some());
+    let combat = PlayerCombat::entering(knight(), 110.0, 20.0)
+        .of_class("dark_knight")
+        .with_skills(book, generation.clone());
+    arena
+        .sim
+        .clients
+        .get_mut(&arena.hero)
+        .expect("the hero's client")
+        .combat = Some(combat);
+    arena.sim.attacks.rules.as_mut().expect("attack rules").skills = generation;
+    let request = CastRequest {
+        player: arena.hero,
+        player_index: 1,
+        skill: Some(falling_slash.clone()),
+        target: 1,
+        received: Instant::now(),
+    };
+    let cast = QueuedCast::admit(&arena.sim.world, request);
+    arena
+        .sim
+        .pending
+        .entry(arena.hero)
+        .or_default()
+        .push_back(Movement::Cast(cast));
+
+    arena.turn(1_000);
+
+    assert!(arena.sim.world.monster_at(arena.hero, 1).is_none(), "the monster lives");
+    assert_eq!(arena.stats().queued, 1);
+}
+
+fn season_skills() -> Arc<SkillCatalog> {
+    let season = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
+    let generation = content::load_for_database(Path::new(season), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("season 1");
+    Arc::new(generation.skills().clone())
+}
+
+const LANDING: Cell = Cell { x: 100, y: 103 };
+
+/// A wizard kills with Energy Ball and asks to teleport behind it, both served in one turn.
+fn cast_then_teleport(mana: f32) -> (Arena, Worker) {
+    let rule = custom(
+        "cast-then-teleport",
+        "local member = kill.contributions[1]
+         assert(member.class == classes.dark_wizard, 'not the wizard')
+         return { shares = { { recipient = member.recipient, base_experience = 24 } } }",
+        &budget(1),
+    )
+    .expect("a valid rule");
+    let (experience, jobs, replies) = Experience::new(Arc::new(rule), &budget(1));
+    let mut arena = arena_as(experience, monster(), "dark_wizard");
+    arena.sim.limits.messages_per_player_per_turn = NonZeroUsize::new(2).expect("positive");
+
+    let generation = season_skills();
+    let [energy_ball, teleport] = ["energy_ball", "teleport"].map(|key| SkillKey(key.to_owned()));
+    let mut book = SkillBook::new(20, BTreeSet::from([energy_ball.clone(), teleport.clone()]));
+    assert!(book.learn(&energy_ball, 0).is_some());
+    assert!(book.learn(&teleport, 0).is_some());
+    let attributes = CombatAttributes {
+        energy: 88,
+        max_mana: 40.0,
+        ..knight()
+    };
+    let combat = PlayerCombat::entering(attributes, 110.0, mana)
+        .of_class("dark_wizard")
+        .with_skills(book, generation.clone())
+        .with_experience(0);
+    let client = arena.sim.clients.get_mut(&arena.hero).expect("the hero's client");
+    client.combat = Some(combat);
+
+    let kind = generation.get(&teleport.0).expect("the teleport skill");
+    let SkillAction::Teleport { reach } = kind.action else {
+        panic!("not a teleport");
+    };
+    let jump = Jump {
+        to: LANDING,
+        skill: Some(TeleportSkill::new(kind, reach)),
+    };
+    arena.sim.attacks.rules.as_mut().expect("attack rules").skills = generation;
+    let request = CastRequest {
+        player: arena.hero,
+        player_index: 1,
+        skill: Some(energy_ball),
+        target: 1,
+        received: Instant::now(),
+    };
+    let cast = QueuedCast::admit(&arena.sim.world, request);
+    let queue = arena.sim.pending.entry(arena.hero).or_default();
+    queue.extend([Movement::Cast(cast), Movement::Teleport(jump)]);
+    arena.turn(1_000);
+
+    assert!(arena.sim.world.monster_at(arena.hero, 1).is_none(), "the monster lives");
+    (arena, Worker { jobs, replies })
+}
+
+/// Leaves while the kill is still owed and returns the one state the exit saves.
+fn leave_once_paid(arena: &mut Arena, worker: &mut Worker) -> SaveSnapshot {
+    let reply = worker.evaluate_next();
+    assert!(worker.jobs.try_recv().is_err(), "the kill is offered once");
+    let mut snapshot = leave(arena);
+    assert!(snapshot.try_recv().is_err(), "the proposal is still awaited");
+    worker.answer(reply);
+    arena.turn(1_100);
+    assert_eq!(counts(arena), (1, 0, 0));
+    snapshot.try_recv().expect("the final state")
+}
+
+#[test]
+fn a_cast_leaves_too_little_mana_for_the_teleport_behind_it() {
+    let (mut arena, mut worker) = cast_then_teleport(30.0);
+
+    let saved = leave_once_paid(&mut arena, &mut worker);
+
+    let condition = saved.condition.expect("a condition");
+    assert_eq!((condition.mana, condition.experience), (29.0, Some(24)));
+    assert_eq!(saved.position.cell, HERO);
+}
+
+#[test]
+fn a_teleport_behind_a_cast_takes_exactly_the_mana_the_cast_left() {
+    let (mut arena, mut worker) = cast_then_teleport(31.0);
+
+    let saved = leave_once_paid(&mut arena, &mut worker);
+
+    let condition = saved.condition.expect("a condition");
+    assert_eq!((condition.mana, condition.experience), (0.0, Some(24)));
+    assert_eq!(saved.position.cell, LANDING);
 }
 
 #[test]
@@ -591,6 +748,7 @@ fn revision(number: u64, rate: f64, rule: MonsterExperienceRule) -> GameRevision
         moves: None,
         vault_fees: VaultFees::Default,
         experience: Arc::new(rule),
+        progression: None,
     }
 }
 

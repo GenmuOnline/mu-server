@@ -1,6 +1,6 @@
 //! The hello index belongs to a connection until it leaves, including during a countdown.
 
-use crate::characters::CharacterSession;
+use crate::characters::{CharacterSession, ListedLevels};
 use crate::config::{Config, RuleModule};
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
@@ -9,7 +9,7 @@ use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
-use ::game::KillRates;
+use ::game::{KillRates, ProgressionRules};
 use std::path::PathBuf;
 
 use crate::characters::classes::Classes;
@@ -61,15 +61,12 @@ pub(super) struct SessionRules {
     death_zen: DeathZen,
     rates: KillRates,
     experience: Arc<MonsterExperienceRule>,
+    progression: Option<ProgressionRules>,
     /// The modules that were read, in order: two equal lists decide the same.
     sources: Vec<(PathBuf, String)>,
 }
 
 impl SessionRules {
-    pub(super) fn read_before(&mut self, sources: Vec<(PathBuf, String)>) {
-        self.sources.splice(0..0, sources);
-    }
-
     /// What the death Zen rule was prepared from, to compare a later reading with.
     pub(super) fn death_script(&self) -> Option<String> {
         self.death_zen.source().map(str::to_owned)
@@ -88,20 +85,33 @@ pub(super) struct GameServices {
 }
 
 impl GameServices {
-    /// Fails on the first invalid rate or rule, leaving nothing to serve.
+    #[cfg(test)]
     pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<SessionRules, String> {
-        let scripts = Scripts::of(&config.world.generation);
+        Self::prepare_rules_from(config, generation, &Scripts::of(&config.world.generation))
+    }
+
+    /// Fails on the first invalid rate or rule, leaving nothing to serve.
+    pub(super) fn prepare_rules_from(
+        config: &Config,
+        generation: &content::Generation,
+        scripts: &Scripts,
+    ) -> Result<SessionRules, String> {
         let rates = crate::preparation::kill_rates(generation)?;
-        let (moves, vault_fees) = Self::prepare_reloadable(config, &scripts, generation)?;
-        let death_zen = Self::prepare_death_zen(config, &Scripts::of(&config.world.generation), generation)?;
-        let experience = Self::prepare_experience(config, &scripts, generation)?;
+        let (moves, vault_fees) = Self::prepare_reloadable(config, scripts, generation)?;
+        let experience = Self::prepare_experience(config, scripts, generation)
+            .map_err(|error| format!("monster experience: {error}"))?;
+        // Taken before the death rule, which only a restart replaces.
+        let sources = scripts.reads();
+        // Keep last: only its failed reading leaves the world open, and a later rule would reread that file.
+        let death_zen = Self::prepare_death_zen(config, scripts, generation)?;
         Ok(SessionRules {
             moves,
             vault_fees,
             death_zen,
             rates,
             experience,
-            sources: scripts.into_reads(),
+            progression: generation.game_rules().progression.clone(),
+            sources,
         })
     }
 
@@ -143,9 +153,9 @@ impl GameServices {
         generation: &content::Generation,
     ) -> Result<Arc<MonsterExperienceRule>, String> {
         let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
-        MonsterExperienceRule::load(scripts, &config.limits.monster_experience, classes)
+        MonsterExperienceRule::prepare(scripts, &config.limits.monster_experience, classes)
             .map(Arc::new)
-            .map_err(|error| format!("monster experience: {error}"))
+            .map_err(|error| format!("profile {}: {error}", config.world.game_profile))
     }
 
     fn prepare_moves(
@@ -157,7 +167,7 @@ impl GameServices {
             return Ok(None);
         };
         let world_id = u16::try_from(config.world.id).map_err(|_| "commands.move requires a nonnegative world id")?;
-        MoveService::prepare(rules, scripts, generation, world_id)
+        MoveService::prepare(rules, scripts, generation, world_id, config.client.text_encoding)
     }
 
     pub(super) fn new(
@@ -176,6 +186,7 @@ impl GameServices {
             moves: rules.moves,
             vault_fees: rules.vault_fees,
             experience: rules.experience,
+            progression: rules.progression,
         });
         Ok(Self {
             characters: crate::characters::CharacterService::new(
@@ -315,6 +326,7 @@ impl Clients {
             services,
             address,
             last_message: None,
+            listed: ListedLevels::default(),
             exit: exit::Exit::None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
@@ -365,6 +377,7 @@ pub(super) struct GameSession {
     address: IpAddr,
     services: Arc<Services>,
     last_message: Option<u8>,
+    listed: ListedLevels,
     state: State,
     exit: exit::Exit,
 }
@@ -457,7 +470,7 @@ impl Session for GameSession {
             match (packet.code(), packet.body().first()) {
                 (0xf3, Some(0)) => {
                     self.exit = exit::Exit::None;
-                    return characters.list(account.id, &packet).await;
+                    return characters.list(account.id, &packet, &mut self.listed).await;
                 }
                 (0xf3, Some(1)) => return characters.create(&session, &packet).await,
                 (0xf3, Some(2)) => return characters.delete(&session, &self.services.login, &packet).await,
@@ -482,9 +495,10 @@ impl GameSession {
 
     async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
         match message {
-            message @ (ClientMessage::ActionRequest(_) | ClientMessage::Walk(_) | ClientMessage::Attack(_)) => {
-                self.movement_message(message).await
-            }
+            message @ (ClientMessage::ActionRequest(_)
+            | ClientMessage::Walk(_)
+            | ClientMessage::Attack(_)
+            | ClientMessage::SkillAttack(_)) => self.movement_message(message).await,
             ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
@@ -510,6 +524,9 @@ impl GameSession {
             ClientMessage::QuestStateRequest(_) => self.quest_state(),
 
             ClientMessage::PingReply(_) => self.ping_reply(),
+            // Area casting is not wired yet, so the request is dropped like any unknown one.
+            ClientMessage::AreaSkill(_) | ClientMessage::AreaSkillHits(_) => Flow::Ignore,
+            ClientMessage::Teleport(request) => self.teleport(&request),
             _ => Flow::Close(CloseReason::BadPacket),
         }
     }
@@ -519,8 +536,24 @@ impl GameSession {
             ClientMessage::ActionRequest(request) => self.turn(request).await,
             ClientMessage::Walk(request) => self.walk(request).await,
             ClientMessage::Attack(request) => self.attack(request).await,
+            ClientMessage::SkillAttack(request) => self.cast(request).await,
             _ => Flow::Ignore,
         }
+    }
+
+    fn teleport(&self, request: &game::Teleport) -> Flow {
+        // A gate request waits for a gate table; only the skill, gate 0, is answered.
+        if request.gate != 0 {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        let to = ::game::Cell {
+            x: request.x,
+            y: request.y,
+        };
+        self.services.game.playing.teleport(playing, slot.index(), to)
     }
 
     async fn trade_message(&self, message: ClientMessage) -> Flow {
@@ -831,7 +864,7 @@ impl GameSession {
         let _request = presence.handling_character_request();
         // A player on the way out is told that nothing was used.
         let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
-        let rules = self.services.game.playing.recovery();
+        let rules = self.services.game.playing.use_rules();
         presence.use_item(request, rules, slot.index(), open).await
     }
 
@@ -979,6 +1012,21 @@ impl GameSession {
             .await
     }
 
+    async fn cast(&self, request: game::SkillAttack) -> Flow {
+        // The original drops a skill once the exit countdown runs.
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .cast(presence, playing, slot.index(), request)
+            .await
+    }
+
     async fn chat(&mut self, text: &str) -> Flow {
         if self.exit.deadline().is_some() {
             return Flow::Ignore;
@@ -1079,11 +1127,12 @@ impl GameSession {
             .services
             .game
             .playing
-            .enter(session, slot.clone(), self.outbox.clone(), name)
+            .enter(session, slot.clone(), self.outbox.clone(), (name, self.listed.of(name)))
             .await
         {
             Ok(player) => {
                 self.exit = exit::Exit::None;
+                self.listed.forget(name);
                 *playing = Some(player);
                 Flow::Reply(Vec::new())
             }

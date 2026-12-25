@@ -33,18 +33,24 @@ pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
     let rates = kill_rates(&content.generation)?;
     let effective = effective(&startup.snapshot.config, &read.config);
     let scripts = Scripts::of(&effective.world.generation);
-    let classes = classes(startup, &effective, &scripts, content.muna)?;
-    let (moves, vault_fees) = GameServices::prepare_reloadable(&effective, &scripts, &startup.generation)?;
-    let experience = GameServices::prepare_experience(&effective, &scripts, &startup.generation)?;
+    let mut generation = startup.generation.clone();
+    generation.classes = classes(startup, &effective, &scripts, content.muna)?;
+    effective
+        .apply_stat_points(&mut generation, &scripts)
+        .map_err(|error| error.to_string())?;
+    let (moves, vault_fees) = GameServices::prepare_reloadable(&effective, &scripts, &generation)?;
+    let experience = GameServices::prepare_experience(&effective, &scripts, &generation)
+        .map_err(|error| format!("monster experience: {error}"))?;
     check_declared_aliases(&effective, &read.config, &startup.generation)?;
     let candidate = GameRevision {
         number: 0,
         rates,
-        sources: scripts.into_reads(),
-        classes: Classes::from(&classes[..]),
+        sources: scripts.reads(),
+        classes: Classes::from(&generation.classes[..]),
         moves,
         vault_fees,
         experience,
+        progression: generation.game_rules().progression.clone(),
     };
     Ok(Reading::Candidate(Box::new(candidate), restart))
 }
@@ -60,6 +66,12 @@ fn effective(started: &Config, read: &Config) -> Config {
         fee.path.clone_from(&new.path);
     }
     effective.death_zen_module = started.death_zen_module.clone();
+    // Budgets added for the first time wait for a restart; removing the module applies now.
+    let points = started.stat_points_module.clone().zip(read.stat_points_module.as_ref());
+    effective.stat_points_module = points.map(|(mut running, new)| {
+        running.path.clone_from(&new.path);
+        running
+    });
     effective.commands = started.commands.clone();
     if let (Some(moves), Some(new)) = (&mut effective.commands.movement, &read.commands.movement) {
         moves.module.clone_from(&new.module);

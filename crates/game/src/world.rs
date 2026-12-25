@@ -5,22 +5,32 @@ use std::time::Duration;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
+mod area;
+mod cast;
 mod combat;
 mod experience;
 mod hunting;
 mod kills;
 mod monsters;
+mod support;
+mod teleport;
 mod viewport;
 mod wandering;
 
 use crate::view::Grid;
 use crate::walk::Walk;
-use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+use crate::{
+    Buffs, Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate,
+};
+pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
+pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use support::{Aid, SupportCast, SupportRefusal};
+pub use teleport::{TeleportOrder, TeleportRefusal};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -269,6 +279,8 @@ impl World {
                 fallen: false,
                 game_master: false,
                 last_swing: None,
+                area: None,
+                buffs: Buffs::default(),
                 progress: None,
             },
             facts,
@@ -302,6 +314,7 @@ impl World {
         character.cell = destination.cell;
         character.facing = destination.facing;
         character.walk = Walk::default();
+        character.area = None;
         let Some(map) = self.maps.get_mut(&destination.map) else {
             unreachable!("validated destination map must still exist");
         };
@@ -539,6 +552,9 @@ struct Player {
     last_swing: Option<Duration>,
     fallen: bool,
     game_master: bool,
+    /// The announcement whose lists of targets still count.
+    area: Option<area::AreaWindow>,
+    buffs: Buffs,
     progress: Option<crate::experience::Progress>,
 }
 
@@ -608,7 +624,7 @@ impl Map {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;
             }
-            // A teleport resets the sprite, but an observer of both cells keeps the slot.
+            // A relocation resets the sprite, but an observer of both cells keeps the slot.
             if local.is_some_and(|at| self.players[observer].cell.within(at, self.rules.view_cells)) {
                 facts.push(Fact::Disappeared {
                     to: observer,

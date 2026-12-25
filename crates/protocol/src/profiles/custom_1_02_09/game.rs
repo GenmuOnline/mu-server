@@ -58,6 +58,167 @@ impl ActionShown {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaSkillHits {
+    pub skill: u8,
+    pub x: u8,
+    pub y: u8,
+    pub batch: u8,
+    pub targets: Vec<AreaSkillHitsTarget>,
+}
+
+impl AreaSkillHits {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("AreaSkillHits", Kind::C3, 8 + self.targets.len() * 3, 0x10, None);
+        writer.u8(3, self.skill);
+        writer.u8(4, self.x);
+        writer.u8(5, self.y);
+        writer.u8(6, self.batch);
+        writer.u8(7, wire::count("AreaSkillHits", "targets", self.targets.len())?);
+        for (index, entry) in self.targets.iter().enumerate() {
+            write_area_skill_hits_target(&mut writer, 8 + index * 3, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x10, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "AreaSkillHits", 8)?;
+        let skill = reader.u8(3);
+        let x = reader.u8(4);
+        let y = reader.u8(5);
+        let batch = reader.u8(6);
+        let count = usize::from(reader.u8(7));
+        reader.check_list("targets", count, 8, 3)?;
+        let targets = (0..count)
+            .map(|index| read_area_skill_hits_target(&reader, 8 + index * 3))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self {
+            skill,
+            x,
+            y,
+            batch,
+            targets,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaSkillHitsTarget {
+    pub key: u16,
+    pub extra: u8,
+}
+
+fn write_area_skill_hits_target(
+    writer: &mut Writer,
+    base: usize,
+    entry: &AreaSkillHitsTarget,
+) -> Result<(), WriteError> {
+    writer.u16_be(base, entry.key);
+    writer.u8(base + 2, entry.extra);
+    Ok(())
+}
+
+fn read_area_skill_hits_target(reader: &Reader, base: usize) -> Result<AreaSkillHitsTarget, ReadError> {
+    let key = reader.u16_be(base);
+    let extra = reader.u8(base + 2);
+    Ok(AreaSkillHitsTarget { key, extra })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaSkillShown {
+    pub skill: u8,
+    pub source: u16,
+    pub x: u8,
+    pub y: u8,
+    pub heading: u8,
+}
+
+impl AreaSkillShown {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("AreaSkillShown", Kind::C3, 9, 0x1e, None);
+        writer.u8(3, self.skill);
+        writer.u16_be(4, self.source);
+        writer.u8(6, self.x);
+        writer.u8(7, self.y);
+        writer.u8(8, self.heading);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x1e, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "AreaSkillShown", 9)?;
+        let skill = reader.u8(3);
+        let source = reader.u16_be(4);
+        let x = reader.u8(6);
+        let y = reader.u8(7);
+        let heading = reader.u8(8);
+        Ok(Some(Self {
+            skill,
+            source,
+            x,
+            y,
+            heading,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AreaSkill {
+    pub skill: u8,
+    pub x: u8,
+    pub y: u8,
+    pub heading: u8,
+    pub toward: u8,
+    pub back: u8,
+    pub target: u16,
+    pub magic_key: u8,
+}
+
+impl AreaSkill {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("AreaSkill", Kind::C3, 12, 0x1e, None);
+        writer.u8(3, self.skill);
+        writer.u8(4, self.x);
+        writer.u8(5, self.y);
+        writer.u8(6, self.heading);
+        writer.u8(7, self.toward);
+        writer.u8(8, self.back);
+        writer.u16_be(9, self.target);
+        writer.u8(11, self.magic_key);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x1e, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "AreaSkill", 12)?;
+        let skill = reader.u8(3);
+        let x = reader.u8(4);
+        let y = reader.u8(5);
+        let heading = reader.u8(6);
+        let toward = reader.u8(7);
+        let back = reader.u8(8);
+        let target = reader.u16_be(9);
+        let magic_key = reader.u8(11);
+        Ok(Some(Self {
+            skill,
+            x,
+            y,
+            heading,
+            toward,
+            back,
+            target,
+            magic_key,
+        }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttackResult {
     pub key: u16,
     pub damage: u16,
@@ -1967,6 +2128,61 @@ impl ShopTax {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillAttack {
+    pub skill: u8,
+    pub target: u16,
+}
+
+impl SkillAttack {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SkillAttack", Kind::C3, 6, 0x19, None);
+        writer.u8(3, self.skill);
+        writer.u16_be(4, self.target);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x19, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SkillAttack", 6)?;
+        let skill = reader.u8(3);
+        let target = reader.u16_be(4);
+        Ok(Some(Self { skill, target }))
+    }
+}
+
+pub use super::skill_list::SkillList;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillShown {
+    pub skill: u8,
+    pub source: u16,
+    pub target: u16,
+}
+
+impl SkillShown {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("SkillShown", Kind::C3, 8, 0x19, None);
+        writer.u8(3, self.skill);
+        writer.u16_be(4, self.source);
+        writer.u16_be(6, self.target);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x19, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "SkillShown", 8)?;
+        let skill = reader.u8(3);
+        let source = reader.u16_be(4);
+        let target = reader.u16_be(6);
+        Ok(Some(Self { skill, source, target }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TalkToNpc {
     pub index: u16,
 }
@@ -1985,6 +2201,34 @@ impl TalkToNpc {
         let reader = Reader::exact(packet, "TalkToNpc", 5)?;
         let index = reader.u16_be(3);
         Ok(Some(Self { index }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Teleport {
+    pub gate: u8,
+    pub x: u8,
+    pub y: u8,
+}
+
+impl Teleport {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("Teleport", Kind::C3, 6, 0x1c, None);
+        writer.u8(3, self.gate);
+        writer.u8(4, self.x);
+        writer.u8(5, self.y);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x1c, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "Teleport", 6)?;
+        let gate = reader.u8(3);
+        let x = reader.u8(4);
+        let y = reader.u8(5);
+        Ok(Some(Self { gate, x, y }))
     }
 }
 
@@ -2421,6 +2665,8 @@ pub use super::zen_balance::ZenBalance;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClientMessage {
     ActionRequest(ActionRequest),
+    AreaSkillHits(AreaSkillHits),
+    AreaSkill(AreaSkill),
     Attack(Attack),
     BuyItem(BuyItem),
     CharacterListRequest(CharacterListRequest),
@@ -2441,7 +2687,9 @@ pub enum ClientMessage {
     SaveClientSettings(SaveClientSettings),
     SelectCharacter(SelectCharacter),
     SellItem(SellItem),
+    SkillAttack(SkillAttack),
     TalkToNpc(TalkToNpc),
+    Teleport(Teleport),
     TradeAnswer(TradeAnswer),
     TradeCancel(TradeCancel),
     TradeConfirm(TradeConfirm),
@@ -2455,8 +2703,10 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 31] = [
+const CLIENT_READERS: [ClientReader; 35] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
+    |packet, _| Ok(AreaSkillHits::read(packet)?.map(ClientMessage::AreaSkillHits)),
+    |packet, _| Ok(AreaSkill::read(packet)?.map(ClientMessage::AreaSkill)),
     |packet, _| Ok(Attack::read(packet)?.map(ClientMessage::Attack)),
     |packet, _| Ok(BuyItem::read(packet)?.map(ClientMessage::BuyItem)),
     |packet, _| Ok(CharacterListRequest::read(packet)?.map(ClientMessage::CharacterListRequest)),
@@ -2482,7 +2732,9 @@ const CLIENT_READERS: [ClientReader; 31] = [
     |packet, _| Ok(SaveClientSettings::read(packet)?.map(ClientMessage::SaveClientSettings)),
     |packet, client_encoding| Ok(SelectCharacter::read(packet, client_encoding)?.map(ClientMessage::SelectCharacter)),
     |packet, _| Ok(SellItem::read(packet)?.map(ClientMessage::SellItem)),
+    |packet, _| Ok(SkillAttack::read(packet)?.map(ClientMessage::SkillAttack)),
     |packet, _| Ok(TalkToNpc::read(packet)?.map(ClientMessage::TalkToNpc)),
+    |packet, _| Ok(Teleport::read(packet)?.map(ClientMessage::Teleport)),
     |packet, _| Ok(TradeAnswer::read(packet)?.map(ClientMessage::TradeAnswer)),
     |packet, _| Ok(TradeCancel::read(packet)?.map(ClientMessage::TradeCancel)),
     |packet, _| Ok(TradeConfirm::read(packet)?.map(ClientMessage::TradeConfirm)),

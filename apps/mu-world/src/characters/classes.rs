@@ -1,5 +1,6 @@
 use content::ClassData;
 use game::items::ItemCatalog;
+use game::skills::SkillKey;
 use storage::{CharacterSummary, ItemSlot, NewCharacter, NewItem, StoredItemOption};
 
 use crate::character_inventory::equipment;
@@ -81,6 +82,10 @@ impl CreationClass {
             position_x: data.start_cell.x,
             position_y: data.start_cell.y,
         }
+    }
+
+    pub(super) fn starting_skills(&self) -> Vec<SkillKey> {
+        self.data.starting_skills.clone()
     }
 
     pub(super) fn starter_items(&self, catalog: &ItemCatalog) -> Result<(Vec<NewItem>, [u8; 24]), ItemWireError> {

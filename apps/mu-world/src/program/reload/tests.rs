@@ -39,6 +39,7 @@ fn revision(number: u64, experience: f64) -> Result<GameRevision, &'static str> 
         moves: None,
         vault_fees: VaultFees::Default,
         experience: Arc::new(season_one()),
+        progression: None,
     })
 }
 
@@ -157,6 +158,32 @@ fn a_larger_experience_budget_waits_for_a_restart() -> TestResult {
 
     let refused = read::read(&startup).err().ok_or("a refusal")?;
     assert!(refused.contains(&format!("{started}-byte budget")), "{refused}");
+    Ok(())
+}
+
+#[test]
+fn a_reload_prepares_the_points_table_again() -> TestResult {
+    let folder = Folder::new("mu-reload-points")?;
+    let world = folder.read("world.toml")?;
+    let points = "\n[stat_points_module]\npath = \"generation/scripts/points.luau\"\nsource_bytes = 65536\n\
+                  memory_bytes = 4194304\nexecution_milliseconds = 2000\npreparation_milliseconds = 60000\n\
+                  max_points = 100\n";
+    folder.write("world.toml", &(world.clone() + points))?;
+    let rule = "generation/scripts/points.luau";
+    folder.write(rule, "MUna.on_stat_points(function() return 3 end)")?;
+    let PreparedWorld { startup, .. } = PreparedWorld::of(&folder.config()?)?;
+    let knight = game::ClassKey("dark_knight".to_owned());
+    let points_after_reading = || -> Result<Option<u16>, Box<dyn Error>> {
+        let Reading::Candidate(candidate, _) = read::read(&startup)? else {
+            return Err("a candidate".into());
+        };
+        Ok(candidate.progression.and_then(|rules| rules.points_at(&knight, 2)))
+    };
+
+    folder.write(rule, "MUna.on_stat_points(function() return 4 end)")?;
+    assert_eq!(points_after_reading()?, Some(4));
+    folder.write("world.toml", &world)?;
+    assert_eq!(points_after_reading()?, Some(5));
     Ok(())
 }
 

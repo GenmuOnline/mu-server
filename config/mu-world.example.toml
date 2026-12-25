@@ -98,6 +98,8 @@ locked_notice = "WareHouse"
 
 # MUna rule for the Zen lost to a monster: [death_zen_module] in docs/specs/perdida-de-zen.md
 
+# Optional MUna rule for level-up points, off without the section: [stat_points_module] in docs/specs/muna.md
+
 [supervision]
 watchdog_seconds = 60           # maximum time without a completed turn, longer than limits.turn_milliseconds
 crash_drain_seconds = 15        # time for pending work after a failure

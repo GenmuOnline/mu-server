@@ -2,7 +2,9 @@
 
 mod attack;
 pub mod items;
+pub(crate) mod skills;
 
+use game::skills::SkillCatalog;
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
@@ -13,6 +15,8 @@ use protocol::{Packet, TextEncoding};
 use tracing::warn;
 
 const NEW_PLAYER: u16 = 0x8000;
+// The low half of the class byte; the client plays the arrival of a jump with it.
+const TELEPORTED: u8 = 1;
 pub(crate) const STANDING_TURN_ACTION: u8 = 0x7a;
 const NORMAL_PK: u8 = 2;
 const APPEAR_COUNT_LIMIT: usize = 255;
@@ -38,12 +42,21 @@ pub(crate) fn class_byte(class: &ClassKey) -> Option<u8> {
     }
 }
 
+/// Why an appearance differs from a plain one.
+#[derive(Clone, Copy)]
+pub(crate) struct Arrivals {
+    /// Who just entered the world.
+    pub(crate) newcomer: Option<PlayerId>,
+    /// Who just jumped.
+    pub(crate) teleported: Option<PlayerId>,
+}
+
 pub(crate) fn packets(
     fact: Fact,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
-    newcomer: Option<PlayerId>,
+    arrivals: Arrivals,
     world: &World,
-    encoding: TextEncoding,
+    (encoding, skills): (TextEncoding, &SkillCatalog),
 ) -> Vec<Result<Packet, WriteError>> {
     match fact {
         Fact::GroundAppeared { .. }
@@ -58,8 +71,11 @@ pub(crate) fn packets(
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. }
         | Fact::ExperienceExpired(_)
-        | Fact::LeveledUp { .. } => Vec::new(),
+        | Fact::LeveledUp { .. }
+        // Area casting is not wired yet, so there is nothing to show.
+        | Fact::AreaSkillCast { .. } => Vec::new(),
         Fact::ExperienceGained { .. } => experience_packets(&fact),
+        Fact::SkillCast { .. } => skills::skill_shown(&fact, skills, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
@@ -67,7 +83,7 @@ pub(crate) fn packets(
         Fact::Appeared { who, .. } => {
             let players = who
                 .into_iter()
-                .filter_map(|sighting| appeared_player(sighting, &appearance, newcomer, encoding))
+                .filter_map(|sighting| appeared_player(sighting, &appearance, arrivals, encoding))
                 .collect::<Vec<_>>();
             players
                 .chunks(APPEAR_COUNT_LIMIT)
@@ -88,23 +104,26 @@ pub(crate) fn packets(
         } => moved(appearance(who).map(|(index, _)| index), target, facing)
             .into_iter()
             .collect(),
-        Fact::Turned { who, facing, .. } => appearance(who)
-            .map(|(key, _)| {
-                ActionShown {
-                    key,
-                    facing: direction_byte(facing),
-                    action: STANDING_TURN_ACTION,
-                }
-                .write()
-            })
-            .into_iter()
-            .collect(),
+        Fact::Turned { who, facing, .. } => turned(appearance(who).map(|(index, _)| index), facing),
         Fact::WalkRefused { player, at } => world
             .facing(player)
             .and_then(|facing| moved(appearance(player).map(|(index, _)| index), at, facing))
             .into_iter()
             .collect(),
     }
+}
+
+fn turned(key: Option<u16>, facing: Direction) -> Vec<Result<Packet, WriteError>> {
+    key.map(|key| {
+        ActionShown {
+            key,
+            facing: direction_byte(facing),
+            action: STANDING_TURN_ACTION,
+        }
+        .write()
+    })
+    .into_iter()
+    .collect()
 }
 
 fn experience_packets(fact: &Fact) -> Vec<Result<Packet, WriteError>> {
@@ -162,11 +181,11 @@ fn moved(key: Option<u16>, target: Cell, facing: Direction) -> Option<Result<Pac
 fn appeared_player(
     sighting: Sighting,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
-    newcomer: Option<PlayerId>,
+    arrivals: Arrivals,
     encoding: TextEncoding,
 ) -> Option<PlayersAppearPlayer> {
     let (mut key, equipment) = appearance(sighting.player)?;
-    if Some(sighting.player) == newcomer {
+    if Some(sighting.player) == arrivals.newcomer {
         key |= NEW_PLAYER;
     }
     let Some(class) = class_byte(&sighting.class) else {
@@ -177,7 +196,11 @@ fn appeared_player(
         key,
         x: sighting.cell.x,
         y: sighting.cell.y,
-        class_and_state: class,
+        class_and_state: if Some(sighting.player) == arrivals.teleported {
+            class | TELEPORTED
+        } else {
+            class
+        },
         equipment: equipment.to_vec(),
         effects: 0,
         name: visible_name(sighting.player, sighting.name, encoding)?,

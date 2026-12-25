@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**89 mensajes descritos · 48 comprobados.**
+**96 mensajes descritos · 51 comprobados.**
 
 ## connect
 
@@ -26,6 +26,9 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 |---|---|---|---|
 | `C1 18` | [ActionRequest](game/action-request.md) | cliente a servidor | deducido |
 | `C1 18` | [ActionShown](game/action-shown.md) | servidor a cliente | deducido |
+| `C1 10` | [AreaSkillHits](game/area-skill-hits.md) | cliente a servidor | deducido |
+| `C1 1E` | [AreaSkillShown](game/area-skill-shown.md) | servidor a cliente | comprobado |
+| `C1 1E` | [AreaSkill](game/area-skill.md) | cliente a servidor | comprobado |
 | `C1 D7` | [AttackResult](game/attack-result.md) | servidor a cliente | deducido |
 | `C1 D7` | [Attack](game/attack.md) | cliente a servidor | comprobado |
 | `C1 32` | [BuyItemResult](game/buy-item-result.md) | servidor a cliente | comprobado |
@@ -84,7 +87,11 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 33` | [SellItemResult](game/sell-item-result.md) | servidor a cliente | comprobado |
 | `C1 33` | [SellItem](game/sell-item.md) | cliente a servidor | comprobado |
 | `C1 B2 1A` | [ShopTax](game/shop-tax.md) | servidor a cliente | comprobado |
+| `C1 19` | [SkillAttack](game/skill-attack.md) | cliente a servidor | deducido |
+| `C1 F3 11` | [SkillList](game/skill-list.md) | servidor a cliente | comprobado |
+| `C1 19` | [SkillShown](game/skill-shown.md) | servidor a cliente | deducido |
 | `C1 30` | [TalkToNpc](game/talk-to-npc.md) | cliente a servidor | deducido |
+| `C1 1C` | [Teleport](game/teleport.md) | cliente a servidor | deducido |
 | `C1 37` | [TradeAnswerResult](game/trade-answer-result.md) | servidor a cliente | deducido |
 | `C1 37` | [TradeAnswer](game/trade-answer.md) | cliente a servidor | deducido |
 | `C1 3D` | [TradeCancel](game/trade-cancel.md) | cliente a servidor | deducido |

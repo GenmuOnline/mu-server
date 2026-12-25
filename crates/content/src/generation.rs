@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use game::items::ItemCatalog;
-use game::{MapNumber, MapRules, VisibilityUpdate};
+use game::skills::SkillCatalog;
+use game::{ClassKey, LevelPoints, MapNumber, MapRules, VisibilityUpdate};
 use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
@@ -16,12 +17,12 @@ use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::muna::{MunaSection, MunaSettings};
 use crate::profile::{
     self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
-    ProgressionLayer, RecoveryLayer, RewardLayer, Table,
+    ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
 use crate::{FileDigests, Reader};
-use crate::{WearSettings, npcs, shops, spawns, wear};
+use crate::{WearSettings, npcs, shops, skills, spawns, wear};
 
 /// The catalog and its resolved loot rules must change together.
 #[doc = "\n```compile_fail,E0616\nfn replace(a: &mut content::Generation, b: content::Generation) { a.items = b.items; }\n```"]
@@ -43,6 +44,8 @@ pub struct Generation {
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
     items: ItemCatalog,
+    skills: SkillCatalog,
+    skill_places: u8,
     /// Validated stationary actors.
     pub npcs: Vec<game::Npc>,
     /// Monster species in catalog order.
@@ -91,6 +94,7 @@ struct Manifest {
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
+    skills: Option<Table<SkillsLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
     progression: Option<Table<ProgressionLayer>>,
@@ -112,6 +116,7 @@ struct ServerSettings {
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
+    skills: Option<Table<SkillsLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
     muna: Option<MunaSection>,
@@ -160,14 +165,18 @@ pub fn load_for_database(
     } = maps::load(&mut files, &content)?;
     let npcs = npcs::load(&mut files, &content, &maps)?;
     let class_content = ClassContent::load(&mut files, &content)?;
-    let classes = class_content.data(&maps)?;
-    let items = items::load(&mut files, &content.join("items.toml"), &classes, None)?;
+    let mut classes = class_content.data(&maps)?;
+    let skills = skills::load(&mut files, &content, &classes)?;
+    class_content.assign_starting_skills(&mut classes, (&skills.catalog, skills.places))?;
+    let items_file = content.join("items.toml");
+    let items = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
     let shops = shops::load(&mut files, &content, &items, &npcs)?;
     let mut rules = GameRuleLayers::default();
     rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
     rules.apply_monsters(&source, manifest.monsters)?;
     rules.apply_attack_speed(&source, manifest.attack_speed)?;
     rules.apply_attack_reach(manifest.attack_reach);
+    rules.apply_skills(manifest.skills);
     rules.apply_recovery(&source, manifest.recovery, &items)?;
     rules.apply_death(&source, manifest.death)?;
     rules.apply_progression(&source, manifest.progression, &classes)?;
@@ -183,6 +192,8 @@ pub fn load_for_database(
         walk_receive_interval,
         classes,
         items,
+        skills: skills.catalog,
+        skill_places: skills.places,
         npcs,
         monsters: Vec::new(),
         spawns: Vec::new(),
@@ -247,6 +258,7 @@ impl ServerSettings {
         rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
         rules.apply_attack_speed(&source, settings.attack_speed.take())?;
         rules.apply_attack_reach(settings.attack_reach.take());
+        rules.apply_skills(settings.skills.take());
         rules.apply_monsters(&source, settings.monsters.take())?;
         rules.apply_recovery(&source, settings.recovery.take(), items)?;
         rules.apply_death(&source, settings.death.take())?;
@@ -305,9 +317,32 @@ impl Generation {
         &self.items
     }
 
+    /// Every skill of the generation.
+    pub fn skills(&self) -> &SkillCatalog {
+        &self.skills
+    }
+
+    /// How many skills a character can hold.
+    pub fn skill_places(&self) -> u8 {
+        self.skill_places
+    }
+
     /// A world's rules are resolved against its own catalog even when worlds share a generation.
     pub fn game_rules(&self) -> &GameRules {
         &self.game_rules
+    }
+
+    /// Swaps only the level-up points; refused unless they cover exactly the classes already ruled.
+    #[must_use]
+    pub fn replace_stat_points(&mut self, points: BTreeMap<ClassKey, LevelPoints>) -> bool {
+        let Some(progression) = &mut self.game_rules.progression else {
+            return false;
+        };
+        let same_classes = progression.stat_points.keys().eq(points.keys());
+        if same_classes {
+            progression.stat_points = points;
+        }
+        same_classes
     }
 
     /// Prepares every class using the configured kits and only the supplied additions.
@@ -329,9 +364,13 @@ impl Generation {
         Ok(classes)
     }
 
-    /// Publish the replacement only if both starter kits and newly available loot variants are valid.
+    /// Publish the replacement only if its potions, starter kits and newly available loot variants are valid.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
-        let items = items::load(&mut Reader::default(), file, &self.classes, Some(&self.items))?;
+        let mut files = Reader::default();
+        let items = items::load(&mut files, file, (&self.classes, &self.skills), Some(&self.items))?;
+        self.game_rules
+            .check_potions(&items)
+            .map_err(|reason| ContentError::unlocated(file, reason))?;
         let mut classes = self.classes.clone();
         rebuild_kits(&mut classes, &items)?;
         self.game_rules.loot.reload_items(&items)?;
@@ -397,7 +436,9 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let mut files = Reader::default();
     let maps = maps::load(&mut files, &content)?;
     let classes = ClassContent::load(&mut files, &content)?.data(&maps.maps)?;
-    let catalog = items::load(&mut files, &content.join("items.toml"), &classes, None)?;
+    let skills = skills::load(&mut files, &content, &classes)?;
+    let items_file = content.join("items.toml");
+    let catalog = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_monsters(&source, manifest.monsters)?;

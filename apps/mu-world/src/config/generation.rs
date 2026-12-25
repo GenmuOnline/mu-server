@@ -4,7 +4,7 @@ use content::{ClassData, FileDigests, Generation, MunaSettings, ServerContent, d
 use game::items::ItemCatalog;
 use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
-use super::Config;
+use super::{Config, RuleModule};
 use crate::luau_module::Scripts;
 use crate::profile::items::{Item, ItemWireError, creation_equipment, inventory_bytes};
 
@@ -35,6 +35,8 @@ pub enum GenerationError {
         world: String,
         source: Box<crate::muna::MunaError>,
     },
+    #[error("world {world:?}: {reason}")]
+    StatPoints { world: String, reason: String },
     #[error("{}: {problem}", diagnostic_path(.path))]
     Incompatible { path: PathBuf, problem: ProfileProblem },
 }
@@ -63,7 +65,7 @@ pub enum ProfileProblem {
     #[error("class {class:?} has invalid starting equipment{context}: {reason}")]
     Starter {
         class: String,
-        /// The world's settings and where the rejected piece was asked for.
+        /// The world, its settings and where the rejected piece was asked for.
         context: String,
         reason: ItemWireError,
     },
@@ -71,12 +73,21 @@ pub enum ProfileProblem {
 
 impl Config {
     pub fn load_generation(&self) -> Result<Generation, GenerationError> {
-        self.load_with(content::load_for_world)
+        self.load_with(content::load_for_world, &self.scripts())
     }
 
     /// The server's start: monsters and spawns come from the database, not from the files.
     pub fn load_database_generation(&self) -> Result<Generation, GenerationError> {
-        self.load_with(content::load_for_database)
+        self.database_generation_from(&self.scripts())
+    }
+
+    /// Like [`Self::load_database_generation`], inside a preparation that goes on to read more rules.
+    pub(crate) fn database_generation_from(&self, scripts: &Scripts) -> Result<Generation, GenerationError> {
+        self.load_with(content::load_for_database, scripts)
+    }
+
+    fn scripts(&self) -> Scripts {
+        Scripts::of(&self.world.generation)
     }
 
     /// The content as configured, before any rule runs or anything is checked.
@@ -103,15 +114,25 @@ impl Config {
         })
     }
 
-    fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
+    fn load_with(&self, load: Loader, scripts: &Scripts) -> Result<Generation, GenerationError> {
         let Content {
             mut generation, muna, ..
         } = self.checked_content(load)?;
-        if let Some(settings) = &muna {
-            let scripts = Scripts::of(&self.world.generation);
-            generation.classes = self.module_kits(&scripts, &generation, settings)?;
-        }
+        self.apply_modules(&mut generation, muna.as_ref(), scripts)?;
         Ok(generation)
+    }
+
+    /// Runs the rules that shape the content itself: the starter kits and the points of each level.
+    pub(crate) fn apply_modules(
+        &self,
+        generation: &mut Generation,
+        muna: Option<&MunaSettings>,
+        scripts: &Scripts,
+    ) -> Result<(), GenerationError> {
+        if let Some(settings) = muna {
+            generation.classes = self.module_kits(scripts, generation, settings)?;
+        }
+        self.apply_stat_points(generation, scripts)
     }
 
     /// The configured content with everything that can be checked without running a rule.
@@ -154,9 +175,23 @@ impl Config {
         base: &Generation,
         settings: &MunaSettings,
     ) -> Result<Vec<ClassData>, GenerationError> {
-        let prepared = crate::muna::prepare(scripts, base, settings).map_err(|error| self.muna_closed(error))?;
+        let prepared = crate::muna::prepare_from(scripts, base, settings).map_err(|error| self.muna_closed(error))?;
         self.check_starter_kits(prepared.classes(), base.items(), &self.world.generation)?;
         prepared.in_time().map_err(|error| self.muna_closed(error))
+    }
+
+    pub(crate) fn apply_stat_points(
+        &self,
+        generation: &mut Generation,
+        scripts: &Scripts,
+    ) -> Result<(), GenerationError> {
+        let Some(settings) = &self.stat_points_module else {
+            return Ok(());
+        };
+        crate::stat_points::apply(settings, scripts, generation).map_err(|reason| GenerationError::StatPoints {
+            world: self.world.name.clone(),
+            reason: format!("{}{reason}", self.module_origin(RuleModule::StatPoints)),
+        })
     }
 
     pub(crate) fn muna_closed(&self, error: crate::muna::MunaError) -> GenerationError {
@@ -229,9 +264,10 @@ impl Config {
 
     fn starter_context(&self, class: &ClassData, slot: Option<u8>) -> String {
         let settings = self.world.content_settings.as_deref();
-        let mut context = settings.map_or_else(String::new, |path| {
-            format!(" with world settings {}", diagnostic_path(path))
-        });
+        let mut context = format!(" in world {:?}", self.world.name);
+        if let Some(path) = settings {
+            context.push_str(&format!(" with world settings {}", diagnostic_path(path)));
+        }
         if let Some((file, line)) = slot.and_then(|slot| class.starter_origin(slot)) {
             context.push_str(&format!(" (asked for at {}:{line})", diagnostic_path(file)));
         }

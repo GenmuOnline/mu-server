@@ -41,6 +41,11 @@ hand_tenths = 18
 spear_tenths = 22
 bow_tenths = 60
 
+[skills.area] # The bounds of the 1.02i on the target lists that follow an announcement.
+window_milliseconds = 8000
+lists_per_cast = 5
+targets_per_list = 5
+
 
 [recovery]
 pulse_milliseconds = 1000

@@ -7,6 +7,8 @@ mod ammunition;
 #[cfg(test)]
 mod attack;
 #[cfg(test)]
+mod casting;
+#[cfg(test)]
 mod characters;
 #[cfg(test)]
 mod combat;
@@ -47,7 +49,13 @@ mod repair;
 #[cfg(test)]
 mod saves;
 #[cfg(test)]
+mod scrolls;
+#[cfg(test)]
+mod skills;
+#[cfg(test)]
 mod support;
+#[cfg(test)]
+mod teleport;
 #[cfg(test)]
 #[path = "../../../../tests/support/terminal.rs"]
 mod terminal;

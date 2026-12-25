@@ -65,6 +65,9 @@ impl super::Simulation {
             if let Some(experience) = &mut self.experience {
                 experience.use_rule(Arc::clone(&publication.candidate.experience));
             }
+            if let Some(progression) = &publication.candidate.progression {
+                self.world.replace_progression_rules(progression.clone());
+            }
             publication.published.replace(publication.candidate);
             Settled::Published { turn, now: self.now }
         });
@@ -101,6 +104,7 @@ mod tests {
             moves: None,
             vault_fees: VaultFees::Default,
             experience: Arc::new(season_one()),
+            progression: None,
         })
     }
 

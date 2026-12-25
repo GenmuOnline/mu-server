@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use game::KillRates;
+use game::{KillRates, ProgressionRules};
 use tokio::sync::watch;
 
 use crate::characters::classes::Classes;
@@ -23,6 +23,8 @@ pub(crate) struct GameRevision {
     pub(crate) vault_fees: VaultFees,
     /// The rule of the deaths confirmed while this revision is in force.
     pub(crate) experience: Arc<MonsterExperienceRule>,
+    /// With the points of each level, for those same deaths.
+    pub(crate) progression: Option<ProgressionRules>,
 }
 
 /// The one revision that new operations take.

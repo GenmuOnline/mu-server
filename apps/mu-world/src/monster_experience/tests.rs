@@ -11,7 +11,6 @@ use game::{
 use super::request::{Participant, RequestError};
 use super::{EvaluationError, ExperienceRequest, MonsterExperienceRule, answer};
 use crate::config::MonsterExperienceLimits;
-use crate::luau_module::Scripts;
 use crate::measurement::new_folder;
 use muna::{ExperienceRecipient, MonsterExperienceProposal};
 
@@ -40,7 +39,7 @@ fn budget() -> MonsterExperienceLimits {
 
 pub(crate) fn season_one() -> MonsterExperienceRule {
     let generation = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    MonsterExperienceRule::load(&Scripts::of(&generation), &budget(), classes()).expect("the rule of the repository")
+    MonsterExperienceRule::load(&generation, &budget(), classes()).expect("the rule of the repository")
 }
 
 fn classes() -> Vec<String> {
@@ -73,7 +72,7 @@ pub(crate) fn custom(
 ) -> Result<MonsterExperienceRule, String> {
     let source = format!("MUna.on_monster_experience(function(kill, classes)\n{body}\nend)\n");
     let generation = Generation::new(name, &source);
-    MonsterExperienceRule::load(&Scripts::of(&generation.0), budget, classes()).map_err(|error| error.to_string())
+    MonsterExperienceRule::load(&generation.0, budget, classes()).map_err(|error| error.to_string())
 }
 
 /// A rule that never ends: it registers with the patient budget and only evaluations get a short one.
@@ -468,7 +467,7 @@ fn a_death_with_an_unknown_recipient_is_not_lent_to_the_rule() {
 #[test]
 fn a_module_without_the_registration_is_refused() {
     let generation = Generation::new("unregistered", "local nothing = 1");
-    let failure = MonsterExperienceRule::load(&Scripts::of(&generation.0), &budget(), classes())
+    let failure = MonsterExperienceRule::load(&generation.0, &budget(), classes())
         .err()
         .expect("refused");
     assert!(

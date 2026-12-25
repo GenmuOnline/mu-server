@@ -1,0 +1,321 @@
+//! A skill cast from the client's packet to what the caster and the others receive.
+
+use std::time::Duration;
+
+use protocol::Packet;
+use sqlx::PgPool;
+
+use crate::attack::{arrivals, attack, next, still_monster};
+use crate::characters::Generation;
+use crate::login::start;
+use crate::program::Running;
+use crate::skills::items_without_the_scroll;
+use crate::support::{database_of, delay_resources};
+use crate::world::{OPEN_CELL, Player, seed};
+
+const WATCHER_CELL: [u8; 2] = [178, 117];
+// Seven cells west of the monster, one more than Energy Ball reaches.
+const FAR_CELL: [u8; 2] = [172, 116];
+const ENERGY_BALL: u8 = 17;
+const FIRE_BALL: u8 = 4;
+const EAST: u8 = 3;
+
+/// A monster that stays put and that every skill hits for its full damage.
+async fn soft_monster(pool: &PgPool) {
+    still_monster(pool).await;
+    let database = database_of(pool).await;
+    let catalog = database.population("season-1", None).await.unwrap().unwrap();
+    let mut monsters = catalog.monsters.clone();
+    for (field, value) in [
+        (r#""defense": ?\d+"#, r#""defense":0"#),
+        (r#""evasion": ?\d+"#, r#""evasion":0"#),
+        // More than the casts of a test can take.
+        (r#""life": ?\d+"#, r#""life":30000"#),
+    ] {
+        let field = regex::Regex::new(field).unwrap();
+        monsters = field.replace_all(&monsters, value).into_owned();
+    }
+    let published = database
+        .publish_population("season-1", catalog.revision, &monsters, &catalog.rows)
+        .await
+        .unwrap();
+    assert_eq!(published, Some(catalog.revision + 1));
+}
+
+struct Scene {
+    _running: Running,
+    caster: Player,
+    watcher: Player,
+    monster: [u8; 2],
+}
+
+async fn scene(running: Running) -> Scene {
+    let mut caster = Player::login(&running, "Player", false).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
+    caster.select("Caster").await;
+    watcher.select("Watcher").await;
+    // Each one sees the other and the monster, in either order.
+    let monster = arrivals(&mut caster.client).await;
+    arrivals(&mut watcher.client).await;
+    Scene {
+        _running: running,
+        caster,
+        watcher,
+        monster,
+    }
+}
+
+async fn seed_wizard(pool: &PgPool, cell: [u8; 2]) {
+    seed(pool, "Player", "Caster", cell).await;
+    seed(pool, "Second", "Watcher", WATCHER_CELL).await;
+    sqlx::query(
+        "UPDATE characters SET class = 'dark_wizard', energy = 200, current_mana = 10000 WHERE name = 'Caster'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    soft_monster(pool).await;
+}
+
+fn cast(skill: u8, [high, low]: [u8; 2]) -> Packet {
+    Packet::encrypted_short(0x19, &[skill, high, low]).unwrap()
+}
+
+/// The echo of a skill that was not resisted.
+fn echo_of(skill: u8, [source_high, source_low]: [u8; 2], [high, low]: [u8; 2]) -> [u8; 8] {
+    [0xc3, 8, 0x19, skill, source_high, source_low, high | 0x80, low]
+}
+
+/// Turns the caster, which the watcher sees, and checks that no skill was shown before it.
+async fn assert_nothing_was_cast(scene: &mut Scene) {
+    scene
+        .caster
+        .client
+        .send(Packet::short(0x18, &[EAST, 0x7a]).unwrap())
+        .await;
+    loop {
+        let packet = scene.watcher.client.receive().await;
+        assert_ne!(packet.code(), 0x19, "a skill was shown");
+        if packet.code() == 0x18 {
+            break;
+        }
+    }
+}
+
+#[sqlx::test]
+async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let running = start(&pool, "cast-hit", "", |config| config).await;
+    let mut scene = scene(running).await;
+    let echo = echo_of(ENERGY_BALL, scene.caster.key, scene.monster);
+
+    for left in [399_u16, 398] {
+        scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+
+        assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+        let damage = scene.caster.client.receive().await;
+        assert_eq!(
+            &damage.as_bytes()[..5],
+            &[0xc1, 8, 0xd7, scene.monster[0], scene.monster[1]]
+        );
+        // Energy 200: Energy Ball deals 200/9+3 = 25 to 200/4+3+1 = 54; Strength 28 bare hands only 3 to 7.
+        let dealt = u16::from_be_bytes([damage.as_bytes()[5], damage.as_bytes()[6]]);
+        assert!((25..=54).contains(&dealt), "{dealt}");
+        let mana = scene.caster.client.receive().await;
+        assert_eq!(&mana.as_bytes()[..4], &[0xc1, 8, 0x27, 0xff]);
+        assert_eq!(&mana.as_bytes()[4..6], &left.to_be_bytes());
+        assert_eq!(next(&mut scene.watcher.client, 0x19).await.as_bytes(), echo);
+    }
+}
+
+#[sqlx::test]
+async fn a_learned_fire_ball_is_still_cast_after_its_scroll_leaves_the_catalog(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    sqlx::query(
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 1, 'fire_ball', 0 FROM characters WHERE name = 'Caster'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let generation = Generation::copy("cast-without-scroll");
+    generation.write("content/items.toml", &items_without_the_scroll());
+    let running = start(&pool, "cast-without-scroll", "", |config| generation.apply(config)).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(FIRE_BALL, scene.monster)).await;
+
+    let echo = echo_of(FIRE_BALL, scene.caster.key, scene.monster);
+    assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+    let mana = next(&mut scene.caster.client, 0x27).await;
+    assert_eq!(&mana.as_bytes()[3..6], &[0xff, 1, 141]);
+    assert_eq!(next(&mut scene.watcher.client, 0x19).await.as_bytes(), echo);
+}
+
+#[sqlx::test]
+async fn a_renumbered_skill_is_cast_and_shown_by_its_new_number(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let generation = Generation::copy("cast-renumbered");
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    generation.write("content/skills.toml", &skills.replace("number = 17 }", "number = 90 }"));
+    let running = start(&pool, "cast-renumbered", "", |config| generation.apply(config)).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
+    scene.caster.client.send(cast(90, scene.monster)).await;
+
+    let echo = echo_of(90, scene.caster.key, scene.monster);
+    assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+}
+
+#[sqlx::test]
+async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    sqlx::query(
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 1, 'fire_ball', 0 FROM characters WHERE name = 'Caster'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let generation = Generation::copy("cast-shortage");
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    generation.write(
+        "content/skills.toml",
+        &skills.replacen("mana = 3 }", "mana = 10000 }", 1),
+    );
+    // A minute per swing and no recovery of mana or AG, so that nothing is earned while the test runs.
+    generation.write(
+        "content/limit.toml",
+        "[attack_speed]\nmode = 'limit'\nbase_interval_milliseconds = 60000\n\n[recovery.resources]\nevery_pulses = 86400\n",
+    );
+    let limit = generation.path("content/limit.toml");
+    let running = start(&pool, "cast-shortage", "", |config| {
+        let settings = format!("[world]\ncontent_settings = '{}'\n", limit.display());
+        generation.apply(config).replace("[world]\n", &settings)
+    })
+    .await;
+    let mut scene = scene(running).await;
+
+    for _ in 0..2 {
+        scene.caster.client.send(cast(FIRE_BALL, scene.monster)).await;
+    }
+    let swing = attack(0xd7, scene.monster, 0x78, EAST);
+    scene.caster.client.send(swing).await;
+
+    scene.caster.client.expect_silence(Duration::from_millis(150)).await;
+}
+
+/// The caster hears nothing of a refused cast: no damage, no mana, no echo.
+async fn assert_nothing_was_paid(scene: &mut Scene, window: Duration) {
+    scene.caster.client.expect_none_of(&[0x19, 0xd7, 0x27], window).await;
+}
+
+#[sqlx::test]
+async fn a_skill_the_character_does_not_hold_is_not_cast_and_pays_nothing(pool: PgPool) {
+    // Also covers another class's skill, which the book keeps out; `game` tests the class check itself.
+    seed(&pool, "Player", "Caster", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", WATCHER_CELL).await;
+    soft_monster(&pool).await;
+    let running = start(&pool, "cast-unheld", "", delay_resources).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+
+    assert_nothing_was_cast(&mut scene).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
+}
+
+#[sqlx::test]
+async fn a_monster_past_the_range_of_the_skill_is_not_cast_on(pool: PgPool) {
+    seed_wizard(&pool, FAR_CELL).await;
+    let running = start(&pool, "cast-far", "", delay_resources).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+
+    assert_nothing_was_cast(&mut scene).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
+}
+
+/// Falling Slash learned, with a Kris worn down to nothing in the right hand.
+async fn seed_knight_with_a_broken_kris(pool: &PgPool) {
+    seed(pool, "Player", "Caster", OPEN_CELL).await;
+    seed(pool, "Second", "Watcher", WATCHER_CELL).await;
+    for statement in [
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 0, 'falling_slash', 0 FROM characters WHERE name = 'Caster'",
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 0, 'kris', 0, 0 FROM characters WHERE name = 'Caster'",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
+    soft_monster(pool).await;
+}
+
+#[sqlx::test]
+async fn a_learned_skill_is_cast_with_a_broken_weapon(pool: PgPool) {
+    seed_knight_with_a_broken_kris(&pool).await;
+    let running = start(&pool, "cast-broken", "", |config| config).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(19, scene.monster)).await;
+
+    let echo = echo_of(19, scene.caster.key, scene.monster);
+    assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+    let damage = next(&mut scene.caster.client, 0xd7).await;
+    // The bare hands of the knight, four to seven, doubled by the skill and its energy.
+    let dealt = u16::from_be_bytes([damage.as_bytes()[5], damage.as_bytes()[6]]);
+    assert!((8..=14).contains(&dealt), "{dealt}");
+    let mana = next(&mut scene.caster.client, 0x27).await;
+    assert_eq!(&mana.as_bytes()[3..6], &[0xff, 0, 11]);
+}
+
+#[sqlx::test]
+async fn a_skill_asked_during_the_exit_countdown_is_neither_cast_nor_paid(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let running = start(
+        &pool,
+        "cast-leaving",
+        "[presence]\nleave_seconds = 3",
+        crate::support::delay_resources,
+    )
+    .await;
+    let mut scene = scene(running).await;
+    scene
+        .caster
+        .client
+        .send(Packet::encrypted_short(0xf1, &[2, 1]).unwrap())
+        .await;
+    // The first notice shows that the countdown runs.
+    assert_eq!(scene.caster.client.receive().await.code(), 0x0d);
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+
+    // The original drops a skill once the exit countdown runs: no echo, damage or mana.
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(400)).await;
+    assert_nothing_was_cast(&mut scene).await;
+}
+
+#[sqlx::test]
+async fn two_casts_of_one_turn_are_both_paid(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let running = start(&pool, "cast-twice", "", delay_resources).await;
+    let mut scene = scene(running).await;
+
+    // One write, so that the world takes both in the same turn.
+    scene
+        .caster
+        .client
+        .send_sequence([cast(ENERGY_BALL, scene.monster), cast(ENERGY_BALL, scene.monster)])
+        .await;
+
+    for left in [399_u16, 398] {
+        let mana = next(&mut scene.caster.client, 0x27).await;
+        assert_eq!(
+            &mana.as_bytes()[2..6],
+            &[0x27, 0xff, left.to_be_bytes()[0], left.to_be_bytes()[1]]
+        );
+    }
+}

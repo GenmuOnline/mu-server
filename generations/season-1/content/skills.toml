@@ -1,0 +1,364 @@
+# The skills in use, in the format of docs/specs/habilidades.md.
+places = 20
+
+# MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the client table does not give that class.
+[skills.fire_ball]
+client = { number = 4 }
+classes = ["dark_wizard", "magic_gladiator", "dark_lord"]
+requires = { energy = 40 }
+cost = { mana = 3 }
+range = 6
+target = { kind = "enemy" }
+damage = { school = "magic", base = 8, element = "fire" }
+
+# The packaged table gives 88 energy. Its level column (17) is not a level requirement.
+[skills.teleport]
+client = { number = 6 }
+classes = ["dark_wizard"]
+requires = { energy = 88 }
+cost = { mana = 30 }
+range = 6
+target = { kind = "cell" }
+effects = [{ kind = "teleport", reach = 8 }]
+
+[skills.energy_ball]
+client = { number = 17 }
+classes = ["dark_wizard", "magic_gladiator"]
+cost = { mana = 1 }
+range = 6
+target = { kind = "enemy" }
+damage = { school = "magic", base = 3 }
+
+# No source gives the radius of Triple Shot; 8 is our choice.
+[skills.triple_shot]
+client = { number = 24 }
+classes = ["fairy_elf"]
+cost = { mana = 5 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "bow", percent = 100 }
+
+# A skill a weapon gives is never learned, so it asks for nothing.
+[skills.falling_slash]
+client = { number = 19 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 9 }
+range = 3
+target = { kind = "enemy" }
+
+[skills.falling_slash.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+[skills.lunge]
+client = { number = 20 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 9 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.lunge.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+# The client names it Uppercut; the repack table labels it differently, and the client rules.
+[skills.uppercut]
+client = { number = 21 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 8 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.uppercut.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+# The client names it Cyclone; the repack table labels it differently, and the client rules.
+[skills.cyclone]
+client = { number = 22 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 9 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.cyclone.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+[skills.slash]
+client = { number = 23 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 10 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.slash.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+[skills.death_stab]
+client = { number = 43 }
+classes = ["blade_knight"]
+requires = { level = 160 }
+cost = { mana = 15, ag = 12 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.death_stab.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 10 }
+element = "wind"
+
+[skills.heal]
+client = { number = 26 }
+classes = ["fairy_elf"]
+requires = { energy = 52 }
+cost = { mana = 20 }
+range = 6
+target = { kind = "ally" }
+
+[[skills.heal.effects]]
+kind = "heal"
+amount = { base = 5, per_skill_level = 5, energy_divisor = 5 }
+
+[skills.greater_defense]
+client = { number = 27 }
+classes = ["fairy_elf"]
+requires = { energy = 72 }
+cost = { mana = 30 }
+range = 6
+target = { kind = "ally" }
+
+[[skills.greater_defense.effects]]
+kind = "raise_defense"
+amount = { base = 2, per_skill_level = 2, energy_divisor = 8 }
+receiver_percent = { dark_wizard = 90, dark_knight = 110 }
+seconds = 60
+
+[skills.greater_damage]
+client = { number = 28 }
+classes = ["fairy_elf"]
+requires = { energy = 92 }
+cost = { mana = 40 }
+range = 6
+target = { kind = "ally" }
+
+[[skills.greater_damage.effects]]
+kind = "raise_damage"
+amount = { base = 3, per_skill_level = 3, energy_divisor = 7 }
+receiver_percent = { dark_wizard = 90, dark_knight = 110 }
+seconds = 60
+
+[skills.greater_fortitude]
+client = { number = 48 }
+classes = ["dark_knight"]
+requires = { level = 120 }
+cost = { mana = 22, ag = 24 }
+target = { kind = "self" }
+
+[[skills.greater_fortitude.effects]]
+kind = "raise_maximum_life"
+percent = { base = 12, vitality_divisor = 100, energy_divisor = 60 }
+seconds = { base = 60, energy_divisor = 10 }
+
+[skills.soul_barrier]
+client = { number = 16 }
+classes = ["dark_wizard"]
+requires = { energy = 408 }
+cost = { mana = 70, ag = 22 }
+range = 6
+target = { kind = "self" }
+
+[[skills.soul_barrier.effects]]
+kind = "mana_shield"
+percent = { base = 5, agility_divisor = 2000, energy_divisor = 900 }
+mana_percent = 2
+seconds = { base = 5, energy_divisor = 100 }
+
+# A skill a shield gives is never learned, so it asks for nothing.
+[skills.defense]
+client = { number = 18 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 30 }
+target = { kind = "self" }
+effects = [{ kind = "reduce_damage", percent = 50, seconds = 4 }]
+
+[skills.increase_critical_damage]
+client = { number = 64 }
+classes = ["dark_lord"]
+requires = { energy = 102, command = 300 }
+cost = { mana = 50, ag = 50 }
+target = { kind = "self" }
+effects = [{ kind = "raise_left_hand_damage", percent = 150, seconds = 60 }]
+
+# We chose the radii for Triple Shot, Evil Spirit, Aqua Beam, Ice Arrow, Penetration and Fire Slash.
+
+[skills.flame]
+client = { number = 5 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 160 }
+cost = { mana = 50 }
+range = 6
+target = { kind = "listed", radius = 2 }
+damage = { school = "magic", base = 25, element = "fire" }
+
+[skills.twister]
+client = { number = 8 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 180 }
+cost = { mana = 60 }
+range = 6
+target = { kind = "listed", radius = 2 }
+damage = { school = "magic", base = 35, element = "wind" }
+
+[skills.evil_spirit]
+client = { number = 9 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 220 }
+cost = { mana = 90 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "magic", base = 45 }
+
+[skills.hellfire]
+client = { number = 10 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 260 }
+cost = { mana = 160 }
+target = { kind = "listed", radius = 3 }
+damage = { school = "magic", base = 120, element = "fire" }
+
+[skills.aqua_beam]
+client = { number = 12 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 345 }
+cost = { mana = 140 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "magic", base = 80, element = "water" }
+
+[skills.cometfall]
+client = { number = 13 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 500 }
+cost = { mana = 150 }
+range = 3
+target = { kind = "enemy_then_listed", radius = 2 }
+damage = { school = "magic", base = 70, element = "lightning" }
+
+[skills.inferno]
+client = { number = 14 }
+classes = ["dark_wizard", "magic_gladiator"]
+requires = { energy = 724 }
+cost = { mana = 200 }
+target = { kind = "listed", radius = 3 }
+damage = { school = "magic", base = 100, element = "fire" }
+
+[skills.decay]
+client = { number = 38 }
+classes = ["soul_master"]
+requires = { energy = 953 }
+cost = { mana = 110, ag = 7 }
+range = 6
+target = { kind = "around", radius = 4 }
+damage = { school = "magic", base = 95, element = "poison" }
+
+[skills.ice_storm]
+client = { number = 39 }
+classes = ["soul_master"]
+requires = { energy = 849 }
+cost = { mana = 100, ag = 5 }
+range = 6
+target = { kind = "around", radius = 4 }
+damage = { school = "magic", base = 80, element = "ice" }
+
+# The client table gives no damage; 250 is one of the two repack values.
+[skills.nova]
+client = { number = 40 }
+classes = ["soul_master"]
+requires = { energy = 1052 }
+cost = { mana = 180, ag = 45 }
+range = 6
+target = { kind = "around", radius = 10 }
+damage = { school = "magic", base = 250, element = "fire" }
+
+[skills.twisting_slash]
+client = { number = 41 }
+classes = ["dark_knight", "magic_gladiator"]
+requires = { level = 80 }
+cost = { mana = 10, ag = 10 }
+range = 2
+target = { kind = "around", radius = 4 }
+
+[skills.twisting_slash.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+element = "wind"
+
+[skills.rageful_blow]
+client = { number = 42 }
+classes = ["blade_knight"]
+requires = { level = 170 }
+cost = { mana = 25, ag = 20 }
+range = 3
+target = { kind = "around", radius = 4 }
+
+[skills.rageful_blow.damage]
+school = "weapon"
+percent = { base = 240, energy_divisor = 10 }
+element = "earth"
+
+[skills.ice_arrow]
+client = { number = 51 }
+classes = ["muse_elf"]
+requires = { agility = 646 }
+cost = { mana = 10, ag = 12 }
+range = 8
+target = { kind = "enemy_then_listed", radius = 10 }
+damage = { school = "bow", percent = 200, element = "ice" }
+
+[skills.penetration]
+client = { number = 52 }
+classes = ["fairy_elf"]
+requires = { level = 130 }
+cost = { mana = 7, ag = 9 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "bow", percent = 250, element = "wind" }
+
+[skills.fire_slash]
+client = { number = 55 }
+classes = ["magic_gladiator"]
+requires = { strength = 596 }
+cost = { mana = 15, ag = 20 }
+range = 2
+target = { kind = "listed", radius = 4 }
+
+[skills.fire_slash.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 30 }
+element = "poison"
+
+# A skill a weapon gives is never learned, so it asks for nothing.
+[skills.power_slash]
+client = { number = 56 }
+classes = ["magic_gladiator"]
+cost = { mana = 15 }
+range = 5
+target = { kind = "around", radius = 5 }
+
+[skills.power_slash.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 30 }
+
+[skills.electric_spike]
+client = { number = 65 }
+classes = ["dark_lord"]
+requires = { energy = 126, command = 340 }
+cost = { ag = 100 }
+range = 10
+target = { kind = "around", radius = 4 }
+
+[skills.electric_spike.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 30 }

@@ -311,6 +311,7 @@ async fn a_full_backpack_refuses_the_purchase_without_spending(pool: PgPool) {
     player.select("Knight").await;
     player.client.receive().await;
     player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     player.client.receive().await;
     talk(&mut player, 1).await;
     shop_window(&mut player).await;
@@ -341,6 +342,7 @@ async fn a_sale_above_the_zen_cap_keeps_the_original_item(pool: PgPool) {
     player.select("Knight").await;
     player.client.receive().await;
     player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     player.client.receive().await;
     talk(&mut player, 1).await;
     shop_window(&mut player).await;
@@ -388,6 +390,7 @@ async fn reconnect_after_purchase_commit_restores_the_item_and_zen(pool: PgPool)
     returned.select("Knight").await;
     returned.client.receive().await;
     let inventory = returned.client.receive().await;
+    returned.client.expect_empty_skill_list().await;
     assert_eq!(&inventory.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, 12]);
     assert_eq!(&inventory.as_bytes()[7..], &[0, 0, 20, 0, 0, 0, 0]);
     let balance: i64 = sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Knight'")
@@ -517,6 +520,7 @@ async fn worn_gear_is_not_sold_without_a_supported_durability_policy(pool: PgPoo
     player.select("Knight").await;
     player.client.receive().await;
     player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     player.client.receive().await;
     talk(&mut player, 1).await;
     shop_window(&mut player).await;
@@ -592,6 +596,7 @@ async fn purchased_potions_keep_the_displayed_level_and_count_after_reentry(pool
     returned.select("Knight").await;
     assert_eq!(returned.client.receive().await.code(), 0xf3);
     let inventory = returned.client.receive().await;
+    returned.client.expect_empty_skill_list().await;
     assert_eq!(&inventory.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, 12]);
     assert_eq!(&inventory.as_bytes()[7..], &potion);
     let saved: (i64, i32) = sqlx::query_as(

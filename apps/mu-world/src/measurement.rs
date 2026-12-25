@@ -11,7 +11,6 @@ use game::{
 };
 
 use crate::config::MonsterExperienceLimits;
-use crate::luau_module::Scripts;
 use crate::monster_experience::{ExperienceRequest, MonsterExperienceRule, Participant};
 
 /// The class keys of the repository's generation.
@@ -57,7 +56,7 @@ impl Rule {
     /// Reads, compiles and validates the rule of a generation, as the world does at startup.
     pub fn load(generation: &Path, budget: &MonsterExperienceLimits) -> Result<Self, String> {
         let classes = CLASSES.map(String::from).into();
-        MonsterExperienceRule::load(&Scripts::of(generation), budget, classes)
+        MonsterExperienceRule::load(generation, budget, classes)
             .map(Self)
             .map_err(|error| error.to_string())
     }

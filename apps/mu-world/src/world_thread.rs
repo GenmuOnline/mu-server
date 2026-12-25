@@ -16,6 +16,7 @@ pub use crate::presence::{TradeLink, TradeReservation};
 use crate::session::PlayerSlot;
 
 mod attack;
+mod cast;
 mod combat;
 mod consume;
 mod death;
@@ -29,6 +30,7 @@ pub(crate) mod reload;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+mod teleport;
 mod trade;
 mod trade_offers;
 pub(crate) mod wear;
@@ -36,18 +38,24 @@ pub use crate::combat::PlayerCombat;
 pub use crate::death::{DeathCause, DeathHandle};
 pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
+use attack::Struck;
 use attack::{Actor, Attacks, Swing};
+pub use cast::CastRequest;
+use cast::{QueuedCast, mana_left};
 pub use combat::{EquipmentChange, Reentry};
 pub use consume::{ConsumeRequest, Readiness};
 pub use death::DamageOutcome;
 use delivery::Deliveries;
 pub(crate) use experience::{Experience, ExperienceStats};
+use game::recovery::Vitals;
+use game::skills::SkillCatalog;
 pub use ground::{GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, PublishedGroundItem};
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
 pub use snapshot::SaveSnapshot;
+pub use teleport::{Jump, TeleportSkill};
 pub use trade::{TradeBalanceCandidate, TradeCommand, TradeItemCandidate, TradeItemSnapshot, TradePeers};
 
 /// Commits the player's presence before publishing their initial packets.
@@ -90,6 +98,8 @@ pub enum ToWorld {
         /// Absent when the world has no death rules.
         death: Option<DeathHandle>,
         game_master: bool,
+        /// Worn from the confirmed entry on, even when the session never hears of it.
+        gear: Box<wear::GearTracking>,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
@@ -124,8 +134,16 @@ pub enum ToWorld {
         player_index: u16,
         facing: Direction,
     },
+    /// A teleport, ordered with the movement of the same player.
+    Teleport {
+        player: PlayerId,
+        player_index: u16,
+        jump: Jump,
+    },
     /// A basic attack, ordered with the movement of the same player.
     Attack(AttackRequest),
+    /// A skill on one monster, ordered like a basic attack.
+    Cast(CastRequest),
     EquipmentChanged {
         player: PlayerId,
         change: EquipmentChange,
@@ -190,11 +208,6 @@ pub enum ToWorld {
     Leave {
         player: PlayerId,
     },
-    /// Starts wearing the equipment of a player who entered with a character.
-    Wear {
-        player: PlayerId,
-        gear: Box<wear::GearTracking>,
-    },
     FinishExit {
         player: PlayerId,
         response: Packet,
@@ -215,7 +228,9 @@ impl ToWorld {
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
             Self::TurnFrom { .. } => "standing turn",
+            Self::Teleport { .. } => "teleport",
             Self::Attack(_) => "attack",
+            Self::Cast(_) => "skill",
             Self::EquipmentChanged { .. } => "equipment change",
             Self::Consume(_) => "item use",
             Self::Ground(_) => "ground interaction",
@@ -234,7 +249,6 @@ impl ToWorld {
             Self::Snapshot { .. } => "save snapshot",
             Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
-            Self::Wear { .. } => "wear tracking",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
             Self::Stop => "stop",
@@ -284,7 +298,9 @@ impl WorldHandle {
         if let ToWorld::Walk { player, .. }
         | ToWorld::WalkFrom { player, .. }
         | ToWorld::TurnFrom { player, .. }
-        | ToWorld::Attack(AttackRequest { player, .. }) = message
+        | ToWorld::Teleport { player, .. }
+        | ToWorld::Attack(AttackRequest { player, .. })
+        | ToWorld::Cast(CastRequest { player, .. }) = message
         {
             return self
                 .movements
@@ -691,6 +707,7 @@ struct JoiningOutput {
     trade_link: Option<TradeLink>,
     death: Option<DeathHandle>,
     game_master: bool,
+    gear: Option<Box<wear::GearTracking>>,
 }
 
 impl JoiningOutput {
@@ -703,6 +720,7 @@ impl JoiningOutput {
             trade_link: None,
             death: None,
             game_master: false,
+            gear: None,
         }
     }
 }
@@ -898,10 +916,12 @@ impl Connection {
 /// What the movements of one turn leave for after them.
 #[derive(Default)]
 struct Moved {
-    struck: Vec<(PlayerId, u32)>,
+    struck: Vec<(PlayerId, Struck)>,
     closed_interactions: Vec<PlayerId>,
     kills: Vec<game::Kill>,
     expired: Vec<Fact>,
+    paid: Vec<(PlayerId, Vitals)>,
+    jumps: Vec<(PlayerId, Jump)>,
 }
 
 struct Simulation {
@@ -1027,6 +1047,7 @@ impl Simulation {
                 trade_link,
                 death,
                 game_master,
+                gear,
                 introduce,
                 entered,
             } => {
@@ -1038,6 +1059,7 @@ impl Simulation {
                 output.trade_link = Some(trade_link);
                 output.death = death;
                 output.game_master = game_master;
+                output.gear = Some(gear);
                 self.enter(arrival, output, entered, introduce);
             }
             ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
@@ -1089,7 +1111,13 @@ impl Simulation {
                 player_index,
                 facing,
             } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
+            ToWorld::Teleport {
+                player,
+                player_index,
+                jump,
+            } => self.queue_movement(player, Movement::Teleport(jump), Some(player_index)),
             ToWorld::Attack(request) => self.queue_attack(request),
+            ToWorld::Cast(request) => self.queue_cast(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
             ToWorld::Consume(request) => self.handle_consume(request),
             ToWorld::Ground(command) => self.handle_ground(command),
@@ -1111,7 +1139,6 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
-            ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1402,19 +1429,7 @@ impl Simulation {
         if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() || self.is_dead(player)
         {
             self.movements.release(player, 1);
-            let current = self.clients.get(&player).and_then(Client::connection);
-            if matches!(movement, Movement::Walk(_))
-                && current.is_some_and(|connection| index.is_none_or(|index| index == connection.index))
-                && let Some(position) = self.position(player)
-            {
-                self.send_facts(
-                    vec![Fact::WalkRefused {
-                        player,
-                        at: position.cell,
-                    }],
-                    None,
-                );
-            }
+            self.refuse_movement(player, &movement, index);
             return;
         }
         let Some(client) = self.clients.get(&player) else {
@@ -1433,6 +1448,24 @@ impl Simulation {
         self.pending.entry(player).or_default().push_back(movement);
     }
 
+    /// What a busy or fallen player is told about a movement that gets no turn.
+    fn refuse_movement(&mut self, player: PlayerId, movement: &Movement, index: Option<u16>) {
+        let current = self.clients.get(&player).and_then(Client::connection);
+        if current.is_none_or(|connection| index.is_some_and(|index| index != connection.index)) {
+            return;
+        }
+        match movement {
+            Movement::Walk(_) => {
+                if let Some(position) = self.position(player) {
+                    let at = position.cell;
+                    self.send_facts(vec![Fact::WalkRefused { player, at }], None);
+                }
+            }
+            Movement::Teleport(_) => self.refuse_teleport(player),
+            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) => {}
+        }
+    }
+
     /// The target is bound on arrival, before the turns that may replace the monster.
     fn queue_attack(&mut self, mut request: AttackRequest) {
         let mut swing = Swing::admit(&self.world, &request);
@@ -1440,6 +1473,13 @@ impl Simulation {
             self.empty_hand(request.player, &mut swing, change);
         }
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
+    }
+
+    /// Like an attack, the target is bound on arrival.
+    fn queue_cast(&mut self, request: CastRequest) {
+        let (player, index) = (request.player, request.player_index);
+        let queued = QueuedCast::admit(&self.world, request);
+        self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
     fn enter(
@@ -1453,6 +1493,7 @@ impl Simulation {
             trade_link,
             death,
             game_master,
+            gear,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
         introduce: impl FnOnce(PlayerId, &Outbox) -> bool,
@@ -1505,6 +1546,9 @@ impl Simulation {
             self.publish_presence();
             return;
         }
+        if let Some(gear) = gear {
+            self.track_gear(player, *gear);
+        }
         self.send_facts(facts, Some(player));
     }
 
@@ -1530,7 +1574,9 @@ impl Simulation {
         client.attachment = Attachment::Leaving(client.take_connection());
         // No death confirmed from here on counts the leaver, as with a lost connection.
         self.world.set_connected(player, false);
+        let jumps = self.waiting_jumps(player);
         self.stop_walking(player);
+        self.answer_jumps(player, jumps);
         self.position(player)
     }
 
@@ -1677,9 +1723,14 @@ impl Simulation {
         collect_npc_losses(&facts, &mut lost_npcs);
         self.land_monster_blows(facts);
         let moved = self.play_movements(&mut lost_npcs);
+        // Paid before the wear, which may announce the values again.
+        self.keep_payments(moved.paid);
         self.wear_weapons(moved.struck);
         for player in moved.closed_interactions {
             self.clear_npc_interaction(player);
+        }
+        for (player, jump) in moved.jumps {
+            self.teleport(player, jump);
         }
         self.count_expired_experience(&moved.expired);
         self.request_experience(moved.kills);
@@ -1691,38 +1742,77 @@ impl Simulation {
         self.turns.fetch_add(1, Ordering::Release);
     }
 
-    /// Resolves the movements and attacks that each player may spend in this turn.
+    /// Each player's share of the turn; a jump ends it, so that what follows sees the new cell.
     fn play_movements(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
         let mut moved = Moved::default();
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
+        let mut deliveries = Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        );
         for (player, mut movements) in std::mem::take(&mut self.pending) {
-            let count = movements.len().min(self.limits.messages_per_player_per_turn.get());
-            self.movements.release(player, count);
-            for movement in movements.drain(..count) {
+            let limit = movements.len().min(self.limits.messages_per_player_per_turn.get());
+            let jump = movements
+                .iter()
+                .take(limit)
+                .position(|movement| matches!(movement, Movement::Teleport(_)));
+            let ahead = jump.unwrap_or(limit);
+            self.movements.release(player, ahead + usize::from(jump.is_some()));
+            // What the casts of this turn have left, until it is kept.
+            let mut purse = None;
+            for movement in movements.drain(..ahead) {
                 let mut facts = Vec::new();
-                let mut landed = None;
+                let (mut struck, mut paid) = (None, None);
                 let actor = Actor {
                     player,
                     now: self.now,
                     combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
                     dice: &mut self.dice,
                     attacks: &mut self.attacks,
-                    struck: &mut landed,
+                    struck: &mut struck,
+                    purse,
+                    paid: &mut paid,
                 };
                 moved
                     .closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
-                moved.struck.extend(landed.map(|defense| (player, defense)));
+                moved.struck.extend(struck.map(|struck| (player, struck)));
                 moved.kills.extend(experience::kills_in(&facts));
                 moved.expired.extend(experience::expired_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
                 deliveries.queue(&self.world, facts, None);
+                paid.inspect(|&left| deliveries.push(player, mana_left(left)));
+                purse = paid.or(purse);
+            }
+            moved.paid.extend(purse.map(|left| (player, left)));
+            if jump.is_some()
+                && let Some(Movement::Teleport(jump)) = movements.pop_front()
+            {
+                moved.jumps.push((player, jump));
             }
             if !movements.is_empty() {
                 self.pending.insert(player, movements);
             }
         }
         moved
+    }
+
+    fn keep_payments(&mut self, paid: Vec<(PlayerId, Vitals)>) {
+        for (player, left) in paid {
+            if let Some(combat) = self.clients.get_mut(&player).and_then(|client| client.combat.as_mut()) {
+                combat.spend(left);
+            }
+        }
+    }
+
+    /// Empty when nobody can fight, and then no skill is ever cast.
+    fn skills(&self) -> Arc<SkillCatalog> {
+        self.attacks
+            .rules
+            .as_ref()
+            .map(|rules| Arc::clone(&rules.skills))
+            .unwrap_or_default()
     }
 
     fn forget_lost_npcs(&mut self, lost_npcs: Vec<(PlayerId, Vec<u16>)>) {
@@ -1754,11 +1844,13 @@ impl Simulation {
     }
 
     fn send_facts(&self, facts: Vec<Fact>, newcomer: Option<PlayerId>) {
-        Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).queue(
-            &self.world,
-            facts,
-            newcomer,
-        );
+        Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        )
+        .queue(&self.world, facts, newcomer);
     }
 }
 

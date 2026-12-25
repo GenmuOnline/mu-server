@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO character_skills (character_id, skill_key, position)\n         SELECT $1, key, (place - 1)::smallint\n         FROM unnest($2::text[]) WITH ORDINALITY AS starting(key, place)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2c11f7c9d39655707a3becfcdc1ec5f19883f9fdce01d8a343d744e017b09803"
+}

@@ -11,6 +11,9 @@ use crate::move_command::checked_roles;
 use crate::program::StartError;
 use crate::session::{GameServices, SessionRules};
 
+#[cfg(test)]
+mod tests;
+
 /// What the simulation and the services start from, all valid together.
 pub(crate) struct PreparedWorld {
     /// With the classes every new character starts from.
@@ -89,18 +92,19 @@ pub(crate) fn kill_rates(generation: &Generation) -> Result<KillRates, String> {
 impl PreparedWorld {
     /// Fails on the first invalid rate, kit or rule, leaving nothing to serve.
     pub(crate) fn of(config: &Config) -> Result<Self, StartError> {
+        Self::from_sources(config, &Scripts::of(&config.world.generation))
+    }
+
+    /// Every rule of one preparation sees each Luau file as it was first read.
+    fn from_sources(config: &Config, scripts: &Scripts) -> Result<Self, StartError> {
         let Content {
             generation: base,
             muna,
             files,
         } = config.database_content()?;
-        let scripts = Scripts::of(&config.world.generation);
         let mut generation = base.clone();
-        if let Some(settings) = &muna {
-            generation.classes = config.module_kits(&scripts, &base, settings)?;
-        }
-        let mut rules = GameServices::prepare_rules(config, &generation).map_err(StartError::GameRules)?;
-        rules.read_before(scripts.into_reads());
+        config.apply_modules(&mut generation, muna.as_ref(), scripts)?;
+        let rules = GameServices::prepare_rules_from(config, &generation, scripts).map_err(StartError::GameRules)?;
         let snapshot = Snapshot::of(config.clone(), files, muna.is_some(), rules.death_script());
         let startup = Startup {
             snapshot: snapshot.map_err(StartError::GameRules)?,

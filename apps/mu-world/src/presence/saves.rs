@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, Weak};
 use std::time::Duration;
 
@@ -16,7 +17,7 @@ use super::gear::GearAttempt;
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::SharedInventory;
-use crate::live_character::LiveCharacter;
+use crate::live_character::{AccountVip, LiveCharacter, VipRead};
 use crate::profile::direction_byte;
 
 mod exit;
@@ -24,11 +25,23 @@ mod reconcile;
 mod travel;
 pub(crate) use travel::{TravelDestination, TravelError};
 
+/// Why something a use needs written is not.
+pub(super) enum Blocked {
+    /// The write may succeed later; only this use is refused.
+    ForNow,
+    /// The token no longer writes this character.
+    SelectionLost,
+}
+
 // Shared across reconnects and copy-on-write updates of the walk and settings caches.
 pub(super) struct Progress {
     pub(super) checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
     pub(super) stale: Once,
+    /// The skills in the world may differ from the saved ones until they are read and installed again.
+    pub(super) skills_unsynced: AtomicBool,
+    /// A write found the selection lost and nobody could say whose it is; a return must not trust memory.
+    pub(super) selection_doubted: AtomicBool,
 }
 
 impl Drop for Progress {
@@ -58,6 +71,12 @@ impl Checkpoint {
         self.version = version;
         self.position = position;
         self.uncertain = None;
+    }
+
+    /// The level that loading the character from the store would find.
+    fn stored_level(&self, loaded: &StoredCharacter) -> u16 {
+        let reached = self.condition.and_then(|condition| condition.level_up);
+        reached.map_or(loaded.level, |reached| reached.level)
     }
 
     fn holds(&self, save: CharacterSave) -> bool {
@@ -116,6 +135,16 @@ impl Played {
         false
     }
 
+    /// The death whose debt may be keeping a reached level out of the store.
+    async fn level_held(&self) -> Option<Arc<DeathSession>> {
+        let stored = self.stored_level().await;
+        self.death.clone().filter(|_| self.inventory.live.level() > stored)
+    }
+
+    async fn stored_level(&self) -> u16 {
+        self.progress.checkpoint.lock().await.stored_level(&self.character)
+    }
+
     pub(super) fn stale_position(&self) -> SaveResult {
         self.progress.stale.call_once(|| {
             warn!(character = %self.character.name, "discarding local position because the stored revision changed");
@@ -143,6 +172,8 @@ impl PresenceSession {
             }),
             stopped: stopped.clone(),
             stale: Once::new(),
+            skills_unsynced: AtomicBool::new(false),
+            selection_doubted: AtomicBool::new(false),
         });
         let account = Arc::downgrade(&self.account);
         let presence = self.presence.clone();
@@ -186,6 +217,14 @@ pub(super) async fn current_player(account: &Weak<Account>, player: PlayerId) ->
     (played.player == player).then_some((current.token, played))
 }
 
+// Never returns when no level is held.
+async fn paid(held: Option<Arc<DeathSession>>) {
+    match held {
+        Some(death) => death.handle.inbox.settled().await,
+        None => std::future::pending().await,
+    }
+}
+
 struct SaveTiming {
     idle: IdlePosition,
     deadline: Option<Instant>,
@@ -207,23 +246,41 @@ impl IdlePosition {
     }
 }
 
+/// Says why the doubt stays and refuses the return.
+fn warned_unsettled(played: &Played, error: &StorageError) -> bool {
+    warn!(character = ?played.character.id, %error, "cannot tell whether the selection stands");
+    false
+}
+
+/// The probe of an idle checkpoint was never sent, so a later revision that matches it is another writer's.
+fn proves_selection(found: Recovery, sent: bool) -> bool {
+    found == Recovery::NotCommitted || (sent && matches!(found, Recovery::Committed(_)))
+}
+
+fn discard_lost_selection(played: &Played) {
+    played.progress.stale.call_once(|| {
+        warn!(character = %played.character.name, "discarding local progress because the selection is lost");
+    });
+}
+
 impl Presence {
     async fn wait_for_save(
         &self,
         account: &Weak<Account>,
         stopped: &CancellationToken,
         (player, live): &(PlayerId, Arc<LiveCharacter>),
-        wake: Instant,
+        (wake, held): (Instant, Option<Arc<DeathSession>>),
     ) -> Option<(SessionToken, Arc<Played>)> {
         tokio::select! {
             biased;
             () = self.0.jobs.shutdown.cancelled() => None,
             () = stopped.cancelled() => None,
             current = async {
-                // A level is stored as soon as it is reached.
+                // A level is stored as soon as it is reached, or as soon as no debt hides it.
                 tokio::select! {
                     () = sleep_until(wake) => {}
                     () = live.level_reached.notified() => {}
+                    () = paid(held) => {}
                 }
                 current_player(account, *player).await
             } => current,
@@ -236,12 +293,13 @@ impl Presence {
         token: SessionToken,
         played: Arc<Played>,
         timing: SaveTiming,
-    ) -> Result<bool, StorageError> {
+    ) -> (Result<bool, StorageError>, Option<Arc<DeathSession>>) {
         let written = Arc::clone(&played);
         let saved = self.periodic_save(account, token, played, timing).await;
         // Read after the write, so that a slow read never delays it.
-        self.refresh_vip(&written).await;
-        saved
+        self.refresh_vip(written.account, written.inventory.live.vip(), "save")
+            .await;
+        (saved, written.level_held().await)
     }
 
     async fn periodic_saves(
@@ -255,23 +313,21 @@ impl Presence {
         let mut retry = limits.retry_interval.min(limits.save_interval);
         let mut wake = due;
         let mut idle = IdlePosition::Skip;
+        let mut held = None;
         let watched = (player, live);
         loop {
-            let current = self.wait_for_save(&account, &stopped, &watched, wake).await;
+            let current = self
+                .wait_for_save(&account, &stopped, &watched, (wake, held.take()))
+                .await;
             let Some((token, played)) = current else { return };
             let started = Instant::now();
-            match self
-                .save_and_refresh(
-                    &account,
-                    token,
-                    played,
-                    SaveTiming {
-                        idle,
-                        deadline: Some(due),
-                    },
-                )
-                .await
-            {
+            let timing = SaveTiming {
+                idle,
+                deadline: Some(due),
+            };
+            let (saved, still_held) = self.save_and_refresh(&account, token, played, timing).await;
+            held = still_held;
+            match saved {
                 Ok(resolved) => {
                     // A busy session may return to its original cell before we can check it again.
                     idle = IdlePosition::after_check(resolved);
@@ -299,35 +355,22 @@ impl Presence {
         .await
     }
 
-    /// Applies a grant just given to the account's character that is playing, if any.
+    /// Applies a grant just given to whoever of the account is playing or about to.
     pub(crate) async fn vip_granted(&self, granted: AccountId) {
-        let Some(account) = self.0.accounts.live().into_iter().find(|account| account.id == granted) else {
-            return;
-        };
-        let played = {
-            let owner = account.owner.lock().await;
-            match owner.as_ref().map(|current| &current.state) {
-                Some(OwnerState::Online(link)) => link
-                    .playing
-                    .lock()
-                    .await
-                    .as_ref()
-                    .map(|playing| playing.played().clone()),
-                Some(OwnerState::Detached(detached)) => Some(detached.played.clone()),
-                None => None,
-            }
-        };
-        if let Some(played) = played {
-            self.refresh_vip(&played).await;
+        let accounts = self.0.accounts.live();
+        if let Some(account) = accounts.iter().find(|account| account.id == granted) {
+            self.refresh_vip(granted, &account.vip, "grant").await;
         }
     }
 
     // A grant given by another process counts from the next save; a failed read keeps the last grants.
-    async fn refresh_vip(&self, played: &Played) {
-        match self.vip_windows(played.account).await {
-            Ok(windows) => played.inventory.live.set_vip(windows),
-            Err(error) => warn!(%error, "cannot read the VIP grants"),
+    pub(super) async fn refresh_vip(&self, account: AccountId, vip: &AccountVip, on: &'static str) -> VipRead {
+        let read = vip.start_read();
+        match self.vip_windows(account).await {
+            Ok(windows) => vip.apply(read, windows),
+            Err(error) => warn!(%error, on, "cannot read the VIP grants"),
         }
+        read
     }
 
     pub(super) async fn save_position(
@@ -355,6 +398,93 @@ impl Presence {
             )
             .await?;
         Ok(played.position_saved(outcome))
+    }
+
+    /// Saves a newer level if it can and returns the stored one.
+    pub(super) async fn save_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
+        // Other writers of the character go first, and the client does not wait for them without limit.
+        let limit = self.0.limits.database_timeout;
+        let stored = timeout(limit, played.stored_level())
+            .await
+            .map_err(|_| Blocked::ForNow)?;
+        if stored >= played.inventory.live.level() {
+            return Ok(stored);
+        }
+        // A write too slow to answer stays as the uncertain attempt, and the confirmed level still counts.
+        timeout(limit, self.save_newer_level(played, token))
+            .await
+            .unwrap_or(Ok(stored))
+    }
+
+    async fn save_newer_level(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
+        let timing = SaveTiming {
+            idle: IdlePosition::Skip,
+            deadline: None,
+        };
+        match self
+            .save_checkpoint(played, token, AfterSave::KeepPlaying, timing)
+            .await
+        {
+            Ok(Some(SaveResult::NotPlaying | SaveResult::Stale)) => return Err(Blocked::SelectionLost),
+            Ok(_) => {}
+            Err(error) => warn!(character = ?played.character.id, %error, "cannot save a level before learning"),
+        }
+        Ok(played.stored_level().await)
+    }
+
+    /// Drops what is held of a character whose selection is gone, so that no return brings it back.
+    pub(super) async fn discard_if_disowned(&self, played: &Played, token: SessionToken) {
+        // Another token may already play this same character, and it decides what becomes of it.
+        match self.holds_session(played, token).await {
+            Ok(true) => discard_lost_selection(played),
+            Ok(false) => played.progress.selection_doubted.store(true, Ordering::Release),
+            Err(error) => {
+                played.progress.selection_doubted.store(true, Ordering::Release);
+                warn!(character = ?played.character.id, %error, "cannot tell who plays the character");
+            }
+        }
+    }
+
+    /// `false` until the selection a write found lost is shown to stand under the returning token.
+    pub(super) async fn settle_doubt(&self, played: &Played, token: SessionToken) -> bool {
+        if !played.progress.selection_doubted.load(Ordering::Acquire) {
+            return true;
+        }
+        match self.probe_selection(played, token).await {
+            Ok((found, sent)) if proves_selection(found, sent) => {
+                played.progress.selection_doubted.store(false, Ordering::Release);
+                true
+            }
+            // Another connection may have taken the character over while this one was asking.
+            Ok((Recovery::NotPlaying, _)) => {
+                self.discard_if_disowned(played, token).await;
+                false
+            }
+            Ok((Recovery::NotCommitted | Recovery::Stale | Recovery::Committed(_), _)) => {
+                discard_lost_selection(played);
+                false
+            }
+            Err(error) => warned_unsettled(played, &error),
+        }
+    }
+
+    /// What the store says about the last thing memory knows, and whether that was ever sent.
+    async fn probe_selection(&self, played: &Played, token: SessionToken) -> Result<(Recovery, bool), StorageError> {
+        let limit = self.0.limits.database_timeout;
+        let checkpoint = timeout(limit, played.progress.checkpoint.lock())
+            .await
+            .map_err(|_| StorageError::Unavailable("another writer holds the checkpoint".into()))?;
+        let unchanged = CharacterSave {
+            position: PositionSave {
+                character: played.character.id,
+                expected: checkpoint.version,
+                position: checkpoint.position,
+            },
+            condition: None,
+        };
+        let attempt = checkpoint.uncertain;
+        let found = self.read_position(token, attempt.unwrap_or(unchanged)).await?;
+        Ok((found, attempt.is_some()))
     }
 
     async fn capture_position<'a>(

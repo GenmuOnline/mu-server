@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU64, NonZeroUsize};
 use std::path::{Path, PathBuf};
 
@@ -43,6 +43,32 @@ pub struct ArrivalCell {
 pub struct StaffConfig {
     pub enabled: bool,
     pub roles: Option<PathBuf>,
+}
+
+/// Names that `/move` already answers to or that the session takes first.
+const TAKEN_NAMES: [&str; 6] = ["move", "gm", "post", "reset", "wh", "vault"];
+
+impl MoveConfig {
+    /// The naming rules of MUna 17d5128 `src/commands.rs` for the world's own list, without a VM.
+    pub(crate) fn check_aliases(&self) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        for (number, alias) in (1..).zip(self.aliases.iter().flatten()) {
+            let origin = format!("world/move[{number}]");
+            let malformed = |c: char| c == '/' || c.is_whitespace() || c.is_control();
+            if alias.is_empty() || alias.contains(malformed) {
+                return Err(format!("invalid command name {alias:?} in {origin}"));
+            }
+            let key = alias.to_ascii_lowercase();
+            if TAKEN_NAMES.contains(&key.as_str()) {
+                return Err(format!("reserved {key} in {origin}"));
+            }
+            if seen.contains(&key) {
+                return Err(format!("duplicate {key} in {origin}"));
+            }
+            seen.insert(key);
+        }
+        Ok(())
+    }
 }
 
 impl CommandsConfig {

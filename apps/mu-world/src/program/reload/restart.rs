@@ -61,6 +61,7 @@ fn section_changes(start: &Snapshot, read: &Snapshot) -> Vec<&'static str> {
         ("presence", after.presence != before.presence),
         ("vaults", vaults_changed(before, after)),
         ("death_zen_module", death_rule_changed(start, read)),
+        ("stat_points_module", points_budgets_changed(before, after)),
         ("commands", commands_changed(start, read)),
         ("log", after.log != before.log),
         ("console", after.console != before.console),
@@ -82,6 +83,18 @@ fn vaults_changed(before: &Config, after: &Config) -> bool {
 
 fn death_rule_changed(start: &Snapshot, read: &Snapshot) -> bool {
     start.config.death_zen_module != read.config.death_zen_module || start.death_script != read.death_script
+}
+
+// The path is reloadable and a removed module leaves the configured table.
+fn points_budgets_changed(before: &Config, after: &Config) -> bool {
+    let Some(read) = &after.stat_points_module else {
+        return false;
+    };
+    let mut read = read.clone();
+    if let Some(start) = &before.stat_points_module {
+        read.path.clone_from(&start.path);
+    }
+    before.stat_points_module.as_ref() != Some(&read)
 }
 
 fn commands_changed(start: &Snapshot, read: &Snapshot) -> bool {

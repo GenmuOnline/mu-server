@@ -51,7 +51,7 @@ async fn a_reloaded_fee_rule_charges_from_the_next_withdrawal(pool: PgPool) {
         generation.write(file, text);
     }
     generation.add_module("vault_fee", &fee_rule(10));
-    let rule = generation.path().join("scripts/vault_fee.luau");
+    let rule = generation.path("scripts/vault_fee.luau");
     let settings = format!(
         "{VAULT_SETTINGS}\n[vaults.fee_module]\npath='{}'\nmemory_bytes=1048576\n\
          execution_milliseconds=1000\nconcurrent_evaluations=1",
@@ -319,7 +319,7 @@ async fn enter_vault_player(running: &Running, protected: bool) -> (Player, Opti
     let entry = player.client.receive().await;
     assert_eq!(&entry.as_bytes()[..4], &[0xc3, 0x34, 0xf3, 3]);
     assert_eq!(entry.as_bytes()[4..6], VAULT_CELL);
-    let inventory = player.client.receive().await;
+    let inventory = player.client.receive_inventory().await;
     assert_eq!(inventory.code(), 0xf3);
     let inventory_bytes = inventory.as_bytes();
     let item = inventory_item(inventory_bytes);

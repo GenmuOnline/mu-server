@@ -79,7 +79,9 @@ impl MoveService {
         scripts: &Scripts,
         generation: &Generation,
         world_id: u16,
+        encoding: TextEncoding,
     ) -> Result<Option<Self>, String> {
+        config.check_aliases()?;
         if !config.travel.enabled && !config.staff.enabled {
             return Ok(None);
         }
@@ -101,7 +103,7 @@ impl MoveService {
             world_id,
             command_classes,
         };
-        service.try_filter(generation)?;
+        service.try_filter(generation, &config.module, encoding)?;
         Ok(Some(service))
     }
 

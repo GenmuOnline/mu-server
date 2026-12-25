@@ -1,5 +1,6 @@
 mod death;
 mod equipment;
+pub(crate) mod skills;
 
 use sqlx::PgConnection;
 
@@ -14,9 +15,17 @@ use crate::worlds::RunId;
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
 
 pub use death::{DeathPenalty, DeathVaultLosses, DeathVaults, ZenLoss};
+pub use skills::StoredSkill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CharacterId(pub(crate) i64);
+
+/// The number an operator finds in the character's row.
+impl std::fmt::Display for CharacterId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
 
 /// The revision of the last committed position for this character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +79,8 @@ pub struct NewCharacterWithItems<'a> {
     pub character: &'a NewCharacter,
     pub slots: u8,
     pub items: &'a [NewItem],
+    /// Keys of the skills the character is born with, in list order.
+    pub skills: &'a [&'a str],
 }
 
 #[derive(Debug, Clone)]
@@ -197,7 +208,7 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_authority((account, CreationAuthority::Account), character, slots, &[])
+        self.create_character_with_authority((account, CreationAuthority::Account), character, slots, Grants::NONE)
             .await
     }
 
@@ -209,8 +220,13 @@ impl Database {
         character: &NewCharacter,
         slots: u8,
     ) -> Result<Creation, StorageError> {
-        self.create_character_with_authority((account, CreationAuthority::Session(token)), character, slots, &[])
-            .await
+        self.create_character_with_authority(
+            (account, CreationAuthority::Session(token)),
+            character,
+            slots,
+            Grants::NONE,
+        )
+        .await
     }
 
     /// Allocates a receipt before starting the transaction that creates the character.
@@ -242,7 +258,11 @@ impl Database {
             token,
             operation: draft.receipt.0,
         };
-        self.create_character_with_authority((account, authority), draft.character, draft.slots, draft.items)
+        let grants = Grants {
+            items: draft.items,
+            skills: draft.skills,
+        };
+        self.create_character_with_authority((account, authority), draft.character, draft.slots, grants)
             .await
     }
 
@@ -251,7 +271,7 @@ impl Database {
         (account, authority): (AccountId, CreationAuthority),
         character: &NewCharacter,
         slots: u8,
-        items: &[NewItem],
+        grants: Grants<'_>,
     ) -> Result<Creation, StorageError> {
         let operation = authority.operation();
         let mut transaction = self.lock_transaction("create_character").await?;
@@ -266,8 +286,9 @@ impl Database {
         };
         let created = created.read()?;
         if let Some(operation) = operation {
-            equipment::grant_starter_items(&mut transaction, operation, created.id, items).await?;
+            equipment::grant_starter_items(&mut transaction, operation, created.id, grants.items).await?;
         }
+        skills::grant_starting_skills(&mut transaction, created.id, grants.skills).await?;
         let commit = transaction
             .commit()
             .await
@@ -464,6 +485,19 @@ async fn lock_purge_candidates(connection: &mut PgConnection, older_than_days: u
     .map_err(|error| classify("lock_purge_candidates", &error))
 }
 
+/// What a character receives in the same transaction that creates it.
+struct Grants<'a> {
+    items: &'a [NewItem],
+    skills: &'a [&'a str],
+}
+
+impl Grants<'_> {
+    const NONE: Grants<'static> = Grants {
+        items: &[],
+        skills: &[],
+    };
+}
+
 enum CreationAuthority {
     Account,
     Session(SessionToken),
@@ -590,10 +624,10 @@ impl SummaryRow {
     fn read(self) -> Result<CharacterSummary, StorageError> {
         Ok(CharacterSummary {
             id: CharacterId(self.id),
-            slot: read_integer("slot", self.slot)?,
+            slot: read_integer("characters.slot", self.slot)?,
             name: self.name,
             class: self.class,
-            level: read_integer("level", self.level)?,
+            level: read_integer("characters.level", self.level)?,
             is_blocked: self.is_blocked,
         })
     }
@@ -631,21 +665,21 @@ impl CharacterRow {
             save_version: SaveVersion(self.save_version),
             name: self.name,
             class: self.class,
-            level: read_integer("level", self.level)?,
-            experience: read_integer("experience", self.experience)?,
-            unspent_stat_points: read_integer("unspent_stat_points", self.unspent_stat_points)?,
-            strength: read_integer("strength", self.strength)?,
-            agility: read_integer("agility", self.agility)?,
-            vitality: read_integer("vitality", self.vitality)?,
-            energy: read_integer("energy", self.energy)?,
-            command: read_integer("command", self.command)?,
+            level: read_integer("characters.level", self.level)?,
+            experience: read_integer("characters.experience", self.experience)?,
+            unspent_stat_points: read_integer("characters.unspent_stat_points", self.unspent_stat_points)?,
+            strength: read_integer("characters.strength", self.strength)?,
+            agility: read_integer("characters.agility", self.agility)?,
+            vitality: read_integer("characters.vitality", self.vitality)?,
+            energy: read_integer("characters.energy", self.energy)?,
+            command: read_integer("characters.command", self.command)?,
             current_health: self.current_health,
             current_mana: self.current_mana,
-            zen: read_integer("zen", self.zen)?,
-            map_number: read_integer("map_number", self.map_number)?,
-            position_x: read_integer("position_x", self.position_x)?,
-            position_y: read_integer("position_y", self.position_y)?,
-            facing_direction: read_integer("facing_direction", self.facing_direction)?,
+            zen: read_integer("characters.zen", self.zen)?,
+            map_number: read_integer("characters.map_number", self.map_number)?,
+            position_x: read_integer("characters.position_x", self.position_x)?,
+            position_y: read_integer("characters.position_y", self.position_y)?,
+            facing_direction: read_integer("characters.facing_direction", self.facing_direction)?,
             reputation: self.reputation,
             is_blocked: self.is_blocked,
             has_items_locked: self.has_items_locked,
@@ -654,8 +688,7 @@ impl CharacterRow {
 }
 
 fn read_integer<T: TryFrom<N>, N: Copy + std::fmt::Display>(column: &str, value: N) -> Result<T, StorageError> {
-    T::try_from(value)
-        .map_err(|_| StorageError::Failed(format!("characters.{column} holds {value}, which is out of range")))
+    T::try_from(value).map_err(|_| StorageError::Failed(format!("{column} holds {value}, which is out of range")))
 }
 
 #[cfg(test)]

@@ -1,10 +1,12 @@
 //! Reading a world's Luau rule and giving each run its budget.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use muna::Limits;
@@ -28,13 +30,23 @@ pub(crate) fn exhausted_budget(problem: &str, table: &str, memory_bytes: NonZero
         "memory error: not enough memory"
         | "runtime error: memory budget is too small for a Luau state"
         | "memory budget exceeded" => Some(false),
-        _ => cause.ends_with("-byte budget").then_some(false),
+        _ => None,
     });
+    let found = found.or_else(|| refused_source(problem, memory_bytes).then_some(false));
     match found {
         Some(true) => format!(" ({table}.execution_milliseconds = {})", duration.as_millis()),
         Some(false) => format!(" ({table}.memory_bytes = {memory_bytes})"),
         None => String::new(),
     }
+}
+
+// The refusal of this crate, alone or after a path; a script's error never starts with a bare path.
+fn refused_source(problem: &str, memory_bytes: NonZeroUsize) -> bool {
+    let refusal = SourceError::TooLarge(memory_bytes.get()).to_string();
+    let bare_path = |path: &str| path.contains(std::path::is_separator) && !path.contains(": ");
+    problem
+        .strip_suffix(&refusal)
+        .is_some_and(|before| before.is_empty() || before.strip_suffix(": ").is_some_and(bare_path))
 }
 
 /// Why a module's source could not be taken.
@@ -52,16 +64,37 @@ pub enum SourceError {
     Encoding(#[from] std::string::FromUtf8Error),
 }
 
-/// A module file that passed the boundary and is still to be read.
-#[derive(Debug)]
+/// A module file that passed the boundary and may still be unread.
+#[derive(Clone, Debug)]
 pub(crate) struct Opened {
-    /// The path asked for, before links are resolved.
-    pub(crate) configured: PathBuf,
-    handle: File,
+    source: Rc<Source>,
     /// Where the open file really is.
     pub(crate) file: PathBuf,
     /// The same for every name of one file.
     pub(crate) identity: FileId,
+}
+
+/// One file, held open so that its number cannot pass to another while its bytes are shared.
+#[derive(Debug)]
+struct Source {
+    handle: File,
+    text: OnceCell<String>,
+}
+
+impl Opened {
+    /// Each caller keeps its own budget, whether or not the bytes were already taken.
+    pub(crate) fn read(&self, maximum: usize) -> Result<String, SourceError> {
+        if let Some(text) = self.source.text.get() {
+            if text.len() > maximum {
+                return Err(SourceError::TooLarge(maximum));
+            }
+            return Ok(text.clone());
+        }
+        // A refused attempt leaves the cursor past the start.
+        (&self.source.handle).rewind()?;
+        let text = read_bounded(&self.source.handle, maximum)?;
+        Ok(self.source.text.get_or_init(|| text).clone())
+    }
 }
 
 #[cfg(unix)]
@@ -84,9 +117,11 @@ fn identity(_handle: &File, file: &Path) -> io::Result<FileId> {
     Ok(file.to_owned())
 }
 
-/// The only folder a world's modules may come from.
+/// One preparation's view of the only folder a world's modules may come from.
 pub(crate) struct Scripts {
     generation: PathBuf,
+    /// The files already taken, by each path that reached them.
+    seen: RefCell<BTreeMap<PathBuf, Opened>>,
     reads: RefCell<Vec<(PathBuf, String)>>,
 }
 
@@ -94,6 +129,7 @@ impl Scripts {
     pub(crate) fn of(generation: &Path) -> Self {
         Self {
             generation: generation.to_owned(),
+            seen: RefCell::default(),
             reads: RefCell::default(),
         }
     }
@@ -103,42 +139,69 @@ impl Scripts {
     }
 
     pub(crate) fn read(&self, path: &Path, maximum: usize) -> Result<String, SourceError> {
-        self.read_opened(&self.open(path)?, maximum)
+        self.read_opened((path, &self.open(path)?), maximum)
     }
 
     /// Every text taken is kept, so a reload can tell whether a module changed.
-    pub(crate) fn read_opened(&self, opened: &Opened, maximum: usize) -> Result<String, SourceError> {
-        let text = read_bounded(&opened.handle, maximum)?;
-        self.reads.borrow_mut().push((opened.configured.clone(), text.clone()));
+    pub(crate) fn read_opened(&self, (path, opened): (&Path, &Opened), maximum: usize) -> Result<String, SourceError> {
+        let text = opened.read(maximum)?;
+        self.reads.borrow_mut().push((path.to_owned(), text.clone()));
         Ok(text)
     }
 
+    /// Each module's configured path and text, in the order they were read.
+    pub(crate) fn reads(&self) -> Vec<(PathBuf, String)> {
+        self.reads.borrow().clone()
+    }
+
+    /// A path keeps the file it first reached, even if another one takes its name.
     pub(crate) fn open(&self, path: &Path) -> Result<Opened, SourceError> {
+        if let Some(seen) = self.seen(path) {
+            return Ok(seen);
+        }
         let resolved = path.canonicalize()?;
+        let opened = match self.seen(&resolved) {
+            Some(seen) => seen,
+            None => self.open_new(&resolved)?,
+        };
+        self.seen.borrow_mut().insert(path.to_owned(), opened.clone());
+        Ok(opened)
+    }
+
+    fn seen(&self, path: &Path) -> Option<Opened> {
+        self.seen.borrow().get(path).cloned()
+    }
+
+    fn open_new(&self, resolved: &Path) -> Result<Opened, SourceError> {
         // A literal `scripts` under the real generation: a linked folder cannot move the boundary.
         let folder = self.generation.canonicalize()?.join("scripts");
         let outside = || SourceError::Outside(content::diagnostic_path(&self.generation.join("scripts")));
         if !resolved.starts_with(&folder) {
             return Err(outside());
         }
-        let handle = open_regular(&resolved)?;
+        let handle = open_regular(resolved)?;
         // The name can be swapped after that check, so the opened file is judged again.
-        let file = opened_path(&handle, &resolved)?;
+        let file = opened_path(&handle, resolved)?;
         if !file.starts_with(&folder) {
             return Err(outside());
         }
         let identity = identity(&handle, &file)?;
-        Ok(Opened {
-            configured: path.to_owned(),
-            handle,
-            file,
-            identity,
-        })
+        let source = self.shared(&identity).unwrap_or_else(|| {
+            Rc::new(Source {
+                handle,
+                text: OnceCell::new(),
+            })
+        });
+        let opened = Opened { source, file, identity };
+        self.seen.borrow_mut().insert(resolved.to_owned(), opened.clone());
+        Ok(opened)
     }
 
-    /// Each module's configured path and text, in the order they were read.
-    pub(crate) fn into_reads(self) -> Vec<(PathBuf, String)> {
-        self.reads.into_inner()
+    /// Another name of a file already taken shares its bytes.
+    fn shared(&self, identity: &FileId) -> Option<Rc<Source>> {
+        let seen = self.seen.borrow();
+        let same = seen.values().find(|earlier| earlier.identity == *identity);
+        same.map(|earlier| Rc::clone(&earlier.source))
     }
 }
 
@@ -178,7 +241,8 @@ fn read_bounded(file: &File, maximum: usize) -> Result<String, SourceError> {
     Ok(String::from_utf8(bytes)?)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests {
     use super::*;
 
@@ -196,5 +260,98 @@ mod tests {
         let opened = opened_path(&file, &real.join("link")).expect("a name");
         std::fs::remove_dir_all(&folder).expect("remove the folder");
         assert_eq!(opened, real.join("first"));
+    }
+
+    /// A generation folder whose `scripts/` holds `rule.luau` with the text `first`.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(label: &str) -> Self {
+            let root = std::env::temp_dir().join(format!("mu-world-once-{}-{label}", std::process::id()));
+            std::fs::create_dir_all(root.join("scripts")).expect("create the folder");
+            let folder = Self(root);
+            folder.write("rule.luau", "first");
+            folder
+        }
+
+        fn path(&self, name: &str) -> PathBuf {
+            self.0.join("scripts").join(name)
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            std::fs::write(self.path(name), text).expect("write");
+        }
+
+        /// Puts another file under the name, as an editor or a deploy does.
+        fn replace(&self, name: &str, text: &str) {
+            self.write("incoming", text);
+            std::fs::rename(self.path("incoming"), self.path(name)).expect("rename");
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_replaced_file_is_read_again_only_by_the_next_preparation() {
+        let folder = Folder::new("replaced");
+        let scripts = Scripts::of(&folder.0);
+        let rule = folder.path("rule.luau");
+        assert_eq!(scripts.read(&rule, 64).expect("first reading"), "first");
+        folder.replace("rule.luau", "second");
+
+        assert_eq!(scripts.read(&rule, 64).expect("same preparation"), "first");
+        let next = Scripts::of(&folder.0).read(&rule, 64);
+        assert_eq!(next.expect("next preparation"), "second");
+    }
+
+    #[test]
+    fn every_name_of_a_file_gives_the_bytes_already_taken() {
+        let folder = Folder::new("names");
+        let rule = folder.path("rule.luau");
+        std::os::unix::fs::symlink(&rule, folder.path("linked.luau")).expect("link");
+        std::fs::hard_link(&rule, folder.path("hard.luau")).expect("hard link");
+        let scripts = Scripts::of(&folder.0);
+        let first = scripts.open(&folder.path("linked.luau")).expect("first name");
+        assert_eq!(first.read(64).expect("first reading"), "first");
+        // Written in place, so only a second reading could show it.
+        folder.write("rule.luau", "edited");
+
+        for name in ["rule.luau", "../scripts/rule.luau", "hard.luau"] {
+            let opened = scripts.open(&folder.path(name)).expect(name);
+            assert_eq!(opened.identity, first.identity, "{name}");
+            assert_eq!(opened.read(64).expect(name), "first", "{name}");
+        }
+    }
+
+    #[test]
+    fn a_link_pointed_elsewhere_keeps_its_first_file() {
+        let folder = Folder::new("retargeted");
+        folder.write("other.luau", "other");
+        let link = folder.path("linked.luau");
+        std::os::unix::fs::symlink(folder.path("rule.luau"), &link).expect("link");
+        let scripts = Scripts::of(&folder.0);
+        assert_eq!(scripts.read(&link, 64).expect("first reading"), "first");
+        std::fs::remove_file(&link).expect("unlink");
+        std::os::unix::fs::symlink(folder.path("other.luau"), &link).expect("relink");
+
+        assert_eq!(scripts.read(&link, 64).expect("same preparation"), "first");
+    }
+
+    #[test]
+    fn each_reader_keeps_its_own_source_budget() {
+        let folder = Folder::new("budgets");
+        let rule = folder.path("rule.luau");
+        let scripts = Scripts::of(&folder.0);
+        let refused = scripts.read(&rule, 4);
+        assert!(matches!(refused, Err(SourceError::TooLarge(4))), "{refused:?}");
+        folder.replace("rule.luau", "second");
+
+        assert_eq!(scripts.read(&rule, 5).expect("a wider budget"), "first");
+        let refused = scripts.read(&rule, 4);
+        assert!(matches!(refused, Err(SourceError::TooLarge(4))), "{refused:?}");
     }
 }
