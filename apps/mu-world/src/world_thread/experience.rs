@@ -403,8 +403,10 @@ impl Simulation {
     // No worker keeps the count, so the published figures do.
     fn go_without_experience(&mut self, zen: Option<ZenDraw>) {
         self.experience_stats.send_modify(|stats| stats.without_experience += 1);
-        if let Some(draw) = zen {
-            self.lose_zen(&draw);
+        if zen.is_some()
+            && let Some(loot) = &mut self.monster_loot
+        {
+            loot.count_unpaid_zen();
         }
     }
 

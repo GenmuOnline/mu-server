@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use content::Generation;
+use content::{Generation, LootRule, VipCatalog};
+use game::loot::MonsterDropRules;
 use game::skills::AreaLimits;
 use game::{ExperienceWaiting, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
@@ -54,7 +55,12 @@ impl Simulation {
             shops,
             attacks,
             experience,
-            monster_loot: monster_loot(generation),
+            monster_loot: monster_loot(
+                generation.game_rules().loot.for_monsters(),
+                generation.game_rules().loot.for_zen(),
+                &generation.vip,
+                generation.game_rules().progression.is_some(),
+            ),
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
@@ -139,13 +145,21 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     Ok(world)
 }
 
-fn monster_loot(generation: &Generation) -> Option<MonsterLoot> {
-    let loot = &generation.game_rules().loot;
-    let Some(rules) = loot.for_monsters() else {
+fn monster_loot(
+    drops: Option<MonsterDropRules>,
+    zen: LootRule,
+    vip: &VipCatalog,
+    pays_experience: bool,
+) -> Option<MonsterLoot> {
+    let Some(rules) = drops else {
         tracing::warn!("the game profile declares no [loot.monsters]: monsters leave nothing");
         return None;
     };
-    Some(MonsterLoot::new(rules, loot.for_zen(), generation.vip.clone()))
+    // Told here once, because the deaths only count it.
+    if !pays_experience {
+        tracing::warn!("the generation declares no [progression]: monster Zen cannot be paid and is only counted");
+    }
+    Some(MonsterLoot::new(rules, zen, vip.clone()))
 }
 
 /// Loading the generation already requires both tables of the game profile.

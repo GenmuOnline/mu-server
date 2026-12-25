@@ -39,8 +39,13 @@ impl MonsterLoot {
         (self.zen_unpaid, self.drops_lost)
     }
 
-    fn lose_zen(&mut self, kill: KillId) {
+    /// For a world where nothing pays experience, which was already said at start.
+    pub(super) fn count_unpaid_zen(&mut self) {
         self.zen_unpaid += 1;
+    }
+
+    fn lose_zen(&mut self, kill: KillId) {
+        self.count_unpaid_zen();
         warn!(?kill, "Zen of a death lost without an experience proposal");
     }
 
@@ -137,8 +142,8 @@ impl Simulation {
         }
     }
 
-    /// For a death that no proposal will ever price.
-    pub(super) fn lose_zen(&mut self, draw: &ZenDraw) {
+    /// For a death that the worker left without a proposal.
+    fn lose_zen(&mut self, draw: &ZenDraw) {
         if let Some(loot) = &mut self.monster_loot {
             loot.lose_zen(draw.kill);
         }
