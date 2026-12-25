@@ -101,9 +101,7 @@ impl World {
         Ok(None)
     }
 
-    /// Gives a held skill its effect, paid from what the player has now.
-    ///
-    /// Death, a map change or losing the reach drops it without charging or opening a window.
+    /// Applies a held shot only if it still reaches and the caster can still pay.
     pub fn release(
         &mut self,
         player: PlayerId,
