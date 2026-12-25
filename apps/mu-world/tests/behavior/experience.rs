@@ -655,7 +655,7 @@ async fn enter_among(running: &Running, count: usize) -> (Player, Vec<[u8; 2]>) 
 }
 
 /// A rule that answers the startup samples and does `in_play` for any other monster.
-fn rule_that_in_play(in_play: &str) -> String {
+pub(super) fn rule_that_in_play(in_play: &str) -> String {
     format!(
         "MUna.on_monster_experience(function(kill, classes)
             if kill.monster_level ~= 6 then {in_play} end
