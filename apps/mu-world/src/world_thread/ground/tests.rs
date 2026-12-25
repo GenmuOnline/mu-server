@@ -1,5 +1,4 @@
-//! What a pickup still waiting in the inbox may reserve. The test plays the thread: nothing is
-//! handled until it empties the inbox.
+//! What a queued pickup may reserve; the test empties the inbox itself, in place of the thread.
 
 use std::net::SocketAddr;
 use std::num::{NonZeroU32, NonZeroUsize};

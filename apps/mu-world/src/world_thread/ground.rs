@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use game::items::ItemInstance;
@@ -129,6 +130,8 @@ pub enum GroundCommand {
         player: PlayerId,
         index: u16,
         key: u16,
+        /// Loot placed after this serial did not exist when the pickup was queued.
+        newest_loot: u64,
         reply: oneshot::Sender<GroundPickupLease>,
     },
     Release {
@@ -216,6 +219,7 @@ impl WorldHandle {
             player,
             index,
             key,
+            newest_loot: self.newest_loot.load(Ordering::Acquire),
             reply,
         }))
     }
@@ -297,8 +301,9 @@ impl Simulation {
                 player,
                 index,
                 key,
+                newest_loot,
                 reply,
-            } => self.reserve_pickup(player, index, key, reply),
+            } => self.reserve_pickup(player, index, (key, newest_loot), reply),
             GroundCommand::Release { player, ticket } => self.release_ground_hold(player, ticket),
             GroundCommand::FinishDrop {
                 reservation,
@@ -417,13 +422,24 @@ impl Simulation {
         }
     }
 
-    fn reserve_pickup(&mut self, player: PlayerId, index: u16, key: u16, reply: oneshot::Sender<GroundPickupLease>) {
+    fn reserve_pickup(
+        &mut self,
+        player: PlayerId,
+        index: u16,
+        (key, newest_loot): (u16, u64),
+        reply: oneshot::Sender<GroundPickupLease>,
+    ) {
         if reply.is_closed() || !self.can_hold_ground_player(player, index) {
             return;
         }
         let Some(reservation) = self.world.reserve_ground_pickup(player, key, self.now) else {
             return;
         };
+        // Its key passed to another pile while the request waited.
+        if matches!(reservation.item, GroundIdentity::Loot(serial) if serial > newest_loot) {
+            self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
+            return;
+        }
         let Some(goods) = self.pickup_goods(reservation.item) else {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             return;
@@ -466,6 +482,10 @@ impl Simulation {
         let placed = self.world.place_loot(drop.map, drop.cell, claim, &mut facts)?;
         self.ground_items.insert(placed.identity, drop.goods.floor_bytes());
         self.loot.insert(placed.identity, drop.goods);
+        // Before anyone is told of it, so that a pickup answering the news may take it.
+        if let GroundIdentity::Loot(serial) = placed.identity {
+            self.newest_loot.store(serial, Ordering::Release);
+        }
         self.send_facts(facts, None);
         Ok(placed)
     }

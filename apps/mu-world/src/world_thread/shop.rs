@@ -191,6 +191,7 @@ mod tests {
             movements: std::sync::Weak::new(),
             stopping: Arc::default(),
             turns: Arc::default(),
+            newest_loot: Arc::default(),
             completed,
             experience,
             last_message,

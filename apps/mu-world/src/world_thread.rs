@@ -297,6 +297,8 @@ pub struct WorldHandle {
     movements: Weak<MovementSlots>,
     stopping: Arc<AtomicBool>,
     turns: Arc<AtomicU64>,
+    /// Serial of the newest loot the world has placed, zero before the first.
+    newest_loot: Arc<AtomicU64>,
     completed: watch::Receiver<(Instant, Option<Duration>)>,
     experience: watch::Receiver<ExperienceStats>,
     last_message: watch::Receiver<&'static str>,
@@ -613,6 +615,7 @@ fn simulation(
         movements: Arc::downgrade(&movements),
         stopping: Arc::default(),
         turns: Arc::clone(&turns),
+        newest_loot: Arc::default(),
         names,
         count,
         #[cfg(all(test, feature = "obfuscation"))]
@@ -636,6 +639,7 @@ fn simulation(
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
         loot: BTreeMap::new(),
+        newest_loot: Arc::clone(&handle.newest_loot),
         ground_holds: BTreeMap::new(),
         trades: game::trade::TradeBook::new(),
         trade_reservations: BTreeMap::new(),
@@ -963,6 +967,7 @@ struct Simulation {
     ground_items: BTreeMap<GroundIdentity, [u8; 7]>,
     ground_instances: BTreeMap<GroundIdentity, ground::GroundInstance>,
     loot: BTreeMap<GroundIdentity, LootGoods>,
+    newest_loot: Arc<AtomicU64>,
     ground_holds: BTreeMap<PlayerId, u64>,
     trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
