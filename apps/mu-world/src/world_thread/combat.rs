@@ -81,7 +81,6 @@ impl Simulation {
             queue.iter().find_map(|movement| match movement {
                 Movement::Attack(swing) => Some(swing.received),
                 Movement::Cast(queued) => Some(queued.received),
-                Movement::Summon(queued) => Some(queued.received),
                 _ => None,
             })
         });

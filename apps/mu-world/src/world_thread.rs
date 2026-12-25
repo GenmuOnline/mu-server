@@ -952,13 +952,6 @@ struct Moved {
     jumps: Vec<(PlayerId, Jump)>,
 }
 
-impl Moved {
-    fn note_deaths(&mut self, facts: &[Fact]) {
-        self.kills.extend(experience::kills_in(facts));
-        self.expired.extend(experience::expired_in(facts));
-    }
-}
-
 struct Simulation {
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
@@ -1517,7 +1510,7 @@ impl Simulation {
                 }
             }
             Movement::Teleport(_) => self.refuse_teleport(player),
-            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) | Movement::Summon(_) => {}
+            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) => {}
         }
     }
 
@@ -1530,14 +1523,11 @@ impl Simulation {
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
 
-    /// Like an attack, the target is bound on arrival; a summon skill has none to bind.
+    /// Like an attack, the target is bound on arrival.
     fn queue_cast(&mut self, request: CastRequest) {
         let (player, index) = (request.player, request.player_index);
-        let movement = match summons::QueuedSummon::admit(&self.skills(), &request) {
-            Some(summon) => Movement::Summon(summon),
-            None => Movement::Cast(QueuedCast::admit(&self.world, request)),
-        };
-        self.queue_movement(player, movement, Some(index));
+        let queued = QueuedCast::admit(&self.world, request);
+        self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
     fn enter(
@@ -1785,8 +1775,7 @@ impl Simulation {
         self.land_monster_blows(facts);
         // After the monsters, so that a fallen owner's summon lands nothing.
         let felled = self.land_summon_blows(summon_blows);
-        let mut moved = self.play_movements(&mut lost_npcs);
-        moved.note_deaths(&felled);
+        let moved = self.play_movements(felled, &mut lost_npcs);
         // Paid before the wear, which may announce the values again.
         self.keep_payments(moved.paid);
         self.wear_weapons(moved.struck);
@@ -1808,8 +1797,7 @@ impl Simulation {
     }
 
     /// Each player's share of the turn; a jump ends it, so that what follows sees the new cell.
-    fn play_movements(&mut self, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
-        let mut moved = Moved::default();
+    fn play_movements(&mut self, mut moved: Moved, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
         let mut deliveries = Deliveries::new(
             &self.clients,
             &self.ground_items,
@@ -1843,7 +1831,8 @@ impl Simulation {
                     .closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 moved.struck.extend(struck.map(|struck| (player, struck)));
-                moved.note_deaths(&facts);
+                moved.kills.extend(experience::kills_in(&facts));
+                moved.expired.extend(experience::expired_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
                 deliveries.queue(&self.world, facts, None);
                 paid.inspect(|&left| deliveries.push(player, mana_left(left)));
