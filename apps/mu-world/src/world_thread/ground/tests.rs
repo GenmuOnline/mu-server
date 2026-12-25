@@ -104,7 +104,7 @@ impl Floor {
 
     fn ask_having_seen(&self, key: u16, seen: u64) -> oneshot::Receiver<GroundPickupLease> {
         let (reply, lease) = oneshot::channel();
-        let queued = self.handle.queue_ground_pickup(self.player, INDEX, key, seen, reply);
+        let queued = self.handle.queue_ground_pickup(self.player, INDEX, (key, seen), reply);
         assert!(queued.is_ok());
         lease
     }

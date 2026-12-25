@@ -134,9 +134,7 @@ impl PresenceSession {
         self.ground_request(Request::Drop(request), index, open).await
     }
 
-    pub(crate) async fn pick_up_ground_item(&self, request: PickUpItem, index: u16, open: bool) -> Flow {
-        // Read before admission: from here on its key may pass to something else.
-        let seen = self.presence.0.world.ground_revision();
+    pub(crate) async fn pick_up_ground_item(&self, request: PickUpItem, index: u16, open: bool, seen: u64) -> Flow {
         self.ground_request(Request::PickUp(request, seen), index, open).await
     }
 
@@ -223,7 +221,7 @@ impl PresenceSession {
                 .presence
                 .0
                 .world
-                .queue_ground_pickup(player, index, pickup.index, *seen, reply);
+                .queue_ground_pickup(player, index, (pickup.index, *seen), reply);
         }
     }
 }

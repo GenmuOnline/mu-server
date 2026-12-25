@@ -210,7 +210,7 @@ impl WorldHandle {
 
     pub async fn reserve_ground_pickup(&self, player: PlayerId, index: u16, key: u16) -> Option<GroundPickupLease> {
         let (reply, received) = oneshot::channel();
-        self.queue_ground_pickup(player, index, key, self.ground_revision(), reply)
+        self.queue_ground_pickup(player, index, (key, self.ground_revision()), reply)
             .ok()?;
         received.await.ok()
     }
@@ -225,8 +225,7 @@ impl WorldHandle {
         &self,
         player: PlayerId,
         index: u16,
-        key: u16,
-        seen: u64,
+        (key, seen): (u16, u64),
         reply: oneshot::Sender<GroundPickupLease>,
     ) -> Result<(), WorldGone> {
         self.send(ToWorld::Ground(GroundCommand::PickUp {

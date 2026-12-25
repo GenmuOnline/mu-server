@@ -1005,9 +1005,11 @@ impl GameSession {
         let (State::LoggedIn(presence, _, Some(_)), Some(slot)) = (&self.state, &self.slot) else {
             return Flow::Close(CloseReason::BadPacket);
         };
+        // Read as the request arrives: from here on its key may pass to something else.
+        let seen = self.services.game.playing.world.ground_revision();
         let _request = presence.handling_character_request();
         let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
-        presence.pick_up_ground_item(request, slot.index(), open).await
+        presence.pick_up_ground_item(request, slot.index(), open, seen).await
     }
 
     async fn turn(&self, request: game::ActionRequest) -> Flow {

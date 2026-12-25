@@ -189,8 +189,6 @@ impl Simulation {
         if snapshot.is_cancelled() {
             return None;
         }
-        // Advanced before the client hears of the move, so that what it asks next is newer.
-        let changed_map_at = (from != map).then(|| self.advance_ground_revision());
         // A refused transition leaves the traveler at their original position.
         let outbox = connection.outbox.clone();
         outbox.push_all(packets).ok()?;
@@ -202,20 +200,27 @@ impl Simulation {
                 outbox.close();
             })
             .ok()?;
+        // Once moved and before the new floor is shown: what was asked until now meant the old map.
+        if from != map {
+            self.date_map_change(player);
+        }
         if let Some(paths) = self.pending.remove(&player) {
             self.movements.release(player, paths.len());
         }
         self.clear_npc_interaction(player);
-        if let Some(revision) = changed_map_at
-            && let Some(Client {
-                attachment: Attachment::Online(connection),
-                ..
-            }) = self.clients.get_mut(&player)
+        self.send_facts(facts, None);
+        Some(())
+    }
+
+    fn date_map_change(&mut self, player: PlayerId) {
+        let revision = self.advance_ground_revision();
+        if let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get_mut(&player)
         {
             connection.changed_map_at = revision;
         }
-        self.send_facts(facts, None);
-        Some(())
     }
 }
 
