@@ -878,13 +878,15 @@ Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/summons.rs) parte
 
 ### 26. Formar y deshacer un grupo
 
-**Archivos.** `crates/game/src/party.rs`. `protocols/custom-1.02.09/game/{party-request.toml,party-answer.toml,party-result.toml,party-list.toml,party-leave.toml}`. `apps/mu-world/src/world_thread/party.rs`.
+**Archivos.** [Reglas de grupo](../../../crates/game/src/party.rs), [perfil](../../../crates/content/src/profile/party.rs), [mensajes P29–P36](../../../docs/protocols/custom-1.02.09/game/party-list.md), [sesión](../../../apps/mu-world/src/session/party.rs) e [hilo del mundo](../../../apps/mu-world/src/world_thread/party.rs).
 
 **Interfaz.** `Parties` vive en memoria del mundo. `invite`, `answer`, `leave` y `expel` devuelven hechos para cada miembro. Los topes salen del perfil: 5 miembros, 130 niveles de diferencia y 5 s de invitación.
 
-- [ ] Dos jugadores a la vista forman un grupo. El sexto invitado se rechaza. Una diferencia de 131 niveles se rechaza y una de 130 no.
-- [ ] La invitación vence a los 5 s. Invitar a quien ya tiene grupo, a uno mismo o a alguien fuera de la vista se rechaza con el resultado de la evidencia.
-- [ ] Si se va el líder, el grupo sigue con el miembro siguiente o se disuelve si queda uno, según la evidencia. Un miembro sin conexión conserva su lugar los 60 s y lo pierde al salir del mundo.
+- [x] Dos jugadores que se ven forman un grupo. El cupo se comprueba al aceptar. Con el perfil del repack se rechaza al sexto. Una diferencia de 131 niveles se rechaza y una de 130 se admite ([pruebas de invitación](../../../apps/mu-world/tests/behavior/party/invitations.rs)).
+- [x] El [reloj de la invitación](../../../apps/mu-world/src/world_thread/party/tests.rs) admite la respuesta a los 4.999 ms y la rechaza a los 5.000 ms. Invitar a alguien que ya tiene grupo da 4. Para uno mismo o un jugador fuera de la vista mutua se eligió 3. Falta observar esos dos casos en el original ([F72](../evidencia/etapa-4.md#grupo) y [diferencias](../../differences.md#party-membership)).
+- [x] El grupo se disuelve si sale el líder o si eran dos. En los demás casos los restantes conservan su lugar, según F73. Un corte conserva el lugar durante la reserva de reconexión, de 60 s en el ejemplo. Salir del mundo lo libera. Las [pruebas de salida](../../../apps/mu-world/tests/behavior/party/membership.rs) acortan la reserva a un segundo para probar el vencimiento.
+
+**Pendiente del bloque de grupos.** La pertenencia permite identificar compañeros. Queda aplicarles las [mejoras de grupo](../habilidades.md#lo-que-trae-la-tarea-24) de Soul Barrier, Greater Fortitude e Increase Critical Damage y resolver Teleport Ally y Summon Party. La vida periódica, la XP y el botín tienen sus propias comprobaciones en las tareas 27 y 28.
 
 ### 27. Compartir la vida y la XP del grupo
 
