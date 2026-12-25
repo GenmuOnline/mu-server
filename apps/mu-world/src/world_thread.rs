@@ -1017,6 +1017,20 @@ fn collect_npc_losses(facts: &[Fact], lost: &mut Vec<(PlayerId, Vec<u16>)>) {
     }
 }
 
+/// Queues what a movement told, with what it cost before or after it.
+fn tell(
+    deliveries: &mut Deliveries<'_>,
+    world: &World,
+    facts: Vec<Fact>,
+    (player, paid, cost_first): (PlayerId, Option<Vitals>, bool),
+) {
+    let cost = paid.map(mana_left);
+    let (before, after) = if cost_first { (cost, None) } else { (None, cost) };
+    before.into_iter().for_each(|packet| deliveries.push(player, packet));
+    deliveries.queue(world, facts, None);
+    after.into_iter().for_each(|packet| deliveries.push(player, packet));
+}
+
 fn reply_if_present<T>(reply: oneshot::Sender<T>, value: Option<T>) {
     if let Some(value) = value {
         let _ = reply.send(value);
@@ -1546,10 +1560,10 @@ impl Simulation {
     /// The target is bound on arrival, before the turns that may replace the monster.
     fn queue_attack(&mut self, mut request: AttackRequest) {
         let mut swing = Swing::admit(&self.world, &request);
-        if let Some(change) = request.emptied.take() {
-            if let Some((armed, revision)) = self.empty_hand(request.player, change) {
-                swing.keep(armed, revision);
-            }
+        if let Some(change) = request.emptied.take()
+            && let Some((armed, revision)) = self.empty_hand(request.player, change)
+        {
+            swing.keep(armed, revision);
         }
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
@@ -1894,11 +1908,7 @@ impl Simulation {
                 moved.kills.extend(experience::kills_in(&facts));
                 moved.expired.extend(experience::expired_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
-                let cost = paid.map(mana_left);
-                let (before, after) = if cost_first { (cost, None) } else { (None, cost) };
-                before.into_iter().for_each(|packet| deliveries.push(player, packet));
-                deliveries.queue(&self.world, facts, None);
-                after.into_iter().for_each(|packet| deliveries.push(player, packet));
+                tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
                 purse = paid.or(purse);
             }
             moved.paid.extend(purse.map(|left| (player, left)));
