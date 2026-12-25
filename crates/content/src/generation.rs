@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use game::items::ItemCatalog;
 use game::skills::SkillCatalog;
-use game::{MapNumber, MapRules, VisibilityUpdate};
+use game::{ClassKey, LevelPoints, MapNumber, MapRules, VisibilityUpdate};
 use regex::Regex;
 use serde::Deserialize;
 use toml::Spanned;
@@ -14,9 +14,10 @@ use crate::classes::grants::StarterGrant;
 use crate::classes::{self, ClassContent, ClassData, ClassOverride};
 use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
+use crate::muna::{MunaSection, MunaSettings};
 use crate::profile::{
     self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
-    RecoveryLayer, RewardLayer, SkillsLayer, Table,
+    ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
@@ -61,6 +62,15 @@ pub struct Generation {
     pub wear: Option<WearSettings>,
 }
 
+/// One world's reading of its generation and settings.
+#[derive(Debug)]
+pub struct ServerContent {
+    /// The generation with the world's settings applied.
+    pub generation: Generation,
+    /// What the settings ask of MUna, absent without a `[muna]` section.
+    pub muna: Option<MunaSettings>,
+}
+
 /// Rules for creating characters on an account.
 #[derive(Debug)]
 pub struct CharacterRules {
@@ -84,6 +94,7 @@ struct Manifest {
     skills: Option<Table<SkillsLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
+    progression: Option<Table<ProgressionLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +116,8 @@ struct ServerSettings {
     skills: Option<Table<SkillsLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
+    muna: Option<MunaSection>,
+    progression: Option<Table<ProgressionLayer>>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -120,13 +133,14 @@ pub fn load_for_world(
     game_profile: &str,
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
-) -> Result<Generation, ContentError> {
-    let mut generation = load_for_database(folder, game_profile, settings, vip_profile)?;
+) -> Result<ServerContent, ContentError> {
+    let mut server = load_for_database(folder, game_profile, settings, vip_profile)?;
+    let generation = &mut server.generation;
     let content = folder.join("content");
     let (monsters, spawns) = spawns::load(&content, &generation.maps)?;
     generation.check_summonable(content.join("monsters.toml"), &monsters)?;
     (generation.monsters, generation.spawns) = (monsters, spawns);
-    Ok(generation)
+    Ok(server)
 }
 
 /// Like [`load_for_world`], without reading the monster files: the population arrives later.
@@ -135,7 +149,7 @@ pub fn load_for_database(
     game_profile: &str,
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
-) -> Result<Generation, ContentError> {
+) -> Result<ServerContent, ContentError> {
     let source = Source::open(folder.join("generation.toml"))?;
     let manifest: Manifest = source.parse()?;
     let game_profile_source = profile::open(folder, game_profile)?;
@@ -165,12 +179,9 @@ pub fn load_for_database(
     rules.apply_skills(manifest.skills);
     rules.apply_recovery(&source, manifest.recovery, &items)?;
     rules.apply_death(&source, manifest.death)?;
-    rules.apply_profile(&game_profile_source, &items)?;
-    let settings = settings
-        .map(|path| ServerSettings::load(path, &mut rules, &items))
-        .transpose()?;
-    let game_rules = rules.resolve(&game_profile_source, &items)?;
-    check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
+    rules.apply_progression(&source, manifest.progression, &classes)?;
+    let catalogs = (&items, classes.as_slice());
+    let (game_rules, settings) = resolve_rules(rules, &game_profile_source, settings, catalogs, &maps)?;
     let mut generation = Generation {
         name,
         protocol,
@@ -191,11 +202,12 @@ pub fn load_for_database(
         game_rules,
         wear: wear::load(&content)?,
     };
-    if let Some((source, settings)) = settings {
-        generation.apply_settings(&source, max_step_milliseconds, settings)?;
-    }
+    let muna = settings
+        .map(|(source, settings)| generation.apply_settings(&source, max_step_milliseconds, settings))
+        .transpose()?
+        .flatten();
     rebuild_kits(&mut generation.classes, &generation.items)?;
-    Ok(generation)
+    Ok(ServerContent { generation, muna })
 }
 
 fn vip_catalog(
@@ -214,7 +226,12 @@ fn vip_catalog(
 }
 
 impl ServerSettings {
-    fn load(path: &Path, rules: &mut GameRuleLayers, items: &ItemCatalog) -> Result<(Source, Self), ContentError> {
+    fn load(
+        path: &Path,
+        rules: &mut GameRuleLayers,
+        items: &ItemCatalog,
+        classes: &[ClassData],
+    ) -> Result<(Source, Self), ContentError> {
         let source = Source::open(path.to_owned())?;
         let mut settings: Self = source.parse()?;
         rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
@@ -224,8 +241,28 @@ impl ServerSettings {
         rules.apply_monsters(&source, settings.monsters.take())?;
         rules.apply_recovery(&source, settings.recovery.take(), items)?;
         rules.apply_death(&source, settings.death.take())?;
+        rules.apply_progression(&source, settings.progression.take(), classes)?;
         Ok((source, settings))
     }
+}
+
+type Settings = Option<(Source, ServerSettings)>;
+
+/// Adds the profile and the world's settings over the generation's layers.
+fn resolve_rules(
+    mut rules: GameRuleLayers,
+    profile: &Source,
+    settings: Option<&Path>,
+    (items, classes): (&ItemCatalog, &[ClassData]),
+    maps: &BTreeMap<MapNumber, MapRules>,
+) -> Result<(GameRules, Settings), ContentError> {
+    rules.apply_profile(profile, items, classes)?;
+    let settings = settings
+        .map(|path| ServerSettings::load(path, &mut rules, items, classes))
+        .transpose()?;
+    let game_rules = rules.resolve(profile, items, classes)?;
+    check_respawn_areas(profile, &game_rules, maps)?;
+    Ok((game_rules, settings))
 }
 
 // A map without an area would leave its dead there for good.
@@ -275,6 +312,19 @@ impl Generation {
         &self.game_rules
     }
 
+    /// Swaps only the level-up points; refused unless they cover exactly the classes already ruled.
+    #[must_use]
+    pub fn replace_stat_points(&mut self, points: BTreeMap<ClassKey, LevelPoints>) -> bool {
+        let Some(progression) = &mut self.game_rules.progression else {
+            return false;
+        };
+        let same_classes = progression.stat_points.keys().eq(points.keys());
+        if same_classes {
+            progression.stat_points = points;
+        }
+        same_classes
+    }
+
     /// Prepares every class using the configured kits and only the supplied additions.
     pub fn starter_classes(&self, additions: &[StarterAddition]) -> Result<Vec<ClassData>, ContentError> {
         let mut classes = self.classes.clone();
@@ -294,9 +344,12 @@ impl Generation {
         Ok(classes)
     }
 
-    /// Publish the replacement only if both starter kits and newly available loot variants are valid.
+    /// Publish the replacement only if its potions, starter kits and newly available loot variants are valid.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
         let items = items::load(file, (&self.classes, &self.skills), Some(&self.items))?;
+        self.game_rules
+            .check_potions(&items)
+            .map_err(|reason| ContentError::unlocated(file, reason))?;
         let mut classes = self.classes.clone();
         rebuild_kits(&mut classes, &items)?;
         self.game_rules.loot.reload_items(&items)?;
@@ -310,7 +363,8 @@ impl Generation {
         source: &Source,
         max_step_milliseconds: u64,
         settings: ServerSettings,
-    ) -> Result<(), ContentError> {
+    ) -> Result<Option<MunaSettings>, ContentError> {
+        let muna = settings.muna.map(|section| section.read(source)).transpose()?;
         self.vip.apply(source, settings.vip)?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         for grant in settings.starter_grants {
@@ -328,7 +382,7 @@ impl Generation {
         if let Some(mode) = settings.visibility_update {
             self.visibility_update = mode.into();
         }
-        Ok(())
+        Ok(muna)
     }
 }
 
@@ -366,7 +420,7 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_monsters(&source, manifest.monsters)?;
     layers.apply_recovery(&source, manifest.recovery, &catalog)?;
-    let rules = layers.resolve(&source, &catalog)?;
+    let rules = layers.resolve(&source, &catalog, &classes)?;
 
     let rates = rules.rewards;
     let actual = [

@@ -53,7 +53,10 @@ async fn nothing_is_charged_or_asked_until_a_due_main_vault_is_read() {
     let without_main = [(1, 0), (2, 0), (3, 0)];
     let repeated = [(0, 50_000), (0, 50_000)];
     let read = [(0, 50_000), (1, 0), (2, 0), (3, 0)];
-    for losses in [rule(RAISES_IN_PLAY), DeathZen::prepare(None, None, 3).unwrap()] {
+    for losses in [
+        rule(RAISES_IN_PLAY),
+        DeathZen::prepare(None, &scripts(), None, 3).unwrap(),
+    ] {
         let (warnings, _subscriber) = capture(MODULE);
 
         for balances in [None, Some(&without_main[..]), Some(&repeated[..])] {
@@ -80,7 +83,7 @@ async fn a_failed_read_does_not_stop_a_world_that_takes_nothing_from_the_main_va
 
 #[test]
 fn vaults_are_read_only_when_a_rule_or_the_profile_needs_them() {
-    let plain = DeathZen::prepare(None, None, 3).unwrap();
+    let plain = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
     let main = main_rules();
     let none = flat_rules(1);
 
@@ -123,7 +126,7 @@ fn taken(carried: u64, vaults: &[(u16, u64)]) -> DeathCharge {
 
 #[tokio::test]
 async fn the_default_death_only_charges_the_backpack_without_reading_a_vault() {
-    let plain = DeathZen::prepare(None, None, 3).unwrap();
+    let plain = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
     let (warnings, _subscriber) = capture(MODULE);
 
     let charge = plain.charge(&flat_rules(1), account(10_000, None)).await;
@@ -136,7 +139,7 @@ async fn the_default_death_only_charges_the_backpack_without_reading_a_vault() {
 async fn a_missing_script_preserves_the_profiles_main_vault_charge() {
     let rules = main_rules();
     let config = settings(PathBuf::from("no-such-rule.luau"));
-    let missing = DeathZen::prepare(Some(&config), Some(&rules), 3).unwrap();
+    let missing = DeathZen::prepare(Some(&config), &scripts(), Some(&rules), 3).unwrap();
 
     let charge = missing.charge(&rules, account(10_000, Some(&[(0, 50_000)]))).await;
 

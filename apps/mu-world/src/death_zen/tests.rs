@@ -6,6 +6,7 @@ use muna::{DeathVault, DeathZenLoss};
 use tokio::sync::OwnedSemaphorePermit;
 
 use super::*;
+use crate::luau_module::Scripts;
 use crate::luau_module::captured_warnings::capture;
 
 mod account;
@@ -15,7 +16,7 @@ const SEVEN: &str = "MUna.on_death_zen_loss(function(death) if death.carried_zen
 
 #[tokio::test]
 async fn without_a_module_the_default_loss_applies() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
 
     assert!(!losses.is_scripted());
     assert_eq!(backpack(&losses, death(50)).await, 100);
@@ -24,7 +25,7 @@ async fn without_a_module_the_default_loss_applies() {
 #[tokio::test]
 async fn the_bundled_rule_keeps_the_default_loss() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1/scripts/death_zen_loss.luau");
-    let losses = DeathZen::prepare(Some(&settings(path)), Some(&flat_rules(1)), 3).unwrap();
+    let losses = DeathZen::prepare(Some(&settings(path)), &scripts(), Some(&flat_rules(1)), 3).unwrap();
 
     assert_eq!(backpack(&losses, death(50)).await, 100);
 }
@@ -115,7 +116,7 @@ async fn a_failed_rule_charges_the_percentage_of_the_level_and_rank_of_the_death
 
 #[tokio::test]
 async fn a_default_above_the_carried_zen_never_overdraws() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
     let death = DeathZenLoss {
         carried_zen: 40,
         ..death(50)
@@ -229,7 +230,7 @@ fn the_rule_must_answer_before_the_character_comes_back() {
     let mut settings = settings(PathBuf::from("slow.luau"));
     settings.execution_milliseconds = 5_000.try_into().unwrap();
 
-    let error = DeathZen::prepare(Some(&settings), Some(&flat_rules(1)), 3)
+    let error = DeathZen::prepare(Some(&settings), &scripts(), Some(&flat_rules(1)), 3)
         .err()
         .expect("the deadline reaches the respawn");
 
@@ -270,7 +271,7 @@ fn a_rule_that_overdraws_with_the_world_percentages_is_not_loaded() {
 
 #[test]
 fn a_rule_needs_a_game_profile_with_death_rules() {
-    let error = DeathZen::prepare(Some(&settings(PathBuf::from("death_zen.luau"))), None, 3)
+    let error = DeathZen::prepare(Some(&settings(PathBuf::from("death_zen.luau"))), &scripts(), None, 3)
         .err()
         .expect("there is no configured loss to fall back on");
 
@@ -281,7 +282,7 @@ fn a_rule_needs_a_game_profile_with_death_rules() {
 fn a_rule_path_that_is_not_a_regular_file_is_rejected() {
     let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
 
-    let error = DeathZen::prepare(Some(&settings(directory)), Some(&flat_rules(1)), 3)
+    let error = DeathZen::prepare(Some(&settings(directory)), &scripts(), Some(&flat_rules(1)), 3)
         .err()
         .expect("a directory is not a rule");
 
@@ -292,6 +293,7 @@ fn a_rule_path_that_is_not_a_regular_file_is_rejected() {
 async fn a_missing_rule_leaves_the_world_charging_the_configured_loss() {
     let losses = DeathZen::prepare(
         Some(&settings(PathBuf::from("no-such-rule.luau"))),
+        &scripts(),
         Some(&flat_rules(1)),
         3,
     )
@@ -346,6 +348,152 @@ async fn the_capped_amount_recipe_of_the_guide_works_on_any_backpack() {
     }
 }
 
+/// Prepares a rule as a world does, from a file of its own `scripts/`, under an outer guard.
+fn refused_at_start(label: &str, source: &str, memory_bytes: usize, milliseconds: u64) -> String {
+    let root = std::env::temp_dir().join(format!("mu-world-zen-{}-{label}", std::process::id()));
+    std::fs::create_dir_all(root.join("scripts")).expect("create the folder");
+    let path = root.join("scripts/death_zen.luau");
+    std::fs::write(&path, source).expect("write the rule");
+    let mut settings = settings(path);
+    settings.memory_bytes = NonZeroUsize::new(memory_bytes).unwrap();
+    settings.execution_milliseconds = milliseconds.try_into().unwrap();
+    let (finished, result) = std::sync::mpsc::channel();
+    let folder = root.clone();
+    std::thread::spawn(move || {
+        let losses = DeathZen::prepare(Some(&settings), &Scripts::of(&folder), Some(&flat_rules(1)), 3).unwrap();
+        let (warnings, _subscriber) = capture(MODULE);
+        losses.report_unloaded();
+        let scripted = losses.is_scripted();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let charged = runtime.block_on(backpack(&losses, death(50)));
+        let warnings = warnings.lock().unwrap().clone();
+        finished.send((scripted, charged, warnings))
+    });
+    let outcome = result.recv_timeout(Duration::from_secs(30));
+    let _ = std::fs::remove_dir_all(&root);
+    let (scripted, charged, warnings) = outcome.expect("the preparation must finish within the outer timeout");
+    assert_eq!((scripted, charged), (false, 100), "the configured loss applies");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    warnings.into_iter().next().unwrap()
+}
+
+#[test]
+fn a_rule_out_of_time_while_loading_names_the_limit() {
+    let source = "local key = 'token-abc123'\nwhile true do end";
+
+    let warning = refused_at_start("load-time", source, 4_194_304, 1_000);
+
+    assert!(warning.contains("time limit exceeded"), "{warning}");
+    assert!(
+        warning.contains("(death_zen_module.execution_milliseconds = 1000)"),
+        "{warning}"
+    );
+    assert!(!warning.contains("token-abc123"), "{warning}");
+}
+
+#[test]
+fn a_rule_out_of_time_in_a_startup_sample_names_the_limit() {
+    let source = "MUna.on_death_zen_loss(function() local key = 'token-abc123' while true do end end)";
+
+    let warning = refused_at_start("sample-time", source, 4_194_304, 1_000);
+
+    assert!(warning.contains("startup sample: time limit exceeded"), "{warning}");
+    assert!(
+        warning.contains("(death_zen_module.execution_milliseconds = 1000)"),
+        "{warning}"
+    );
+    assert!(!warning.contains("token-abc123"), "{warning}");
+}
+
+#[test]
+fn a_rule_out_of_memory_at_start_names_the_limit() {
+    let grow = "local kept = { 'token-abc123' } while true do kept[#kept + 1] = { #kept } end";
+    for (label, source) in [
+        ("load-memory", grow.to_owned()),
+        (
+            "sample-memory",
+            format!("MUna.on_death_zen_loss(function() {grow} end)"),
+        ),
+    ] {
+        let warning = refused_at_start(label, &source, 1_048_576, 4_000);
+
+        assert!(warning.contains("memory budget exceeded"), "{label}: {warning}");
+        assert!(
+            warning.contains("(death_zen_module.memory_bytes = 1048576)"),
+            "{label}: {warning}"
+        );
+        assert!(!warning.contains("token-abc123"), "{label}: {warning}");
+    }
+}
+
+#[test]
+fn a_budget_failure_keeps_its_line_and_names_its_limit() {
+    let time = " (death_zen_module.execution_milliseconds = 2000)";
+    let memory = " (death_zen_module.memory_bytes = 4194304)";
+    for (message, expected) in [
+        (
+            "runtime error: death_zen.luau:2: token-abc123\ntime limit exceeded",
+            format!("time limit exceeded at line 2{time}"),
+        ),
+        (
+            "memory error: not enough memory\nstack traceback:\n\tdeath_zen.luau:3: in ?",
+            format!("memory budget exceeded at line 3{memory}"),
+        ),
+        // A script that only quotes a budget has exhausted none.
+        (
+            "runtime error: death_zen.luau:1: not enough memory",
+            "memory budget exceeded at line 1".to_owned(),
+        ),
+    ] {
+        let cause = located_cause(message, "death_zen.luau", &settings(PathBuf::new()));
+
+        assert_eq!(cause, expected, "{message}");
+    }
+}
+
+#[test]
+fn a_compilation_past_its_deadline_names_the_limit_and_a_syntax_error_its_line() {
+    let settings = settings(PathBuf::new());
+    let failure = |source, deadline| {
+        let error = Module::compile("death_zen.luau", source, deadline)
+            .err()
+            .expect("a failure");
+        compile_cause(&error.message, "death_zen.luau", &settings)
+    };
+
+    let late = failure("local key = 'token-abc123'", Instant::now());
+    let broken = failure("local = 'token-abc123'", Instant::now() + Duration::from_secs(30));
+
+    assert_eq!(
+        late,
+        "time limit exceeded (death_zen_module.execution_milliseconds = 2000)"
+    );
+    assert_eq!(broken, "does not compile at line 1");
+}
+
+#[test]
+fn only_the_refusal_of_the_source_budget_names_the_memory_limit() {
+    let settings = settings(PathBuf::new());
+    let refusal = "Luau source exceeds the 4194304-byte budget";
+    let memory = " (death_zen_module.memory_bytes = 4194304)";
+
+    for real in [refusal.to_owned(), format!("scripts/death_zen.luau: {refusal}")] {
+        assert_eq!(exhausted(&real, &settings), memory, "{real}");
+    }
+    for quoted in [
+        "runtime error: death_zen.luau:1: invalid 8-byte budget".to_owned(),
+        format!("runtime error: death_zen.luau:1: {refusal}"),
+        format!("runtime error: {refusal}"),
+        format!("runtime error: scripts/death_zen.luau: {refusal}"),
+        "scripts/death_zen.luau: Luau source exceeds the 8-byte budget".to_owned(),
+    ] {
+        assert_eq!(exhausted(&quoted, &settings), "", "{quoted}");
+    }
+}
+
 fn load_error(source: &str, rules: &DeathRules) -> String {
     ScriptDeathZen::compile("death_zen.luau", source, &settings(PathBuf::new()), rules, 3)
         .err()
@@ -354,7 +502,7 @@ fn load_error(source: &str, rules: &DeathRules) -> String {
 
 #[tokio::test]
 async fn without_a_module_only_the_main_vault_percentage_reaches_the_vaults() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
 
     let taken = losses.losses(death(50), account()).await;
 
@@ -547,7 +695,7 @@ async fn a_rule_is_not_asked_about_a_vault_list_that_is_not_the_whole_account() 
 
 #[tokio::test]
 async fn without_a_rule_the_main_vault_alone_is_a_valid_list() {
-    let losses = DeathZen::prepare(None, None, 3).unwrap();
+    let losses = DeathZen::prepare(None, &scripts(), None, 3).unwrap();
     let (warnings, _subscriber) = capture(MODULE);
 
     let taken = losses.losses(death(50), vec![vault(0, 50_000, false, 500)]).await;
@@ -622,6 +770,10 @@ fn occupy(losses: &DeathZen) -> (OwnedSemaphorePermit, OwnedSemaphorePermit) {
     };
     let admitted = script.admitted.clone().try_acquire_owned().unwrap();
     (admitted, script.running.clone().try_acquire_owned().unwrap())
+}
+
+fn scripts() -> Scripts {
+    Scripts::of(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1"))
 }
 
 fn settings(path: PathBuf) -> DeathZenModuleConfig {

@@ -133,6 +133,27 @@ fn public_loot_rejects_positive_excellent_priority() {
 }
 
 #[test]
+fn a_world_lifetime_makes_room_for_a_longer_profile_priority() {
+    let scratch = Scratch::new("profile-group-priority");
+    let world = generation_copy(&scratch);
+    let profile = std::fs::read_to_string(scratch.0.join(PROFILE)).expect("read the copied profile");
+    let periods = "priority_seconds = 30\nlifetime_seconds = 60";
+    assert!(profile.contains(periods), "the profile is written another way");
+    let shortened = "priority_seconds = 30\nlifetime_seconds = 20";
+    scratch.write(PROFILE, &profile.replacen(periods, shortened, 1));
+    refuses(
+        &world,
+        &[
+            PROFILE,
+            "loot.priority_seconds (30) exceeds",
+            "loot.lifetime_seconds (20)",
+        ],
+    );
+    let world = with_settings(world, &scratch, "[loot]\nlifetime_seconds = 60");
+    assert_eq!(loot(&world, "kris", false), policy(LootAccess::Group, 30, 60));
+}
+
+#[test]
 fn zero_profile_lifetime_cannot_be_masked_by_the_world() {
     let scratch = Scratch::new("profile-zero-life");
     let world = generation_copy(&scratch);

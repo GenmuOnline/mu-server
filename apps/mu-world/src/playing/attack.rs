@@ -68,10 +68,12 @@ impl PlayingService {
         if !presence.admit_turn(playing.player).await {
             return Flow::Ignore;
         }
+        // The client's number stops here; the world only hears the key.
+        let skill = self.intro.skills.catalog.by_client_number(request.skill);
         let cast = CastRequest {
             player: playing.player,
             player_index: index,
-            skill: request.skill,
+            skill: skill.map(|kind| kind.key.clone()),
             target: request.target,
             received,
         };

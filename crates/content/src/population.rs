@@ -3,13 +3,13 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 
 use game::MonsterKind;
-use game::skills::SkillEffect;
+use game::skills::SkillAction;
 
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{ContentError, FileError, Generation, Source, escape_controls, spawns};
+use crate::{ContentError, Generation, Source, escape_controls, spawns};
 
 // NPCs and monsters share the client's actor indices.
 const ACTOR_CAPACITY: usize = 4799;
@@ -110,28 +110,25 @@ impl Generation {
 }
 
 impl Generation {
-    /// Refuses monsters that lack a species some skill summons: an elf would pay for nothing.
+    /// Refuses monsters that lack one some skill summons: an elf would pay for nothing.
     pub(crate) fn check_summonable(&self, path: PathBuf, monsters: &[MonsterKind]) -> Result<(), ContentError> {
         // A world with no monster at all is judged by whoever requires some.
         if monsters.is_empty() {
             return Ok(());
         }
-        let missing = self.skills().kinds().find_map(|skill| match skill.effect {
-            SkillEffect::Summon { species } if monsters.iter().all(|kind| kind.number != species) => {
-                Some((&skill.key.0, species))
+        let missing = self.skills().kinds().find_map(|skill| match &skill.action {
+            SkillAction::Summon { monster } if monsters.iter().all(|kind| kind.key != *monster) => {
+                Some((&skill.key.0, monster))
             }
-            SkillEffect::Summon { .. }
-            | SkillEffect::Targeted
-            | SkillEffect::TargetedThenListed { .. }
-            | SkillEffect::Around { .. }
-            | SkillEffect::Listed { .. }
-            | SkillEffect::Teleport { .. }
-            | SkillEffect::Support(_) => None,
+            SkillAction::Summon { .. }
+            | SkillAction::Damage(_)
+            | SkillAction::Support(_)
+            | SkillAction::Teleport { .. } => None,
         });
-        let Some((key, species)) = missing else {
+        let Some((key, monster)) = missing else {
             return Ok(());
         };
-        let reason = format!("skill {key:?} summons species {species}, which no monster defines");
+        let reason = format!("skill {key:?} summons {monster:?}, which no monster defines");
         Err(unlocated(path, reason))
     }
 }
@@ -152,5 +149,5 @@ fn source<T: DeserializeOwned, D: Serialize>(
 }
 
 fn unlocated(path: PathBuf, reason: String) -> ContentError {
-    ContentError(FileError::Unlocated { path, reason })
+    ContentError::unlocated(&path, reason)
 }

@@ -31,6 +31,7 @@ use crate::character_inventory::{
 };
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
+use crate::live_character::{EntryVip, LiveCharacter};
 use crate::presence::VaultActionGuard;
 use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, UseRules, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
@@ -103,7 +104,6 @@ pub(crate) struct Playing {
     pub(crate) player: PlayerId,
     pub(crate) inventory: SharedInventory,
     pub(crate) gm_active: bool,
-    pub(crate) level: u16,
 }
 
 impl PlayingService {
@@ -141,24 +141,23 @@ impl PlayingService {
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
-        name: &str,
+        (name, listed): (&str, Option<u16>),
     ) -> Result<Playing, Flow> {
         let intro = self.intro.clone();
         match presence
             .resume(name, move |character, position, inventory, combat| {
                 intro
-                    .write(character, position, inventory, combat)
+                    .write((character, listed), position, inventory, combat)
                     .inspect_err(log_write_failure)
                     .ok()
             })
             .await
         {
-            Resume::Resumed(player, inventory, level) => {
+            Resume::Resumed(player, inventory) => {
                 return Ok(Playing {
                     player,
                     inventory,
                     gm_active: false,
-                    level,
                 });
             }
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
@@ -182,7 +181,7 @@ impl PlayingService {
                 .map_err(|_| Flow::Close(CloseReason::Shutdown))?
                 .map_err(refuse_arrival)?;
         }
-        self.join(presence, slot, outbox, (character, arrival)).await
+        self.join(presence, slot, outbox, ((character, listed), arrival)).await
     }
 
     async fn join(
@@ -190,19 +189,20 @@ impl PlayingService {
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
-        (character, arrival): (StoredCharacter, Arrival),
+        ((character, listed), arrival): ((StoredCharacter, Option<u16>), Arrival),
     ) -> Result<Playing, Flow> {
-        let level = character.level;
         let position = PlayerPosition {
             map: arrival.map,
             cell: arrival.cell,
             facing: arrival.facing,
         };
-        let (loaded, combat) = self.load_inventory(&character).await?;
+        // Entering must not depend on a table the rest of the entry never reads.
+        let vip = presence.read_vip().await;
+        let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
-            .write(&character, position, packet, &combat)
+            .write((&character, listed), position, packet, &combat)
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         let settings = self
@@ -213,7 +213,10 @@ impl PlayingService {
         let game_master = self.claim_character(presence, &character).await?;
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
-        let tracked = Arc::new(character.clone());
+        let gear = Box::new(GearTracking {
+            inventory: inventory.clone(),
+            character: Arc::new(character.clone()),
+        });
         let (_request, introduce) = presence
             .prepare_entry(character, inventory.clone(), (settings, death), intro)
             .await;
@@ -228,6 +231,7 @@ impl PlayingService {
                 trade_link: presence.trade_link(),
                 death: death_handle,
                 game_master,
+                gear,
                 introduce,
                 entered,
             })
@@ -236,12 +240,10 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
-        self.track_gear(player, &inventory, tracked)?;
         Ok(Playing {
             player,
             inventory,
             gm_active: false,
-            level,
         })
     }
 
@@ -266,21 +268,6 @@ impl PlayingService {
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 
-    fn track_gear(
-        &self,
-        player: PlayerId,
-        inventory: &SharedInventory,
-        character: Arc<StoredCharacter>,
-    ) -> Result<(), Flow> {
-        let gear = Box::new(GearTracking {
-            inventory: inventory.clone(),
-            character,
-        });
-        self.world
-            .send(ToWorld::Wear { player, gear })
-            .map_err(|_| Flow::Close(CloseReason::Shutdown))
-    }
-
     /// Binds the session to the character and returns whether monsters must ignore its account.
     async fn claim_character(&self, presence: &PresenceSession, character: &StoredCharacter) -> Result<bool, Flow> {
         if !presence.release_retained().await {
@@ -295,7 +282,11 @@ impl PlayingService {
         Ok(presence.is_game_master().await)
     }
 
-    async fn load_inventory(&self, character: &StoredCharacter) -> Result<(LoadedInventory, PlayerCombat), Flow> {
+    async fn load_inventory(
+        &self,
+        character: &StoredCharacter,
+        vip: EntryVip,
+    ) -> Result<(LoadedInventory, PlayerCombat), Flow> {
         let class = self
             .intro
             .class_combat(&character.class)
@@ -314,6 +305,7 @@ impl PlayingService {
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
                 .with_experience(character.experience)
+                .with_stat_points(character.unspent_stat_points)
                 .with_skills(skills, self.intro.skills.catalog.clone())
                 .of_class(&character.class);
             combat.wear_skills(&granted_skills(equipped))?;
@@ -329,6 +321,7 @@ impl PlayingService {
                 class: Arc::new(class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
+                live: Arc::new(LiveCharacter::of_account(character, vip)),
             };
             Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))
         })();
@@ -700,7 +693,9 @@ impl PlayingService {
         {
             return Err(vault_zen_reply(0, 0, 0));
         }
-        let (transfer, change) = self.quote_zen_change(playing.level, &snapshot, request).await?;
+        let (transfer, change) = self
+            .quote_zen_change(playing.inventory.live.level(), &snapshot, request)
+            .await?;
         let id = self.query(self.database.new_operation_id()).await?;
         let operation = VaultOperation {
             id,

@@ -8,15 +8,16 @@ use std::time::Duration;
 use slotmap::SlotMap;
 use thiserror::Error;
 
+use super::cast::Turn;
 use super::monsters::{Birth, LAST_OBJECT, Monster};
 use super::wandering::Wandering;
 use super::{CastRefusal, Caster, MapNumber, MonsterId, MonsterTarget, PlayerId, ShareMode, Strike, SwingPace, World};
 use crate::engagement::Quarry;
 use crate::monster::SUMMON;
 use crate::recovery::{Amount, Vitals};
-use crate::skills::SkillEffect;
+use crate::skills::{SkillAction, SkillKey};
 use crate::{
-    AttackRefusal, Cell, Dice, Fact, Hit, MonsterKind, Pace, Spawn, SpawnFacing, Victim, provokes, resolve_monster_hit,
+    AttackRefusal, Cell, Dice, Fact, Hit, MonsterKind, Spawn, SpawnFacing, Victim, provokes, resolve_monster_hit,
 };
 
 // Icarus admits no summon in 1.02i.
@@ -26,11 +27,11 @@ const FACING: u8 = 2;
 
 /// One request to summon, or to dismiss the summon already there.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct SummonOrder {
+pub struct SummonOrder<'a> {
     /// Casting player.
     pub player: PlayerId,
-    /// Skill number the client asked for.
-    pub skill: u8,
+    /// Skill the player asked for.
+    pub skill: &'a SkillKey,
     /// Instant the skill is resolved.
     pub now: Duration,
 }
@@ -63,9 +64,9 @@ pub enum SummonRefusal {
     /// The map admits no summon.
     #[error("nothing can be summoned on this map")]
     ForbiddenMap,
-    /// The world was given no monster of the skill's species.
-    #[error("the species to summon is not defined")]
-    UnknownSpecies,
+    /// The world was not given the monster the skill names.
+    #[error("the monster to summon is not defined")]
+    UnknownMonster,
     /// Every object number is taken.
     #[error("no object number is free for a summon")]
     NoFreeNumber,
@@ -86,10 +87,10 @@ pub struct SummonBlow {
     pub now: Duration,
 }
 
-/// Which species can be summoned, who has one out and which object number comes next.
+/// Which monsters can be summoned, who has one out and which object number comes next.
 #[derive(Default)]
 pub(super) struct Summoning {
-    species: BTreeMap<u16, Arc<MonsterKind>>,
+    kinds: BTreeMap<String, Arc<MonsterKind>>,
     pub(super) by_owner: BTreeMap<PlayerId, MonsterId>,
     first: u16,
     next: u16,
@@ -100,7 +101,10 @@ impl Summoning {
     pub(super) fn new(kinds: &[MonsterKind], taken: usize) -> Self {
         let first = u16::try_from(taken.saturating_add(1)).unwrap_or(u16::MAX);
         Self {
-            species: kinds.iter().map(|kind| (kind.number, Arc::new(kind.clone()))).collect(),
+            kinds: kinds
+                .iter()
+                .map(|kind| (kind.key.clone(), Arc::new(kind.clone())))
+                .collect(),
             by_owner: BTreeMap::new(),
             first,
             next: first,
@@ -130,8 +134,8 @@ impl Summoning {
 }
 
 /// A summon request that passed every check of a skill and can be paid.
-struct Admitted {
-    species: u16,
+struct Admitted<'a> {
+    monster: &'a str,
     paid: Vitals,
 }
 
@@ -148,12 +152,12 @@ impl World {
     /// Brings the skill's monster beside the player, or dismisses the one already out without charging.
     pub fn summon(
         &mut self,
-        order: SummonOrder,
+        order: SummonOrder<'_>,
         caster: &Caster<'_>,
         pace: &mut dyn SwingPace,
         facts: &mut Vec<Fact>,
     ) -> Result<SummonOutcome, SummonRefusal> {
-        let Admitted { species, paid } = self.admit_summon(order, caster, pace)?;
+        let Admitted { monster, paid } = self.admit_summon(order, caster, pace)?;
         let (map, at) = self
             .where_is(order.player)
             .ok_or(CastRefusal::Attack(AttackRefusal::AttackerDead))?;
@@ -163,11 +167,7 @@ impl World {
         if self.dismiss(order.player, facts) {
             return Ok(SummonOutcome::Dismissed);
         }
-        let kind = self
-            .summoning
-            .species
-            .get(&species)
-            .ok_or(SummonRefusal::UnknownSpecies)?;
+        let kind = self.summoning.kinds.get(monster).ok_or(SummonRefusal::UnknownMonster)?;
         let rules = self.wandering.as_ref().map(Wandering::summon);
         let arrival = Arrival {
             owner: order.player,
@@ -196,33 +196,28 @@ impl World {
     }
 
     /// Checks skill, class, speed and resources in the order of the original.
-    fn admit_summon(
+    fn admit_summon<'a>(
         &mut self,
-        order: SummonOrder,
-        caster: &Caster<'_>,
+        order: SummonOrder<'_>,
+        caster: &Caster<'a>,
         pace: &mut dyn SwingPace,
-    ) -> Result<Admitted, SummonRefusal> {
+    ) -> Result<Admitted<'a>, SummonRefusal> {
         if !caster.attacker.alive {
             return Err(CastRefusal::Attack(AttackRefusal::AttackerDead).into());
         }
         let skill = caster.held(order.skill)?;
-        let SkillEffect::Summon { species } = skill.effect else {
+        let SkillAction::Summon { monster } = &skill.action else {
             return Err(SummonRefusal::NotASummon);
         };
         let (_, map) = self.map_of_player(order.player).map_err(CastRefusal::from)?;
-        let Some(player) = map
-            .players
-            .get_mut(order.player)
-            .filter(|player| skill.allows(&player.class))
-        else {
-            return Err(CastRefusal::WrongClass.into());
+        map.class_for(order.player, skill)?;
+        let turn = Turn {
+            player: order.player,
+            now: order.now,
+            pace,
         };
-        if pace.admit(order.player, order.now) == Pace::Refused {
-            return Err(CastRefusal::Attack(AttackRefusal::TooFast).into());
-        }
-        player.last_swing = Some(order.now);
-        let paid = caster.vitals.pay(skill.mana, skill.ag).map_err(CastRefusal::from)?;
-        Ok(Admitted { species, paid })
+        let paid = map.charge(turn, skill, caster)?.paid;
+        Ok(Admitted { monster, paid })
     }
 
     fn arrive(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> MonsterId {

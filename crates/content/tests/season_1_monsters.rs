@@ -326,7 +326,9 @@ impl Dice for Scripted {
 
 fn load_season() -> Generation {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    load_for_world(&folder, "repack-1.02i", None, None).unwrap_or_else(|error| panic!("{error}"))
+    load_for_world(&folder, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn kind(generation: &Generation, number: u16) -> &MonsterKind {

@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use game::items::ClassRequirement;
 use game::recovery::{Amount, Shortage, Vitals};
-use game::skills::{AreaLimits, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace};
+use game::skills::{
+    AreaLimits, ClientSkill, Restored, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind,
+    SkillPlace, SkillRequirements, SkillTarget,
+};
 use game::{
     AreaCast, Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, Cast, CastRefusal, Caster, Cell,
     ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
@@ -126,13 +129,15 @@ fn species() -> Vec<MonsterKind> {
     kinds
 }
 
+fn key(number: u8) -> SkillKey {
+    SkillKey(format!("summon_{number}"))
+}
+
 fn summon_skill(number: u8, mana: u16, species: u16) -> SkillKind {
     SkillKind {
-        key: SkillKey(format!("summon_{number}")),
-        number,
-        required_level: 0,
-        required_energy: 0,
-        damage: 0,
+        key: key(number),
+        client: ClientSkill { number },
+        requires: SkillRequirements::default(),
         mana,
         ag: 0,
         range: 0,
@@ -140,10 +145,20 @@ fn summon_skill(number: u8, mana: u16, species: u16) -> SkillKind {
             key: ClassKey("fairy_elf".to_owned()),
             promoted: false,
         }],
-        effect: SkillEffect::Summon { species },
-        weapon_scaling: None,
-        equipment_only: false,
-        shoots: false,
+        target: SkillTarget::Caster,
+        action: SkillAction::Summon {
+            monster: format!("summon_{species}"),
+        },
+    }
+}
+
+/// The summon skill turned into one that hits the monster the elf names.
+fn hitting(target: SkillTarget) -> SkillKind {
+    SkillKind {
+        range: 8,
+        target,
+        action: SkillAction::Damage(SkillDamage::Magic { base: 0, element: None }),
+        ..summon_skill(GOBLIN, 10, 26)
     }
 }
 
@@ -246,7 +261,7 @@ impl Arena {
         for (position, number) in (0..).zip(GOBLIN..GOBLIN + 7) {
             let place = SkillPlace {
                 position,
-                skill: SkillKey(format!("summon_{number}")),
+                skill: key(number),
                 level: 0,
             };
             assert_eq!(book.restore(place), Restored::Listed);
@@ -272,16 +287,16 @@ impl Arena {
             attacker: &attacker,
             wizardry: None,
             energy: 0,
-            magic_gladiator: false,
             vitals: Vitals::new(200, self.mana, 0),
             book: &self.book,
             skills: &self.skills,
             limits: LIMITS,
             shot: Ok(None),
         };
+        let skill = key(skill);
         let order = SummonOrder {
             player,
-            skill,
+            skill: &skill,
             now: millis(self.now),
         };
         let outcome = self.world.summon(order, &caster, &mut Timing(pace), &mut self.facts);
@@ -516,22 +531,40 @@ fn nothing_is_summoned_in_icarus() {
 }
 
 #[test]
-fn a_species_the_world_was_not_given_is_refused_without_charge() {
+fn a_monster_the_world_was_not_given_is_refused_without_charge() {
     let mut arena = Arena::new(&[], &[], vec![kind(26, "goblin", 60, 10)]);
 
     let outcome = arena.cast(arena.elf, GOBLIN + 1);
 
-    assert_eq!(outcome, Err(SummonRefusal::UnknownSpecies));
+    assert_eq!(outcome, Err(SummonRefusal::UnknownMonster));
+    assert_eq!(arena.mana, 1000);
+}
+
+#[test]
+fn a_summon_skill_finds_its_monster_by_key_whatever_its_number() {
+    let kinds = vec![kind(26, "another", 60, 10), kind(77, "summon_26", 60, 10)];
+    let mut arena = Arena::new(&[], &[], kinds);
+
+    let summon = arena.call();
+
+    assert_eq!(arena.seen(summon).expect("in view").number, 77);
+}
+
+#[test]
+fn a_monster_with_the_old_number_and_another_key_does_not_answer() {
+    let mut arena = Arena::new(&[], &[], vec![kind(26, "another", 60, 10)]);
+
+    let outcome = arena.cast(arena.elf, GOBLIN);
+
+    assert_eq!(outcome, Err(SummonRefusal::UnknownMonster));
     assert_eq!(arena.mana, 1000);
 }
 
 #[test]
 fn a_skill_that_summons_nothing_is_refused() {
     let mut arena = Arena::empty();
-    let mut skill = summon_skill(GOBLIN, 50, 26);
-    skill.effect = SkillEffect::Targeted;
     arena.skills = SkillCatalog::default();
-    arena.skills.insert(skill).expect("one skill");
+    arena.skills.insert(hitting(SkillTarget::Enemy)).expect("one skill");
 
     assert_eq!(arena.cast(arena.elf, GOBLIN), Err(SummonRefusal::NotASummon));
 }
@@ -828,26 +861,25 @@ fn a_skill_cast_on_a_monster_is_paid_once_and_sends_the_summon_after_it() {
     let mut arena = Arena::new(&[], &dens, species());
     arena.call();
     let distant = arena.wild().index;
-    let mut skill = summon_skill(GOBLIN, 10, 26);
-    skill.range = 8;
-    skill.effect = SkillEffect::TargetedThenListed { radius: 2 };
     let mut skills = SkillCatalog::default();
-    skills.insert(skill).expect("one skill");
+    skills
+        .insert(hitting(SkillTarget::EnemyThenListed { radius: 2 }))
+        .expect("one skill");
     let attacker = elf();
     let caster = Caster {
         attacker: &attacker,
         wizardry: None,
         energy: 0,
-        magic_gladiator: false,
         vitals: Vitals::new(200, arena.mana, 0),
         book: &arena.book,
         skills: &skills,
         limits: LIMITS,
         shot: Ok(None),
     };
+    let skill = key(GOBLIN);
     let cast = Cast {
         player: arena.elf,
-        skill: GOBLIN,
+        skill: &skill,
         target: arena.world.monster_at(arena.elf, distant).expect("installed"),
         now: millis(arena.now),
     };
@@ -871,7 +903,6 @@ fn a_summon_skill_is_neither_cast_on_a_target_nor_announced_on_a_cell() {
         attacker: &attacker,
         wizardry: None,
         energy: 0,
-        magic_gladiator: false,
         vitals: Vitals::new(200, arena.mana, 0),
         book: &arena.book,
         skills: &arena.skills,
@@ -879,15 +910,16 @@ fn a_summon_skill_is_neither_cast_on_a_target_nor_announced_on_a_cell() {
         shot: Ok(None),
     };
     let index = arena.wild().index;
+    let skill = key(GOBLIN);
     let cast = Cast {
         player: arena.elf,
-        skill: GOBLIN,
+        skill: &skill,
         target: arena.world.monster_at(arena.elf, index).expect("installed"),
         now: millis(0),
     };
     let announced = AreaCast {
         player: arena.elf,
-        skill: GOBLIN,
+        skill: &skill,
         cell: HOME,
         heading: 0,
         now: millis(0),

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::combat::{PlayerCombat, ag_word, resource_word};
+use crate::combat::{PlayerCombat, ag_word, level_packet, resource_word};
 use crate::profile::direction_byte;
 use crate::profile::skills::SkillPacketError;
 use content::{ClassData, Generation, WearSettings};
@@ -57,7 +57,7 @@ impl EntryPackets {
 
     pub(super) fn write(
         &self,
-        character: &StoredCharacter,
+        (character, listed_level): (&StoredCharacter, Option<u16>),
         position: PlayerPosition,
         (inventory, zen): (Packet, u64),
         combat: &PlayerCombat,
@@ -68,6 +68,12 @@ impl EntryPackets {
         packets.push(entry.write()?);
         packets.push(inventory);
         packets.push(combat.skill_list()?);
+        // The entry carries no level.
+        if listed_level.is_some_and(|listed| listed < character.level) {
+            let points = character.unspent_stat_points;
+            packets.push(level_packet(character.level, points, combat.attributes())?);
+            packets.extend(combat.current_resources()?);
+        }
         Ok(packets)
     }
 }

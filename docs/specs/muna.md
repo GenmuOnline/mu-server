@@ -1,8 +1,8 @@
 # MUna · Reglas en Luau para MU Server
 
-**Estado al 23 de diciembre de 2026.** El motor Luau y sus contratos en Rust viven en [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna/tree/121305ca168bb0795b242103dfe579a0f86e763b). `mu-world` ya admite reglas para [viajes](https://github.com/GenmuOnline/mu-server/pull/123), [comisiones de retiro](comision-de-baul.md) y [pérdida de Zen por muerte](perdida-de-zen.md). Los contratos de [kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato), [comandos y reset](#listeners-por-ámbito) tienen pruebas en la biblioteca. La conexión de kits y reset al servidor y la recarga siguen pendientes.
+**Estado al 25 de diciembre de 2026.** El motor Luau y sus contratos en Rust viven en [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna/tree/17d5128eaf8303051735faf5cca20b0cc322f78b). `mu-world` exige en cada mundo la [fórmula de experiencia por baja](planes/2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla) en Luau. Además admite, según lo que active cada mundo, reglas para [viajes](https://github.com/GenmuOnline/mu-server/pull/123), [comisiones de retiro](comision-de-baul.md), [pérdida de Zen por muerte](perdida-de-zen.md), [puntos por nivel](#puntos-por-nivel) y [kits](#cómo-se-configura), que se preparan al arrancar. Los contratos de [kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato), [comandos y reset](#listeners-por-ámbito) tienen pruebas en la biblioteca. La conexión de reset al servidor y la recarga siguen pendientes.
 
-El diseño de kits prevé que el administrador elija el equipo de los personajes nuevos según clase y mundo. Podrá ver cómo queda cada mochila antes de activar el cambio. El mundo calculará los kits al cargar las reglas y volverá a usarlos en cada alta.
+El diseño de kits permite que el administrador elija el equipo de los personajes nuevos según clase y mundo. El mundo calcula los kits al arrancar y los usa en cada alta. La vista previa de cada mochila antes de activar un cambio sigue pendiente, junto con la recarga.
 
 [Decisiones y estado](#decisiones-y-estado) · [Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Listeners](#listeners-por-ámbito) · [Comandos](#comandos-de-jugador) · [Alias](#alias-por-comando) · [Chat](#colores-del-chat-por-generación) · [Precio de /post](#nivel-y-costo-de-post) · [Plan de implementación](planes/2026-12-18-muna.md)
 
@@ -12,13 +12,13 @@ Actualización del 23 de diciembre de 2026. La columna central reúne las elecci
 
 | Tema | Qué se acordó | Estado y referencia |
 |---|---|---|
-| Proyecto | `GenmuOnline/MUna` público, sin licencia pública y con `publish = false`. Rust con Luau mediante `mlua 0.12.3`. Dependencia requerida por `mu-world`, fijada por revisión de Git. Los módulos se activan por mundo. | [M1 · PR #1](https://github.com/GenmuOnline/MUna/pull/1) pasó 19 pruebas locales y [M2 · PR #2](https://github.com/GenmuOnline/MUna/pull/2) pasó 32 en total. S1 está en [#119](https://github.com/GenmuOnline/mu-server/pull/119). El adaptador de kits S2 y la recarga S3 siguen en el [plan](planes/2026-12-18-muna.md). |
+| Proyecto | `GenmuOnline/MUna` público, sin licencia pública y con `publish = false`. Rust con Luau mediante `mlua 0.12.3`. Dependencia requerida por `mu-world`, fijada por revisión de Git. Los módulos se activan por mundo. | [M1 · PR #1](https://github.com/GenmuOnline/MUna/pull/1) pasó 19 pruebas locales y [M2 · PR #2](https://github.com/GenmuOnline/MUna/pull/2) pasó 32 en total. S1 está en [#119](https://github.com/GenmuOnline/mu-server/pull/119). S2 carga los módulos de kits de cada mundo al arrancar. La recarga S3 sigue en el [plan](planes/2026-12-18-muna.md). |
 | Reglas disponibles en el mundo | Cada mundo activa sus módulos. En una muerte, Luau puede asignar pérdidas a la mochila y a los baúles disponibles de la cuenta. | [MUna #18](https://github.com/GenmuOnline/MUna/pull/18) y [mu-server #182](https://github.com/GenmuOnline/mu-server/pull/182). Si falla la evaluación, el mundo registra el error y usa los importes de TOML. El perfil incluido protege los baúles por defecto. |
 | Objetos y acceso | Objetos con nombres del juego, propiedades para leer y métodos para pedir acciones. Referencias prestadas como en Eluna, sin punteros ni FFI para el autor de scripts. | El primer contrato ofrece clase, definición y kit. [Jugador, ganador y otros objetos](#modelo-de-objetos-de-muna) se incorporan con cada sistema. |
 | Catálogo y kits | Catálogo por generación. Equipo y mochila por mundo y clase. Los dos anillos son opcionales y quedan apagados por defecto. El Dark Lord usa Short Sword y Small Shield en el ejemplo. | [Base TOML de #115](https://github.com/GenmuOnline/mu-server/pull/115). MUna propone entregas al preparar la revisión. [Nuevos tipos y propiedades](#cómo-crece-el-catálogo) requieren soporte de las reglas y del cliente cuando corresponda. |
 | Configuración | TOML para datos, Luau para condiciones y fórmulas. Módulos pequeños, nombres semánticos, declaraciones de editor por generación y recarga revisada por mundo. | Generación de tipos probada aisladamente. Faltan el editor real y [la activación en el servidor](#cómo-se-publica-una-revisión). |
 | Listeners | Un registro por evento y ámbito. Funciones locales o anónimas. Los comandos y el NPC comparten `on_reset`. | [Entregas por etapas](#listeners-por-ámbito). Los módulos de kits conservan su API. |
-| Funciones | Admitir funciones locales con nombre y funciones anónimas con el mismo registro. Reutilizar una función en eventos compatibles. | [Ambos estilos](#funciones-y-comandos-de-jugador) funcionan en M1 con `on_starter`. El cargador restringido de archivos es una propuesta posterior. |
+| Funciones | Admitir funciones locales con nombre y funciones anónimas con el mismo registro. Reutilizar una función en eventos compatibles. | [Ambos estilos](#funciones-y-comandos-de-jugador) funcionan en M1 con `on_starter`. Los módulos de kits, la experiencia, `/move`, la comisión del baúl y la pérdida de Zen se leen solo desde `scripts/` de la generación. |
 | Eventos y cajas | Reglas de premio editables. Rust valida y registra el resultado. Modelos A por apertura y B dentro del grupo, con B por defecto para cajas. | [Premios](#eventos-y-premios-en-muna) y [cajas](#probabilidades-de-las-cajas-por-servidor) en diseño. La combinación Ancient y Excellent depende del perfil. |
 | Chat y GM | Cada canal elige su color desde Lua sobre la paleta disponible. Sin comando de color. Nombre y mundo provienen del servidor. La marca de GM exige el permiso del mundo y el modo activo. | [Reglas de presentación](#colores-del-chat-por-generación) probadas con objetos de ejemplo. Verificar estilos y encabezado en cada cliente. |
 | `/post` | Nivel mínimo y precio por servidor, fijo o calculado mediante una fórmula editable. Ante rechazo, aviso privado azul donde aparece `Leaving in…`, con el motivo y sin cobro. | [Configuración y fórmula](#nivel-y-costo-de-post) probadas fuera del juego. Faltan difusión, confirmación económica y ensayo en el cliente. |
@@ -114,6 +114,50 @@ end)
 
 El Dark Knight conserva su hacha y recibe la Kris en la mochila. El requisito de fuerza se aplica al equiparla. Si una generación cambia la fórmula y deja de cumplirse la expectativa, la aserción detiene la publicación. Omití esa comprobación si el regalo debe adaptarse a la fórmula de cada generación.
 
+### Puntos por nivel
+
+Sin configuración, los puntos libres de cada subida salen de `[progression]` en el TOML resuelto (generación, perfil y ajustes del mundo). Un mundo puede sumar una regla opcional en su archivo de `mu-world`, no en los ajustes de contenido. El repositorio no incluye un script y ningún mundo la activa por defecto.
+
+```toml
+[stat_points_module]
+path = "../generations/season-1/scripts/stat_points.luau"
+source_bytes = 65536
+memory_bytes = 4194304
+execution_milliseconds = 2000
+preparation_milliseconds = 60000
+max_points = 100
+```
+
+Con la sección presente, las seis claves son obligatorias y una clave desconocida se rechaza. Los números son de ensayo y falta medirlos.
+
+| Clave | Qué fija |
+|---|---|
+| `path` | Archivo Luau. Una ruta relativa parte de la carpeta del archivo del mundo. El destino real tiene que estar dentro de `scripts/` de `world.generation` |
+| `source_bytes` | Tamaño máximo de la fuente, mayor que cero. Se lee una sola vez |
+| `memory_bytes` | Memoria de cada máquina virtual, mayor que cero |
+| `execution_milliseconds` | Plazo, mayor que cero, para compilar y registrar. Cada evaluación recibe otro igual |
+| `preparation_milliseconds` | Plazo total, mayor que cero, desde la lectura hasta la última fila. Recorta los plazos anteriores |
+| `max_points` | Mayor resultado admitido, de 0 a 65535 |
+
+La regla recibe `level_up` (`class`, `level` alcanzado y `default_points`, el valor del TOML) y `classes`. Devuelve exactamente un entero entre 0 y `max_points`. Este ejemplo suma un punto al Dark Knight desde el nivel 221.
+
+```lua
+MUna.on_stat_points(function(level_up, classes)
+    if level_up.class == classes.dark_knight and level_up.level >= 221 then
+        return level_up.default_points + 1
+    end
+    return level_up.default_points
+end)
+```
+
+`max_points` también limita lo que la regla devuelve sin cambiar: tiene que cubrir el mayor valor del TOML que se conserve.
+
+El arranque evalúa cada clase activa en cada nivel alcanzado, de 2 a `maximum_level`, con una máquina nueva por fila. Con cinco clases y tope 400 son 1995 evaluaciones. La tabla se reemplaza solo si todas responden bien. La subida de nivel consulta esa tabla y no ejecuta Luau. Con `maximum_level = 1` no hay filas y queda la del TOML.
+
+El mundo no abre si falta `[progression]`, la fuente no se puede usar, una evaluación falla o se agota un límite. El error nombra el mundo, la línea y la clave `stat_points_module.path` de su archivo, y la fuente. Según el fallo agrega la fase, la clase, el nivel, y el límite con su valor.
+
+Un cambio en la sección o en el script pide reiniciar. La [recarga 15b](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) queda fuera de esta entrega.
+
 ### Cómo leer los nombres del juego
 
 La **clase** agrupa personajes del mismo tipo. La **definición** describe un tipo de ítem. El **ejemplar** es la pieza concreta que conserva el jugador. Por ejemplo, dos anillos 80 comparten definición y tienen identidades distintas. Una **casilla** identifica dónde está hoy cada pieza. Al moverla conserva su identidad.
@@ -189,7 +233,7 @@ El adaptador comprueba cantidad de argumentos, tipos y campos antes de convertir
 
 ### Ayuda en el editor
 
-La orden propuesta `mu-world --config config/mu-world.toml --muna-types > muna.d.luau` genera declaraciones de Luau sin abrir una conexión, ejecutar las reglas ni iniciar el mundo. Combina las firmas de la API con las clases y los ítems del catálogo validado. Un editor compatible con declaraciones de Luau podrá completar `classes.`, `items.` y los campos de `kit:add`. Al cambiar la generación o la versión de la API se vuelve a generar el archivo. El servidor valida la configuración aunque el editor esté desactualizado.
+La orden `mu-world --config config/mu-world.toml --muna-types > muna.d.luau` genera declaraciones de Luau sin abrir una conexión, ejecutar las reglas ni iniciar el mundo. Combina las firmas de la API con las clases y los ítems del catálogo validado. Un editor compatible con declaraciones de Luau podrá completar `classes.`, `items.` y los campos de `kit:add`. Al cambiar la generación o la versión de la API se vuelve a generar el archivo. Rechaza una `muna.api` distinta de la del servidor, igual que el arranque. El servidor valida la configuración aunque el editor esté desactualizado.
 
 ## Diseño del motor
 
@@ -244,7 +288,7 @@ La biblioteca recibe el código fuente y una función Rust del adaptador que con
 
 La entrada original de M1 reexporta `muna::mlua`. El adaptador puede usar la entrada tipada de M2, `Module::prepare_kit`, implementando `muna::ItemDefinition` sobre una vista local. La biblioteca devuelve `StarterGrant` con la línea de cada solicitud. Esto permite reutilizar las comprobaciones de la interfaz y conservar el origen de cada diagnóstico. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
 
-El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan `121305ca168bb0795b242103dfe579a0f86e763b`, la revisión de `main` que incluye las reglas de pérdida de Zen por baúl. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
+El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. La carga de reglas del [PR #202](https://github.com/GenmuOnline/mu-server/pull/202) usó `a3d01c7ff29da3d8289fa50a56463576033913e9`, del [PR #20 de MUna](https://github.com/GenmuOnline/MUna/pull/20), que agregó el contrato de experiencia por monstruo. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan ahora `17d5128eaf8303051735faf5cca20b0cc322f78b`, del [PR #21 de MUna](https://github.com/GenmuOnline/MUna/pull/21), que agrega el contrato de puntos por nivel. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
 
 ### Qué ve el autor de una regla
 
@@ -265,7 +309,7 @@ Esta separación evita que una clase herede el estado de la anterior, un problem
 
 Los scripts son código de operadores de confianza. El aislamiento reduce errores y el acceso accidental a recursos. Ejecutar código hostil de terceros requeriría evaluar aislamiento de proceso y límites del sistema operativo.
 
-- El mundo resuelve una clave de módulo simple, como `welcome`, a un único archivo UTF-8 bajo `scripts/` de la generación. Rechaza duplicados, rutas arbitrarias, archivos ausentes y enlaces que escapen del directorio. El orden es el de `modules`. Solo se compila texto. El programa nunca acepta bytecode externo.
+- El mundo resuelve una clave de módulo simple, como `welcome`, a un único archivo UTF-8 bajo `scripts/` de la generación. La clave usa letras ASCII, dígitos, `_` y `-`. Rechaza rutas arbitrarias, archivos ausentes, enlaces que escapen del directorio, dos claves que solo difieren en mayúsculas y dos claves que llegan al mismo archivo, sea por enlace simbólico o duro. Fuera de Unix se comparan las rutas resueltas y un enlace duro no se detecta. El orden es el de `modules`. Solo se compila texto. El programa nunca acepta bytecode externo.
 - El entorno inicial permite `MUna`, `assert`, `error` e `ipairs`. Se excluyen reloj, azar, E/S, red, base, depuración, carga dinámica, acceso al entorno global, corrutinas y captura de errores por el módulo. `mlua` instala por defecto `require` con acceso al sistema de archivos y `loadstring` para Luau. Además de `sandbox(true)` se debe construir un entorno cerrado sin acceso indirecto a esos nombres.
 - Se validan límites positivos antes de cargar. `modules` acota la cantidad de fuentes, `source_bytes` su tamaño total y `additions_per_class` la suma de copias pedidas por todos los módulos para cada clase. Se comprueba antes de reservar o expandir la lista. Los límites de cantidad y geometría del juego siguen vigentes.
 - `memory_bytes` limita la memoria de **cada máquina virtual** mediante `set_memory_limit`. El compilador, los archivos leídos y las estructuras de Rust consumen memoria adicional. Se propone ejecutar los pares en serie y medir también el máximo del proceso.
@@ -279,7 +323,7 @@ El autor debe usar listas ordenadas para decidir el orden de los regalos. El rec
 
 Hoy [`Generation::reload_items`](../../crates/content/src/generation.rs) comprueba el catálogo y reconstruye los kits en memoria. [`CharacterService`](../../apps/mu-world/src/characters.rs) toma sus propias copias al arrancar. Cambiar la primera estructura por sí sola dejaría al servicio de altas con los kits anteriores. La recarga de MUna tiene que publicar donde se leen las altas.
 
-1. Al integrar MUna, se ampliará `content::load_for_world(folder, game_profile, settings, vip_profile)` para leer los ajustes una sola vez y devolver `ServerContent` con la generación, sus reglas resueltas y los ajustes opcionales de MUna como datos tipados. El perfil de juego seguirá siendo obligatorio. `mu-world` valida la versión y prepara las reglas antes de anunciar el mundo. Un error de arranque identifica el problema e impide abrir con premios incompletos.
+1. `content::load_for_world(folder, game_profile, settings, vip_profile)` lee los ajustes una sola vez y devuelve `ServerContent` con la generación, sus reglas resueltas y los ajustes opcionales de MUna como datos tipados. El perfil de juego sigue siendo obligatorio. `mu-world` valida la versión y prepara las reglas antes de anunciar el mundo. Un error de arranque identifica el problema e impide abrir con premios incompletos.
 2. El adaptador convierte cada llamada aceptada en `StarterAddition` con su clase, definición, mejora, durabilidad opcional, opciones, cantidad, posición opcional y origen. `Generation::starter_classes` recibe la lista en memoria y recompone todas las clases desde las fuentes de base. Conserva la diferencia entre una durabilidad indicada y una calculada. El TOML temporal del prototipo queda fuera de esta integración.
 3. Se valida la lista original de la generación. Si el mundo omite `starter_items`, la hereda. Una lista presente la reemplaza, incluso `[]`. Luego se concatenan los bloques `[[starter_grant]]` activos de la clase en orden de archivo y los aportes de los módulos en orden de lista y de llamada. Nunca se parte del kit producido por la revisión anterior. Reaplicar una regla determinista produce el mismo kit sin acumular entregas.
 4. El [constructor común](../../crates/content/src/classes/items.rs) reserva **todas** las posiciones explícitas antes de ubicar los objetos automáticos, incluidas las posiciones que pide el último módulo. Busca el primer rectángulo libre de izquierda a derecha y de arriba abajo en la mochila. Un conflicto entre dos posiciones fijas se informa con ambos orígenes. No se descarta un regalo para hacer lugar a otro.
@@ -349,7 +393,7 @@ La consola muestra una posible corrección. El administrador decide qué objeto 
 
 Un reintento interno conserva el resultado preparado y el comprobante de la operación. La recarga jamás vuelve a ejecutar un premio a raíz de una confirmación incierta. Si se retira una campaña, todavía puede terminar un alta que ya había tomado la revisión anterior.
 
-Para volver atrás, restaurá las fuentes y la lista deseadas y repetí `muna check` y `muna apply`. Se vuelven a validar sobre la base vigente. Las entregas confirmadas quedan firmes. Los identificadores de revisión son locales al arranque y el primer alcance no requiere un historial persistente de scripts.
+Para volver atrás, restaurá las fuentes y la lista deseadas y repetí `muna check` y `muna apply`. Se vuelven a validar sobre la base vigente. Las entregas confirmadas quedan firmes. Los identificadores de la revisión de reglas son locales al arranque y el primer alcance no requiere un historial persistente de scripts.
 
 ## Cómo crece el catálogo
 
@@ -359,7 +403,7 @@ El [contrato de ítems del PR #114](https://github.com/GenmuOnline/mu-server/blo
 |---|---|---|
 | Una Kris +3 con suerte para los nuevos | `kit:add(items.kris, { level = 3, options = { luck = 1 } })` | Disponible en la API propuesta. La pieza sigue siendo una Kris con los valores guardados |
 | Reutilizar la misma variante en varias reglas | Una plantilla con clave propia como `welcome_kris` | Extensión del contrato anterior. Se resuelve al cargar y se valida como cualquier pedido. Retirarla deja los ejemplares entregados |
-| Una espada distinta | Una entrada `[[item]]` con clave estable y representación propia en el TOML de la generación | El catálogo ya acepta definiciones del modelo conocido. Después de validarla y desplegarla se podrá usar desde `items` y completar su nombre en el editor |
+| Una espada distinta | Una entrada `[[item]]` con clave estable y representación propia en el TOML de la generación. Con el [catálogo de datos](planes/2026-12-24-catalogo-de-datos.md), una revisión publicada desde el panel | El catálogo ya acepta definiciones del modelo conocido. Después de validarla y desplegarla se podrá usar desde `items` y completar su nombre en el editor |
 | Cambiar una restricción para todas las Kris de un mundo | Declarar una propiedad como `min_trade_level` y el permiso que la consume | Extensión futura por mundo e ítem. Se aplica también a las Kris existentes cuando se evalúa el permiso en ese mundo |
 | Ligar una pieza a una cuenta | Rasgo persistente del ejemplar | Exige guardar el vínculo y comprobar todos los caminos de transferencia, incluidos mundos compartidos y restauración |
 | Dar un efecto nuevo a una espada | Definir el significado del efecto en Rust y los valores configurables en datos | Requiere un consumidor y compatibilidad con el cliente. Los atributos calculados se obtienen de la definición y el ejemplar |
@@ -586,6 +630,7 @@ Se eligió preparar todos los contratos por etapas. El administrador registra un
 | M2 | `on_command` | Jugador y pedido por nombre o alias. Una función por comando. |
 | M2 | `on_reset` | Jugador y cambios propuestos. Una sola política por mundo para el comando y el NPC. |
 | Etapa 3 de `mu-server` | `on_vault_withdrawal_fee` | Vista de solo lectura de un retiro de ítem o Zen y [cotización de la comisión](comision-de-baul.md) en Zen. Una regla por mundo. |
+| Etapa 4 de `mu-server` | `on_stat_points` | Clase, nivel alcanzado y puntos del TOML. Devuelve los [puntos por nivel](#puntos-por-nivel) al preparar el arranque. |
 | Siguiente | `on_chat`, `on_post_price` | Presentación por canal y cálculo del precio en módulos separados. |
 | Posterior | `on_win`, `on_box_open` | Ganador confirmado o apertura concreta, con los grupos del mundo. |
 | Al definir cada sistema | `on_login`, `on_logout`, `on_level_up`, `on_death`, `on_kill`, `on_item_use` | Acordar el momento, los datos prestados, si admite rechazo y cómo se prueba antes de exponerlo al editor. |
@@ -754,6 +799,8 @@ end)
 ```
 
 **Configuración por mundo.** La biblioteca recibe `CommandConfig` desde Rust. El siguiente TOML ilustra la entrada prevista del adaptador. La forma corta `MUna.on_command("reset", handle_reset)` sigue siendo válida y deja la lista inicial vacía. Un mundo puede heredar los alias del módulo omitiendo `aliases`, reemplazar la lista completa en su TOML o vaciarla con `[]`. El nombre original sigue disponible mientras el comando esté habilitado. Al recargar `/move` se respeta `commands.move.aliases` del TOML en uso, incluso al cambiar la fuente. Editar esa lista en disco pide reinicio (`commands`). Estos nombres son ejemplos.
+
+En `/move` no sirven como alias `gm`, `post`, `reset`, `vault` ni `wh`, sin distinguir mayúsculas. Antes de anunciarse, el mundo llama al filtro una vez por modalidad habilitada con un personaje de ensayo de nivel 1 y sin Zen: no mueve a nadie y una denegación es válida. Si el filtro no puede decidir, el mundo no abre.
 
 ```toml
 [commands.reset]

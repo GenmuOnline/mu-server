@@ -61,17 +61,12 @@ resistances = [0, 0, 0, 0]
 ";
 
 const SUMMON: &str = "places = 20
-[[skill]]
-key = 'summon_goblin'
-number = 30
-required_level = 0
-required_energy = 300
-damage = 0
-mana = 50
-ag = 0
-range = 0
-classes = [{ key = 'magic_gladiator' }]
-effect = { summon = { species = 26 } }
+[skills.summon_goblin]
+client = { number = 30 }
+classes = ['magic_gladiator']
+cost = { mana = 40 }
+target = { kind = 'self' }
+summons = 'goblin'
 ";
 
 fn list(objects: &[&str]) -> String {
@@ -92,7 +87,11 @@ fn loading_for_the_database_never_reads_the_monster_files() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/monsters.toml", "not toml [")?;
     fs::create_dir(fixture.path().join("content/spawns.toml"))?;
-    assert!(load_for_world(fixture.path(), "fixture", None, None).is_err());
+    assert!(
+        load_for_world(fixture.path(), "fixture", None, None)
+            .map(|server| server.generation)
+            .is_err()
+    );
     let generation = fixture.load().expect("monster files are not read");
     assert!(generation.monsters.is_empty());
     assert!(generation.spawns.is_empty());
@@ -137,7 +136,7 @@ fn a_rejected_population_leaves_the_previous_one() -> io::Result<()> {
 }
 
 #[test]
-fn a_population_without_a_summoned_species_is_refused() -> io::Result<()> {
+fn a_population_without_a_summoned_monster_is_refused() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/skills.toml", SUMMON)?;
     let mut generation = fixture.load().expect("monsters have not arrived yet");
@@ -145,19 +144,44 @@ fn a_population_without_a_summoned_species_is_refused() -> io::Result<()> {
     let error = generation.apply_population(&list(&[MONSTER]), &list(&[ROW]));
 
     let reason = error.err().map(|error| error.to_string()).unwrap_or_default();
-    assert!(reason.contains("summon_goblin") && reason.contains("26"), "{reason}");
+    assert!(
+        reason.contains("summon_goblin") && reason.contains("\"goblin\""),
+        "{reason}"
+    );
     assert!(generation.monsters.is_empty());
     let goblin = MONSTER
         .replace("bull_fighter", "goblin")
         .replace("\"number\":0", "\"number\":26");
     generation
         .apply_population(&list(&[MONSTER, &goblin]), &list(&[ROW]))
-        .expect("the summoned species is published");
+        .expect("the summoned monster is published");
     Ok(())
 }
 
 #[test]
-fn monster_files_without_a_summoned_species_are_refused() -> io::Result<()> {
+fn a_summoned_monster_is_found_by_key_and_not_by_number() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/skills.toml", SUMMON)?;
+    let mut generation = fixture.load().expect("monsters have not arrived yet");
+    let namesake = MONSTER
+        .replace("bull_fighter", "another")
+        .replace("\"number\":0", "\"number\":26");
+    let goblin = MONSTER
+        .replace("bull_fighter", "goblin")
+        .replace("\"number\":0", "\"number\":77");
+
+    let refused = generation.apply_population(&list(&[MONSTER, &namesake]), &list(&[ROW]));
+
+    let reason = refused.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(reason.contains("\"goblin\""), "{reason}");
+    generation
+        .apply_population(&list(&[MONSTER, &goblin]), &list(&[ROW]))
+        .expect("the key is enough");
+    Ok(())
+}
+
+#[test]
+fn monster_files_without_a_summoned_monster_are_refused() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/skills.toml", SUMMON)?;
     fixture.write("content/monsters.toml", MONSTER_FILE)?;
@@ -313,6 +337,6 @@ impl Fixture {
     }
 
     fn load(&self) -> Result<Generation, ContentError> {
-        load_for_database(self.path(), "fixture", None, None)
+        load_for_database(self.path(), "fixture", None, None).map(|server| server.generation)
     }
 }

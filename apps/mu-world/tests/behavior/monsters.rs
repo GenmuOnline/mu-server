@@ -93,7 +93,9 @@ fn inspect_area(world: &mut game::World, map: game::MapNumber, cell: game::Cell)
 
 async fn repack(pool: &PgPool) -> content::Generation {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let mut generation = content::load_for_database(&path, "repack-1.02i", None, None).unwrap();
+    let mut generation = content::load_for_database(&path, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
     let catalog = database_of(pool)
         .await
         .population("season-1", None)

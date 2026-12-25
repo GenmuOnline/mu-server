@@ -15,15 +15,18 @@ pub enum LearningRefusal {
     /// The item or the skill does not admit the class.
     #[error("character class cannot learn the skill")]
     WrongClass,
-    /// The character is below the level the item asks for.
-    #[error("character level is below the item's")]
+    /// The character is below the level the skill asks for.
+    #[error("character level is below the skill's")]
     LevelTooLow,
     /// The character has less energy than the skill asks for.
     #[error("character energy is below the skill's")]
     NotEnoughEnergy,
-    /// The character lacks the strength or agility the item asks for.
-    #[error("character does not meet the item's strength and agility")]
+    /// The character lacks the strength or agility the skill asks for.
+    #[error("character does not meet the skill's strength and agility")]
     NotStrongEnough,
+    /// The character has less command than the skill asks for.
+    #[error("character command is below the skill's")]
+    NotEnoughCommand,
     /// The skill is already in the list.
     #[error("skill is already known")]
     AlreadyKnown,
@@ -46,12 +49,11 @@ pub fn plan_learning(
     let skill = definition
         .taught_skill()
         .and_then(|key| skills.get(&key.0))
-        .filter(|skill| !skill.equipment_only)
         .ok_or(LearningRefusal::NotTeaching)?;
-    // The original item's energy, 170 for Fire Ball, is never compared; the skill's 40 stands for the client's.
-    let required = definition.requirements(item.instance)?;
+    definition.validate_instance(item.instance)?;
+    let required = skill.requires;
     // The original checks the body before the class.
-    if u32::from(student.stats.strength) < required.strength || u32::from(student.stats.agility) < required.agility {
+    if student.stats.strength < required.strength || student.stats.agility < required.agility {
         return Err(LearningRefusal::NotStrongEnough);
     }
     let item_admits = definition
@@ -61,12 +63,14 @@ pub fn plan_learning(
     if !item_admits || !skill.allows(student.class) {
         return Err(LearningRefusal::WrongClass);
     }
-    // The client reads the level from the item's own row, before any upgrade.
-    if student.stats.level < definition.requirements.level {
+    if student.stats.level < required.level {
         return Err(LearningRefusal::LevelTooLow);
     }
-    if student.stats.energy < skill.required_energy {
+    if student.stats.energy < required.energy {
         return Err(LearningRefusal::NotEnoughEnergy);
+    }
+    if student.stats.command < required.command {
+        return Err(LearningRefusal::NotEnoughCommand);
     }
     if book.holds(&skill.key) {
         return Err(LearningRefusal::AlreadyKnown);

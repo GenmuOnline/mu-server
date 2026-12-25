@@ -8,6 +8,7 @@ use thiserror::Error;
 mod area;
 mod cast;
 mod combat;
+mod experience;
 mod hunting;
 mod kills;
 mod monsters;
@@ -25,6 +26,7 @@ use crate::{
 pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
 pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
+pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
@@ -66,7 +68,7 @@ pub struct GroundPickupReservation {
 }
 
 /// Identifies a character class.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ClassKey(pub String);
 
 /// Terrain and movement settings owned by a map.
@@ -156,6 +158,7 @@ pub struct World {
     lifecycle: crate::LifecycleRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
+    experience: Option<experience::Ledger>,
 }
 
 impl World {
@@ -182,6 +185,7 @@ impl World {
             lifecycle,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
+            experience: None,
         }
     }
 
@@ -281,6 +285,7 @@ impl World {
                 last_swing: None,
                 area: None,
                 buffs: Buffs::default(),
+                progress: None,
             },
             facts,
         );
@@ -354,6 +359,7 @@ impl World {
             self.decide_monsters(now, dice, facts);
         }
         self.respawn_monsters(now, dice, facts);
+        self.expire_experience(now, facts);
     }
 
     fn advance_players(&mut self, until: Duration, facts: &mut Vec<Fact>) {
@@ -511,6 +517,12 @@ impl World {
         true
     }
 
+    /// The class the player entered with.
+    pub fn class_of(&self, player: PlayerId) -> Option<&ClassKey> {
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        Some(&map.players.get(player)?.class)
+    }
+
     /// The direction in which a player is facing.
     pub fn facing(&self, player: PlayerId) -> Option<Direction> {
         let map = self.maps.get(self.player_maps.get(player)?)?;
@@ -549,6 +561,7 @@ struct Player {
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,
     buffs: Buffs,
+    progress: Option<crate::experience::Progress>,
 }
 
 struct Map {

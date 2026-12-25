@@ -10,7 +10,7 @@ use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
 use crate::config::{VaultConfig, VaultFeeModuleConfig};
-use crate::luau_module::{limits, read_source};
+use crate::luau_module::{Scripts, exhausted_budget, limits};
 
 pub(crate) enum VaultFees {
     Default,
@@ -27,11 +27,17 @@ pub(crate) struct ScriptFees {
 }
 
 impl VaultFees {
-    pub(crate) fn prepare(config: &VaultConfig) -> Result<Self, String> {
+    pub(crate) fn prepare(config: &VaultConfig, scripts: &Scripts) -> Result<Self, String> {
         match (&config.fee_module, config.withdrawal_fee_zen) {
             (None, None) => Ok(Self::Default),
             (None, Some(zen)) => Ok(Self::Fixed(zen)),
-            (Some(settings), None) => ScriptFees::prepare(settings).map(Self::Script),
+            (Some(settings), None) => ScriptFees::prepare(settings, scripts)
+                .map(Self::Script)
+                .map_err(|error| {
+                    let duration = Duration::from_millis(settings.execution_milliseconds.get());
+                    let limit = exhausted_budget(&error, "vaults.fee_module", settings.memory_bytes, duration);
+                    format!("{error}{limit}")
+                }),
             (Some(_), Some(_)) => Err("choose one of vaults.fee_module and vaults.withdrawal_fee_zen".to_owned()),
         }
     }
@@ -49,10 +55,12 @@ impl VaultFees {
 }
 
 impl ScriptFees {
-    fn prepare(config: &VaultFeeModuleConfig) -> Result<Self, String> {
+    fn prepare(config: &VaultFeeModuleConfig, scripts: &Scripts) -> Result<Self, String> {
         let name = content::diagnostic_path(&config.path);
         let duration = Duration::from_millis(config.execution_milliseconds.get());
-        let source = read_source(&config.path, config.memory_bytes).map_err(|error| format!("{name}: {error}"))?;
+        let source = scripts
+            .read(&config.path, config.memory_bytes.get())
+            .map_err(|error| format!("{name}: {error}"))?;
         let limit = limits(config.memory_bytes, duration)
             .ok_or_else(|| format!("{name}: vault fee deadline is out of range"))?;
         let module = Module::compile(&name, &source, limit.deadline).map_err(|error| error.to_string())?;
@@ -121,7 +129,7 @@ fn withdrawal_input(level: u16, has_pin: bool, kind: VaultWithdrawalKind) -> Vau
 mod tests {
     use super::*;
     use crate::luau_module::captured_warnings::capture;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::sync::mpsc;
     use std::thread;
     use std::time::Instant;
@@ -129,7 +137,7 @@ mod tests {
     #[test]
     fn startup_rejects_a_vault_rule_that_always_raises() {
         let config = test_fee_config("failing_vault_fee.luau");
-        let error = VaultFees::prepare(&config)
+        let error = VaultFees::prepare(&config, &test_scripts())
             .err()
             .expect("a rule that cannot quote must prevent startup");
         assert!(error.contains("failing_vault_fee.luau"), "{error}");
@@ -143,7 +151,7 @@ mod tests {
         let (send, receive) = mpsc::channel();
         // The test must be able to time out even if preparation never returns.
         thread::spawn(move || {
-            let _ = send.send(VaultFees::prepare(&config).err());
+            let _ = send.send(VaultFees::prepare(&config, &test_scripts()).err());
         });
 
         let error = receive
@@ -157,7 +165,7 @@ mod tests {
     #[tokio::test]
     async fn a_busy_fee_module_logs_its_concurrency_when_it_refuses_a_quote() {
         let config = test_fee_config("vault_fee.luau");
-        let fees = VaultFees::prepare(&config).unwrap();
+        let fees = VaultFees::prepare(&config, &test_scripts()).unwrap();
         let VaultFees::Script(script) = &fees else {
             panic!("expected a scripted fee");
         };
@@ -171,10 +179,18 @@ mod tests {
         );
     }
 
+    fn shared_fixtures() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/shared")
+    }
+
+    fn test_scripts() -> Scripts {
+        Scripts::of(&shared_fixtures())
+    }
+
     fn test_fee_config(file: &str) -> VaultConfig {
         VaultConfig {
             fee_module: Some(VaultFeeModuleConfig {
-                path: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/shared").join(file),
+                path: shared_fixtures().join("scripts").join(file),
                 memory_bytes: NonZeroUsize::new(4_194_304).unwrap(),
                 execution_milliseconds: 2_000.try_into().unwrap(),
                 concurrent_evaluations: 1.try_into().unwrap(),

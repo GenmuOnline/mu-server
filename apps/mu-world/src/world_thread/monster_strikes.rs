@@ -55,7 +55,13 @@ impl Simulation {
                 amount: life,
             }
             .write();
-            Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding).push(player, packet);
+            Deliveries::new(
+                &self.clients,
+                &self.ground_items,
+                self.limits.text_encoding,
+                self.skills(),
+            )
+            .push(player, packet);
         }
     }
 }

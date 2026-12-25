@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::experience::Ledger;
 use super::monsters::{Monster, birth_cell};
 use super::viewport::Subject;
 use super::{Map, MapNumber, MonsterId, MonsterSighting, PlayerId, World};
@@ -118,6 +119,10 @@ pub struct Kill {
     pub monster: MonsterId,
     /// Client monster type.
     pub number: u16,
+    /// Level of the species in the boot catalog.
+    pub monster_level: u16,
+    /// Object number on the wire during the life that ended.
+    pub object_index: u16,
     /// Maximum life it was born with.
     pub max_life: NonZeroU32,
     /// Map of the death.
@@ -128,6 +133,8 @@ pub struct Kill {
     pub at: Duration,
     /// Who gave the last blow, listed among the contributions or not.
     pub finisher: Finisher,
+    /// Damage of the last blow, which may exceed the life that was left.
+    pub finishing_damage: u32,
     /// Individual or party division.
     pub mode: ShareMode,
     /// Largest positive damage among the contributions.
@@ -249,11 +256,13 @@ impl World {
         monster.facing = sighting.facing;
         self.respawns
             .insert((self.lifecycle.respawn_deadline(now, monster.respawn), target));
-        self.confirmed_kills += 1;
+        let id = confirm_death(&mut self.confirmed_kills, self.experience.as_mut(), now, facts);
         facts.push(Fact::MonsterKilled(Kill {
-            id: KillId(self.confirmed_kills),
+            id,
             monster: target,
             number: monster.number,
+            monster_level: monster.level,
+            object_index: monster.index,
             max_life: monster.life.max(),
             map: monster.map,
             cell: sighting.cell,
@@ -263,6 +272,7 @@ impl World {
                 level: strike.level,
                 summoned,
             },
+            finishing_damage: strike.damage,
             mode: strike.mode,
             top_damager: monster.contributions.top(),
             contributions: monster.contributions.listed(),
@@ -272,6 +282,16 @@ impl World {
         map.kill_monster(sighting, facts);
         Ok(StrikeOutcome::Killed)
     }
+}
+
+// Without rules nothing could ever resolve the death, so it is not kept.
+fn confirm_death(confirmed: &mut u64, experience: Option<&mut Ledger>, at: Duration, facts: &mut Vec<Fact>) -> KillId {
+    *confirmed += 1;
+    let id = KillId(*confirmed);
+    if let Some(ledger) = experience {
+        ledger.admit(id, at, facts);
+    }
+    id
 }
 
 impl World {

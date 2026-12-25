@@ -1488,7 +1488,10 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::AreaSkillCast { .. }
         | Fact::MonsterAttacked { .. }
         | Fact::MonsterStrike { .. }
+        | Fact::ExperienceExpired(_)
         | Fact::PlayerDamaged { .. }
+        | Fact::ExperienceGained { .. }
+        | Fact::LeveledUp { .. }
         | Fact::SummonLife { .. }
         | Fact::SummonStrike { .. } => {}
     }

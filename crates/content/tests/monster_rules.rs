@@ -19,7 +19,7 @@ fn load_with(settings: &str) -> io::Result<Result<Generation, ContentError>> {
     let directory = TestDirectory::new()?;
     let path = directory.path().join("world.toml");
     fs::write(&path, settings)?;
-    Ok(load_for_world(&season_one(), "repack-1.02i", Some(&path), None))
+    Ok(load_for_world(&season_one(), "repack-1.02i", Some(&path), None).map(|server| server.generation))
 }
 
 fn rejection(settings: &str) -> io::Result<String> {
@@ -31,7 +31,9 @@ fn rejection(settings: &str) -> io::Result<String> {
 
 #[test]
 fn the_repack_profile_wanders_at_the_original_pace() {
-    let generation = load_for_world(&season_one(), "repack-1.02i", None, None).expect("the bundled generation");
+    let generation = load_for_world(&season_one(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("the bundled generation");
 
     assert_eq!(
         generation.game_rules().monsters,
@@ -60,7 +62,9 @@ fn the_repack_profile_wanders_at_the_original_pace() {
 
 #[test]
 fn the_repack_profile_keeps_the_original_death_timings() {
-    let generation = load_for_world(&season_one(), "repack-1.02i", None, None).expect("the bundled generation");
+    let generation = load_for_world(&season_one(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("the bundled generation");
 
     assert_eq!(
         generation.game_rules().monster_lifecycle,
