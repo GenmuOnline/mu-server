@@ -1,6 +1,6 @@
 use game::ClassKey;
 
-use super::{Scratch, load, without_obfuscation};
+use super::{Scratch, load, within_outer_timeout, without_obfuscation};
 
 const BUDGET: &str = "source_bytes = 65536\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
                       preparation_milliseconds = 60000\nmax_points = 100";
@@ -47,6 +47,11 @@ fn table(rows: [(u16, u16); 4]) -> Vec<(String, u16, u16)> {
 
 fn refusal(name: &str, source: &str, budget: &str) -> String {
     points(&world(name, Some((source, budget)))).expect_err("the world must not start")
+}
+
+/// For a rule that only a limit can stop.
+fn guarded_refusal(name: &'static str, source: &'static str, budget: String) -> String {
+    within_outer_timeout(move || refusal(name, source, &budget))
 }
 
 #[test]
@@ -106,26 +111,26 @@ fn a_stat_points_source_over_its_budget_names_the_limit() {
 
 #[test]
 fn a_stat_points_call_that_never_ends_names_the_call_limit() {
-    let budget = BUDGET.replace("execution_milliseconds = 2000", "execution_milliseconds = 100");
+    let budget = BUDGET.replace("execution_milliseconds = 2000", "execution_milliseconds = 1000");
     let source = "MUna.on_stat_points(function() while true do end end)";
 
-    let error = refusal("points-call-time", source, &budget);
+    let error = guarded_refusal("points-call-time", source, budget);
 
     assert!(
-        error.contains("(stat_points_module.execution_milliseconds = 100)"),
+        error.contains("(stat_points_module.execution_milliseconds = 1000)"),
         "{error}"
     );
 }
 
 #[test]
 fn a_stat_points_preparation_over_its_total_time_names_the_total_limit() {
-    let budget = BUDGET.replace("preparation_milliseconds = 60000", "preparation_milliseconds = 300");
+    let budget = BUDGET.replace("preparation_milliseconds = 60000", "preparation_milliseconds = 1000");
     let source = "MUna.on_stat_points(function() while true do end end)";
 
-    let error = refusal("points-total-time", source, &budget);
+    let error = guarded_refusal("points-total-time", source, budget);
 
     assert!(
-        error.contains("(stat_points_module.preparation_milliseconds = 300)"),
+        error.contains("(stat_points_module.preparation_milliseconds = 1000)"),
         "{error}"
     );
 }
@@ -138,7 +143,7 @@ fn a_stat_points_rule_over_its_memory_budget_names_the_limit() {
     end)";
     let budget = BUDGET.replace("memory_bytes = 4194304", "memory_bytes = 1048576");
 
-    let error = refusal("points-memory", source, &budget);
+    let error = guarded_refusal("points-memory", source, budget);
 
     assert!(error.contains("(stat_points_module.memory_bytes = 1048576)"), "{error}");
 }
