@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use content::FileDigests;
 use game::KillRates;
+use storage::Database;
 use tokio::time::{sleep, timeout};
 
 use super::*;
@@ -221,10 +222,48 @@ fn a_points_module_added_while_running_keeps_everything_for_a_restart() -> TestR
 fn a_broken_points_rule_refuses_the_whole_reading() -> TestResult {
     let folder = Folder::new("mu-reload-points-broken")?;
     let startup = started_with_points(&folder)?;
-    folder.write(POINTS_RULE, "error('broken points')")?;
+    let last_level = "MUna.on_stat_points(function(level_up)
+        if level_up.level == 400 then error('broken points') end
+        return 3
+    end)";
+    folder.write(POINTS_RULE, last_level)?;
 
     let refused = read::read(&startup).err().ok_or("a refusal")?;
+    assert!(refused.contains("level 400"), "{refused}");
     assert!(refused.contains("broken points"), "{refused}");
+    Ok(())
+}
+
+#[test]
+fn a_changed_points_budget_waits_for_a_restart_and_the_running_one_applies() -> TestResult {
+    let folder = Folder::new("mu-reload-points-limit")?;
+    let startup = started_with_points(&folder)?;
+    let world = folder.read("world.toml")?;
+    // The new limit would refuse the three points of the rule.
+    let lowered = world.replace("max_points = 100", "max_points = 2");
+    assert_ne!(lowered, world);
+    folder.write("world.toml", &lowered)?;
+
+    assert_eq!(points_read(&startup)?, (Some(3), vec!["stat_points_module"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reloading_unedited_files_with_a_points_rule_changes_nothing() -> TestResult {
+    let folder = Folder::new("mu-reload-unedited")?;
+    let startup = started_with_points(&folder)?;
+    let config = folder.config()?;
+    let PreparedWorld {
+        mut generation, rules, ..
+    } = PreparedWorld::of(&config)?;
+    let simulation = Simulation::start(&config, &mut generation, rules.experience_rule())?;
+    // Only the services of a start build its first revision; nothing here reaches a database.
+    let database = Database::connect_lazy("postgres://nobody@127.0.0.1:1/mu", (&config.database).into())?;
+    let game = GameServices::new(&config, &generation, database, simulation.handle.clone(), rules)?;
+    let mut reloads = Reloads::new(startup, game.published(), simulation.handle.clone());
+
+    assert_eq!(reloads.request(), None);
+    assert_eq!(reloads.answer().await, report::UNCHANGED);
     Ok(())
 }
 
