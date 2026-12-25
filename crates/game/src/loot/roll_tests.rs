@@ -56,6 +56,7 @@ fn definition(key: &str, number: u8, options: &[OptionKind]) -> ItemDefinition {
         max_level: 11,
         options: options.iter().copied().collect::<BTreeSet<_>>(),
         resistance: [0; 4],
+        skill: None,
     }
 }
 
