@@ -64,7 +64,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         book: combat.skills(),
         skills: &skills,
         limits,
-        // Skills that shoot are area skills, so this path refuses them until their ammunition is wired.
+        // Ammunition is not wired yet, so this refuses every skill that shoots, even Ice Arrow on its single target.
         shot: Ok(None),
     };
     let cast = Cast {

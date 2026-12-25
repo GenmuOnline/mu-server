@@ -191,7 +191,7 @@ cost = { mana = 50, ag = 50 }
 target = { kind = "self" }
 effects = [{ kind = "raise_left_hand_damage", percent = 150, seconds = 60 }]
 
-# Requirements, costs and reach are the client's; where no source gives a listed radius, it is our choice.
+# We chose the radii for Triple Shot, Evil Spirit, Aqua Beam, Ice Arrow, Penetration and Fire Slash.
 
 [skills.flame]
 client = { number = 5 }

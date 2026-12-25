@@ -613,6 +613,15 @@ fn an_unknown_skill_a_single_target_skill_and_a_dead_caster_are_refused_without_
 }
 
 #[test]
+fn cometfall_cannot_be_announced_on_a_cell() {
+    let mut field = Field::with(&[cell(101, 100)]);
+
+    let refusal = field.refused(COMETFALL, cell(100, 100), Pace::OnTime);
+
+    assert_eq!(refusal, CastRefusal::NotArea);
+}
+
+#[test]
 fn a_cast_that_comes_too_soon_spends_nothing() {
     let mut field = Field::with(&[cell(101, 100)]);
 
@@ -679,6 +688,20 @@ fn a_listed_target_is_hit_each_time_up_to_twenty_five_per_announcement() {
 
     assert_eq!(hits, 25);
     assert_eq!(paid(field.vitals), (Amount::from_units(50), Amount::from_units(50)));
+}
+
+#[test]
+fn a_monster_killed_by_a_list_takes_no_more_of_its_entries() {
+    let mut field = Field::with(&[cell(101, 100)]);
+    let index = field.index(cell(101, 100));
+    field.attacker.damage.left = DamageRange { min: 200, max: 200 };
+    field.announce(EVIL_SPIRIT, 0).expect("cast");
+    // One blow: accuracy, both hands and the provocation.
+    let mut one_blow = NoDice(VecDeque::from([41, 0, 0, 1]));
+
+    let blows = field.list_with(EVIL_SPIRIT, 100, &[index; 5], &mut one_blow);
+
+    assert_eq!(hit_indexes(&blows), [index]);
 }
 
 #[test]

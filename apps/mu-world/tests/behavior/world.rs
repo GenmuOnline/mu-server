@@ -183,6 +183,16 @@ async fn an_area_skill_that_cannot_be_cast_yet_leaves_the_connection_open(pool: 
     player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
 
     assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+    // Triple Shot lists, of as many targets as the client puts in one.
+    for targets in 1..=5 {
+        let mut list = vec![24, 178, 117, 1, targets];
+        list.extend((1..=targets).flat_map(|key| [0, key, 0]));
+        player.client.send(Packet::encrypted_short(0x10, &list).unwrap()).await;
+
+        player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
+
+        assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+    }
 }
 
 #[sqlx::test]
