@@ -348,9 +348,10 @@ async fn a_list_of_a_paid_shot_that_arrives_during_a_reservation_still_hits() {
     };
     list.arming.shot = Err(NoAmmunition);
     ask_to_cast(&mut floor, list);
+    // This floor admits one pending request per player.
+    turn(&mut floor, 2_000);
     let fresh = announcement(&floor, None);
     ask_to_cast(&mut floor, fresh);
-    turn(&mut floor, 2_000);
     turn(&mut floor, 2_100);
 
     assert!(
