@@ -20,6 +20,7 @@ use game::{LifecycleRules, MonsterRules, SummonRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
+use crate::Reader;
 use crate::{ClassData, ContentError, FileError, Source};
 
 use attack_reach::AttackReachDraft;
@@ -43,7 +44,7 @@ const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
 const ZEN_AMOUNT: &str = "rewards.loot.monsters.zen_amount_multiplier";
 
 /// Each field uses the world override, then the selected profile, then the generation.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct GameRules {
     /// All three rates must be declared somewhere, so a missing value cannot silently become 1.
     pub rewards: RewardRates,
@@ -195,10 +196,12 @@ pub fn validate_game_profile_name(name: &str) -> Result<(), ContentError> {
     }
 }
 
-pub(super) fn open(folder: &Path, name: &str) -> Result<Source, ContentError> {
+/// The profile declares reward rates, so its digest leaves them out.
+pub(super) fn open(files: &mut Reader, folder: &Path, name: &str) -> Result<Source, ContentError> {
     validate_game_profile_name(name)?;
     let path = folder.join("profiles").join(format!("{name}.toml"));
-    Source::open(path).map_err(|error| match error.0 {
+    let opened = Source::open(path).inspect(|source| files.record_without_reloadable(source));
+    opened.map_err(|error| match error.0 {
         FileError::Read { path, source } if source.kind() == io::ErrorKind::NotFound => {
             ContentError(FileError::MissingProfile {
                 path,

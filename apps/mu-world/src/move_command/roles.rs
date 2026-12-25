@@ -6,10 +6,13 @@ use storage::AccountRole;
 
 pub(super) const MOVE_PERMISSION: &str = "player.move";
 
+#[derive(Clone)]
 pub(super) struct Roles {
     moderator: bool,
     game_master: bool,
     administrator: bool,
+    /// The text these permissions were read from.
+    source: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -42,6 +45,15 @@ impl Roles {
         Self::parse(&source).map_err(|error| format!("{}: {error}", content::diagnostic_path(path)))
     }
 
+    /// The bytes of a permissions file that parses.
+    pub(super) fn checked_file(path: &Path) -> Result<Vec<u8>, String> {
+        Self::load(path).map(|roles| roles.source.into_bytes())
+    }
+
+    pub(super) fn source(&self) -> &str {
+        &self.source
+    }
+
     pub(super) fn may_move(&self, grants: &[AccountRole]) -> bool {
         grants.iter().any(|grant| match grant {
             AccountRole::Moderator => self.moderator,
@@ -68,6 +80,7 @@ impl Roles {
             moderator,
             game_master,
             administrator,
+            source: source.to_owned(),
         })
     }
 }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-/// The optional MUna rule for the points of each level reached, evaluated once before the start.
+/// The optional MUna rule for the points of each level reached, evaluated at startup and on reload.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct StatPointsModuleConfig {

@@ -122,6 +122,7 @@ pub(crate) struct Scripts {
     generation: PathBuf,
     /// The files already taken, by each path that reached them.
     seen: RefCell<BTreeMap<PathBuf, Opened>>,
+    reads: RefCell<Vec<(PathBuf, String)>>,
 }
 
 impl Scripts {
@@ -129,6 +130,7 @@ impl Scripts {
         Self {
             generation: generation.to_owned(),
             seen: RefCell::default(),
+            reads: RefCell::default(),
         }
     }
 
@@ -137,7 +139,19 @@ impl Scripts {
     }
 
     pub(crate) fn read(&self, path: &Path, maximum: usize) -> Result<String, SourceError> {
-        self.open(path)?.read(maximum)
+        self.read_opened((path, &self.open(path)?), maximum)
+    }
+
+    /// Every text taken is kept, so a reload can tell whether a module changed.
+    pub(crate) fn read_opened(&self, (path, opened): (&Path, &Opened), maximum: usize) -> Result<String, SourceError> {
+        let text = opened.read(maximum)?;
+        self.reads.borrow_mut().push((path.to_owned(), text.clone()));
+        Ok(text)
+    }
+
+    /// Each module's configured path and text, in the order they were read.
+    pub(crate) fn reads(&self) -> Vec<(PathBuf, String)> {
+        self.reads.borrow().clone()
     }
 
     /// A path keeps the file it first reached, even if another one takes its name.

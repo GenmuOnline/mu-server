@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use content::{ClassData, Generation, ServerContent, diagnostic_path};
+use content::{ClassData, FileDigests, Generation, MunaSettings, ServerContent, diagnostic_path};
 use game::items::ItemCatalog;
 use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
@@ -9,6 +9,14 @@ use crate::luau_module::Scripts;
 use crate::profile::items::{Item, ItemWireError, creation_equipment, inventory_bytes};
 
 type Loader = fn(&Path, &str, Option<&Path>, Option<&Path>) -> Result<ServerContent, content::ContentError>;
+
+/// What the files say, before any module runs.
+pub(crate) struct Content {
+    /// The classes are still the ones the TOML declares.
+    pub(crate) generation: Generation,
+    pub(crate) muna: Option<MunaSettings>,
+    pub(crate) files: FileDigests,
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum GenerationError {
@@ -107,8 +115,38 @@ impl Config {
     }
 
     fn load_with(&self, load: Loader, scripts: &Scripts) -> Result<Generation, GenerationError> {
+        let Content {
+            mut generation, muna, ..
+        } = self.checked_content(load)?;
+        self.apply_modules(&mut generation, muna.as_ref(), scripts)?;
+        Ok(generation)
+    }
+
+    /// Runs the rules that shape the content itself: the starter kits and the points of each level.
+    pub(crate) fn apply_modules(
+        &self,
+        generation: &mut Generation,
+        muna: Option<&MunaSettings>,
+        scripts: &Scripts,
+    ) -> Result<(), GenerationError> {
+        if let Some(settings) = muna {
+            generation.classes = self.module_kits(scripts, generation, settings)?;
+        }
+        self.apply_stat_points(generation, scripts)
+    }
+
+    /// The configured content with everything that can be checked without running a rule.
+    pub(crate) fn database_content(&self) -> Result<Content, GenerationError> {
+        self.checked_content(content::load_for_database)
+    }
+
+    fn checked_content(&self, load: Loader) -> Result<Content, GenerationError> {
         let path = &self.world.generation;
-        let ServerContent { mut generation, muna } = self.read_with(load)?;
+        let ServerContent {
+            mut generation,
+            muna,
+            files,
+        } = self.read_with(load)?;
         if generation.protocol == "webzen-1.02i" {
             generation.protocol = NAME.to_owned();
         }
@@ -123,17 +161,30 @@ impl Config {
         self.check_generation(&generation, path)?;
         check_combat_data(&generation, path)?;
         check_attack_rules(&generation, path)?;
-        if let Some(settings) = &muna {
-            let prepared =
-                crate::muna::prepare_from(scripts, &generation, settings).map_err(|error| self.muna_closed(error))?;
-            self.check_starter_kits(prepared.classes(), generation.items(), path)?;
-            generation.classes = prepared.in_time().map_err(|error| self.muna_closed(error))?;
-        }
-        self.apply_stat_points(&mut generation, scripts)?;
-        Ok(generation)
+        Ok(Content {
+            generation,
+            muna,
+            files,
+        })
     }
 
-    fn apply_stat_points(&self, generation: &mut Generation, scripts: &Scripts) -> Result<(), GenerationError> {
+    /// The classes `settings` turns the ones of `base` into, checked like the configured ones.
+    pub(crate) fn module_kits(
+        &self,
+        scripts: &Scripts,
+        base: &Generation,
+        settings: &MunaSettings,
+    ) -> Result<Vec<ClassData>, GenerationError> {
+        let prepared = crate::muna::prepare_from(scripts, base, settings).map_err(|error| self.muna_closed(error))?;
+        self.check_starter_kits(prepared.classes(), base.items(), &self.world.generation)?;
+        prepared.in_time().map_err(|error| self.muna_closed(error))
+    }
+
+    pub(crate) fn apply_stat_points(
+        &self,
+        generation: &mut Generation,
+        scripts: &Scripts,
+    ) -> Result<(), GenerationError> {
         let Some(settings) = &self.stat_points_module else {
             return Ok(());
         };

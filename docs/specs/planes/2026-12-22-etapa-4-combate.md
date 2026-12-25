@@ -581,17 +581,17 @@ Aceptar una nueva preparación (`check` o `reload`) invalida la vista previa ant
 
 La primera tarea en integrarse, S3 o 15b, incorpora el publicador, la reserva y el cierre para sus órdenes. La segunda los amplía y ejecuta las pruebas cruzadas. Hasta que exista S3, 15b prueba la activación de kits mediante `reload`; hasta que exista 15b, S3 usa las capas del arranque y pide reinicio si las tasas difieren.
 
-**Tabla de puntos.** Cada `reload` vuelve a preparar la tabla completa de [15a](#15a-preparar-y-validar-las-reglas-del-mundo). El código válido de `MUna.on_stat_points` se publica con las demás reglas, en la misma revisión, y retirar el módulo vuelve al TOML del arranque. Una edición TOML de la progresión pide reinicio (`generation`). Si el módulo falla, se rechaza todo. Agregar por primera vez sus presupuestos pide reinicio. `muna apply` conserva la tabla publicada.
+**Tabla de puntos.** Cada `reload` vuelve a preparar la tabla completa de [15a](#15a-preparar-y-validar-las-reglas-del-mundo). El código válido de `MUna.on_stat_points` se publica con las demás reglas, en la misma revisión, y retirar el módulo vuelve al TOML del arranque. Una edición TOML de la progresión pide reinicio (`generation`). Si el módulo falla, se rechaza todo. Agregar por primera vez `[stat_points_module]` con sus presupuestos retiene **todo** para reinicio, incluidas las tasas, avisa `stat_points_module` y no ejecuta el módulo. Retirarlo y volver a agregarlo usa los presupuestos del arranque. `muna apply` conserva la tabla publicada.
 
 **Qué pide reinicio.** En cada lectura válida comparar con el arranque y enumerar una vez cada nombre que corresponda, en este orden. Un aviso sigue mientras persista el cambio.
 
 - `world.game_profile`, `world.generation` y la ruta de `world.content_settings`. Si cambia alguna, retener todo para el reinicio. Una selección distinta no agrega por sí sola `world` ni `generation`. Comparar igualmente los archivos compartidos por ambas selecciones: otro perfil y una tienda editada de la misma generación dan `world.game_profile, generation`.
-- `world` para los demás campos de esa sección, `client`, `registry`, `shutdown`, `supervision`, `limits`, `login`, `presence`, `vaults`, `commands`, `log`, `console` y `database`. Comparar los ajustes tipados, excluidas las rutas de módulos recargables. Con personal habilitado, leer y validar también el archivo efectivo de `commands.move.staff.roles`. Si cambió su ruta o su contenido, indicar `commands` y conservar los permisos del arranque, incluso al publicar otro filtro.
+- `world` para los demás campos de esa sección, `client`, `registry`, `shutdown`, `supervision`, `limits`, `login`, `presence`, `vaults`, `death_zen_module`, `stat_points_module`, `commands`, `log`, `console` y `database`. `death_zen_module` avisa cambios en su sección o en su fuente; `stat_points_module`, cambios de presupuestos o su primera alta. Comparar los ajustes tipados, excluidas las rutas de módulos recargables. Con personal habilitado, leer y validar también el archivo efectivo de `commands.move.staff.roles`. Si cambió su ruta o su contenido, indicar `commands` y conservar los permisos del arranque, incluso al publicar otro filtro.
 - `generation` para los demás cambios en los archivos que carga `content`, incluidas tiendas, catálogo, ajustes de kits y plazos. Siguen en uso los datos del arranque.
 
 `content` entrega **un resumen por ruta** de los bytes leídos, incluidos los terrenos. En archivos mixtos resumir solo lo que queda al excluir las tres declaraciones de tasas y `muna.modules`: quitar las asignaciones completas, sus separadores y las cabeceras y líneas en blanco que solo las acompañan, incluso al agregar o quitar un reemplazo heredado. Conservar el resto, incluidos `muna.api` y `muna.limits`. Para roles, `mu-world` resume todo el archivo. Guardar los resúmenes al arrancar. Comparar por ruta y detectar altas, bajas y cambios, excepto las rutas sustituidas por la propia selección.
 
-Se pueden cambiar la lista y el código con los límites vigentes, incluidas las rutas configuradas de `/move` y comisión. Cambiar la modalidad de cobro, incluso pasar de tarifa fija a módulo, exige `vaults`; agregar o quitar `[muna]` con sus límites, `generation`. Para `/move`, comparar por separado `commands.move.travel.enabled` y `commands.move.staff.enabled`. Agregar o quitar `/move`, cambiar cualquiera de los dos modos o intercambiarlos exige `commands`, aunque el servicio siga activo.
+Se pueden cambiar la lista y el código con los límites vigentes, incluidas las rutas configuradas de `/move` y comisión. Cambiar la modalidad de cobro, incluso pasar de tarifa fija a módulo, exige `vaults`; agregar o quitar `[muna]` con sus límites, `generation`. Para `/move`, comparar por separado `commands.move.travel.enabled` y `commands.move.staff.enabled`. Agregar o quitar `/move`, cambiar cualquiera de los dos modos o intercambiarlos exige `commands`, aunque el servicio siga activo. Activar por primera vez `[stat_points_module]`, sin presupuestos vigentes, exige `stat_points_module`.
 
 En todos esos casos validar la configuración y retener **todo** para reinicio, incluidas las tasas. Hasta entonces siguen los modos, permisos, límites y reglas anteriores. No ejecutar módulos con permisos o presupuestos nuevos. Con `[muna]` ya presente se vacía la lista con `modules = []`.
 
@@ -640,12 +640,12 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 **Consola y continuidad**
 
 - [ ] Editar tasas y fórmula sin dar la orden deja vigentes las tres tasas y la fórmula anterior. Tras una recarga correcta, editar otra vez sin dar la orden y reiniciar: rigen los últimos archivos.
-- [ ] `help` muestra el texto previsto. `reload ahora` responde `usage: reload` sin invocar la lectura ni dejar un evento.
+- [x] `help` muestra el texto previsto. `reload ahora` responde `usage: reload` sin invocar la lectura ni dejar un evento.
 - [ ] Por tubería, enviar `reload`, `vip status account` y `reload`. Con VIP pendiente, tanto durante la lectura como después del envío al hilo, el segundo `reload` recibe enseguida `reload refused: a reload is already pending` y un único `warn!` con ese motivo. Las primeras dos órdenes terminan normalmente. Conservar `piped_vip_commands_finish_in_order_before_quit`.
 - [ ] Con 41 vueltas terminadas y reloj en 2100 ms, la respuesta y el único `info!` coinciden con el ejemplo después de publicar. Con parte 3, A da 4 de XP y B da 15.
-- [ ] Los jugadores conectados siguen jugando en la misma sesión.
+- [x] Los jugadores conectados siguen jugando en la misma sesión.
 - [ ] Con el guardado periódico fuera del intervalo de prueba y sin hitos, la recarga no fuerza un guardado.
-- [ ] Ningún jugador recibe un anuncio de la recarga.
+- [x] Ningún jugador recibe un anuncio de la recarga.
 
 **Aplicación y reinicio**
 
@@ -668,7 +668,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Operaciones en curso y S3**
 
-- [ ] En la misma sesión, probar un viaje permitido, volver al origen y publicar un filtro que lo deniega. Repetir el viaje ya no mueve ni cobra.
+- [x] En la misma sesión, probar un viaje permitido, volver al origen y publicar un filtro que lo deniega. Repetir el viaje ya no mueve ni cobra.
 - [ ] En la misma sesión, cambiar la comisión programada de 1 Zen a 0. Un retiro iniciado antes y detenido antes de cotizar paga 1; el siguiente paga 0. Probar con Zen y con ítems.
 - [ ] Con un solo cupo ocupado por una evaluación anterior, la nueva revisión rechaza otra cotización hasta que se libere el cupo.
 - [ ] Retirar `welcome` con `reload`. El alta de Dark Lord ya iniciada conserva sus dos anillos y la siguiente nace sin ellos.

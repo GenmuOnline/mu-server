@@ -5,8 +5,10 @@ use protocol::profiles::custom_1_02_09::game::VaultZenResult;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
+use crate::characters::Generation;
 use crate::login::start;
-use crate::program::{Running, wait_for_exit};
+use crate::program::{Running, type_into, wait_for_exit};
+use crate::reload::answers_of;
 use crate::support::{WAIT, database_of, session_count, wait_for_listed, world_0};
 use crate::world::{Player, seed};
 
@@ -26,6 +28,71 @@ impl Operation {
     fn is_item(self) -> bool {
         matches!(self, Self::ItemDeposit | Self::ItemWithdrawal)
     }
+}
+
+fn fee_rule(fee: u32) -> String {
+    format!("MUna.on_vault_withdrawal_fee(function() return {fee} end)")
+}
+
+#[sqlx::test]
+async fn a_reloaded_fee_rule_charges_from_the_next_withdrawal(pool: PgPool) {
+    let seed = seed_fixture(&pool, Operation::ZenWithdrawal).await;
+    let generation = Generation::copy("reload-fee");
+    for (file, text) in [
+        (
+            "content/npcs.toml",
+            include_str!("../../../../../generations/season-1/content/npcs.toml"),
+        ),
+        (
+            "content/shops.toml",
+            include_str!("../../../../../generations/season-1/content/shops.toml"),
+        ),
+    ] {
+        generation.write(file, text);
+    }
+    generation.add_module("vault_fee", &fee_rule(10));
+    let rule = generation.path("scripts/vault_fee.luau");
+    let settings = format!(
+        "{VAULT_SETTINGS}\n[vaults.fee_module]\npath='{}'\nmemory_bytes=1048576\n\
+         execution_milliseconds=1000\nconcurrent_evaluations=1",
+        rule.display()
+    );
+    let mut running = start(&pool, "reload-fee", &settings, |config| generation.apply(config)).await;
+    let answers = answers_of(&mut running);
+    let (mut player, _) = enter_vault_player(&running, false).await;
+    open_selected_vault(&mut player).await;
+    submit_vault_operation(&mut player, Operation::ZenWithdrawal, AXE).await;
+    wait_for_balances(&pool, &seed, (1_040, 150)).await;
+
+    std::fs::write(&rule, fee_rule(0)).expect("edit the fee rule");
+    type_into(&mut running, "reload\n");
+    let answer = answers.recv_timeout(WAIT).expect("an answer");
+    assert!(answer.starts_with("MUna rules applied "), "{answer}");
+    submit_vault_operation(&mut player, Operation::ZenWithdrawal, AXE).await;
+
+    wait_for_balances(&pool, &seed, (1_090, 100)).await;
+    stop_world(running).await;
+}
+
+async fn wait_for_balances(pool: &PgPool, seed: &FixtureSeed, expected: (i64, i64)) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let stored: (i64, i64) = sqlx::query_as(
+                "SELECT c.zen::bigint, v.zen::bigint FROM characters c, vaults v WHERE c.id=$1 AND v.id=$2",
+            )
+            .bind(seed.character_id)
+            .bind(seed.extra_vault)
+            .fetch_one(pool)
+            .await
+            .expect("the balances");
+            if stored == expected {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the withdrawal and its fee");
 }
 
 async fn process_cut_before_commit(pool: PgPool, protected: bool, operation: Operation) {

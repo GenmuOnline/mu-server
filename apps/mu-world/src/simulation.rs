@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use content::Generation;
 use game::skills::AreaLimits;
-use game::{ExperienceWaiting, KillRates, World};
+use game::{ExperienceWaiting, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
@@ -103,13 +103,8 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
             "invalid ground item capacity",
         ));
     }
-    let rewards = &generation.game_rules().rewards;
-    let rates = KillRates::new(
-        rewards.monster_experience_multiplier.get(),
-        rewards.common_chance_multiplier.get(),
-        rewards.zen_amount_multiplier.get(),
-    )
-    .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid reward rates"))?;
+    let rates = crate::preparation::kill_rates(generation)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     world.set_kill_rates(rates);
     if let Some(rules) = generation.game_rules().progression.clone() {
         let limits = &config.limits.monster_experience;

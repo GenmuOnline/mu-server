@@ -721,6 +721,7 @@ fn scripted(script: ScriptDeathZen) -> DeathZen {
     DeathZen {
         extra_count: 3,
         rule: Rule::Script(script),
+        source: None,
     }
 }
 
@@ -853,6 +854,7 @@ async fn the_largest_account_is_decided_within_an_adequate_budget() {
     let losses = DeathZen {
         extra_count: LARGEST,
         rule: Rule::Script(large_account_rule(64, LARGEST).unwrap()),
+        source: None,
     };
     let vaults = (0..=LARGEST).rev().map(|position| vault(position, 100, false, 0));
 

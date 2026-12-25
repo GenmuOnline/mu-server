@@ -60,6 +60,8 @@ pub(crate) struct DeathZen {
     /// Vaults the world allows besides the main one.
     extra_count: u16,
     rule: Rule,
+    /// The text the rule was prepared from, absent when it could not be read.
+    source: Option<String>,
 }
 
 enum Rule {
@@ -91,12 +93,14 @@ impl DeathZen {
             return Ok(Self {
                 extra_count,
                 rule: Rule::Default,
+                source: None,
             });
         };
         let name = content::diagnostic_path(&config.path);
         let rules = check_host(config, rules).map_err(|error| format!("{name}: {error}"))?;
-        let loaded = scripts
-            .read(&config.path, config.memory_bytes.get())
+        let read = scripts.read(&config.path, config.memory_bytes.get());
+        let source = read.as_ref().ok().cloned();
+        let loaded = read
             .map_err(|error| {
                 let reason = error.to_string();
                 let limit = exhausted(&reason, config);
@@ -107,7 +111,15 @@ impl DeathZen {
             Ok(script) => Rule::Script(script),
             Err(reason) => Rule::Unloaded(format!("{name}: {reason}")),
         };
-        Ok(Self { extra_count, rule })
+        Ok(Self {
+            extra_count,
+            rule,
+            source,
+        })
+    }
+
+    pub(crate) fn source(&self) -> Option<&str> {
+        self.source.as_deref()
     }
 
     /// Keeps where the rule was asked for with the reason it was not loaded.

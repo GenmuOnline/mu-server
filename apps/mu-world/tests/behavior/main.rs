@@ -43,6 +43,8 @@ mod program;
 #[cfg(test)]
 mod registration;
 #[cfg(test)]
+mod reload;
+#[cfg(test)]
 mod repair;
 #[cfg(test)]
 mod saves;

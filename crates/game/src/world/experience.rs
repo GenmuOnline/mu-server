@@ -92,6 +92,13 @@ impl World {
         });
     }
 
+    /// Replaces the rules of the deaths confirmed afterwards, waited for as long as before.
+    pub fn replace_progression_rules(&mut self, rules: ProgressionRules) {
+        if let Some(ledger) = &mut self.experience {
+            ledger.rules = Arc::new(rules);
+        }
+    }
+
     /// Records what a character in the world has grown; `false` when it is absent.
     pub fn set_progress(&mut self, player: PlayerId, progress: Progress) -> bool {
         let map = self

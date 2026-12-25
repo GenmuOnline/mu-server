@@ -25,6 +25,7 @@ mod stat_points;
 mod vaults;
 
 pub(crate) use death::DeathZenModuleConfig;
+pub(crate) use generation::Content;
 pub use generation::{GenerationError, ProfileProblem};
 pub use limits::{LimitsConfig, MonsterExperienceLimits};
 pub use login::LoginConfig;
@@ -395,6 +396,13 @@ impl fmt::Debug for ConfigProblem {
 impl From<toml::de::Error> for ConfigProblem {
     fn from(error: toml::de::Error) -> Self {
         Self::Parse(error)
+    }
+}
+
+impl Config {
+    /// Where it was read from, to read it again while the world runs.
+    pub(crate) fn file(&self) -> Option<&Path> {
+        self.config_file.as_deref()
     }
 }
 

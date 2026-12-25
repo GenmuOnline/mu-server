@@ -17,7 +17,7 @@ use toml::Spanned;
 use crate::monsters::is_key;
 use crate::requirements;
 use crate::vip::valid_key;
-use crate::{ClassData, ContentError, FileError, Source};
+use crate::{ClassData, ContentError, FileError, Reader, Source};
 
 mod effects;
 
@@ -200,8 +200,8 @@ enum ElementRecord {
 }
 
 // A generation without the file has no skills.
-pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, ContentError> {
-    let source = match Source::open(content.join("skills.toml")) {
+pub(crate) fn load(files: &mut Reader, content: &Path, classes: &[ClassData]) -> Result<Skills, ContentError> {
+    let source = match files.open(content.join("skills.toml")) {
         Ok(source) => source,
         Err(ContentError(FileError::Read { source, .. })) if source.kind() == io::ErrorKind::NotFound => {
             return Ok(Skills::default());

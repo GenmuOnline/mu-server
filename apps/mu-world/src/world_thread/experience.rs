@@ -151,6 +151,11 @@ impl Experience {
         Ok(experience)
     }
 
+    /// For the deaths from now on; the ones already offered keep the rule they were sent with.
+    pub(super) fn use_rule(&mut self, rule: Arc<MonsterExperienceRule>) {
+        self.rule = rule;
+    }
+
     /// Expires before reading replies, so that the deadline wins within one turn.
     fn settle(&mut self, now: Duration, world: &mut World, facts: &mut Vec<Fact>) {
         world.expire_experience(now, facts);

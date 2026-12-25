@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -31,6 +31,8 @@ pub(super) struct Terminal {
     prompt: CommandPrompt,
     logs: LogSink,
     break_signal: Arc<AtomicBool>,
+    /// Set once the program is ending: answers are still printed, nothing more is asked.
+    leaving: Arc<AtomicBool>,
     #[cfg(feature = "screen")]
     theme: ConsoleTheme,
 }
@@ -76,6 +78,7 @@ pub(super) struct Editing {
     turns: Sender<Turn>,
     secrets: mpsc::Receiver<Option<String>>,
     break_signal: Arc<AtomicBool>,
+    leaving: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -114,6 +117,7 @@ impl Terminal {
             prompt,
             logs: logs.clone(),
             break_signal,
+            leaving: Arc::default(),
             #[cfg(feature = "screen")]
             theme,
         }
@@ -124,6 +128,7 @@ impl Terminal {
         let (turns, receiver) = channel();
         let (secrets_sender, secrets) = mpsc::channel(1);
         let break_signal = Arc::clone(&self.break_signal);
+        let leaving = Arc::clone(&self.leaving);
         let thread = thread::spawn(move || {
             let logs = self.logs.clone();
             let channels = Channels {
@@ -132,12 +137,17 @@ impl Terminal {
                 turns: receiver,
             };
             read_until_the_end(self, &channels);
+            print_all(&logs.take());
+            if let Err(error) = write_queued_answers(&channels.turns, &mut std::io::stdout().lock()) {
+                eprintln!("cannot print the last answers: {error}");
+            }
             print_all(&logs.close());
         });
         Editing {
             turns,
             secrets,
             break_signal,
+            leaving,
             thread: Some(thread),
         }
     }
@@ -146,6 +156,10 @@ impl Terminal {
 impl Editing {
     pub(super) fn prompt(&self, question: String) {
         let _ = self.turns.send(Turn::Prompt(question));
+    }
+
+    pub(super) fn stop_prompting(&self) {
+        self.leaving.store(true, Ordering::Release);
     }
 
     pub(super) fn answer(&self, reply: Reply) {
@@ -221,7 +235,7 @@ struct Channels {
 }
 
 fn read_until_the_end(mut terminal: Terminal, channels: &Channels) {
-    loop {
+    while may_prompt(&terminal, channels) {
         let line = match terminal.editor.read_line(&terminal.prompt) {
             Ok(Signal::Success(line)) => line,
             Ok(Signal::CtrlC(_)) => EXIT.to_owned(),
@@ -238,7 +252,19 @@ fn read_until_the_end(mut terminal: Terminal, channels: &Channels) {
         if channels.lines.blocking_send(line).is_err() || !wait_for_the_answer(&terminal, channels) {
             return;
         }
+        if terminal.break_signal.load(Ordering::Acquire) {
+            return;
+        }
     }
+}
+
+/// Once the program is leaving, prints what is left until the console closes instead of prompting.
+fn may_prompt(terminal: &Terminal, channels: &Channels) -> bool {
+    if !terminal.leaving.load(Ordering::Acquire) {
+        return true;
+    }
+    while wait_for_the_answer(terminal, channels) {}
+    false
 }
 
 /// Prints what happens meanwhile, so the prompt does not hide the log. False when the program is done with the console.
@@ -272,6 +298,16 @@ fn wait_for_the_answer(terminal: &Terminal, channels: &Channels) -> bool {
     false
 }
 
+/// The answers that arrived while the program was ending, before the console closes.
+fn write_queued_answers(turns: &Receiver<Turn>, output: &mut impl Write) -> std::io::Result<()> {
+    for turn in turns.try_iter() {
+        if let Turn::Answer(Some(text)) = turn {
+            writeln!(output, "{text}")?;
+        }
+    }
+    output.flush()
+}
+
 #[cfg(feature = "screen")]
 fn show_panel(terminal: &Terminal, read: &ReadPanel) -> bool {
     if let Err(error) = screen::run(read, &terminal.logs, terminal.theme, &terminal.break_signal) {
@@ -299,5 +335,57 @@ fn read_secret(prompt: &str, break_signal: &Arc<AtomicBool>) -> Option<String> {
 fn print_all(lines: &[String]) {
     for line in lines {
         eprintln!("{line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_leaving_program_gets_its_answer_taken_without_another_prompt() {
+        let settings = ConsoleSettings {
+            interactive: true,
+            theme: ConsoleTheme::Mono,
+            history_file: None,
+            history_lines: std::num::NonZeroUsize::MIN,
+            waiting_lines: std::num::NonZeroUsize::MIN,
+        };
+        let terminal = Terminal::new(&[], "test", &settings, &LogSink::waiting(1));
+        let (lines, _lines) = mpsc::channel(1);
+        let (secrets, _secrets) = mpsc::channel(1);
+        let (turns, receiver) = channel();
+        let channels = Channels {
+            lines,
+            secrets,
+            turns: receiver,
+        };
+        terminal.leaving.store(true, Ordering::Release);
+        let _ = turns.send(Turn::Answer(Some("applied".to_owned())));
+        drop(turns);
+
+        assert!(!may_prompt(&terminal, &channels));
+        assert!(channels.turns.try_recv().is_err());
+    }
+
+    #[test]
+    fn closing_writes_the_queued_answers_once_and_asks_for_nothing() -> std::io::Result<()> {
+        let (turns, receiver) = channel();
+        let queued = [
+            Turn::Answer(Some("applied".to_owned())),
+            Turn::Prompt("confirm?".to_owned()),
+            Turn::Answer(None),
+            Turn::Answer(Some("refused".to_owned())),
+        ];
+        for turn in queued {
+            let _ = turns.send(turn);
+        }
+        let mut output = Vec::new();
+
+        write_queued_answers(&receiver, &mut output)?;
+        write_queued_answers(&receiver, &mut output)?;
+
+        assert_eq!(output, b"applied\nrefused\n");
+        Ok(())
     }
 }

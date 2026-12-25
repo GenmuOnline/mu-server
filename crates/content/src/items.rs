@@ -9,6 +9,7 @@ use game::skills::{SkillCatalog, SkillKind};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::Reader;
 use crate::requirements::{self, ClassRecord};
 use crate::{ClassData, ContentError, Source};
 
@@ -104,11 +105,12 @@ fn known<'a>(source: &Source, skills: &'a SkillCatalog, name: &Spanned<String>) 
 }
 
 pub(crate) fn load(
+    files: &mut Reader,
     path: &Path,
     (classes, skills): (&[ClassData], &SkillCatalog),
     previous: Option<&ItemCatalog>,
 ) -> Result<ItemCatalog, ContentError> {
-    let source = Source::open(path.to_owned())?;
+    let source = files.open(path.to_owned())?;
     let file: ItemFile = source.parse()?;
     let mut catalog = ItemCatalog::new(DurabilityRules {
         normal_bonus: file.durability.normal_bonus,

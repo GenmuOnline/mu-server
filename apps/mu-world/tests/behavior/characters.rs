@@ -728,7 +728,7 @@ impl Generation {
         fs::write(classes, updated).unwrap();
     }
 
-    fn add_module(&self, name: &str, source: &str) {
+    pub(super) fn add_module(&self, name: &str, source: &str) {
         fs::create_dir_all(self.0.join("scripts")).unwrap();
         self.write(&format!("scripts/{name}.luau"), source);
     }

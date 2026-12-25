@@ -9,6 +9,11 @@ use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
+use ::game::{KillRates, ProgressionRules};
+use std::path::PathBuf;
+
+use crate::characters::classes::Classes;
+use crate::revision::{GameRevision, Published};
 use crate::vault_command::{self, VaultCommand};
 use crate::vault_fee::VaultFees;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
@@ -50,24 +55,39 @@ impl Drop for Place {
     }
 }
 
-pub(super) struct GameServices {
-    characters: crate::characters::CharacterService,
-    playing: crate::playing::PlayingService,
-    moves: Option<MoveService>,
-}
-
 pub(super) struct SessionRules {
     moves: Option<MoveService>,
     vault_fees: VaultFees,
     death_zen: DeathZen,
+    rates: KillRates,
     experience: Arc<MonsterExperienceRule>,
+    progression: Option<ProgressionRules>,
+    /// The modules that were read, in order: two equal lists decide the same.
+    sources: Vec<(PathBuf, String)>,
 }
 
 impl SessionRules {
-    /// The mandatory rule, which the simulation owns.
+    /// What the death Zen rule was prepared from, to compare a later reading with.
+    pub(super) fn death_script(&self) -> Option<String> {
+        self.death_zen.source().map(str::to_owned)
+    }
+
+    /// The bytes the staff permissions were built from, to compare a later reading with.
+    pub(super) fn staff_roles(&self) -> Option<Vec<u8>> {
+        let source = self.moves.as_ref().and_then(MoveService::staff_source);
+        source.map(|source| source.as_bytes().to_vec())
+    }
+
+    /// The rule the simulation starts with; a `reload` publishes the ones after it.
     pub(super) fn experience_rule(&self) -> Arc<MonsterExperienceRule> {
         Arc::clone(&self.experience)
     }
+}
+
+pub(super) struct GameServices {
+    characters: crate::characters::CharacterService,
+    playing: crate::playing::PlayingService,
+    published: Arc<Published>,
 }
 
 impl GameServices {
@@ -76,23 +96,44 @@ impl GameServices {
         Self::prepare_rules_from(config, generation, &Scripts::of(&config.world.generation))
     }
 
+    /// Fails on the first invalid rate or rule, leaving nothing to serve.
     pub(super) fn prepare_rules_from(
         config: &Config,
         generation: &content::Generation,
         scripts: &Scripts,
     ) -> Result<SessionRules, String> {
+        let rates = crate::preparation::kill_rates(generation)?;
+        let (moves, vault_fees) = Self::prepare_reloadable(config, scripts, generation)?;
+        let experience = Self::prepare_experience(config, scripts, generation)
+            .map_err(|error| format!("monster experience: {error}"))?;
+        // Taken before the death rule, which only a restart replaces.
+        let sources = scripts.reads();
+        // Keep last: only its failed reading leaves the world open, and a later rule would reread that file.
+        let death_zen = Self::prepare_death_zen(config, scripts, generation)?;
         Ok(SessionRules {
-            moves: Self::prepare_moves(config, scripts, generation)
-                .map_err(|error| format!("/move: {}{error}", config.move_origin(&error)))?,
-            vault_fees: VaultFees::prepare(&config.vaults, scripts).map_err(|error| {
-                let origin = config.module_origin(RuleModule::VaultFee);
-                format!("vault withdrawal fees: {origin}{error}")
-            })?,
-            experience: Self::prepare_experience(config, generation, scripts)
-                .map_err(|error| format!("monster experience: {error}"))?,
-            // Keep last: only its failed reading leaves the world open, and a later rule would reread that file.
-            death_zen: Self::prepare_death_zen(config, scripts, generation)?,
+            moves,
+            vault_fees,
+            death_zen,
+            rates,
+            experience,
+            progression: generation.game_rules().progression.clone(),
+            sources,
         })
+    }
+
+    /// The rules that a `reload` can replace while the world runs.
+    pub(super) fn prepare_reloadable(
+        config: &Config,
+        scripts: &Scripts,
+        generation: &content::Generation,
+    ) -> Result<(Option<MoveService>, VaultFees), String> {
+        let moves = Self::prepare_moves(config, scripts, generation)
+            .map_err(|error| format!("/move: {}{error}", config.move_origin(&error)))?;
+        let vault_fees = VaultFees::prepare(&config.vaults, scripts).map_err(|error| {
+            let origin = config.module_origin(RuleModule::VaultFee);
+            format!("vault withdrawal fees: {origin}{error}")
+        })?;
+        Ok((moves, vault_fees))
     }
 
     fn prepare_death_zen(
@@ -111,10 +152,11 @@ impl GameServices {
         .map_err(|error| format!("death Zen loss: {origin}{error}"))
     }
 
-    fn prepare_experience(
+    /// The mandatory rule, part of every revision.
+    pub(super) fn prepare_experience(
         config: &Config,
-        generation: &content::Generation,
         scripts: &Scripts,
+        generation: &content::Generation,
     ) -> Result<Arc<MonsterExperienceRule>, String> {
         let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
         MonsterExperienceRule::prepare(scripts, &config.limits.monster_experience, classes)
@@ -142,17 +184,37 @@ impl GameServices {
         rules: SessionRules,
     ) -> Result<Self, regex::Error> {
         rules.death_zen.report_unloaded();
+        let published = Published::new(GameRevision {
+            number: 1,
+            rates: rules.rates,
+            sources: rules.sources,
+            classes: Classes::from(&generation.classes[..]),
+            moves: rules.moves,
+            vault_fees: rules.vault_fees,
+            experience: rules.experience,
+            progression: rules.progression,
+        });
         Ok(Self {
-            characters: crate::characters::CharacterService::new(database.clone(), generation, config)?,
+            characters: crate::characters::CharacterService::new(
+                database.clone(),
+                published.clone(),
+                generation,
+                config,
+            )?,
             playing: crate::playing::PlayingService::new(
                 database,
                 generation,
                 config,
                 world,
-                (rules.vault_fees, rules.death_zen),
+                (published.clone(), rules.death_zen),
             ),
-            moves: rules.moves,
+            published,
         })
+    }
+
+    /// The revision in force, which a `reload` replaces.
+    pub(super) fn published(&self) -> Arc<Published> {
+        self.published.clone()
     }
 }
 
@@ -981,7 +1043,9 @@ impl GameSession {
             None => {}
         }
         let game = &self.services.game;
-        let Some(moves) = game.moves.as_ref() else {
+        // The filter in force now decides, whatever is published while it runs.
+        let revision = game.published.current();
+        let Some(moves) = revision.moves.as_ref() else {
             return Flow::Ignore;
         };
         let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&mut self.state, &self.slot) else {

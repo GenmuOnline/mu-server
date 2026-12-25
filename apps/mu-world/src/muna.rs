@@ -112,7 +112,7 @@ fn load<'a>(scripts: &Scripts, settings: &'a MunaSettings, deadline: Instant) ->
         let opened = open(scripts, &file).map_err(failed)?;
         // Judged before reading, so one file is read once.
         check_new(settings, &loaded, &opened).map_err(failed)?;
-        let text = read(&opened, &file, settings, remaining).map_err(failed)?;
+        let text = read(scripts, (&file, &opened), settings, remaining).map_err(failed)?;
         remaining = remaining.saturating_sub(text.len());
         let module = compile(&file, &text, settings, deadline).map_err(failed)?;
         loaded.push(Loaded {
@@ -134,15 +134,22 @@ fn open(scripts: &Scripts, file: &Path) -> Result<Opened, ModuleProblem> {
 }
 
 /// Takes no more than what the earlier modules left of the shared budget.
-fn read(opened: &Opened, file: &Path, settings: &MunaSettings, remaining: usize) -> Result<String, ModuleProblem> {
+fn read(
+    scripts: &Scripts,
+    (file, opened): (&Path, &Opened),
+    settings: &MunaSettings,
+    remaining: usize,
+) -> Result<String, ModuleProblem> {
     let path = content::diagnostic_path(file);
-    opened.read(remaining).map_err(|source| match source {
-        SourceError::TooLarge(_) => ModuleProblem::OverBudget {
-            path,
-            total: settings.limits.source_bytes,
-        },
-        source => ModuleProblem::Source { path, source },
-    })
+    scripts
+        .read_opened((file, opened), remaining)
+        .map_err(|source| match source {
+            SourceError::TooLarge(_) => ModuleProblem::OverBudget {
+                path,
+                total: settings.limits.source_bytes,
+            },
+            source => ModuleProblem::Source { path, source },
+        })
 }
 
 // Two names for one file would hand out its items twice.

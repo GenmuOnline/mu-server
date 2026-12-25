@@ -26,6 +26,7 @@ mod ground;
 mod monster_strikes;
 mod monsters;
 mod movement;
+pub(crate) mod reload;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
@@ -153,6 +154,8 @@ pub enum ToWorld {
     Trade(TradeCommand),
     Npc(NpcRequest),
     Shop(ShopCommand),
+    /// A revision that replaces the one in force at the start of the next turn.
+    Publish(Box<reload::Publication>),
     TalkToNpc {
         player: PlayerId,
         player_index: u16,
@@ -234,6 +237,7 @@ impl ToWorld {
             Self::Trade(_) => "trade",
             Self::Npc(_) => "npc interaction",
             Self::Shop(_) => "shop transaction",
+            Self::Publish(_) => "rule publication",
             Self::TalkToNpc { .. } => "talk to npc",
             Self::VaultControl { .. } => "vault interaction",
             Self::VaultAction { .. } => "vault operation",
@@ -608,6 +612,7 @@ fn simulation(
         experience: features.experience,
         experience_stats,
         exiting: Vec::new(),
+        publication: None,
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
@@ -927,6 +932,7 @@ struct Simulation {
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,
+    publication: Option<reload::Publication>,
     attacks: Attacks,
     experience: Option<Experience>,
     experience_stats: watch::Sender<ExperienceStats>,
@@ -1140,6 +1146,7 @@ impl Simulation {
                 ended,
             } => self.finish_exit(player, response, ended),
             ToWorld::Time(now) => self.turn(now),
+            ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
     }
@@ -1699,6 +1706,7 @@ impl Simulation {
         let started = Instant::now();
         self.prune_disconnected();
         self.now = self.now.max(now);
+        self.publish_rules();
         for players in self.trades.expire(trade::ticks(self.now)) {
             self.trade_reservations.remove(&players[0]);
             if self.trade_invitations.remove(&players[0]).is_some() {
