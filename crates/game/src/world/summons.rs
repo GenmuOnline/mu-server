@@ -290,7 +290,7 @@ impl World {
     }
 
     /// Takes the player's summon out of the world, and says whether there was one.
-    pub(super) fn dismiss(&mut self, owner: PlayerId, facts: &mut Vec<Fact>) -> bool {
+    pub fn dismiss(&mut self, owner: PlayerId, facts: &mut Vec<Fact>) -> bool {
         let Some(summon) = self.summoning.by_owner.remove(&owner) else {
             return false;
         };

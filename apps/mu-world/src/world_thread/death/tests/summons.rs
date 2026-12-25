@@ -17,10 +17,38 @@ use crate::world_thread::{AttackRules, ToWorld};
 #[tokio::test]
 async fn reconnecting_before_the_next_turn_does_not_keep_the_summon() {
     let (mut arena, player, _hero) = summoner().await;
-    let _socket = TcpStream::connect(arena.address).await.expect("connect");
-    let outbox = arena.outboxes.recv().await.expect("outbox");
+    let _socket = reconnect(&mut arena, player).await;
+    arena.sim.turn(Duration::from_secs(2));
+    assert_eq!(arena.sim.world.summon_of(player), None);
+}
+
+#[tokio::test]
+async fn a_lost_connection_shows_observers_the_summon_leaving() {
+    let (mut arena, player, _hero) = summoner().await;
+    let mut observer = arena.hero("Bobby", 2).await;
+    detach(&mut arena, player);
+    observer.expects(&[0xc1, 6, 0x14, 1, 0, 1]).await;
+}
+
+#[tokio::test]
+async fn a_summon_still_queued_does_not_arrive_after_reconnecting() {
+    let (mut arena, hero) = caster().await;
+    cast(&mut arena, hero.player);
+    let _socket = reconnect(&mut arena, hero.player).await;
+    arena.sim.turn(Duration::from_secs(1));
+    assert_eq!(arena.sim.world.summon_of(hero.player), None);
+}
+
+fn detach(arena: &mut Arena, player: PlayerId) {
     let (safe, _detached) = oneshot::channel();
     arena.sim.handle(ToWorld::Detach { player, safe });
+}
+
+/// Both messages are handled with no turn between them; the socket keeps the new connection open.
+async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
+    let socket = TcpStream::connect(arena.address).await.expect("connect");
+    let outbox = arena.outboxes.recv().await.expect("outbox");
+    detach(arena, player);
     let (attached, mut returned) = oneshot::channel();
     arena.sim.handle(ToWorld::Reattach {
         player,
@@ -31,12 +59,21 @@ async fn reconnecting_before_the_next_turn_does_not_keep_the_summon() {
         attached,
     });
     assert!(returned.try_recv().is_ok(), "the connection returns");
-    arena.sim.turn(Duration::from_secs(2));
-    assert_eq!(arena.sim.world.summon_of(player), None);
+    socket
 }
 
 /// A hero with a goblin already out, and the connection that keeps the hero.
 async fn summoner() -> (Arena, PlayerId, super::Hero) {
+    let (mut arena, hero) = caster().await;
+    let player = hero.player;
+    cast(&mut arena, player);
+    arena.sim.turn(Duration::from_secs(1));
+    assert!(arena.sim.world.summon_of(player).is_some(), "the goblin arrives");
+    (arena, player, hero)
+}
+
+/// A hero who holds the summon skill.
+async fn caster() -> (Arena, super::Hero) {
     let mut arena = Arena::new().await;
     assert!(
         arena
@@ -47,22 +84,26 @@ async fn summoner() -> (Arena, PlayerId, super::Hero) {
     );
     arena.sim.attacks.rules = Some(rules());
     let hero = arena.hero("Alice", 1).await;
-    let player = hero.player;
-    let key = SkillKey("summon_goblin".into());
+    let key = summon_key();
     let mut book = SkillBook::new(20, BTreeSet::from([key.clone()]));
     assert!(book.learn(&key, 0).is_some());
-    let client = arena.sim.clients.get_mut(&player).expect("client");
+    let client = arena.sim.clients.get_mut(&hero.player).expect("client");
     client.combat = Some(PlayerCombat::entering(knight(), 110.0, 20.0).with_skills(book, rules().skills));
+    (arena, hero)
+}
+
+fn cast(arena: &mut Arena, player: PlayerId) {
     arena.sim.handle(ToWorld::Cast(CastRequest {
         player,
         player_index: 1,
-        skill: Some(key),
+        skill: Some(summon_key()),
         target: 1,
         received: Instant::now(),
     }));
-    arena.sim.turn(Duration::from_secs(1));
-    assert!(arena.sim.world.summon_of(player).is_some(), "the goblin arrives");
-    (arena, player, hero)
+}
+
+fn summon_key() -> SkillKey {
+    SkillKey("summon_goblin".into())
 }
 
 fn rules() -> AttackRules {
@@ -94,7 +135,7 @@ fn rules() -> AttackRules {
 fn catalog() -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
     let skill = SkillKind {
-        key: SkillKey("summon_goblin".into()),
+        key: summon_key(),
         client: ClientSkill { number: 30 },
         classes: vec![ClassRequirement {
             key: ClassKey("dark_knight".into()),

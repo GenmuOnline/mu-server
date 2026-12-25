@@ -1612,6 +1612,10 @@ impl Simulation {
         self.clients.get_mut(&player)?.take_connection();
         self.world.set_connected(player, false);
         self.stop_walking(player);
+        // A return before the next pulse would hide the lost connection from the world.
+        let mut facts = Vec::new();
+        self.world.dismiss(player, &mut facts);
+        self.send_facts(facts, None);
         Some(self.world.is_in_a_safe_zone(player))
     }
 
