@@ -1,6 +1,6 @@
 # Documentos del servidor
 
-**Etapa 4 en curso.** Las tareas 1 a 13 del [plan de combate](planes/2026-12-22-etapa-4-combate.md#orden-y-alcance) están en `main`. Los monstruos de Lorencia y Noria aparecen, deambulan, persiguen, atacan y reaparecen. El personaje puede defenderse con el golpe básico, curarse, morir, volver a la zona segura y reparar el equipo. El [relevo](planes/2026-12-22-stage-4-handoff.md) identifica los PR y las comprobaciones pendientes. El bloque de progreso empieza en la tarea 14. Las bajas aún no otorgan XP ni generan botín.
+**Etapa 4 en curso.** Las tareas 1 a 14 del [plan de combate](planes/2026-12-22-etapa-4-combate.md#orden-y-alcance) están en `main`. Los monstruos de Lorencia y Noria aparecen, deambulan, persiguen, atacan y reaparecen. El personaje puede defenderse con el golpe básico, curarse, morir, volver a la zona segura y reparar el equipo. El [relevo](planes/2026-12-22-stage-4-handoff.md) identifica los PR y las comprobaciones pendientes. MUna calcula la experiencia por baja. El mundo la entrega, avisa las subidas de nivel y guarda juntos el nivel, la XP y los puntos libres. Todavía faltan el reparto de esos puntos por el jugador y el botín de los monstruos. Los ítems y las habilidades siguen su propio orden en el [catálogo de datos](planes/2026-12-24-catalogo-de-datos.md).
 
 El [cierre de la etapa 3](planes/2026-12-17-etapa-3-items-y-guardado.md#e-cierre) sigue pendiente. Quedan comprobaciones de la matriz de fallas y las pruebas con dos clientes originales de las etapas [2](evidencia/etapa-2-windows.md) y [3](evidencia/etapa-3-windows.md).
 
@@ -17,6 +17,7 @@ El [cierre de la etapa 3](planes/2026-12-17-etapa-3-items-y-guardado.md#e-cierre
    - Las tareas 1 a 3 reúnen la [evidencia del 1.02i](evidencia/etapa-4.md), el azar y los perfiles con las tasas de [recompensas](planes/stage-4-monster-rewards.md) y los plazos del [botín](planes/botin-de-monstruos.md).
    - Las tareas 4 a 6 cubren los catálogos, las apariciones, la visibilidad y el movimiento. El [editor visual](planes/2026-12-23-editor-de-zonas.md) publica especies y zonas por versión en PostgreSQL.
    - Las tareas 7 a 13 cubren [combate y supervivencia](planes/2026-12-22-etapa-4-combate.md#c-pelear), incluida la [pérdida de Zen al morir](perdida-de-zen.md).
+   - El [catálogo de datos](planes/2026-12-24-catalogo-de-datos.md) ordena los [ítems](items.md) y las [habilidades](habilidades.md) y reemplaza la tarea 17.
 
 ## Prioridades
 
@@ -40,7 +41,8 @@ El [cierre de la etapa 3](planes/2026-12-17-etapa-3-items-y-guardado.md#e-cierre
 | Limpieza del historial de ítems | [Spec](caidas-y-respaldos.md#8-poder-reparar-a-mano) · [Plan](planes/2026-12-22-limpieza-del-historial.md) |
 | Librerías que ahorran trabajo, por etapa | [librerias.md](librerias.md) |
 | Administradores y GM | [administradores.md](administradores.md) |
-| Ítems | [items.md](items.md) · [Chaos Mix](chaos-mix.md) · [Plan de mezclas](planes/chaos-mix.md) |
+| Ítems | [items.md](items.md) · [Plan del catálogo](planes/2026-12-24-catalogo-de-datos.md) · [Chaos Mix](chaos-mix.md) · [Plan de mezclas](planes/chaos-mix.md) |
+| Habilidades | [habilidades.md](habilidades.md) |
 | Propuesta de reglas de ítems por servidor | [contratos-lua-items.md](contratos-lua-items.md) |
 | Base de datos y nombres | [base-de-datos.md](base-de-datos.md), [nombres.md](nombres.md), [`sql/`](sql) |
 | Qué se toma del 1.02i y qué no | [que-se-rescata.md](que-se-rescata.md) |

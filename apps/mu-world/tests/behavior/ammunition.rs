@@ -48,6 +48,7 @@ async fn archer(pool: &PgPool, label: &str) -> (Running, Player, [u8; 2]) {
     player.select("Knight").await;
     player.client.receive().await;
     player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     let monster = appearance(&mut player).await;
     (running, player, monster)
 }

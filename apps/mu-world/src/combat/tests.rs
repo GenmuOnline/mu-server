@@ -61,6 +61,20 @@ pub(super) fn with_maxima(life: f32, mana: f32, ag: u32) -> CombatAttributes {
     }
 }
 
+#[test]
+fn only_wizards_and_gladiators_have_a_magic_count() {
+    let casts = |class: &str| {
+        let combat = PlayerCombat::entering(knight(), 60.0, 7.0).of_class(class);
+        combat.wizardry().is_some()
+    };
+
+    assert!(casts("dark_wizard"));
+    assert!(casts("magic_gladiator"));
+    for class in ["dark_knight", "fairy_elf", "dark_lord"] {
+        assert!(!casts(class), "{class}");
+    }
+}
+
 fn bytes(packets: &[Packet]) -> Vec<&[u8]> {
     packets.iter().map(Packet::as_bytes).collect()
 }
@@ -177,7 +191,7 @@ fn a_level_refills_life_and_mana_to_the_new_base_but_never_revives() {
 
     for combat in [&mut hurt, &mut fallen] {
         combat.refit(grown).expect("packets");
-        combat.refill_for_level(&grown).expect("packets");
+        combat.refill_for_level(&grown);
     }
 
     assert_eq!((hurt.life(), hurt.mana()), (120.0, 25.0));

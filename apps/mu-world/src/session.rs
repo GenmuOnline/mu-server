@@ -1,6 +1,6 @@
 //! The hello index belongs to a connection until it leaves, including during a countdown.
 
-use crate::characters::CharacterSession;
+use crate::characters::{CharacterSession, ListedLevels};
 use crate::config::Config;
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
@@ -244,6 +244,7 @@ impl Clients {
             services,
             address,
             last_message: None,
+            listed: ListedLevels::default(),
             exit: exit::Exit::None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
@@ -294,6 +295,7 @@ pub(super) struct GameSession {
     address: IpAddr,
     services: Arc<Services>,
     last_message: Option<u8>,
+    listed: ListedLevels,
     state: State,
     exit: exit::Exit,
 }
@@ -386,7 +388,7 @@ impl Session for GameSession {
             match (packet.code(), packet.body().first()) {
                 (0xf3, Some(0)) => {
                     self.exit = exit::Exit::None;
-                    return characters.list(account.id, &packet).await;
+                    return characters.list(account.id, &packet, &mut self.listed).await;
                 }
                 (0xf3, Some(1)) => return characters.create(&session, &packet).await,
                 (0xf3, Some(2)) => return characters.delete(&session, &self.services.login, &packet).await,
@@ -411,9 +413,10 @@ impl GameSession {
 
     async fn dispatch_game_message(&mut self, message: ClientMessage) -> Flow {
         match message {
-            message @ (ClientMessage::ActionRequest(_) | ClientMessage::Walk(_) | ClientMessage::Attack(_)) => {
-                self.movement_message(message).await
-            }
+            message @ (ClientMessage::ActionRequest(_)
+            | ClientMessage::Walk(_)
+            | ClientMessage::Attack(_)
+            | ClientMessage::SkillAttack(_)) => self.movement_message(message).await,
             ClientMessage::Keepalive(_) => Flow::Reply(Vec::new()),
             ClientMessage::SelectCharacter(request) => self.enter(&request.name).await,
             ClientMessage::CloseRequest(request) => self.request_exit(request.mode),
@@ -448,6 +451,7 @@ impl GameSession {
             ClientMessage::ActionRequest(request) => self.turn(request).await,
             ClientMessage::Walk(request) => self.walk(request).await,
             ClientMessage::Attack(request) => self.attack(request).await,
+            ClientMessage::SkillAttack(request) => self.cast(request).await,
             _ => Flow::Ignore,
         }
     }
@@ -760,7 +764,7 @@ impl GameSession {
         let _request = presence.handling_character_request();
         // A player on the way out is told that nothing was used.
         let open = self.services.presence.economy_open() && self.exit.deadline().is_none();
-        let rules = self.services.game.playing.recovery();
+        let rules = self.services.game.playing.use_rules();
         presence.use_item(request, rules, slot.index(), open).await
     }
 
@@ -908,6 +912,21 @@ impl GameSession {
             .await
     }
 
+    async fn cast(&self, request: game::SkillAttack) -> Flow {
+        // The original drops a skill once the exit countdown runs.
+        if self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Close(CloseReason::BadPacket);
+        };
+        self.services
+            .game
+            .playing
+            .cast(presence, playing, slot.index(), request)
+            .await
+    }
+
     async fn chat(&mut self, text: &str) -> Flow {
         if self.exit.deadline().is_some() {
             return Flow::Ignore;
@@ -1006,11 +1025,12 @@ impl GameSession {
             .services
             .game
             .playing
-            .enter(session, slot.clone(), self.outbox.clone(), name)
+            .enter(session, slot.clone(), self.outbox.clone(), (name, self.listed.of(name)))
             .await
         {
             Ok(player) => {
                 self.exit = exit::Exit::None;
+                self.listed.forget(name);
                 *playing = Some(player);
                 Flow::Reply(Vec::new())
             }

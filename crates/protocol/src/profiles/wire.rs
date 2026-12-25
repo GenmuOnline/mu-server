@@ -90,6 +90,13 @@ pub enum WriteError {
         field: &'static str,
         value: u8,
     },
+    #[error("{field} of {message} is {value}, and it holds up to {max}")]
+    ValueTooBig {
+        message: &'static str,
+        field: &'static str,
+        value: u8,
+        max: u8,
+    },
     #[error("{count} entries do not fit in {field} of {message}")]
     TooMany {
         message: &'static str,

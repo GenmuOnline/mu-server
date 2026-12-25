@@ -2,9 +2,9 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 4 is in progress. Tasks 1–13 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
+**Stage 4 is in progress. Tasks 1–14 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
 
-Monster kills do not yet award XP or generate loot. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
+Monster kills award XP and raise levels, but do not yet generate loot. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -74,7 +74,7 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 | `[attack_reach]` | Generation, profile, server | How far a basic attack reaches, a straight line in tenths of a cell: `hand_tenths`, `spear_tenths` and `bow_tenths` (bows and crossbows). Each value can be overridden alone and a partial table is rejected. `mu-world` does not start without this table and `[attack_speed]` |
 | `[recovery]` | Generation, profile, server | Recovery timers, mana and AG gains, rest and potion effects. Each potion key must exist in the item catalog |
 | `[death]` | Generation, profile, server | Respawn delay and areas, XP loss, Zen tiers and item loss by reputation. The bundled profile protects vaults by default |
-| `[progression]` | Generation, profile, server | Leveling limits (`maximum_level`, `maximum_stat_value`) and, per class under `[progression.stat_points.<class>]`, the points earned by the level reached (`by_level`). Each limit and each class can be overridden alone. A generation may omit it all; declaring any of it requires both limits. A rate of zero turns experience off, and a VIP bonus is added to the rate. Kills do not pay experience yet: the world thread is not connected |
+| `[progression]` | Generation, profile, server | Leveling limits (`maximum_level`, `maximum_stat_value`) and, per class under `[progression.stat_points.<class>]`, the points earned by the level reached (`by_level`). Each limit and each class can be overridden alone. A generation may omit it all; declaring any of it requires both limits. A rate of zero turns experience off, and a VIP bonus is added to the rate. Monster kills pay experience and raise levels through the generation's experience rule |
 | `[wear]` and `[repair]` | Generation | Equipment wear, repair prices and NPC classes that can repair equipment. See [wear.toml](generations/season-1/content/wear.toml) |
 
 Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.

@@ -36,6 +36,7 @@ impl Fixture {
             max_level: 15,
             options: Default::default(),
             resistance: [0; 4],
+            skill: None,
         };
         let instance = ItemInstance {
             definition: key,

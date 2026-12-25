@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use game::skills::{SkillBook, SkillCatalog, SkillKey};
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassKey, CombatAttributes,
     CountedHands, Dice, Direction, ExperienceWaiting, Fact, LevelPoints, MapNumber, MapRules, MonsterKind, PlayerId,
@@ -18,6 +20,7 @@ use crate::dice::SystemDice;
 use crate::luau_module::captured_warnings::capture;
 use crate::monster_experience::tests::{custom, endless, season_one};
 use crate::monster_experience::{Job, MonsterExperienceRule, Reply};
+use crate::world_thread::cast::{CastRequest, QueuedCast};
 use crate::world_thread::movement::Movement;
 use crate::world_thread::{
     Attachment, AttackRequest, AttackRules, Client, Features, Simulation, Swing, ToWorld, VisibleIndex, WorldHandle,
@@ -169,6 +172,8 @@ pub(super) fn knight() -> CombatAttributes {
         counted_hands: CountedHands::Left,
         reach: WeaponReach::Hand,
         magic_damage: [1, 2],
+        energy: 10,
+        magic_rise: 0,
         attack_rating: 1_000,
         defense: 3,
         dodge: 6,
@@ -204,6 +209,7 @@ pub(super) fn attack_rules() -> AttackRules {
             spear: tenths(22),
             bow: tenths(60),
         },
+        skills: Default::default(),
     }
 }
 
@@ -304,6 +310,52 @@ fn a_kill_is_offered_to_the_rule_with_the_hero_as_they_are_alive() {
 
     assert_eq!(counts(&arena), (1, 0, 0));
     assert_eq!(arena.stats().queued, 0);
+}
+
+#[test]
+fn a_kill_by_a_skill_is_offered_to_the_rule_too() {
+    let (mut arena, _worker) = held(fixed_rule("cast"), 1);
+    let generation = season_skills();
+    let falling_slash = SkillKey("falling_slash".to_owned());
+    let mut book = SkillBook::new(20, BTreeSet::from([falling_slash.clone()]));
+    assert!(book.learn(&falling_slash, 0).is_some());
+    let combat = PlayerCombat::entering(knight(), 110.0, 20.0)
+        .of_class("dark_knight")
+        .with_skills(book, generation.clone());
+    arena
+        .sim
+        .clients
+        .get_mut(&arena.hero)
+        .expect("the hero's client")
+        .combat = Some(combat);
+    arena.sim.attacks.rules.as_mut().expect("attack rules").skills = generation;
+    let request = CastRequest {
+        player: arena.hero,
+        player_index: 1,
+        skill: Some(falling_slash.clone()),
+        target: 1,
+        received: Instant::now(),
+    };
+    let cast = QueuedCast::admit(&arena.sim.world, request);
+    arena
+        .sim
+        .pending
+        .entry(arena.hero)
+        .or_default()
+        .push_back(Movement::Cast(cast));
+
+    arena.turn(1_000);
+
+    assert!(arena.sim.world.monster_at(arena.hero, 1).is_none(), "the monster lives");
+    assert_eq!(arena.stats().queued, 1);
+}
+
+fn season_skills() -> Arc<SkillCatalog> {
+    let season = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
+    let generation = content::load_for_database(Path::new(season), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("season 1");
+    Arc::new(generation.skills().clone())
 }
 
 #[test]

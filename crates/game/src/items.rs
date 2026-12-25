@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
 use crate::ClassKey;
+use crate::skills::SkillKey;
 
 /// Stable name used by game rules and persistence.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -119,7 +120,7 @@ pub struct ItemDefinition {
     pub base_level: u16,
     /// Class-independent base requirements.
     pub requirements: Requirements,
-    /// Classes permitted to equip the item.
+    /// Classes permitted to equip the item, or to learn from it.
     pub classes: Vec<ClassRequirement>,
     /// Equipment placement rules, if the item can be equipped.
     pub equip: Option<EquipKind>,
@@ -135,6 +136,17 @@ pub struct ItemDefinition {
     pub options: BTreeSet<OptionKind>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     pub resistance: [u8; 4],
+    /// What the item does with a skill, if anything.
+    pub skill: Option<ItemSkill>,
+}
+
+/// An item's tie to a skill: gear gives it while worn, a scroll or orb teaches it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemSkill {
+    /// A worn copy with the skill option gives it.
+    Grants(SkillKey),
+    /// Using the item teaches it and spends the item.
+    Teaches(SkillKey),
 }
 
 /// Mutable attributes of an item instance, independent of ownership and placement.
@@ -224,6 +236,22 @@ pub enum ItemProblem {
 }
 
 impl ItemDefinition {
+    /// The skill using this item teaches.
+    pub fn taught_skill(&self) -> Option<&SkillKey> {
+        match &self.skill {
+            Some(ItemSkill::Teaches(key)) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The skill a worn copy gives.
+    pub fn granted_skill(&self) -> Option<&SkillKey> {
+        match &self.skill {
+            Some(ItemSkill::Grants(key)) => Some(key),
+            _ => None,
+        }
+    }
+
     /// Checks that an instance refers to this definition and uses its allowed levels and options.
     pub fn validate_instance(&self, item: &ItemInstance) -> Result<(), CatalogError> {
         if self.key != item.definition {

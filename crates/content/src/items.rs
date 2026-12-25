@@ -3,11 +3,13 @@ use std::path::Path;
 
 use game::items::{
     ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem,
-    OptionKind, Requirements, Weapon,
+    ItemSkill, OptionKind, Requirements, Weapon,
 };
+use game::skills::{SkillCatalog, SkillKind};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::requirements::{self, ClassRecord};
 use crate::{ClassData, ContentError, Source};
 
 const INVENTORY_EDGE: u8 = 8;
@@ -49,6 +51,8 @@ struct ItemRecord {
     #[serde(default)]
     max_level: u8,
     options: Option<Spanned<Vec<Spanned<String>>>>,
+    grants_skill: Option<Spanned<String>>,
+    teaches_skill: Option<Spanned<String>>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     #[serde(default)]
     resistance: [u8; 4],
@@ -73,14 +77,6 @@ struct RequirementRecord {
     command: u16,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClassRecord {
-    key: String,
-    #[serde(default)]
-    promoted: bool,
-}
-
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum EquipRecord {
@@ -100,9 +96,16 @@ struct WeaponRecord {
     attack_speed: u16,
 }
 
+fn known<'a>(source: &Source, skills: &'a SkillCatalog, name: &Spanned<String>) -> Result<&'a SkillKind, ContentError> {
+    let key = name.get_ref();
+    skills
+        .get(key)
+        .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))
+}
+
 pub(crate) fn load(
     path: &Path,
-    classes: &[ClassData],
+    (classes, skills): (&[ClassData], &SkillCatalog),
     previous: Option<&ItemCatalog>,
 ) -> Result<ItemCatalog, ContentError> {
     let source = Source::open(path.to_owned())?;
@@ -113,7 +116,7 @@ pub(crate) fn load(
     });
     for entry in &file.items {
         let record = entry.get_ref();
-        let item = record.definition(&source, classes)?;
+        let item = record.definition(&source, (classes, skills))?;
         catalog.insert(item).map_err(|error| match error.problem {
             ItemProblem::Duplicate | ItemProblem::InvalidKey => source.wrong(&record.key, error.to_string()),
             ItemProblem::AmbiguousClient => source.wrong(&record.client, error.to_string()),
@@ -150,7 +153,11 @@ fn check_replacement(
 }
 
 impl ItemRecord {
-    fn definition(&self, source: &Source, classes: &[ClassData]) -> Result<ItemDefinition, ContentError> {
+    fn definition(
+        &self,
+        source: &Source,
+        (classes, skills): (&[ClassData], &SkillCatalog),
+    ) -> Result<ItemDefinition, ContentError> {
         let name = self.key.get_ref();
         let size = *self.size.get_ref();
         if size.into_iter().any(|edge| edge == 0 || edge > INVENTORY_EDGE) {
@@ -158,6 +165,12 @@ impl ItemRecord {
         }
         let client = self.client(source)?;
         let equip = self.equip.map(EquipKind::from);
+        let options = self.options(source, equip)?;
+        let classes = requirements::resolve(source, classes, &self.classes)?;
+        let skill = match &self.teaches_skill {
+            Some(taught) => Some(self.teaches(source, (skills, &classes), taught)?),
+            None => self.grants(source, skills, &options)?,
+        };
         Ok(ItemDefinition {
             key: ItemKey(name.clone()),
             client,
@@ -165,15 +178,65 @@ impl ItemRecord {
             durability: *self.durability.get_ref(),
             base_level: self.base_level,
             requirements: self.requirements.unwrap_or_default().into(),
-            classes: self.classes(source, classes)?,
+            classes,
             equip,
             weapon: self.weapon(source)?,
             defense: self.defense,
             blocking: self.blocking,
             max_level: self.max_level,
-            options: self.options(source, equip)?,
+            options,
             resistance: self.resistance,
+            skill,
         })
+    }
+
+    /// Worn gear needs both the skill and the option to give anything.
+    fn grants(
+        &self,
+        source: &Source,
+        skills: &SkillCatalog,
+        options: &BTreeSet<OptionKind>,
+    ) -> Result<Option<ItemSkill>, ContentError> {
+        let name = self.key.get_ref();
+        if let Some(granted) = self.grants_skill.as_ref().filter(|_| self.equip.is_none()) {
+            let reason = format!("item {name:?}: grants_skill is only for equipment");
+            return Err(source.wrong(granted, reason));
+        }
+        if options.contains(&OptionKind::Skill) != self.grants_skill.is_some() {
+            let reason = format!("item {name:?} needs both the skill option and a skill, or neither");
+            return Err(source.wrong(&self.key, reason));
+        }
+        let granted = self.grants_skill.as_ref().map(|skill| known(source, skills, skill));
+        Ok(granted.transpose()?.map(|skill| ItemSkill::Grants(skill.key.clone())))
+    }
+
+    /// A scroll or orb must teach a skill that someone can learn, or using it would only waste the item.
+    fn teaches(
+        &self,
+        source: &Source,
+        (skills, classes): (&SkillCatalog, &[ClassRequirement]),
+        taught: &Spanned<String>,
+    ) -> Result<ItemSkill, ContentError> {
+        let name = self.key.get_ref();
+        let refused = |reason: &str| Err(source.wrong(taught, format!("item {name:?}: {reason}")));
+        if self.equip.is_some() {
+            return refused("teaches_skill is not for equipment");
+        }
+        if self.grants_skill.is_some() {
+            return refused("teaches_skill excludes grants_skill");
+        }
+        if self.requirements.is_some() {
+            return refused("teaches_skill takes its requirements from the skill, so the item has none");
+        }
+        let skill = known(source, skills, taught)?;
+        // An evolved skill counts for its base class, whose characters can still be promoted.
+        if !classes
+            .iter()
+            .any(|class| skill.classes.iter().any(|admitted| admitted.key == class.key))
+        {
+            return refused("an item that teaches needs a class that its skill admits");
+        }
+        Ok(ItemSkill::Teaches(skill.key.clone()))
     }
 
     fn client(&self, source: &Source) -> Result<ClientItem, ContentError> {
@@ -186,27 +249,6 @@ impl ItemRecord {
             return Err(source.wrong(&self.client, "item identity or upgrade level exceeds the client format"));
         }
         Ok(ClientItem { group, number, level })
-    }
-
-    fn classes(&self, source: &Source, classes: &[ClassData]) -> Result<Vec<ClassRequirement>, ContentError> {
-        let mut seen = BTreeSet::new();
-        self.classes
-            .iter()
-            .map(|entry| {
-                let ClassRecord { key, promoted } = entry.get_ref();
-                if !seen.insert(key) {
-                    return Err(source.wrong(entry, format!("duplicate class {key:?}")));
-                }
-                let class = classes
-                    .iter()
-                    .find(|class| class.key.0 == *key)
-                    .ok_or_else(|| source.wrong(entry, format!("unknown class {key:?}")))?;
-                Ok(ClassRequirement {
-                    key: class.key.clone(),
-                    promoted: *promoted,
-                })
-            })
-            .collect()
     }
 
     fn weapon(&self, source: &Source) -> Result<Option<Weapon>, ContentError> {

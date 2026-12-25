@@ -1,0 +1,100 @@
+# The skills in use, in the format of docs/specs/habilidades.md.
+places = 20
+
+# MyDll (0x100291dc) also lets a Dark Lord hold skills 2 to 7, which the client table does not give that class.
+[skills.fire_ball]
+client = { number = 4 }
+classes = ["dark_wizard", "magic_gladiator", "dark_lord"]
+requires = { energy = 40 }
+cost = { mana = 3 }
+range = 6
+target = { kind = "enemy" }
+damage = { school = "magic", base = 8, element = "fire" }
+
+[skills.energy_ball]
+client = { number = 17 }
+classes = ["dark_wizard", "magic_gladiator"]
+cost = { mana = 1 }
+range = 6
+target = { kind = "enemy" }
+damage = { school = "magic", base = 3 }
+
+# No source gives the radius of Triple Shot; 8 is our choice.
+[skills.triple_shot]
+client = { number = 24 }
+classes = ["fairy_elf"]
+cost = { mana = 5 }
+range = 6
+target = { kind = "listed", radius = 8 }
+damage = { school = "bow", percent = 100 }
+
+# A skill a weapon gives is never learned, so it asks for nothing.
+[skills.falling_slash]
+client = { number = 19 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 9 }
+range = 3
+target = { kind = "enemy" }
+
+[skills.falling_slash.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+[skills.lunge]
+client = { number = 20 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 9 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.lunge.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+# The client names it Uppercut; the repack table labels it differently, and the client rules.
+[skills.uppercut]
+client = { number = 21 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 8 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.uppercut.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+# The client names it Cyclone; the repack table labels it differently, and the client rules.
+[skills.cyclone]
+client = { number = 22 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 9 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.cyclone.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+[skills.slash]
+client = { number = 23 }
+classes = ["dark_knight", "magic_gladiator"]
+cost = { mana = 10 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.slash.damage]
+school = "weapon"
+percent = { base = 200, energy_divisor = 10, by_class = { magic_gladiator = { energy_divisor = 30 } } }
+
+[skills.death_stab]
+client = { number = 43 }
+classes = ["blade_knight"]
+requires = { level = 160 }
+cost = { mana = 15, ag = 12 }
+range = 2
+target = { kind = "enemy" }
+
+[skills.death_stab.damage]
+school = "weapon"
+percent = { base = 230, energy_divisor = 10 }
+element = "wind"
