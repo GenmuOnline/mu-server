@@ -284,6 +284,28 @@ fn a_face_on_a_whole_threshold_fails() {
 }
 
 #[test]
+fn a_threshold_below_one_lets_face_zero_through() {
+    // 70 × 0.001 = 0.07, and zero is the only face of an item rate of one.
+    let death = Death {
+        monster: monster(1, 20),
+        chance: 0.001,
+        ..Death::default()
+    };
+    death.gives_an_item(0);
+}
+
+#[test]
+fn a_half_threshold_splits_neighbouring_faces() {
+    // 70 × 0.75 = 52.5.
+    let death = Death {
+        chance: 0.75,
+        ..Death::default()
+    };
+    death.gives_an_item(52);
+    assert_eq!(death.rolls(&[(60, 0), (100, 53), (20, 19), (400, 0)]).item, None);
+}
+
+#[test]
 fn a_world_without_common_drops_gives_no_item_even_with_a_vip_bonus() {
     let death = Death {
         chance: 0.0,
