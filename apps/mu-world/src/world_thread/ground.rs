@@ -68,6 +68,13 @@ pub struct LootDrop {
     pub goods: LootGoods,
 }
 
+/// Loot lying on the floor, as the thread keeps it.
+pub(super) struct FloorLoot {
+    /// Ground revision at which it appeared.
+    placed_at: u64,
+    pub(super) goods: LootGoods,
+}
+
 pub struct PublishedGroundItem {
     pub(crate) bytes: [u8; 7],
     pub(crate) instance: game::items::ItemInstance,
@@ -130,8 +137,8 @@ pub enum GroundCommand {
         player: PlayerId,
         index: u16,
         key: u16,
-        /// Loot placed after this serial did not exist when the pickup was queued.
-        newest_loot: u64,
+        /// The ground revision when the player's request arrived.
+        seen: u64,
         reply: oneshot::Sender<GroundPickupLease>,
     },
     Release {
@@ -203,8 +210,14 @@ impl WorldHandle {
 
     pub async fn reserve_ground_pickup(&self, player: PlayerId, index: u16, key: u16) -> Option<GroundPickupLease> {
         let (reply, received) = oneshot::channel();
-        self.queue_ground_pickup(player, index, key, reply).ok()?;
+        self.queue_ground_pickup(player, index, key, self.ground_revision(), reply)
+            .ok()?;
         received.await.ok()
+    }
+
+    /// What a pickup request has to read as it arrives, before anything can delay it.
+    pub(crate) fn ground_revision(&self) -> u64 {
+        self.ground_revision.load(Ordering::Acquire)
     }
 
     /// Asks without waiting, so the pile is named before the caller can fall behind.
@@ -213,13 +226,14 @@ impl WorldHandle {
         player: PlayerId,
         index: u16,
         key: u16,
+        seen: u64,
         reply: oneshot::Sender<GroundPickupLease>,
     ) -> Result<(), WorldGone> {
         self.send(ToWorld::Ground(GroundCommand::PickUp {
             player,
             index,
             key,
-            newest_loot: self.newest_loot.load(Ordering::Acquire),
+            seen,
             reply,
         }))
     }
@@ -301,9 +315,9 @@ impl Simulation {
                 player,
                 index,
                 key,
-                newest_loot,
+                seen,
                 reply,
-            } => self.reserve_pickup(player, index, (key, newest_loot), reply),
+            } => self.reserve_pickup(player, index, (key, seen), reply),
             GroundCommand::Release { player, ticket } => self.release_ground_hold(player, ticket),
             GroundCommand::FinishDrop {
                 reservation,
@@ -426,7 +440,7 @@ impl Simulation {
         &mut self,
         player: PlayerId,
         index: u16,
-        (key, newest_loot): (u16, u64),
+        (key, seen): (u16, u64),
         reply: oneshot::Sender<GroundPickupLease>,
     ) {
         if reply.is_closed() || !self.can_hold_ground_player(player, index) {
@@ -435,8 +449,7 @@ impl Simulation {
         let Some(reservation) = self.world.reserve_ground_pickup(player, key, self.now) else {
             return;
         };
-        // Its key passed to another pile while the request waited.
-        if matches!(reservation.item, GroundIdentity::Loot(serial) if serial > newest_loot) {
+        if self.key_changed_since(player, reservation.item, seen) {
             self.world.finish_ground_pickup(reservation, false, &mut Vec::new());
             return;
         }
@@ -461,6 +474,18 @@ impl Simulation {
         }
     }
 
+    /// Whether the player's key names something they could not have meant when they asked.
+    fn key_changed_since(&self, player: PlayerId, item: GroundIdentity, seen: u64) -> bool {
+        let connection = self.clients.get(&player).and_then(Client::connection);
+        connection.is_some_and(|connection| connection.changed_map_at > seen)
+            || self.loot.get(&item).is_some_and(|loot| loot.placed_at > seen)
+    }
+
+    /// Takes the next ground revision; call it before telling anyone about the change.
+    pub(super) fn advance_ground_revision(&self) -> u64 {
+        self.ground_revision.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
     fn pickup_goods(&self, identity: GroundIdentity) -> Option<PickupGoods> {
         match identity {
             GroundIdentity::Stored(id) => self
@@ -471,7 +496,10 @@ impl Simulation {
                     id,
                     item: item.item.instance.clone(),
                 }),
-            GroundIdentity::Loot(_) => self.loot.get(&identity).cloned().map(PickupGoods::Loot),
+            GroundIdentity::Loot(_) => self
+                .loot
+                .get(&identity)
+                .map(|loot| PickupGoods::Loot(loot.goods.clone())),
         }
     }
 
@@ -481,11 +509,11 @@ impl Simulation {
         let mut facts = Vec::new();
         let placed = self.world.place_loot(drop.map, drop.cell, claim, &mut facts)?;
         self.ground_items.insert(placed.identity, drop.goods.floor_bytes());
-        self.loot.insert(placed.identity, drop.goods);
-        // Before anyone is told of it, so that a pickup answering the news may take it.
-        if let GroundIdentity::Loot(serial) = placed.identity {
-            self.newest_loot.store(serial, Ordering::Release);
-        }
+        let loot = FloorLoot {
+            placed_at: self.advance_ground_revision(),
+            goods: drop.goods,
+        };
+        self.loot.insert(placed.identity, loot);
         self.send_facts(facts, None);
         Ok(placed)
     }

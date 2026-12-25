@@ -97,9 +97,15 @@ impl Floor {
         }
     }
 
+    /// Asks as a request that arrives and is queued at once.
     fn ask(&self, key: u16) -> oneshot::Receiver<GroundPickupLease> {
+        self.ask_having_seen(key, self.handle.ground_revision())
+    }
+
+    fn ask_having_seen(&self, key: u16, seen: u64) -> oneshot::Receiver<GroundPickupLease> {
         let (reply, lease) = oneshot::channel();
-        assert!(self.handle.queue_ground_pickup(self.player, INDEX, key, reply).is_ok());
+        let queued = self.handle.queue_ground_pickup(self.player, INDEX, key, seen, reply);
+        assert!(queued.is_ok());
         lease
     }
 
@@ -243,6 +249,25 @@ async fn a_pickup_queued_behind_a_move_never_reserves_the_destination_pile_under
     floor.run_inbox();
 
     assert_eq!(moved.try_recv().ok(), Some(true));
+    assert_eq!(late.try_recv().ok().as_ref().and_then(zen), None);
+    let mut next = floor.ask(asked);
+    floor.run_inbox();
+    assert_eq!(next.try_recv().ok().as_ref().and_then(zen), Some(100));
+}
+
+#[tokio::test]
+async fn a_pickup_delayed_before_it_is_queued_never_reserves_a_later_pile() {
+    let mut floor = Floor::new(1).await;
+    let asked = floor.sim.place_loot(pile(10)).expect("room").key;
+    let seen = floor.handle.ground_revision();
+
+    // The request is still being admitted when the world replaces the pile.
+    assert!(floor.handle.send(ToWorld::Time(LIFE)).is_ok());
+    floor.queue_pile(100);
+    floor.run_inbox();
+    let mut late = floor.ask_having_seen(asked, seen);
+    floor.run_inbox();
+
     assert_eq!(late.try_recv().ok().as_ref().and_then(zen), None);
     let mut next = floor.ask(asked);
     floor.run_inbox();

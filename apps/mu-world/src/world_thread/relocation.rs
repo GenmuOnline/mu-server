@@ -177,6 +177,7 @@ impl Simulation {
             return None;
         }
         self.world.facing(player)?;
+        let (from, _) = self.world.where_is(player)?;
         let destination = Location {
             map,
             cell,
@@ -188,6 +189,8 @@ impl Simulation {
         if snapshot.is_cancelled() {
             return None;
         }
+        // Advanced before the client hears of the move, so that what it asks next is newer.
+        let changed_map_at = (from != map).then(|| self.advance_ground_revision());
         // A refused transition leaves the traveler at their original position.
         let outbox = connection.outbox.clone();
         outbox.push_all(packets).ok()?;
@@ -203,6 +206,14 @@ impl Simulation {
             self.movements.release(player, paths.len());
         }
         self.clear_npc_interaction(player);
+        if let Some(revision) = changed_map_at
+            && let Some(Client {
+                attachment: Attachment::Online(connection),
+                ..
+            }) = self.clients.get_mut(&player)
+        {
+            connection.changed_map_at = revision;
+        }
         self.send_facts(facts, None);
         Some(())
     }

@@ -56,9 +56,9 @@ fn dropping(experience: u32, extra_piles: bool) -> (Arena, Worker) {
 
 /// The piles on the floor, in the order they appeared.
 fn piles(arena: &Arena) -> Vec<u32> {
-    let goods = arena.sim.loot.values();
-    goods
-        .filter_map(|goods| match goods {
+    let floor = arena.sim.loot.values();
+    floor
+        .filter_map(|loot| match &loot.goods {
             LootGoods::Zen(amount) => Some(amount.get()),
             LootGoods::Item { .. } => None,
         })
