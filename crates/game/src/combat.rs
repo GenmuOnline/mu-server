@@ -204,7 +204,7 @@ fn strike(
 }
 
 impl AttackOutcome {
-    fn missed(attacker: &Attacker) -> Self {
+    pub(crate) fn missed(attacker: &Attacker) -> Self {
         Self {
             pace: Pace::default(),
             hit: Hit::Missed,

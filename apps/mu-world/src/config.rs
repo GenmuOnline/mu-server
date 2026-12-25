@@ -15,6 +15,7 @@ use serde::{Deserialize, Deserializer, de};
 use crate::session::MAX_CONNECTIONS;
 
 mod death;
+mod declarations;
 mod generation;
 mod limits;
 mod login;
@@ -24,7 +25,7 @@ mod vaults;
 
 pub(crate) use death::DeathZenModuleConfig;
 pub use generation::{GenerationError, ProfileProblem};
-pub use limits::LimitsConfig;
+pub use limits::{LimitsConfig, MonsterExperienceLimits};
 pub use login::LoginConfig;
 pub use moves::{CommandsConfig, MoveConfig, StaffConfig, TravelConfig};
 pub use presence::PresenceConfig;
@@ -39,6 +40,8 @@ pub(crate) const FEE_PLACEHOLDER: &str = "{fee}";
 #[cfg(test)]
 mod startup_tests;
 
+pub use declarations::RuleModule;
+
 #[cfg(all(test, feature = "obfuscation"))]
 pub(crate) use startup_tests::config_with_bundled_vault_fee;
 
@@ -47,6 +50,8 @@ pub(crate) use startup_tests::config_with_bundled_vault_fee;
 pub struct Config {
     #[serde(skip)]
     config_file: Option<PathBuf>,
+    #[serde(skip)]
+    module_lines: declarations::ModuleLines,
     #[serde(deserialize_with = "world_table")]
     pub world: WorldConfig,
     pub client: ClientConfig,
@@ -396,6 +401,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         other => ConfigError::new(path, other),
     })?;
     config.config_file = Some(path.to_owned());
+    config.module_lines = declarations::ModuleLines::read(&text);
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));

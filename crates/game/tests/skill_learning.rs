@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use game::ClassKey;
 use game::inventory::equipment::{EquipmentItem, Wearer};
-use game::items::{ClassRequirement, ClientItem, ItemDefinition, ItemInstance, ItemKey, Requirements};
+use game::items::{ClassRequirement, ClientItem, ItemDefinition, ItemInstance, ItemKey, ItemSkill, Requirements};
 use game::skills::{
-    LearningRefusal, Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace, plan_learning,
+    ClientSkill, Element, LearningRefusal, Restored, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey,
+    SkillKind, SkillPlace, SkillRequirements, SkillTarget, plan_learning,
 };
 
 const FIRE_BALL: &str = "fire_ball";
@@ -22,26 +23,35 @@ fn class(key: &str) -> ClassRequirement {
     }
 }
 
-/// Fire Ball as the season declares it: its table says level 5 and it asks 40 energy.
-fn catalog() -> SkillCatalog {
-    let mut catalog = SkillCatalog::default();
-    let fire_ball = SkillKind {
+/// Fire Ball as the season declares it: it asks 40 energy and no level.
+fn fire_ball() -> SkillKind {
+    SkillKind {
         key: id(FIRE_BALL),
-        number: 4,
-        required_level: 5,
-        required_energy: 40,
-        damage: 8,
+        client: ClientSkill { number: 4 },
+        classes: vec![class("dark_wizard"), class("magic_gladiator")],
+        requires: SkillRequirements {
+            energy: 40,
+            ..SkillRequirements::default()
+        },
         mana: 3,
         ag: 0,
         range: 6,
-        classes: vec![class("dark_wizard"), class("magic_gladiator")],
-        effect: SkillEffect::Targeted,
-        equipment_only: false,
-        weapon_scaling: None,
-        shoots: false,
-    };
-    assert_eq!(catalog.insert(fire_ball), Ok(()));
+        target: SkillTarget::Enemy,
+        action: SkillAction::Damage(SkillDamage::Magic {
+            base: 8,
+            element: Some(Element::Fire),
+        }),
+    }
+}
+
+fn catalog_of(skill: SkillKind) -> SkillCatalog {
+    let mut catalog = SkillCatalog::default();
+    assert_eq!(catalog.insert(skill), Ok(()));
     catalog
+}
+
+fn catalog() -> SkillCatalog {
+    catalog_of(fire_ball())
 }
 
 /// A wizard's empty list: Fire Ball, Energy Ball and Cyclone are his to use.
@@ -60,11 +70,7 @@ fn scroll() -> ItemDefinition {
         size: [1, 2],
         durability: 1,
         base_level: 5,
-        // The item's own energy is far above the skill's and the server never compares it.
-        requirements: Requirements {
-            energy: 100,
-            ..Requirements::default()
-        },
+        requirements: Requirements::default(),
         // The wizard classes of the season, plus one the skill itself does not admit.
         classes: vec![class("dark_wizard"), class("magic_gladiator"), class("dark_knight")],
         equip: None,
@@ -74,7 +80,7 @@ fn scroll() -> ItemDefinition {
         max_level: 0,
         options: BTreeSet::new(),
         resistance: [0; 4],
-        skill: Some(id(FIRE_BALL)),
+        skill: Some(ItemSkill::Teaches(id(FIRE_BALL))),
     }
 }
 
@@ -172,19 +178,29 @@ fn fire_ball_asks_for_no_level() {
     assert_eq!(outcome, Ok(place(0, FIRE_BALL)));
 }
 
+/// What a student with exactly this much gets from a skill that asks for `requires`.
+fn study_asking(requires: SkillRequirements, stats: Requirements) -> Result<SkillPlace, LearningRefusal> {
+    let skills = catalog_of(SkillKind {
+        requires,
+        ..fire_ball()
+    });
+    let student = Student { stats, ..wizard() };
+    study_from(&skills, 0, &scroll(), &student, &new_book())
+}
+
 #[test]
-fn learning_asks_for_the_level_of_the_item() {
-    let mut orb = scroll();
-    orb.requirements.level = 80;
-    let mut student = wizard();
+fn learning_asks_for_the_level_of_the_skill() {
+    let requires = SkillRequirements {
+        level: 80,
+        ..SkillRequirements::default()
+    };
+    let at = |level| Requirements {
+        level,
+        ..Requirements::default()
+    };
 
-    student.stats.level = 79;
-    let below = study(&orb, &student, &new_book());
-    student.stats.level = 80;
-    let at_level = study(&orb, &student, &new_book());
-
-    assert_eq!(below, Err(LearningRefusal::LevelTooLow));
-    assert_eq!(at_level, Ok(place(0, FIRE_BALL)));
+    assert_eq!(study_asking(requires, at(79)), Err(LearningRefusal::LevelTooLow));
+    assert_eq!(study_asking(requires, at(80)), Ok(place(0, FIRE_BALL)));
 }
 
 #[test]
@@ -197,58 +213,71 @@ fn learning_asks_for_the_energy_of_the_skill() {
     assert_eq!(outcome, Err(LearningRefusal::NotEnoughEnergy));
 }
 
-/// Strength and agility at item level 60: coefficient x 60 / 100 x 3 + 20.
-fn heavy(strength: u16, agility: u16) -> ItemDefinition {
-    let mut item = scroll();
-    item.base_level = 60;
-    item.requirements = Requirements {
+#[test]
+fn learning_asks_for_the_strength_of_the_skill() {
+    let requires = SkillRequirements {
+        strength: 596,
+        ..SkillRequirements::default()
+    };
+    let with = |strength| Requirements {
         strength,
+        ..Requirements::default()
+    };
+
+    assert_eq!(study_asking(requires, with(595)), Err(LearningRefusal::NotStrongEnough));
+    assert_eq!(study_asking(requires, with(596)), Ok(place(0, FIRE_BALL)));
+}
+
+#[test]
+fn learning_asks_for_the_agility_of_the_skill() {
+    let requires = SkillRequirements {
+        agility: 200,
+        ..SkillRequirements::default()
+    };
+    let with = |agility| Requirements {
         agility,
         ..Requirements::default()
     };
-    item
+
+    assert_eq!(study_asking(requires, with(199)), Err(LearningRefusal::NotStrongEnough));
+    assert_eq!(study_asking(requires, with(200)), Ok(place(0, FIRE_BALL)));
 }
 
 #[test]
-fn learning_asks_for_the_strength_of_the_item() {
-    let item = heavy(320, 0);
-    let mut student = wizard();
+fn learning_asks_for_the_command_of_the_skill() {
+    let requires = SkillRequirements {
+        command: 300,
+        ..SkillRequirements::default()
+    };
+    let with = |command| Requirements {
+        command,
+        ..Requirements::default()
+    };
 
-    student.stats.strength = 595;
-    let below = study(&item, &student, &new_book());
-    student.stats.strength = 596;
-    let enough = study(&item, &student, &new_book());
-
-    assert_eq!(below, Err(LearningRefusal::NotStrongEnough));
-    assert_eq!(enough, Ok(place(0, FIRE_BALL)));
+    assert_eq!(
+        study_asking(requires, with(299)),
+        Err(LearningRefusal::NotEnoughCommand)
+    );
+    assert_eq!(study_asking(requires, with(300)), Ok(place(0, FIRE_BALL)));
 }
 
 #[test]
-fn the_strength_of_the_item_is_asked_before_the_class() {
-    let item = heavy(320, 0);
+fn the_strength_of_the_skill_is_asked_before_the_class() {
+    let skills = catalog_of(SkillKind {
+        requires: SkillRequirements {
+            strength: 100,
+            ..SkillRequirements::default()
+        },
+        ..fire_ball()
+    });
     let knight = Student {
         class: ClassKey("dark_knight".to_owned()),
         ..wizard()
     };
 
-    assert_eq!(
-        study(&item, &knight, &new_book()),
-        Err(LearningRefusal::NotStrongEnough)
-    );
-}
+    let outcome = study_from(&skills, 0, &scroll(), &knight, &new_book());
 
-#[test]
-fn learning_asks_for_the_agility_of_the_item() {
-    let item = heavy(0, 100);
-    let mut student = wizard();
-
-    student.stats.agility = 199;
-    let below = study(&item, &student, &new_book());
-    student.stats.agility = 200;
-    let enough = study(&item, &student, &new_book());
-
-    assert_eq!(below, Err(LearningRefusal::NotStrongEnough));
-    assert_eq!(enough, Ok(place(0, FIRE_BALL)));
+    assert_eq!(outcome, Err(LearningRefusal::NotStrongEnough));
 }
 
 #[test]
@@ -312,23 +341,12 @@ fn a_full_list_has_no_room_for_a_new_skill() {
 }
 
 #[test]
-fn an_item_that_is_worn_teaches_nothing() {
+fn an_item_that_grants_a_skill_teaches_nothing() {
     let mut weapon = scroll();
     weapon.equip = Some(game::items::EquipKind::OneHand);
+    weapon.skill = Some(ItemSkill::Grants(id(FIRE_BALL)));
 
     let outcome = study(&weapon, &wizard(), &new_book());
-
-    assert_eq!(outcome, Err(LearningRefusal::NotTeaching));
-}
-
-#[test]
-fn a_skill_only_equipment_gives_is_never_learned() {
-    let mut skills = SkillCatalog::default();
-    let mut from_equipment = catalog().get(FIRE_BALL).cloned().expect("Fire Ball");
-    from_equipment.equipment_only = true;
-    assert_eq!(skills.insert(from_equipment), Ok(()));
-
-    let outcome = study_from(&skills, 0, &scroll(), &wizard(), &new_book());
 
     assert_eq!(outcome, Err(LearningRefusal::NotTeaching));
 }
@@ -341,4 +359,27 @@ fn an_item_without_a_skill_teaches_nothing() {
     let outcome = study(&potion, &wizard(), &new_book());
 
     assert_eq!(outcome, Err(LearningRefusal::NotTeaching));
+}
+
+#[test]
+fn the_class_is_asked_before_the_energy_of_the_skill() {
+    let mut knight = wizard();
+    knight.class = ClassKey("dark_knight".to_owned());
+    knight.stats.energy = 39;
+
+    let outcome = study(&scroll(), &knight, &new_book());
+
+    assert_eq!(outcome, Err(LearningRefusal::WrongClass));
+}
+
+#[test]
+fn the_requirements_are_asked_before_whether_the_skill_is_known() {
+    let mut student = wizard();
+    student.stats.energy = 39;
+    let mut book = new_book();
+    book.restore(place(0, FIRE_BALL));
+
+    let outcome = study(&scroll(), &student, &book);
+
+    assert_eq!(outcome, Err(LearningRefusal::NotEnoughEnergy));
 }

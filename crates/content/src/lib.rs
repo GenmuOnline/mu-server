@@ -6,6 +6,7 @@ mod generation;
 mod items;
 mod maps;
 mod monsters;
+mod muna;
 mod npcs;
 mod population;
 mod profile;
@@ -25,7 +26,8 @@ use toml::Spanned;
 
 pub use classes::ClassData;
 pub use classes::grants::StarterAddition;
-pub use generation::{CharacterRules, Generation, load_for_database, load_for_world};
+pub use generation::{CharacterRules, Generation, ServerContent, load_for_database, load_for_world};
+pub use muna::{MunaLimits, MunaModule, MunaSettings};
 pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRate, RewardRates, validate_game_profile_name};
 pub use shops::{ShopEntry, ShopStock};
 pub use vip::{VipBonuses, VipCatalog, VipPackage};
@@ -59,6 +61,13 @@ impl ContentError {
     /// A missing profile points back to the caller that selected its name.
     pub fn is_missing_game_profile(&self) -> bool {
         matches!(self.0, FileError::MissingProfile { .. })
+    }
+
+    fn unlocated(path: &Path, reason: String) -> Self {
+        Self(FileError::Unlocated {
+            path: path.to_owned(),
+            reason,
+        })
     }
 
     fn new(path: &Path, line: usize, reason: impl Into<String>) -> Self {

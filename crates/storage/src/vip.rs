@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use sqlx::PgConnection;
 
@@ -30,7 +31,46 @@ pub struct VipGrant {
     pub overlap: bool,
 }
 
+/// When one grant counts, measured from the moment it was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VipWindow {
+    pub package: String,
+    pub overlap: bool,
+    /// Zero for a grant already running.
+    pub starts_in: Duration,
+    pub ends_in: Duration,
+}
+
 impl Database {
+    /// The global and world grants that have not ended, with the time left on the database clock.
+    pub async fn vip_windows(&self, account: AccountId, world: WorldId) -> Result<Vec<VipWindow>, StorageError> {
+        let windows = sqlx::query!(
+            r#"WITH vip_time AS MATERIALIZED (SELECT clock_timestamp() AS at)
+            SELECT package, is_overlap AS overlap,
+                greatest(extract(epoch FROM starts_at - vip_time.at) * 1000, 0)::bigint AS "starts_in!",
+                greatest(extract(epoch FROM expires_at - vip_time.at) * 1000, 0)::bigint AS "ends_in!"
+            FROM account_vip_grants, vip_time
+            WHERE account_id = $1 AND (world_id IS NULL OR world_id = $2)
+              AND expires_at > vip_time.at
+            ORDER BY starts_at, id"#,
+            account.0,
+            world.number(),
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| classify("vip_windows", &error))?;
+        let millis = |value: i64| Duration::from_millis(u64::try_from(value).unwrap_or(0));
+        Ok(windows
+            .into_iter()
+            .map(|window| VipWindow {
+                package: window.package,
+                overlap: window.overlap,
+                starts_in: millis(window.starts_in),
+                ends_in: millis(window.ends_in),
+            })
+            .collect())
+    }
+
     /// Grants a finite package in one world or globally.
     pub async fn grant_vip(&self, account: AccountId, terms: VipTerms<'_>) -> Result<VipGrant, StorageError> {
         let mut transaction = self.lock_transaction("grant_vip").await?;

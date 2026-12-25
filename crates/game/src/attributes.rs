@@ -199,8 +199,7 @@ impl CombatAttributes {
         Wizardry {
             damage: DamageRange { min, max },
             rise: self.magic_rise,
-            // No drink or effect grants it yet.
-            bonus: 0,
+            bonus: self.damage_bonus,
         }
     }
 }

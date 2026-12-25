@@ -46,6 +46,7 @@ use tracing::warn;
 
 use crate::character_inventory::SharedInventory;
 use crate::combat::PlayerCombat;
+use crate::live_character::EntryVip;
 use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
 use crate::world_thread::{
@@ -1039,7 +1040,7 @@ fn reservable_selection(
         played.character.id,
         TradePerson {
             name: played.character.name.clone(),
-            level: played.character.level,
+            level: played.inventory.live.level(),
         },
     ))
 }
@@ -1052,7 +1053,7 @@ pub(crate) struct PresenceSession {
 }
 
 pub(crate) enum Resume {
-    Resumed(PlayerId, SharedInventory, u16),
+    Resumed(PlayerId, SharedInventory),
     Missing,
     Unavailable,
 }
@@ -1203,7 +1204,7 @@ impl PresenceSession {
         }
         let cut = detached.cut;
         let played = detached.played.clone();
-        let resumed = Resume::Resumed(played.player, played.inventory.clone(), played.character.level);
+        let resumed = Resume::Resumed(played.player, played.inventory.clone());
         let cuts = self.presence.0.cuts.clone();
         let death = played.death.clone();
         // A cancelled request can still be preparing packets on the simulation thread.
@@ -1221,7 +1222,7 @@ impl PresenceSession {
                     let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), combat) else {
                         return false;
                     };
-                    let Some(mut packets) = intro(&played.character, position, packet, &combat) else {
+                    let Some(mut packets) = intro(&played.character_now(), position, packet, &combat) else {
                         return false;
                     };
                     packets.extend(played.settings.packet());
@@ -1246,7 +1247,8 @@ impl PresenceSession {
     }
 
     async fn prepare_return(&self, detached: &mut Detached) -> Option<ReturningSession> {
-        if self.link.gone.is_cancelled() {
+        // Selecting again would hide a lost selection, so any doubt about it is settled first.
+        if self.link.gone.is_cancelled() || !self.presence.settle_doubt(&detached.played, self.token).await {
             return None;
         }
         if !matches!(
@@ -1258,10 +1260,7 @@ impl PresenceSession {
         {
             return None;
         }
-        // A busy inventory is settled by whoever holds it; re-entry does not wait for a death charge.
-        if let Some(_hold) = detached.played.inventory.try_hold()
-            && self.presence.reconcile_inventory(&detached.played).await.is_none()
-        {
+        if !self.presence.inventory_fits_return(&detached.played).await {
             return None;
         }
         // The list shown on return is the one in the world, so it must match the saved one first.
@@ -1279,6 +1278,18 @@ impl PresenceSession {
             trade_link: self.trade_link(),
             game_master,
         })
+    }
+
+    /// The VIP time of this account on this world, read now and kept up to date for who plays.
+    pub(crate) async fn read_vip(&self) -> EntryVip {
+        let since = self
+            .presence
+            .refresh_vip(self.account.id, &self.account.vip, "entry")
+            .await;
+        EntryVip {
+            account: Arc::clone(&self.account.vip),
+            since,
+        }
     }
 
     pub(crate) async fn release_expired(&self) -> RetainedSelection {
@@ -1317,7 +1328,7 @@ impl PresenceSession {
         let mut playing = self.link.playing.clone().lock_owned().await;
         let gone = self.link.gone.clone();
         let account = self.account.id;
-        let (progress, confirmed) = self.prepare_position(&character, death.clone());
+        let (progress, confirmed) = self.prepare_position(&character, &inventory, death.clone());
         pending_introduction(move |player, outbox| {
             if gone.is_cancelled() || playing.is_some() {
                 return false;

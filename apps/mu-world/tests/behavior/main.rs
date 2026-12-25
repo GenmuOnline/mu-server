@@ -17,6 +17,8 @@ mod console;
 #[cfg(test)]
 mod crashes;
 #[cfg(test)]
+mod experience;
+#[cfg(test)]
 mod facing;
 #[cfg(all(test, feature = "obfuscation"))]
 mod game_transport;

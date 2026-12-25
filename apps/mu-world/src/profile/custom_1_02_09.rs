@@ -4,11 +4,12 @@ mod attack;
 pub mod items;
 pub(crate) mod skills;
 
+use game::skills::SkillCatalog;
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
 use protocol::profiles::custom_1_02_09::game::{
-    ActionShown, Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer,
+    ActionShown, ExperienceGained, Moved, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear, PlayersAppearPlayer,
 };
 use protocol::{Packet, TextEncoding};
 use tracing::warn;
@@ -55,7 +56,7 @@ pub(crate) fn packets(
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     arrivals: Arrivals,
     world: &World,
-    encoding: TextEncoding,
+    (encoding, skills): (TextEncoding, &SkillCatalog),
 ) -> Vec<Result<Packet, WriteError>> {
     match fact {
         Fact::GroundAppeared { .. }
@@ -69,9 +70,12 @@ pub(crate) fn packets(
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
         | Fact::NpcRangeLost { .. }
+        | Fact::ExperienceExpired(_)
+        | Fact::LeveledUp { .. }
         // Area casting is not wired yet, so there is nothing to show.
         | Fact::AreaSkillCast { .. } => Vec::new(),
-        Fact::SkillCast { .. } => skills::skill_shown(&fact, appearance),
+        Fact::ExperienceGained { .. } => experience_packets(&fact),
+        Fact::SkillCast { .. } => skills::skill_shown(&fact, skills, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
@@ -100,23 +104,53 @@ pub(crate) fn packets(
         } => moved(appearance(who).map(|(index, _)| index), target, facing)
             .into_iter()
             .collect(),
-        Fact::Turned { who, facing, .. } => appearance(who)
-            .map(|(key, _)| {
-                ActionShown {
-                    key,
-                    facing: direction_byte(facing),
-                    action: STANDING_TURN_ACTION,
-                }
-                .write()
-            })
-            .into_iter()
-            .collect(),
+        Fact::Turned { who, facing, .. } => turned(appearance(who).map(|(index, _)| index), facing),
         Fact::WalkRefused { player, at } => world
             .facing(player)
             .and_then(|facing| moved(appearance(player).map(|(index, _)| index), at, facing))
             .into_iter()
             .collect(),
     }
+}
+
+fn turned(key: Option<u16>, facing: Direction) -> Vec<Result<Packet, WriteError>> {
+    key.map(|key| {
+        ActionShown {
+            key,
+            facing: direction_byte(facing),
+            action: STANDING_TURN_ACTION,
+        }
+        .write()
+    })
+    .into_iter()
+    .collect()
+}
+
+fn experience_packets(fact: &Fact) -> Vec<Result<Packet, WriteError>> {
+    let &Fact::ExperienceGained {
+        monster,
+        experience,
+        finishing_damage,
+        ..
+    } = fact
+    else {
+        return Vec::new();
+    };
+    vec![experience_notice(monster, experience, u64::from(finishing_damage))]
+}
+
+fn experience_notice(monster: u16, experience: u64, damage: u64) -> Result<Packet, WriteError> {
+    ExperienceGained {
+        key: monster,
+        experience: low_word(experience),
+        damage: low_word(damage),
+    }
+    .write()
+}
+
+// The packet has two bytes for each amount and the original sends the low ones.
+fn low_word(value: u64) -> u16 {
+    u16::try_from(value & 0xffff).unwrap_or(u16::MAX)
 }
 
 pub(crate) fn disappearances(keys: impl Iterator<Item = u16>) -> Vec<Result<Packet, WriteError>> {
@@ -214,5 +248,35 @@ pub(crate) fn direction_byte(facing: Direction) -> u8 {
         Direction::South => 5,
         Direction::SouthWest => 6,
         Direction::West => 7,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use protocol::profiles::custom_1_02_09::game::ExperienceGained;
+
+    use super::experience_notice;
+
+    fn shown(experience: u64, damage: u64) -> (u16, u16) {
+        let packet = experience_notice(7, experience, damage).expect("a notice");
+        let notice = ExperienceGained::read(&packet)
+            .expect("readable")
+            .expect("an experience notice");
+        (notice.experience, notice.damage)
+    }
+
+    #[test]
+    fn the_notice_keeps_only_the_low_word_of_the_experience() {
+        // F57: the original sends the low 16 bits, so 65 536 travels as 0 and 65 537 as 1.
+        assert_eq!(shown(65_535, 0).0, 65_535);
+        assert_eq!(shown(65_536, 0).0, 0);
+        assert_eq!(shown(65_537, 0).0, 1);
+        assert_eq!(shown(87_500, 0).0, 21_964);
+        assert_eq!(shown(250_000, 0).0, 53_392);
+    }
+
+    #[test]
+    fn the_notice_keeps_only_the_low_word_of_the_damage() {
+        assert_eq!(shown(1, 65_537).1, 1);
     }
 }

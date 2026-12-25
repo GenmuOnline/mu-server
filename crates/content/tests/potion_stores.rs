@@ -41,7 +41,7 @@ type Listed = (u8, String, u8, u8, u32, u32);
 
 fn season_one() -> Result<content::Generation, content::ContentError> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    content::load_for_database(&folder, "repack-1.02i", None, None)
+    content::load_for_database(&folder, "repack-1.02i", None, None).map(|server| server.generation)
 }
 
 fn offers(generation: &content::Generation, shop: &str) -> Vec<Listed> {

@@ -7,12 +7,13 @@ use game::inventory::equipment::EquipmentItem;
 use game::skills::{LearningRefusal, SkillBook, SkillCatalog, SkillKey, SkillPlace, plan_learning};
 use protocol::Packet;
 use runtime::{CloseReason, Flow};
-use storage::{InventoryOperation, OperationId, SessionToken, StoredSkill};
+use storage::{InventoryOperation, OperationId, SessionToken, StoredCharacter, StoredSkill};
 use tracing::warn;
 
 use super::consume::{
     BACKPACK, PLACES, Spend, USED_UP, Unit, inventory_reserved, item_position, kept_unused, refused, unit_packet,
 };
+use super::saves::Blocked;
 use super::{Played, Presence, database_deadline};
 use crate::character_inventory::{CharacterInventory, wearer};
 use crate::world_thread::Readiness;
@@ -55,24 +56,56 @@ fn may_study(ready: Readiness, reserved: bool, slot: u8) -> bool {
     ready.alive && !ready.busy && !reserved && (BACKPACK..PLACES).contains(&slot)
 }
 
+fn admits(played: &Played, state: &CharacterInventory, used: Use) -> bool {
+    // The answer of the world may be older than a blow that already killed the character.
+    let ready = Readiness {
+        alive: used.ready.alive && !played.is_dead(),
+        ..used.ready
+    };
+    may_study(ready, inventory_reserved(played, state), used.slot)
+}
+
 impl Presence {
     pub(super) async fn study(&self, played: &Played, token: SessionToken, used: Use, catalog: &SkillCatalog) -> Flow {
+        // A use that would be vetoed anyway writes nothing.
+        if !played
+            .inventory
+            .state
+            .lock()
+            .is_ok_and(|state| admits(played, &state, used))
+        {
+            return refused(used.ready.life);
+        }
+        // A skill must not outlive a crash that forgets the level that allowed it.
+        let level = match self.save_level(played, token).await {
+            Ok(level) => level,
+            Err(blocked) => return self.blocked_use(played, token, blocked, used.ready.life).await,
+        };
+        let student = StoredCharacter {
+            level,
+            ..played.character_now()
+        };
         let asked = self.0.world.skill_book(played.player);
         let Ok(Some(book)) = tokio::time::timeout(self.0.limits.database_timeout, asked).await else {
             return refused(used.ready.life);
         };
-        let lesson = match reserve_lesson(played, used, catalog, &book) {
+        let lesson = match reserve_lesson(played, used, &student, (catalog, &book)) {
             Ok(lesson) => lesson,
             Err(Declined::Vetoed) => return refused(used.ready.life),
             Err(Declined::Unfit) => return kept_unused(),
         };
         match self.spend(played, token, lesson.operation, &lesson.unit).await {
             Spend::Spent => self.teach(played, lesson.place, &lesson.unit).await,
-            Spend::Refused => refused(used.ready.life),
+            // The list in the world may have aimed at a place the saved one holds.
+            Spend::Refused => once_listed(self.reload_book(played, None).await, refused(used.ready.life)),
             Spend::Lost => {
                 // The skill may be saved all the same, so a return reads the list again.
                 played.progress.skills_unsynced.store(true, Ordering::Release);
                 Flow::Close(CloseReason::Refused)
+            }
+            Spend::Disowned => {
+                self.blocked_use(played, token, Blocked::SelectionLost, used.ready.life)
+                    .await
             }
         }
     }
@@ -80,15 +113,12 @@ impl Presence {
     /// Lists the skill only once it is saved and the item gone.
     async fn teach(&self, played: &Played, place: SkillPlace, unit: &Unit) -> Flow {
         let Some(item) = unit_packet(unit, USED_UP) else {
+            played.progress.skills_unsynced.store(true, Ordering::Release);
             return Flow::Close(CloseReason::CannotSend);
         };
         match self.0.world.learn(played.player, place, item.clone()).await {
             Some(true) => Flow::Reply(Vec::new()),
-            Some(false) => match self.reload_book(played, Some(item)).await {
-                Some(true) => Flow::Reply(Vec::new()),
-                Some(false) => Flow::Close(CloseReason::Refused),
-                None => Flow::Close(CloseReason::Shutdown),
-            },
+            Some(false) => once_listed(self.reload_book(played, Some(item)).await, Flow::Reply(Vec::new())),
             None => Flow::Close(CloseReason::Shutdown),
         }
     }
@@ -113,6 +143,15 @@ impl Presence {
     }
 }
 
+/// Answers with `flow` only if the saved list was installed; otherwise a return has to read it.
+fn once_listed(installed: Option<bool>, flow: Flow) -> Flow {
+    match installed {
+        Some(true) => flow,
+        Some(false) => Flow::Close(CloseReason::Refused),
+        None => Flow::Close(CloseReason::Shutdown),
+    }
+}
+
 fn listed_place(skill: StoredSkill) -> SkillPlace {
     SkillPlace {
         position: skill.position,
@@ -122,17 +161,17 @@ fn listed_place(skill: StoredSkill) -> SkillPlace {
 }
 
 /// Decides and reserves under one lock, so that nothing else can take the item in between.
-fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &SkillBook) -> Result<Lesson, Declined> {
+fn reserve_lesson(
+    played: &Played,
+    used: Use,
+    student: &StoredCharacter,
+    (catalog, book): (&SkillCatalog, &SkillBook),
+) -> Result<Lesson, Declined> {
     let mut state = played.inventory.state.lock().map_err(|_| Declined::Vetoed)?;
-    // The answer of the world may be older than a blow that already killed the character.
-    let ready = Readiness {
-        alive: used.ready.alive && !played.is_dead(),
-        ..used.ready
-    };
-    if !may_study(ready, inventory_reserved(played, &state), used.slot) {
+    if !admits(played, &state, used) {
         return Err(Declined::Vetoed);
     }
-    let place = planned_place(played, &state, used.slot, (catalog, book))?;
+    let place = planned_place(student, &state, used.slot, (catalog, book))?;
     let item = state.slots.get(&used.slot).ok_or(Declined::Vetoed)?;
     let skill = StoredSkill {
         key: place.skill.0.clone(),
@@ -150,16 +189,16 @@ fn reserve_lesson(played: &Played, used: Use, catalog: &SkillCatalog, book: &Ski
 }
 
 fn planned_place(
-    played: &Played,
+    student: &StoredCharacter,
     state: &CharacterInventory,
     slot: u8,
     (catalog, book): (&SkillCatalog, &SkillBook),
 ) -> Result<SkillPlace, Declined> {
     let instance = &state.slots.get(&slot).ok_or(Declined::Vetoed)?.instance;
     let definition = state.catalog.validate_instance(instance).map_err(|_| Declined::Unfit)?;
-    let class = ClassKey(played.character.class.clone());
+    let class = ClassKey(student.class.clone());
     let item = EquipmentItem { definition, instance };
-    plan_learning(item, catalog, book, &wearer(&played.character, &class)).map_err(declined)
+    plan_learning(item, catalog, book, &wearer(student, &class)).map_err(declined)
 }
 
 /// The original refuses by class, duplicate and a full list, or a failed conversion, with another answer than the rest.
@@ -172,7 +211,8 @@ fn declined(refusal: LearningRefusal) -> Declined {
         LearningRefusal::NotTeaching
         | LearningRefusal::LevelTooLow
         | LearningRefusal::NotEnoughEnergy
-        | LearningRefusal::NotStrongEnough => Declined::Vetoed,
+        | LearningRefusal::NotStrongEnough
+        | LearningRefusal::NotEnoughCommand => Declined::Vetoed,
     }
 }
 

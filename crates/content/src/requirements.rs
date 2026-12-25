@@ -40,3 +40,34 @@ pub(crate) fn resolve(
         })
         .collect()
 }
+
+/// Like [`resolve`], where the name of an evolution asks for the promoted class.
+pub(crate) fn resolve_names(
+    source: &Source,
+    classes: &[ClassData],
+    names: &[Spanned<String>],
+) -> Result<Vec<ClassRequirement>, ContentError> {
+    let mut seen = BTreeSet::new();
+    names
+        .iter()
+        .map(|name| {
+            let wanted = name.get_ref().as_str();
+            let requirement =
+                named(classes, wanted).ok_or_else(|| source.wrong(name, format!("unknown class {wanted:?}")))?;
+            if !seen.insert(requirement.key.0.clone()) {
+                return Err(source.wrong(name, format!("duplicate class {wanted:?}")));
+            }
+            Ok(requirement)
+        })
+        .collect()
+}
+
+fn named(classes: &[ClassData], wanted: &str) -> Option<ClassRequirement> {
+    classes.iter().find_map(|class| {
+        let promoted = class.evolution.as_deref() == Some(wanted);
+        (promoted || class.key.0 == wanted).then(|| ClassRequirement {
+            key: class.key.clone(),
+            promoted,
+        })
+    })
+}

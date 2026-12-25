@@ -385,7 +385,7 @@ impl Dice for Highest {
 }
 
 fn load(folder: &Path) -> Result<Generation, ContentError> {
-    load_for_world(folder, "fixture", None, None)
+    load_for_world(folder, "fixture", None, None).map(|server| server.generation)
 }
 
 fn rejection(fixture: &Fixture) -> String {

@@ -10,7 +10,7 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::inventory::equipment::EquipmentItem;
-use crate::items::{ClassRequirement, OptionKind};
+use crate::items::{ClassRequirement, OptionKind, Requirements};
 use crate::{ClassKey, Support};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
@@ -28,33 +28,98 @@ impl Borrow<str> for SkillKey {
 
 pub use learning::{LearningRefusal, plan_learning};
 
-/// How a skill acts once cast.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SkillEffect {
-    /// Hits the target the caster names.
-    Targeted,
-    /// Hits the target the caster names, then the targets the client lists around it.
-    TargetedThenListed {
-        /// How far from the target a listed monster may stand.
-        radius: u8,
-    },
-    /// Announced on a cell; the server hits every monster around it.
+/// How a client knows a skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClientSkill {
+    /// Its number in that client's table.
+    pub number: u8,
+}
+
+/// Whom a skill reaches, and who chooses them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkillTarget {
+    /// The one enemy the client names.
+    Enemy,
+    /// The one player the client names, who may be the caster.
+    Ally,
+    /// Whoever casts it; nobody is chosen.
+    Caster,
+    /// The one cell the client names.
+    Cell,
+    /// Every enemy around the announced cell, chosen by the server.
     Around {
-        /// How far from the announced cell a monster is hit.
+        /// How far from the announced cell each one may be.
         radius: u8,
     },
-    /// Announced on a cell; the client then lists the targets.
+    /// The one enemy the client names, and then those it lists around it.
+    EnemyThenListed {
+        /// How far from that enemy a listed one may be.
+        radius: u8,
+    },
+    /// The enemies the client lists.
     Listed {
-        /// How far from the announced cell a listed monster may stand.
+        /// How far from the announced cell each one may be.
         radius: u8,
     },
+}
+
+/// Which resistance a hit is checked against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Element {
+    /// Fire.
+    Fire,
+    /// Wind.
+    Wind,
+    /// Earth.
+    Earth,
+    /// Water.
+    Water,
+    /// Lightning.
+    Lightning,
+    /// Ice.
+    Ice,
+    /// Poison.
+    Poison,
+}
+
+/// What a skill hits with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillDamage {
+    /// The caster's magic plus the skill's own damage.
+    Magic {
+        /// The skill's own damage.
+        base: u16,
+        /// Its element, if it has one.
+        element: Option<Element>,
+    },
+    /// The weapon, multiplied.
+    Weapon {
+        /// Share of the damage left after defense.
+        percent: Quantity,
+        /// Its element, if it has one.
+        element: Option<Element>,
+    },
+    /// A bow or crossbow, multiplied.
+    Bow {
+        /// Share of the weapon's damage.
+        percent: u16,
+        /// Its element, if it has one.
+        element: Option<Element>,
+    },
+}
+
+/// What a skill does once cast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillAction {
+    /// Hits monsters.
+    Damage(SkillDamage),
+    /// Helps a player instead of hitting.
+    Support(Support),
     /// Moves the caster to a cell of the same map.
     Teleport {
         /// Farthest it jumps, in cells on each axis.
         reach: u8,
     },
-    /// Helps a player instead of hitting.
-    Support(Support),
 }
 
 /// What bounds the lists of targets that follow one announcement.
@@ -68,26 +133,99 @@ pub struct AreaLimits {
     pub targets_per_list: u8,
 }
 
-/// How a skill that hits with the weapon scales the damage left after defense.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WeaponScaling {
-    /// Percentage before energy.
-    pub percent: u16,
-    /// Energy per extra point of percentage; absent, energy adds nothing.
-    pub energy_divisor: Option<NonZeroU16>,
-    /// The same for a Magic Gladiator.
-    pub magic_gladiator_energy_divisor: Option<NonZeroU16>,
+/// Final values a character needs to learn a skill; an item's are coefficients instead.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SkillRequirements {
+    /// Character level.
+    pub level: u16,
+    /// Strength.
+    pub strength: u16,
+    /// Agility.
+    pub agility: u16,
+    /// Energy.
+    pub energy: u16,
+    /// Command.
+    pub command: u16,
 }
 
-impl WeaponScaling {
-    /// The percentage a caster with this energy deals.
-    pub fn percent_for(self, energy: u16, magic_gladiator: bool) -> u32 {
-        let divisor = if magic_gladiator {
-            self.magic_gladiator_energy_divisor
-        } else {
-            self.energy_divisor
+/// The terms a quantity adds up; an absent one adds nothing.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Terms {
+    /// A fixed number.
+    pub base: Option<u16>,
+    /// Added once for each level of the skill.
+    pub per_skill_level: Option<u16>,
+    /// Strength per extra point.
+    pub strength_divisor: Option<NonZeroU16>,
+    /// Agility per extra point.
+    pub agility_divisor: Option<NonZeroU16>,
+    /// Vitality per extra point.
+    pub vitality_divisor: Option<NonZeroU16>,
+    /// Energy per extra point.
+    pub energy_divisor: Option<NonZeroU16>,
+}
+
+impl Terms {
+    /// These terms, with the absent ones taken from `common`.
+    fn over(self, common: Self) -> Self {
+        Self {
+            base: self.base.or(common.base),
+            per_skill_level: self.per_skill_level.or(common.per_skill_level),
+            strength_divisor: self.strength_divisor.or(common.strength_divisor),
+            agility_divisor: self.agility_divisor.or(common.agility_divisor),
+            vitality_divisor: self.vitality_divisor.or(common.vitality_divisor),
+            energy_divisor: self.energy_divisor.or(common.energy_divisor),
+        }
+    }
+
+    pub(crate) fn value(self, stats: Requirements, skill_level: u8) -> u32 {
+        let shares = [
+            (stats.strength, self.strength_divisor),
+            (stats.agility, self.agility_divisor),
+            (stats.vitality, self.vitality_divisor),
+            (stats.energy, self.energy_divisor),
+        ];
+        let grown: u32 = shares
+            .into_iter()
+            .filter_map(|(stat, divisor)| divisor.map(|divisor| u32::from(stat / divisor)))
+            .sum();
+        let levels = u32::from(self.per_skill_level.unwrap_or_default()) * u32::from(skill_level);
+        u32::from(self.base.unwrap_or_default()) + levels + grown
+    }
+}
+
+/// A number that grows with the caster.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Quantity {
+    /// The terms of every class.
+    pub terms: Terms,
+    /// Terms a class changes.
+    pub by_class: Vec<(ClassKey, Terms)>,
+}
+
+impl Quantity {
+    /// The terms a class adds up: its own changes over the common ones.
+    pub fn terms_for(&self, class: &ClassKey) -> Terms {
+        let own = self
+            .by_class
+            .iter()
+            .find(|(changed, _)| changed == class)
+            .map_or_else(Terms::default, |&(_, terms)| terms);
+        own.over(self.terms)
+    }
+
+    /// What a caster of this class gets; each share of a stat is truncated on its own.
+    pub fn value(&self, class: &ClassKey, stats: Requirements, skill_level: u8) -> u32 {
+        self.terms_for(class).value(stats, skill_level)
+    }
+
+    /// What a caster of this class and energy gets, for the terms that only ask for energy.
+    pub fn of(&self, class: &ClassKey, energy: u16) -> u32 {
+        let stats = Requirements {
+            energy,
+            ..Requirements::default()
         };
-        u32::from(self.percent) + divisor.map_or(0, |divisor| u32::from(energy / divisor))
+        self.value(class, stats, 0)
     }
 }
 
@@ -96,30 +234,22 @@ impl WeaponScaling {
 pub struct SkillKind {
     /// Stable name.
     pub key: SkillKey,
-    /// Number the client knows it by.
-    pub number: u8,
-    /// The skill table's level column, from which the energy requirement derives.
-    pub required_level: u16,
-    /// Energy required to learn it.
-    pub required_energy: u16,
-    /// Base damage.
-    pub damage: u16,
+    /// How the client knows it.
+    pub client: ClientSkill,
+    /// Classes that can hold it.
+    pub classes: Vec<ClassRequirement>,
+    /// What learning it asks for.
+    pub requires: SkillRequirements,
     /// Mana spent on each use.
     pub mana: u16,
     /// AG spent on each use.
     pub ag: u16,
     /// Reach in cells.
     pub range: u8,
-    /// Classes that can hold it.
-    pub classes: Vec<ClassRequirement>,
-    /// How it acts.
-    pub effect: SkillEffect,
-    /// Only a worn item gives it, so it is never learned.
-    pub equipment_only: bool,
-    /// Present when it hits with the weapon instead of using the magic count.
-    pub weapon_scaling: Option<WeaponScaling>,
-    /// Takes a bow or crossbow and spends one arrow or bolt on each cast.
-    pub shoots: bool,
+    /// Whom it reaches.
+    pub target: SkillTarget,
+    /// What it does.
+    pub action: SkillAction,
 }
 
 impl SkillKind {
@@ -155,8 +285,12 @@ impl SkillCatalog {
         if self.skills.contains_key(&skill.key) {
             return Err(SkillCatalogError::DuplicateKey(skill.key));
         }
-        if self.skills.values().any(|other| other.number == skill.number) {
-            return Err(SkillCatalogError::DuplicateNumber(skill.number));
+        if self
+            .skills
+            .values()
+            .any(|other| other.client.number == skill.client.number)
+        {
+            return Err(SkillCatalogError::DuplicateNumber(skill.client.number));
         }
         self.skills.insert(skill.key.clone(), skill);
         Ok(())
@@ -167,6 +301,11 @@ impl SkillCatalog {
         self.skills.get(key)
     }
 
+    /// Finds the skill a client means by one of its numbers.
+    pub fn by_client_number(&self, number: u8) -> Option<&SkillKind> {
+        self.skills.values().find(|skill| skill.client.number == number)
+    }
+
     /// Every skill, in key order.
     pub fn kinds(&self) -> impl Iterator<Item = &SkillKind> {
         self.skills.values()
@@ -174,29 +313,16 @@ impl SkillCatalog {
 
     /// The skill that moves its caster, with its reach.
     pub fn teleport(&self) -> Option<(&SkillKind, u8)> {
-        self.skills.values().find_map(|skill| match skill.effect {
-            SkillEffect::Teleport { reach } => Some((skill, reach)),
-            SkillEffect::Targeted
-            | SkillEffect::TargetedThenListed { .. }
-            | SkillEffect::Around { .. }
-            | SkillEffect::Listed { .. }
-            | SkillEffect::Support(_) => None,
+        self.skills.values().find_map(|skill| match skill.action {
+            SkillAction::Teleport { reach } => Some((skill, reach)),
+            SkillAction::Damage(_) | SkillAction::Support(_) => None,
         })
     }
 
     /// The skills a character of this class can hold.
     pub fn usable_by(&self, class: &ClassKey) -> BTreeSet<SkillKey> {
-        self.keys_where(|skill| skill.allows(class))
-    }
-
-    /// The skills only a worn item gives.
-    pub fn equipment_only(&self) -> BTreeSet<SkillKey> {
-        self.keys_where(|skill| skill.equipment_only)
-    }
-
-    fn keys_where(&self, wanted: impl Fn(&SkillKind) -> bool) -> BTreeSet<SkillKey> {
         self.kinds()
-            .filter(|skill| wanted(skill))
+            .filter(|skill| skill.allows(class))
             .map(|skill| skill.key.clone())
             .collect()
     }
@@ -207,7 +333,7 @@ pub fn worn_skills(worn: &[Option<EquipmentItem<'_>>]) -> Vec<(SkillKey, u8)> {
     worn.iter()
         .flatten()
         .filter(|item| item.instance.options.contains_key(&OptionKind::Skill))
-        .filter_map(|item| Some((item.definition.skill.clone()?, item.instance.level)))
+        .filter_map(|item| Some((item.definition.granted_skill()?.clone(), item.instance.level)))
         .collect()
 }
 
@@ -239,8 +365,6 @@ pub enum Restored {
     /// Kept in its place and hidden.
     OfAnotherClass,
     /// Kept in its place and hidden.
-    EquipmentOnly,
-    /// Kept in its place and hidden.
     LevelTooHigh,
     /// Its place or skill is taken or out of range, so the book leaves it out.
     NoPlace,
@@ -268,7 +392,6 @@ pub struct SkillBook {
     places: u8,
     // What the character's class can use.
     usable: BTreeSet<SkillKey>,
-    equipment_only: BTreeSet<SkillKey>,
     entries: BTreeMap<u8, Entry>,
 }
 
@@ -278,15 +401,8 @@ impl SkillBook {
         Self {
             places,
             usable,
-            equipment_only: BTreeSet::new(),
             entries: BTreeMap::new(),
         }
-    }
-
-    /// Names the skills only a worn item gives.
-    pub fn with_equipment_only(mut self, skills: BTreeSet<SkillKey>) -> Self {
-        self.equipment_only = skills;
-        self
     }
 
     /// Puts a saved skill back in its place, listed only when the character may have it.
@@ -296,8 +412,6 @@ impl SkillBook {
         }
         let (restored, origin) = if saved.level > HIGHEST_SKILL_LEVEL {
             (Restored::LevelTooHigh, Origin::Unreadable)
-        } else if self.equipment_only.contains(&saved.skill) {
-            (Restored::EquipmentOnly, Origin::Unreadable)
         } else if !self.usable.contains(&saved.skill) {
             (Restored::OfAnotherClass, Origin::OfAnotherClass)
         } else {
@@ -324,8 +438,7 @@ impl SkillBook {
 
     /// Takes the first free place for a new skill; nothing when it cannot be learned or the list is full.
     pub fn learn(&mut self, skill: &SkillKey, level: u8) -> Option<SkillPlace> {
-        let learnable = self.usable.contains(skill) && !self.equipment_only.contains(skill);
-        if !learnable || level > HIGHEST_SKILL_LEVEL {
+        if !self.usable.contains(skill) || level > HIGHEST_SKILL_LEVEL {
             return None;
         }
         self.add(skill, level, Origin::Learned)

@@ -9,6 +9,7 @@ use crate::attack::{arrivals, attack, next, still_monster};
 use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
+use crate::skills::items_without_the_scroll;
 use crate::support::{database_of, delay_resources};
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -128,6 +129,47 @@ async fn energy_ball_hurts_the_monster_costs_mana_and_is_shown(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_learned_fire_ball_is_still_cast_after_its_scroll_leaves_the_catalog(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    sqlx::query(
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 1, 'fire_ball', 0 FROM characters WHERE name = 'Caster'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let generation = Generation::copy("cast-without-scroll");
+    generation.write("content/items.toml", &items_without_the_scroll());
+    let running = start(&pool, "cast-without-scroll", "", |config| generation.apply(config)).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(FIRE_BALL, scene.monster)).await;
+
+    let echo = echo_of(FIRE_BALL, scene.caster.key, scene.monster);
+    assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+    let mana = next(&mut scene.caster.client, 0x27).await;
+    assert_eq!(&mana.as_bytes()[3..6], &[0xff, 1, 141]);
+    assert_eq!(next(&mut scene.watcher.client, 0x19).await.as_bytes(), echo);
+}
+
+#[sqlx::test]
+async fn a_renumbered_skill_is_cast_and_shown_by_its_new_number(pool: PgPool) {
+    seed_wizard(&pool, OPEN_CELL).await;
+    let generation = Generation::copy("cast-renumbered");
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    generation.write("content/skills.toml", &skills.replace("number = 17 }", "number = 90 }"));
+    let running = start(&pool, "cast-renumbered", "", |config| generation.apply(config)).await;
+    let mut scene = scene(running).await;
+
+    scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
+    scene.caster.client.send(cast(90, scene.monster)).await;
+
+    let echo = echo_of(90, scene.caster.key, scene.monster);
+    assert_eq!(next(&mut scene.caster.client, 0x19).await.as_bytes(), echo);
+}
+
+#[sqlx::test]
 async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPool) {
     seed_wizard(&pool, OPEN_CELL).await;
     sqlx::query(
@@ -141,7 +183,7 @@ async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPoo
     let skills = include_str!("../../../../generations/season-1/content/skills.toml");
     generation.write(
         "content/skills.toml",
-        &skills.replacen("mana = 3\n", "mana = 10000\n", 1),
+        &skills.replacen("mana = 3 }", "mana = 10000 }", 1),
     );
     // A minute per swing and no recovery of mana or AG, so that nothing is earned while the test runs.
     generation.write(
@@ -166,14 +208,8 @@ async fn a_cast_without_mana_spends_the_attack_turn_and_nothing_else(pool: PgPoo
 }
 
 /// The caster hears nothing of a refused cast: no damage, no mana, no echo.
-async fn assert_nothing_was_paid(scene: &mut Scene) {
-    for opcode in [0x19, 0xd7, 0x27] {
-        scene
-            .caster
-            .client
-            .expect_no_opcode(opcode, Duration::from_millis(100))
-            .await;
-    }
+async fn assert_nothing_was_paid(scene: &mut Scene, window: Duration) {
+    scene.caster.client.expect_none_of(&[0x19, 0xd7, 0x27], window).await;
 }
 
 #[sqlx::test]
@@ -188,7 +224,7 @@ async fn a_skill_the_character_does_not_hold_is_not_cast_and_pays_nothing(pool: 
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     assert_nothing_was_cast(&mut scene).await;
-    assert_nothing_was_paid(&mut scene).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
 }
 
 #[sqlx::test]
@@ -200,7 +236,7 @@ async fn a_monster_past_the_range_of_the_skill_is_not_cast_on(pool: PgPool) {
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     assert_nothing_was_cast(&mut scene).await;
-    assert_nothing_was_paid(&mut scene).await;
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(300)).await;
 }
 
 /// Falling Slash learned, with a Kris worn down to nothing in the right hand.
@@ -258,13 +294,7 @@ async fn a_skill_asked_during_the_exit_countdown_is_neither_cast_nor_paid(pool: 
     scene.caster.client.send(cast(ENERGY_BALL, scene.monster)).await;
 
     // The original drops a skill once the exit countdown runs: no echo, damage or mana.
-    for opcode in [0x19, 0xd7, 0x27] {
-        scene
-            .caster
-            .client
-            .expect_no_opcode(opcode, Duration::from_millis(400))
-            .await;
-    }
+    assert_nothing_was_paid(&mut scene, Duration::from_millis(400)).await;
     assert_nothing_was_cast(&mut scene).await;
 }
 

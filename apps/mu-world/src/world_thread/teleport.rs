@@ -66,7 +66,12 @@ impl Simulation {
             .pay(skill.mana, skill.ag);
         self.clear_npc_interaction(player);
         let position = self.position(player)?;
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding);
+        let mut deliveries = Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        );
         deliveries.showing_teleport_of(player);
         deliveries.push(player, paid);
         deliveries.push(player, answer(position));

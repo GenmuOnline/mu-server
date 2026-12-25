@@ -1,9 +1,11 @@
 //! The hello index belongs to a connection until it leaves, including during a countdown.
 
-use crate::characters::CharacterSession;
+use crate::characters::{CharacterSession, ListedLevels};
 use crate::config::Config;
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
+use crate::luau_module::Scripts;
+use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
 use crate::registry::Presence as RegistryPresence;
@@ -58,13 +60,22 @@ pub(super) struct SessionRules {
     moves: Option<MoveService>,
     vault_fees: VaultFees,
     death_zen: DeathZen,
+    experience: Arc<MonsterExperienceRule>,
+}
+
+impl SessionRules {
+    /// The mandatory rule, which the simulation owns.
+    pub(super) fn experience_rule(&self) -> Arc<MonsterExperienceRule> {
+        Arc::clone(&self.experience)
+    }
 }
 
 impl GameServices {
     pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<SessionRules, String> {
+        let scripts = Scripts::of(&config.world.generation);
         Ok(SessionRules {
-            moves: Self::prepare_moves(config, generation).map_err(|error| format!("/move: {error}"))?,
-            vault_fees: VaultFees::prepare(&config.vaults)
+            moves: Self::prepare_moves(config, &scripts, generation).map_err(|error| format!("/move: {error}"))?,
+            vault_fees: VaultFees::prepare(&config.vaults, &scripts)
                 .map_err(|error| format!("vault withdrawal fees: {error}"))?,
             death_zen: DeathZen::prepare(
                 config.death_zen_module.as_ref(),
@@ -72,15 +83,29 @@ impl GameServices {
                 config.vaults.extra_count,
             )
             .map_err(|error| format!("death Zen loss: {error}"))?,
+            experience: Self::prepare_experience(config, generation)
+                .map_err(|error| format!("monster experience: {error}"))?,
         })
     }
 
-    fn prepare_moves(config: &Config, generation: &content::Generation) -> Result<Option<MoveService>, String> {
+    fn prepare_experience(
+        config: &Config,
+        generation: &content::Generation,
+    ) -> Result<Arc<MonsterExperienceRule>, crate::monster_experience::LoadError> {
+        let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
+        MonsterExperienceRule::load(&config.world.generation, &config.limits.monster_experience, classes).map(Arc::new)
+    }
+
+    fn prepare_moves(
+        config: &Config,
+        scripts: &Scripts,
+        generation: &content::Generation,
+    ) -> Result<Option<MoveService>, String> {
         let Some(rules) = config.commands.movement.as_ref() else {
             return Ok(None);
         };
         let world_id = u16::try_from(config.world.id).map_err(|_| "commands.move requires a nonnegative world id")?;
-        MoveService::prepare(rules, generation, world_id)
+        MoveService::prepare(rules, scripts, generation, world_id)
     }
 
     pub(super) fn new(
@@ -219,6 +244,7 @@ impl Clients {
             services,
             address,
             last_message: None,
+            listed: ListedLevels::default(),
             exit: exit::Exit::None,
             state: State::Greeted {
                 attempts: LoginAttempts::default(),
@@ -269,6 +295,7 @@ pub(super) struct GameSession {
     address: IpAddr,
     services: Arc<Services>,
     last_message: Option<u8>,
+    listed: ListedLevels,
     state: State,
     exit: exit::Exit,
 }
@@ -361,7 +388,7 @@ impl Session for GameSession {
             match (packet.code(), packet.body().first()) {
                 (0xf3, Some(0)) => {
                     self.exit = exit::Exit::None;
-                    return characters.list(account.id, &packet).await;
+                    return characters.list(account.id, &packet, &mut self.listed).await;
                 }
                 (0xf3, Some(1)) => return characters.create(&session, &packet).await,
                 (0xf3, Some(2)) => return characters.delete(&session, &self.services.login, &packet).await,
@@ -1016,11 +1043,12 @@ impl GameSession {
             .services
             .game
             .playing
-            .enter(session, slot.clone(), self.outbox.clone(), name)
+            .enter(session, slot.clone(), self.outbox.clone(), (name, self.listed.of(name)))
             .await
         {
             Ok(player) => {
                 self.exit = exit::Exit::None;
+                self.listed.forget(name);
                 *playing = Some(player);
                 Flow::Reply(Vec::new())
             }

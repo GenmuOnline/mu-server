@@ -2,23 +2,23 @@
 
 use std::time::Duration;
 
-use super::cast::Turn;
+use super::cast::{Charge, Projectile, Turn};
 use super::combat::{Aim, Blow};
 use super::{AttackJudges, AttackRefusal, CastRefusal, Caster, Map, MonsterTarget, PlayerId, SwingPace, World};
 use crate::ammunition::Shot;
 use crate::recovery::Amount;
-use crate::skills::{AreaLimits, SkillEffect, SkillKind};
+use crate::skills::{AreaLimits, SkillAction, SkillDamage, SkillKey, SkillTarget};
 use crate::{AttackOutcome, Cell, Dice, Fact, Pace, SkillForce, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
 
 /// One announcement of an area skill.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct AreaCast {
+pub struct AreaCast<'a> {
     /// Casting player.
     pub player: PlayerId,
-    /// Skill number the client asked for.
-    pub skill: u8,
+    /// Skill the player asked for.
+    pub skill: &'a SkillKey,
     /// Cell the client announces the skill on.
     pub cell: Cell,
     /// Direction byte, shown to observers unchanged.
@@ -32,8 +32,8 @@ pub struct AreaCast {
 pub struct AreaList<'a> {
     /// Casting player.
     pub player: PlayerId,
-    /// Skill number the list names.
-    pub skill: u8,
+    /// Skill the list names.
+    pub skill: &'a SkillKey,
     /// Object numbers, in the order of the message.
     pub targets: &'a [u16],
     /// Instant the list is resolved.
@@ -65,9 +65,9 @@ pub struct AreaOutcome {
 }
 
 /// The announcement the next lists of targets belong to.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct AreaWindow {
-    skill: u8,
+    skill: SkillKey,
     center: Cell,
     radius: u8,
     opened: Duration,
@@ -75,7 +75,7 @@ pub(super) struct AreaWindow {
 }
 
 impl AreaWindow {
-    fn new(skill: u8, center: Cell, radius: u8, opened: Duration) -> Self {
+    fn new(skill: SkillKey, center: Cell, radius: u8, opened: Duration) -> Self {
         Self {
             skill,
             center,
@@ -84,6 +84,13 @@ impl AreaWindow {
             lists: 0,
         }
     }
+}
+
+/// An announcement that passed every check and is paid for.
+struct Announced {
+    /// Present when the server chooses the targets now.
+    around: Option<(u8, SkillForce)>,
+    charge: Charge,
 }
 
 /// Everything the blows of one announcement or list share.
@@ -100,40 +107,36 @@ impl World {
     /// Pays an area skill once and shows it; a skill the server aims also hits its monsters now.
     pub fn cast_area(
         &mut self,
-        cast: AreaCast,
+        cast: AreaCast<'_>,
         caster: &Caster<'_>,
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<AreaOutcome, CastRefusal> {
-        let (skill, charge) = self.admit_area(cast, caster, judges.pace)?;
+        let Announced { around, charge } = self.admit_area(cast, caster, judges.pace)?;
         self.end_guard(cast.player);
         self.show_area_cast(cast, facts);
-        let blows = match skill.effect {
-            SkillEffect::Around { radius } => {
+        let blows = match around {
+            Some((radius, force)) => {
                 let sweep = Sweep {
                     player: cast.player,
                     now: cast.now,
                     center: cast.cell,
                     radius,
-                    force: caster.force(skill),
+                    force,
                     caster,
                 };
                 let (_, map) = self.map_of_player(cast.player)?;
                 let everyone: Vec<u16> = map.monsters.keys().copied().collect();
                 self.sweep(&sweep, &everyone, judges.dice, facts)?
             }
-            SkillEffect::Targeted
-            | SkillEffect::TargetedThenListed { .. }
-            | SkillEffect::Listed { .. }
-            | SkillEffect::Teleport { .. }
-            | SkillEffect::Support(_) => Vec::new(),
+            None => Vec::new(),
         };
         Ok(AreaOutcome {
             pace: charge.pace,
             blows,
             mana: charge.paid.mana,
             ag: charge.paid.ag,
-            shot: charge.shot,
+            shot: charge.projectile.spent(),
         })
     }
 
@@ -148,19 +151,18 @@ impl World {
         if !caster.attacker.alive || list.targets.is_empty() {
             return Ok(Vec::new());
         }
-        let Ok(skill) = caster.held(list.skill) else {
+        let Some(force) = self.listed_force(&list, caster) else {
             return Ok(Vec::new());
         };
-        let force = caster.force(skill);
         caster.attacker.check_skill(force)?;
-        let Some(window) = self.count_list(&list, caster.limits) else {
+        let Some((center, radius)) = self.count_list(&list, caster.limits) else {
             return Ok(Vec::new());
         };
         let sweep = Sweep {
             player: list.player,
             now: list.now,
-            center: window.center,
-            radius: window.radius,
+            center,
+            radius,
             force,
             caster,
         };
@@ -169,51 +171,61 @@ impl World {
     }
 
     /// Checks skill, place, speed and resources, without using the dice.
-    fn admit_area<'a>(
+    fn admit_area(
         &mut self,
-        cast: AreaCast,
-        caster: &Caster<'a>,
+        cast: AreaCast<'_>,
+        caster: &Caster<'_>,
         pace: &mut dyn SwingPace,
-    ) -> Result<(&'a SkillKind, super::cast::Charge), CastRefusal> {
+    ) -> Result<Announced, CastRefusal> {
         if !caster.attacker.alive {
             return Err(AttackRefusal::AttackerDead.into());
         }
         let skill = caster.held(cast.skill)?;
-        let (radius, listed) = match skill.effect {
-            SkillEffect::Around { radius } => (radius, false),
-            SkillEffect::Listed { radius } => (radius, true),
-            SkillEffect::Targeted
-            | SkillEffect::TargetedThenListed { .. }
-            | SkillEffect::Teleport { .. }
-            | SkillEffect::Support(_) => return Err(CastRefusal::NotArea),
+        let (damage, radius, listed) = match (skill.target, &skill.action) {
+            (SkillTarget::Around { radius }, SkillAction::Damage(damage)) => (damage, radius, false),
+            (SkillTarget::Listed { radius }, SkillAction::Damage(damage)) => (damage, radius, true),
+            _ => return Err(CastRefusal::NotArea),
         };
         let (_, map) = self.map_of_player(cast.player)?;
-        map.check_class(cast.player, skill)?;
-        caster
-            .attacker
-            .check_skill(caster.force(skill))
-            .map_err(AttackRefusal::from)?;
-        // A skill with no range of its own, or a short one, still reaches as far as it spreads.
-        map.check_announced(cast.player, cast.cell, skill.range.max(radius))?;
+        let force = caster.force(damage, map.class_for(cast.player, skill)?);
+        caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
+        map.check_announced(cast.player, cast.cell, skill.range)?;
         let turn = Turn {
             player: cast.player,
             now: cast.now,
             pace,
         };
         let charge = map.charge(turn, skill, caster)?;
+        let loaded = charge.projectile != Projectile::Missing;
         if let Some(player) = map.players.get_mut(cast.player) {
-            player.area = listed.then(|| AreaWindow::new(skill.number, cast.cell, radius, cast.now));
+            player.area = (listed && loaded).then(|| AreaWindow::new(skill.key.clone(), cast.cell, radius, cast.now));
         }
-        Ok((skill, charge))
+        Ok(Announced {
+            around: (!listed && loaded).then_some((radius, force)),
+            charge,
+        })
     }
 
-    fn show_area_cast(&self, cast: AreaCast, facts: &mut Vec<Fact>) {
+    /// How the blows of a list hit, when the caster still holds a skill that can deal them.
+    fn listed_force(&self, list: &AreaList<'_>, caster: &Caster<'_>) -> Option<SkillForce> {
+        let skill = caster.held(list.skill).ok()?;
+        let SkillAction::Damage(damage) = &skill.action else {
+            return None;
+        };
+        // An emptied quiver keeps the paid lists; a bow taken off does not.
+        if matches!(damage, SkillDamage::Bow { .. }) && matches!(caster.shot, Ok(None)) {
+            return None;
+        }
+        Some(caster.force(damage, self.class_of(list.player)?))
+    }
+
+    fn show_area_cast(&self, cast: AreaCast<'_>, facts: &mut Vec<Fact>) {
         let observers = self.player_observers(cast.player);
         for to in std::iter::once(cast.player).chain(observers) {
             facts.push(Fact::AreaSkillCast {
                 to,
                 who: cast.player,
-                skill: cast.skill,
+                skill: cast.skill.clone(),
                 cell: cast.cell,
                 heading: cast.heading,
             });
@@ -221,15 +233,17 @@ impl World {
     }
 
     /// Uses up one list of the announcement it belongs to, while that one still counts.
-    fn count_list(&mut self, list: &AreaList<'_>, limits: AreaLimits) -> Option<AreaWindow> {
+    fn count_list(&mut self, list: &AreaList<'_>, limits: AreaLimits) -> Option<(Cell, u8)> {
         let (_, map) = self.map_of_player(list.player).ok()?;
         let window = map.players.get_mut(list.player)?.area.as_mut()?;
-        let expired = list.now.saturating_sub(window.opened) > limits.window;
-        if window.skill != list.skill || expired || window.lists >= limits.lists_per_cast {
+        // A list older than the announcement belongs to one already replaced.
+        let age = list.now.checked_sub(window.opened)?;
+        let expired = age > limits.window;
+        if window.skill != *list.skill || expired || window.lists >= limits.lists_per_cast {
             return None;
         }
         window.lists += 1;
-        Some(*window)
+        Some((window.center, window.radius))
     }
 
     /// One blow on each named monster that can be hit, in order, each paid from what the previous one left.
@@ -274,12 +288,16 @@ impl World {
 }
 
 impl Map {
-    /// A skill cast on a monster centres its lists on that monster.
-    pub(super) fn open_on_target(&mut self, player: PlayerId, aim: Aim, (skill, radius): (u8, u8), now: Duration) {
-        let window = self
-            .monsters
-            .get(&aim.index)
-            .map(|monster| AreaWindow::new(skill, monster.cell, radius, now));
+    /// A skill cast on a monster centres its lists on that monster; without a radius it takes none.
+    pub(super) fn open_on_target(
+        &mut self,
+        player: PlayerId,
+        aim: Aim,
+        (skill, radius): (&SkillKey, Option<u8>),
+        now: Duration,
+    ) {
+        let window = radius.zip(self.monsters.get(&aim.index));
+        let window = window.map(|(radius, monster)| AreaWindow::new(skill.clone(), monster.cell, radius, now));
         if let Some(player) = self.players.get_mut(player) {
             player.area = window;
         }

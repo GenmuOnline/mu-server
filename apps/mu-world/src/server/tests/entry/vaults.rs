@@ -1,5 +1,6 @@
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use protocol::profiles::custom_1_02_09::game::{Inventory, MoveItem, MoveItemResult, VaultZenResult};
 use protocol::profiles::custom_1_02_09::game::{Notice, VaultPinAction};
@@ -243,17 +244,19 @@ async fn a_world_can_disable_the_zen_withdrawal_fee(pool: PgPool) -> TestResult<
 
 #[sqlx::test]
 async fn a_muna_rule_sets_the_zen_withdrawal_fee(pool: PgPool) -> TestResult<()> {
-    check_zen_withdrawal_fee(pool, with_fee_module("vault_fee.luau")?, 63).await
+    let (config, _generation) = with_fee_module("vault_fee.luau")?;
+    check_zen_withdrawal_fee(pool, config, 63).await
 }
 
 #[sqlx::test]
 async fn a_zen_withdrawal_rule_receives_the_documented_view(pool: PgPool) -> TestResult<()> {
-    check_zen_withdrawal_fee(pool, with_fee_module("vault_fee_view.luau")?, 63).await
+    let (config, _generation) = with_fee_module("vault_fee_view.luau")?;
+    check_zen_withdrawal_fee(pool, config, 63).await
 }
 
 #[sqlx::test]
 async fn a_zen_withdrawal_rule_receives_the_level_and_pin_fee_after_unlock(pool: PgPool) -> TestResult<()> {
-    let config = with_fee_module("pin_vault_fee_view.luau")?;
+    let (config, _generation) = with_fee_module("pin_vault_fee_view.luau")?;
     let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
     let mut traveler = login(address, "Player", 1).await;
     create_knight_for_test_vault(&mut traveler, &pool).await?;
@@ -281,7 +284,7 @@ async fn the_bundled_fee_rule_loaded_relative_to_the_config_matches_the_default(
 
 #[sqlx::test]
 async fn a_muna_rule_waives_the_zen_fee_after_the_player_unlocks_a_pin_protected_vault(pool: PgPool) -> TestResult<()> {
-    let config = with_fee_module("vault_fee.luau")?;
+    let (config, _generation) = with_fee_module("vault_fee.luau")?;
     let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
     let mut traveler = open_fee_test_vault(address, &pool, true).await?;
     unlock_test_vault(&mut traveler).await?;
@@ -374,7 +377,7 @@ async fn an_item_withdrawal_whose_quote_fails_is_refused_without_a_notice(pool: 
 }
 
 async fn start_invalid_fee_vault(pool: &PgPool) -> TestResult<(super::Server, super::Simulation, Wire, i64)> {
-    let config = with_fee_module("invalid_vault_fee.luau")?;
+    let (config, _generation) = with_fee_module("invalid_vault_fee.luau")?;
     let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
     let mut traveler = login(address, "Player", 1).await;
     create_knight_for_test_vault(&mut traveler, pool).await?;
@@ -387,7 +390,7 @@ async fn start_invalid_fee_vault(pool: &PgPool) -> TestResult<(super::Server, su
 
 #[sqlx::test]
 async fn a_pin_locked_vault_refuses_a_zen_withdrawal_with_a_muna_fee_module_configured(pool: PgPool) -> TestResult<()> {
-    let config = with_fee_module("vault_fee.luau")?;
+    let (config, _generation) = with_fee_module("vault_fee.luau")?;
     let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
     let mut traveler = open_fee_test_vault(address, &pool, true).await?;
     deposit_fifty_zen(&mut traveler).await?;
@@ -403,15 +406,46 @@ async fn a_pin_locked_vault_refuses_a_zen_withdrawal_with_a_muna_fee_module_conf
     Ok(())
 }
 
-fn with_fee_module(file: &str) -> TestResult<Config> {
+/// A copy of the generation whose scripts folder also holds one test rule.
+struct FeeGeneration(PathBuf);
+
+impl Drop for FeeGeneration {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn with_fee_module(file: &str) -> TestResult<(Config, FeeGeneration)> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let copy = FeeGeneration(std::env::temp_dir().join(format!("mu-world-fee-{}-{number}", std::process::id())));
     let mut config = example()?;
+    copy_folder(&config.world.generation, &copy.0)?;
+    config.world.generation = copy.0.clone();
+    let path = copy.0.join("scripts").join(file);
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/shared/scripts");
+    std::fs::copy(fixtures.join(file), &path)?;
     config.vaults.fee_module = Some(VaultFeeModuleConfig {
-        path: Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/shared").join(file),
+        path,
         memory_bytes: 4_194_304.try_into()?,
         execution_milliseconds: 2_000.try_into()?,
         concurrent_evaluations: 1.try_into()?,
     });
-    Ok(config)
+    Ok((config, copy))
+}
+
+fn copy_folder(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 async fn check_zen_withdrawal_fee(pool: PgPool, config: Config, expected_carried: u32) -> TestResult<()> {
@@ -463,7 +497,7 @@ async fn withdraw_twenty_zen(traveler: &mut Wire, expected: (u8, u32, u32)) -> T
 
 #[sqlx::test]
 async fn a_free_muna_quote_allows_item_withdrawals_with_no_zen_or_pin(pool: PgPool) -> TestResult<()> {
-    let config = with_fee_module("vault_fee_view.luau")?;
+    let (config, _generation) = with_fee_module("vault_fee_view.luau")?;
     let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
     let mut traveler = login(address, "Player", 1).await;
     let vault_id = prepare_test_vault_balance(&mut traveler, &pool, 0, None).await?;
@@ -505,7 +539,8 @@ async fn a_charged_item_withdrawal_pays_the_fixed_fee(pool: PgPool) -> TestResul
 
 #[sqlx::test]
 async fn a_charged_item_withdrawal_pays_the_muna_quote(pool: PgPool) -> TestResult<()> {
-    check_charged_item_withdrawal(pool, with_fee_module("seven_vault_fee.luau")?).await
+    let (config, _generation) = with_fee_module("seven_vault_fee.luau")?;
+    check_charged_item_withdrawal(pool, config).await
 }
 
 async fn check_charged_item_withdrawal(pool: PgPool, config: Config) -> TestResult<()> {
@@ -562,7 +597,7 @@ async fn an_unpayable_zen_withdrawal_shows_the_fixed_fee(pool: PgPool) -> TestRe
 
 #[sqlx::test]
 async fn an_unpayable_zen_withdrawal_shows_the_muna_quote(pool: PgPool) -> TestResult<()> {
-    let config = with_fee_module("vault_fee.luau")?;
+    let (config, _generation) = with_fee_module("vault_fee.luau")?;
     check_unpayable_zen_fee(pool, config, 3, "Usted necesita 7 zen para retirar items del bault").await
 }
 
@@ -596,7 +631,8 @@ async fn a_fixed_fee_does_not_add_a_notice_to_a_zen_withdrawal_from_an_empty_vau
 
 #[sqlx::test]
 async fn a_muna_fee_does_not_add_a_notice_to_a_zen_withdrawal_from_an_empty_vault(pool: PgPool) -> TestResult<()> {
-    check_empty_vault_zen_refusal(pool, with_fee_module("vault_fee.luau")?).await
+    let (config, _generation) = with_fee_module("vault_fee.luau")?;
+    check_empty_vault_zen_refusal(pool, config).await
 }
 
 async fn check_empty_vault_zen_refusal(pool: PgPool, config: Config) -> TestResult<()> {
@@ -634,7 +670,7 @@ async fn an_unpayable_item_withdrawal_shows_the_fixed_fee(pool: PgPool) -> TestR
 
 #[sqlx::test]
 async fn an_unpayable_item_withdrawal_shows_the_muna_quote(pool: PgPool) -> TestResult<()> {
-    let config = with_fee_module("seven_vault_fee.luau")?;
+    let (config, _generation) = with_fee_module("seven_vault_fee.luau")?;
     check_unpayable_item_fee(pool, config, "Usted necesita 7 zen para retirar items del bault").await
 }
 
