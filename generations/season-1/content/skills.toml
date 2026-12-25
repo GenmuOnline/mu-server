@@ -11,7 +11,7 @@ range = 6
 target = { kind = "enemy" }
 damage = { school = "magic", base = 8, element = "fire" }
 
-# The VM copy of the repack table says level 35, which would ask for 160 energy.
+# The packaged table gives 88 energy. Its level column (17) is not a level requirement.
 [skills.teleport]
 client = { number = 6 }
 classes = ["dark_wizard"]

@@ -1044,6 +1044,24 @@ fn an_effect_has_to_fit_whom_the_skill_reaches() {
 }
 
 #[test]
+fn a_teleport_that_takes_the_caster_is_rejected_with_its_line() {
+    let error = error_with_skill_text(TELEPORT, &TELEPORT.replace("\"cell\"", "\"self\"")).unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill \"teleport\": the effect needs target kind \"cell\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_heal_that_takes_a_cell_is_rejected_with_its_line() {
+    let error = error_with_skill_text("kind = \"ally\" }", "kind = \"cell\" }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("skill \"heal\": the effect needs target kind \"ally\""),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_skill_cannot_both_hit_and_help() {
     let error = error_with_skill_text(
         "target = { kind = \"ally\" }",
