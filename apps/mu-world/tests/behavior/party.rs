@@ -1,5 +1,7 @@
 //! Forming and leaving a party, from the client's packets to what each member is told.
 
+mod invitations;
+mod membership;
 mod table;
 
 use sqlx::PgPool;

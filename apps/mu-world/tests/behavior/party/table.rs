@@ -45,8 +45,14 @@ pub(super) async fn run(pool: &PgPool, label: &str) -> Running {
     start(pool, label, "[presence]\nleave_seconds = 1", delay_resources).await
 }
 
+/// A world that gives up a disconnected character after one second.
+pub(super) async fn run_with_short_grace(pool: &PgPool, label: &str) -> Running {
+    let presence = "[presence]\nleave_seconds = 1\nreconnect_seconds = 1";
+    start(pool, label, presence, delay_resources).await
+}
+
 /// In the world, once it and those already there who are near have been told of each other.
-pub(super) async fn enter(running: &Running, person: Who, there: &mut [(Who, &mut Player)]) -> Player {
+async fn enter(running: &Running, person: Who, there: &mut [(Who, &mut Player)]) -> Player {
     let mut player = Player::login(running, person.account, false).await;
     player.select(person.name).await;
     let near: Vec<_> = there.iter_mut().filter(|(other, _)| sees(*other, person)).collect();
@@ -56,6 +62,14 @@ pub(super) async fn enter(running: &Running, person: Who, there: &mut [(Who, &mu
     }
     sees_players(&mut player.client, &names).await;
     player
+}
+
+/// Back within the grace: only the returned player is told of those around, and of its party.
+pub(super) async fn come_back(running: &Running, person: Who, around: &[&str]) -> (Player, Vec<Packet>) {
+    let mut player = Player::login(running, person.account, false).await;
+    player.select(person.name).await;
+    let told = sees_players(&mut player.client, around).await;
+    (player, told)
 }
 
 fn sees(one: Who, other: Who) -> bool {
@@ -76,10 +90,15 @@ pub(super) async fn gather<const COUNT: usize>(running: &Running, people: [Who; 
         .unwrap_or_else(|_| unreachable!("one player per person"))
 }
 
-async fn sees_players(client: &mut Client, names: &[&str]) {
+/// Reads until every one of them has appeared, and returns the party packets met on the way.
+async fn sees_players(client: &mut Client, names: &[&str]) -> Vec<Packet> {
     let mut missing = names.to_vec();
+    let mut parties = Vec::new();
     while !missing.is_empty() {
         let packet = client.receive().await;
+        if PARTY_CODES.contains(&packet.code()) {
+            parties.push(packet.clone());
+        }
         let Some(appeared) = PlayersAppear::read(&packet, TextEncoding::Ascii).unwrap() else {
             continue;
         };
@@ -90,6 +109,7 @@ async fn sees_players(client: &mut Client, names: &[&str]) {
                 .any(|player| player.name.trim_end_matches('\0') == *name)
         });
     }
+    parties
 }
 
 /// The next party packet, whatever else the world has to tell before it.
@@ -148,11 +168,20 @@ pub(super) fn list_of(members: &[(u8, Who)]) -> Vec<u8> {
     list
 }
 
-/// Asks for the list. Anything the world had told this player about parties would arrive first,
-/// so this also proves that it was told nothing else.
+/// Anything told to this player about parties would arrive first, so it was told nothing else.
 pub(super) async fn expect_party(player: &mut Player, members: &[(u8, Who)]) {
     player.client.send(Packet::short(0x42, &[]).unwrap()).await;
     assert_eq!(told(player).await.as_bytes(), list_of(members));
+}
+
+/// For a request the world may or may not answer with a result before the list.
+pub(super) async fn expect_party_after_results(player: &mut Player, members: &[(u8, Who)]) {
+    player.client.send(Packet::short(0x42, &[]).unwrap()).await;
+    let mut answer = told(player).await;
+    while answer.code() == 0x41 {
+        answer = told(player).await;
+    }
+    assert_eq!(answer.as_bytes(), list_of(members));
 }
 
 pub(super) async fn expect_told(player: &mut Player, members: &[(u8, Who)]) {
