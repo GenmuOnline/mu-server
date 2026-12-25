@@ -91,7 +91,7 @@ async fn life_or_ending(client: &mut Client) -> Packet {
 #[sqlx::test]
 async fn greater_fortitude_does_not_add_up_and_ends_telling_the_maximum_first(pool: PgPool) {
     seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &FORTIFIED_KNIGHT).await;
-    let (_generation, running) = short_fortitude(&pool, "aid-fortitude-ends", 2).await;
+    let (_generation, running) = short_fortitude(&pool, "aid-fortitude-ends", 4).await;
     let mut scene = join(running).await;
     let over = ended(GREATER_FORTITUDE, scene.caster.key);
 
@@ -120,7 +120,7 @@ async fn an_ending_fortitude_trims_the_life_before_it_is_told_over(pool: PgPool)
         ],
     )
     .await;
-    let (_generation, running) = short_fortitude(&pool, "aid-fortitude-trims", 4).await;
+    let (_generation, running) = short_fortitude(&pool, "aid-fortitude-trims", 6).await;
     let mut scene = join(running).await;
     let over = ended(GREATER_FORTITUDE, scene.caster.key);
     cast_on_self(&mut scene.caster, GREATER_FORTITUDE).await;
@@ -153,7 +153,7 @@ async fn greater_defense_is_seen_by_a_newcomer_until_it_ends(pool: PgPool) {
     seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &ELF).await;
     seed(&pool, "Third", "Onlooker", ONLOOKER_CELL).await;
     seed(&pool, "Fourth", "Latecomer", ONLOOKER_CELL).await;
-    let generation = short_lived("aid-defense-ends", "[skills.greater_defense]", "seconds = 60", 4);
+    let generation = short_lived("aid-defense-ends", "[skills.greater_defense]", "seconds = 60", 6);
     let running = start(&pool, "aid-defense-ends", "", |config| generation.apply(config)).await;
     // Logged in beforehand, so that hashing the password does not eat into the duration.
     let mut onlooker = Player::login(&running, "Third", false).await;
