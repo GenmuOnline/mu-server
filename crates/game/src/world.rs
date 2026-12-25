@@ -36,7 +36,7 @@ pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Str
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
 pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
-pub use support::{Aid, SupportCast, SupportRefusal};
+pub use support::{Aid, Aided, Bearer, SupportCast, SupportOrder, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
 use viewport::{Subject, Viewport};
 

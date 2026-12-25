@@ -9,8 +9,8 @@ use game::ammunition::NoAmmunition;
 use game::items::{ClassRequirement, Requirements};
 use game::recovery::{Amount, Shortage, Vitals};
 use game::skills::{
-    AreaLimits, ClientSkill, Quantity, Restored, SkillAction, SkillBook, SkillCatalog, SkillKey, SkillKind,
-    SkillPlace, SkillRequirements, SkillTarget, Terms,
+    AreaLimits, ClientSkill, Quantity, Restored, SkillAction, SkillBook, SkillCatalog, SkillKey, SkillKind, SkillPlace,
+    SkillRequirements, SkillTarget, Terms,
 };
 use game::{
     Aid, Aided, Arrival, AttackRefusal, Attacker, Bearer, CastRefusal, Caster, Cell, ClassKey, CountedHands,
@@ -166,9 +166,7 @@ impl Scene {
             now: Duration::ZERO,
         };
         let mut facts = Vec::new();
-        let outcome = self
-            .world
-            .cast_support(order, (&caster, bearer), (turns, &mut facts));
+        let outcome = self.world.cast_support(order, (&caster, bearer), (turns, &mut facts));
         (outcome, facts)
     }
 }
@@ -236,7 +234,10 @@ fn a_shortage_of_mana_takes_the_turn_and_shows_nothing() {
 
     let (outcome, facts) = scene.cast(scene.friend, &mut turns);
 
-    assert_eq!(outcome.map(|aided| aided.aid), Err(CastRefusal::Shortage(Shortage::Mana)));
+    assert_eq!(
+        outcome.map(|aided| aided.aid),
+        Err(CastRefusal::Shortage(Shortage::Mana))
+    );
     assert_eq!((facts, turns.0), (Vec::new(), 0));
 }
 

@@ -4,13 +4,15 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::cast::{TENTHS_PER_CELL, Turn};
 use super::viewport::Subject;
-use super::{PlayerId, World};
+use super::{AttackRefusal, CastRefusal, Caster, PlayerId, SwingPace, World};
 use crate::combat::buffs::{Buff, CasterStats};
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::Requirements;
-use crate::skills::SkillKey;
-use crate::{Buffs, ClassKey, Halving, Support};
+use crate::recovery::Vitals;
+use crate::skills::{Quantity, SkillAction, SkillKey};
+use crate::{Buffs, ClassKey, Fact, Halving, Support};
 
 /// One support cast, with what the caller knows about the caster.
 #[derive(Clone, Copy, Debug)]
@@ -31,6 +33,39 @@ pub struct SupportCast<'a> {
     pub receiver_base_health: f32,
     /// What the caster wears in the left hand, which the shield defense asks for.
     pub left_hand: Option<EquipmentItem<'a>>,
+}
+
+/// A support skill a player asks to use.
+#[derive(Clone, Copy, Debug)]
+pub struct SupportOrder<'a> {
+    /// Who casts.
+    pub player: PlayerId,
+    /// Skill the player asked for.
+    pub skill: &'a SkillKey,
+    /// Who receives; the caster themselves or another player.
+    pub receiver: PlayerId,
+    /// Instant the skill is resolved.
+    pub now: Duration,
+}
+
+/// What only the caller knows about the two players of a support.
+#[derive(Clone, Copy, Debug)]
+pub struct Bearer<'a> {
+    /// Stats of the caster.
+    pub stats: Requirements,
+    /// Maximum life of the receiver from class, level and vitality alone.
+    pub receiver_base_health: f32,
+    /// What the caster wears in the left hand.
+    pub left_hand: Option<EquipmentItem<'a>>,
+}
+
+/// An accepted support, paid and shown.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Aided {
+    /// What the receiver gets.
+    pub aid: Aid,
+    /// What the caster has left once it is paid.
+    pub paid: Vitals,
 }
 
 /// What an accepted support cast gives.
@@ -77,26 +112,58 @@ pub enum SupportRefusal {
 impl World {
     /// Checks who may receive the support, puts what lasts and says what it gives.
     pub fn support(&mut self, cast: SupportCast<'_>, now: Duration) -> Result<Aid, SupportRefusal> {
-        let (casting, receiving) = self.check_receiver(cast.caster, cast.receiver)?;
-        let (casting, receiving) = (casting.clone(), receiving.clone());
-        if cast.caster != cast.receiver && cast.support.only_on_self() {
-            return Err(SupportRefusal::OnlyOnSelf);
-        }
-        let caster = CasterStats {
-            class: &casting,
-            stats: cast.stats,
-            skill_level: cast.skill_level,
+        let gift = self.weigh(&cast, now)?;
+        Ok(self.give(&cast, gift))
+    }
+
+    /// Uses a support the player holds; a refusal costs nothing, except that a shortage takes the turn.
+    pub fn cast_support(
+        &mut self,
+        order: SupportOrder<'_>,
+        (caster, bearer): (&Caster<'_>, Bearer<'_>),
+        (pace, facts): (&mut dyn SwingPace, &mut Vec<Fact>),
+    ) -> Result<Aided, CastRefusal> {
+        let skill = caster.held(order.skill)?;
+        let SkillAction::Support(support) = &skill.action else {
+            return Err(CastRefusal::NotTargeted);
         };
-        let aid = match gift(&cast, &caster, &receiving)? {
-            Gift::Heal(points) => Aid::Heal(points),
-            Gift::Lasting(buff, lasting) => self.buff(&cast, buff, now, lasting)?,
+        self.map_of_player(order.player)?.1.class_for(order.player, skill)?;
+        let cast = SupportCast {
+            caster: order.player,
+            receiver: order.receiver,
+            skill: order.skill,
+            support,
+            stats: bearer.stats,
+            skill_level: caster.level_of(order.skill),
+            receiver_base_health: bearer.receiver_base_health,
+            left_hand: bearer.left_hand,
         };
-        if cast.support.ends_guard()
-            && let Some(caster) = self.player_mut(cast.caster)
-        {
-            caster.buffs.end_guard();
-        }
-        Ok(aid)
+        let gift = self.weigh(&cast, order.now)?;
+        let number = self.number_in_reach(order.player, order.receiver, skill.range)?;
+        let turn = Turn {
+            player: order.player,
+            now: order.now,
+            pace,
+        };
+        let charge = self.map_of_player(order.player)?.1.charge(turn, skill, caster)?;
+        let aid = self.give(&cast, gift);
+        self.show_support(order, number, facts);
+        Ok(Aided { aid, paid: charge.paid })
+    }
+
+    /// The player with this object number, when it is the observer or one in view who can be helped.
+    pub fn player_at(&self, observer: PlayerId, number: u16) -> Option<PlayerId> {
+        let map = self.maps.get(self.player_maps.get(observer)?)?;
+        let view = &map.players.get(observer)?.view;
+        let seen = view.entries().filter_map(|subject| match subject {
+            Subject::Player(player) => Some(player),
+            _ => None,
+        });
+        std::iter::once(observer).chain(seen).find(|&player| {
+            map.players
+                .get(player)
+                .is_some_and(|player| player.index == number && player.connected && !player.fallen)
+        })
     }
 
     /// What is active on a player in the world.
@@ -111,18 +178,61 @@ impl World {
             .map_or_else(Vec::new, |player| player.buffs.expire(now))
     }
 
-    fn buff(
-        &mut self,
-        cast: &SupportCast<'_>,
-        buff: Buff,
-        now: Duration,
-        lasting: Duration,
-    ) -> Result<Aid, SupportRefusal> {
-        let until = now.checked_add(lasting).filter(|&until| until > now);
-        let until = until.ok_or(SupportRefusal::NoDuration)?;
-        let player = self.player_mut(cast.receiver).ok_or(SupportRefusal::OutOfView)?;
-        player.buffs.put(cast.skill.clone(), buff, until);
-        Ok(Aid::Buffed)
+    /// What the support would give, before anything changes.
+    fn weigh(&self, cast: &SupportCast<'_>, now: Duration) -> Result<Gift, SupportRefusal> {
+        let (casting, receiving) = self.check_receiver(cast.caster, cast.receiver)?;
+        if cast.caster != cast.receiver && cast.support.only_on_self() {
+            return Err(SupportRefusal::OnlyOnSelf);
+        }
+        let caster = CasterStats {
+            class: casting,
+            stats: cast.stats,
+            skill_level: cast.skill_level,
+        };
+        gift(cast, &caster, receiving, now)
+    }
+
+    fn give(&mut self, cast: &SupportCast<'_>, gift: Gift) -> Aid {
+        let aid = match gift {
+            Gift::Heal(points) => Aid::Heal(points),
+            Gift::Lasting(buff, until) => {
+                if let Some(receiver) = self.player_mut(cast.receiver) {
+                    receiver.buffs.put(cast.skill.clone(), buff, until);
+                }
+                Aid::Buffed
+            }
+        };
+        if cast.support.ends_guard() {
+            self.end_guard(cast.caster);
+        }
+        aid
+    }
+
+    /// The receiver's object number, when it stands within the reach of the skill.
+    fn number_in_reach(&self, caster: PlayerId, receiver: PlayerId, range: u8) -> Result<u16, CastRefusal> {
+        let map = self.player_maps.get(caster).and_then(|number| self.maps.get(number));
+        let players = map.map(|map| (map.players.get(caster), map.players.get(receiver)));
+        let Some((Some(caster), Some(receiver))) = players else {
+            return Err(SupportRefusal::OutOfView.into());
+        };
+        let reach = range.saturating_mul(TENTHS_PER_CELL);
+        if !receiver.cell.within_tenths(caster.cell, reach) {
+            return Err(AttackRefusal::OutOfRange.into());
+        }
+        Ok(receiver.index)
+    }
+
+    fn show_support(&self, order: SupportOrder<'_>, target: u16, facts: &mut Vec<Fact>) {
+        let observers = self.player_observers(order.player);
+        for to in std::iter::once(order.player).chain(observers) {
+            facts.push(Fact::SkillCast {
+                to,
+                who: order.player,
+                skill: order.skill.clone(),
+                target,
+                succeeded: true,
+            });
+        }
     }
 
     fn check_receiver(&self, caster: PlayerId, receiver: PlayerId) -> Result<(&ClassKey, &ClassKey), SupportRefusal> {
@@ -156,39 +266,43 @@ impl World {
 /// What an admitted cast is worth, before anything changes.
 enum Gift {
     Heal(u32),
+    /// A buff and the instant it ends.
     Lasting(Buff, Duration),
 }
 
-fn gift(cast: &SupportCast<'_>, caster: &CasterStats<'_>, receiver: &ClassKey) -> Result<Gift, SupportRefusal> {
-    Ok(match cast.support {
-        Support::Heal(amount) => Gift::Heal(caster.value(amount)),
-        Support::RaiseDefense(raise) => Gift::Lasting(
-            Buff::Defense(raise.defense(caster, receiver)),
-            caster.lasting(&raise.seconds),
-        ),
-        Support::RaiseDamage(raise) => Gift::Lasting(
-            Buff::Damage(raise.damage(caster, receiver)),
-            caster.lasting(&raise.seconds),
-        ),
+fn gift(
+    cast: &SupportCast<'_>,
+    caster: &CasterStats<'_>,
+    receiver: &ClassKey,
+    now: Duration,
+) -> Result<Gift, SupportRefusal> {
+    let lasting = |buff: Buff, seconds: &Quantity| -> Result<Gift, SupportRefusal> {
+        let until = now.checked_add(caster.lasting(seconds)).filter(|&until| until > now);
+        let until = until.ok_or(SupportRefusal::NoDuration)?;
+        Ok(Gift::Lasting(buff, until))
+    };
+    match cast.support {
+        Support::Heal(amount) => Ok(Gift::Heal(caster.value(amount))),
+        Support::RaiseDefense(raise) => lasting(Buff::Defense(raise.defense(caster, receiver)), &raise.seconds),
+        Support::RaiseDamage(raise) => lasting(Buff::Damage(raise.damage(caster, receiver)), &raise.seconds),
         Support::Fortitude(fortitude) => {
             let base = cast.receiver_base_health;
             if !(base.is_finite() && base > 0.0) {
                 return Err(SupportRefusal::NoBaseHealth);
             }
             let life = Buff::Life(fortitude.points(caster, base));
-            Gift::Lasting(life, caster.lasting(&fortitude.seconds))
+            lasting(life, &fortitude.seconds)
         }
-        Support::Barrier(barrier) => Gift::Lasting(barrier.buff(caster), caster.lasting(&barrier.seconds)),
+        Support::Barrier(barrier) => lasting(barrier.buff(caster), &barrier.seconds),
         Support::Halving(halving) => {
             if !Halving::admits(cast.left_hand, cast.skill) {
                 return Err(SupportRefusal::NoShield);
             }
             let kept = 100_u32.saturating_sub(caster.value(&halving.percent));
-            Gift::Lasting(Buff::Halving(kept), caster.lasting(&halving.seconds))
+            lasting(Buff::Halving(kept), &halving.seconds)
         }
-        Support::CriticalIncrease(increase) => Gift::Lasting(
-            Buff::LeftMaximum(caster.value(&increase.percent)),
-            caster.lasting(&increase.seconds),
-        ),
-    })
+        Support::CriticalIncrease(increase) => {
+            lasting(Buff::LeftMaximum(caster.value(&increase.percent)), &increase.seconds)
+        }
+    }
 }
