@@ -1,7 +1,7 @@
 //! Parties on the world thread: who may ask whom, and who is told what changed.
 
 use game::PlayerId;
-use game::party::{Answer, Answered, Departure, Invitation, Parties, PartyRefusal, PartySlots, Reach};
+use game::party::{Answer, Answered, Departure, Invitation, PartyRefusal, PartySlots, Reach};
 use runtime::Outbox;
 
 use super::{Attachment, Client, Simulation, ToWorld, WorldHandle};
@@ -27,7 +27,7 @@ pub enum PartyAction {
 
 impl WorldHandle {
     /// False only when the world thread no longer takes requests.
-    pub(crate) async fn party(&self, player: PlayerId, index: u16, outbox: Outbox, action: PartyAction) -> bool {
+    pub(crate) fn party(&self, player: PlayerId, index: u16, outbox: Outbox, action: PartyAction) -> bool {
         self.send(ToWorld::Party {
             player,
             index,
@@ -41,13 +41,7 @@ impl WorldHandle {
 impl Simulation {
     pub(super) fn handle_party(&mut self, player: PlayerId, index: u16, outbox: &Outbox, action: PartyAction) {
         self.expire_party_invitations();
-        let current = matches!(
-            self.clients.get(&player).map(|client| &client.attachment),
-            Some(Attachment::Online(connection)) if connection.index == index
-                && !connection.outbox.is_closed()
-                && connection.outbox.same_connection(outbox)
-        );
-        if !current {
+        if !self.trade_connection_matches(player, index, outbox) {
             return;
         }
         match action {
@@ -103,24 +97,29 @@ impl Simulation {
         self.parties.as_ref()?.slots_of(player)
     }
 
-    /// The player a client means by `number`: its own connection has one, everyone else the one they entered with.
-    fn party_peer(&self, viewer: PlayerId, number: u16) -> Option<PlayerId> {
-        let own = self.clients.get(&viewer).and_then(Client::connection);
+    /// The player in view that the client means by `number`; its own connection names itself.
+    fn invitee_in_view(&self, inviter: PlayerId, number: u16) -> Option<PlayerId> {
+        let own = self.clients.get(&inviter).and_then(Client::connection);
         if own.is_some_and(|connection| connection.index == number) {
-            return Some(viewer);
+            return Some(inviter);
         }
-        self.clients
-            .iter()
-            .find(|&(&player, client)| player != viewer && client.index.number() == number)
-            .map(|(&player, _)| player)
+        self.world
+            .sightings(inviter)
+            .into_iter()
+            .map(|seen| seen.player)
+            .find(|player| {
+                let client = self.clients.get(player);
+                client.is_some_and(|client| client.index.number() == number)
+            })
     }
 
+    /// How a player already known to be in view stands.
     fn reach(&self, from: PlayerId, to: PlayerId) -> Reach {
         let online = matches!(
             self.clients.get(&to).map(|client| &client.attachment),
             Some(Attachment::Online(connection)) if !connection.outbox.is_closed()
         );
-        if !online || !self.world.sightings(from).iter().any(|seen| seen.player == to) {
+        if !online {
             Reach::Unavailable
         } else if [from, to].into_iter().any(|player| self.party_busy(player)) {
             Reach::Busy
@@ -135,7 +134,7 @@ impl Simulation {
     }
 
     fn invite_to_party(&mut self, inviter: PlayerId, target: u16) {
-        let Some(invitee) = self.party_peer(inviter, target) else {
+        let Some(invitee) = self.invitee_in_view(inviter, target) else {
             let code = if self.parties.is_some() { UNAVAILABLE } else { DENIED };
             return self.party_result(inviter, code);
         };
@@ -158,24 +157,32 @@ impl Simulation {
     }
 
     fn answer_party(&mut self, invitee: PlayerId, number: u16, accept: bool) {
-        let Some(inviter) = self.party_peer(invitee, number) else {
-            return;
-        };
-        let invitation = Invitation { inviter, invitee };
-        let answer = if accept {
-            Answer::Accept(self.reach(invitee, inviter))
-        } else {
-            Answer::Decline
-        };
         let Some(mut parties) = self.parties.take() else {
             return;
         };
         // An answer naming anyone else leaves the pending invitation alone.
-        if parties.invitation_of(invitee) == Some(invitation) {
+        let pending = parties.invitation_of(invitee).filter(|pending| {
+            let inviter = self.clients.get(&pending.inviter);
+            pending.invitee == invitee && inviter.is_some_and(|client| client.index.number() == number)
+        });
+        if let Some(invitation) = pending {
+            let answer = self.party_answer(invitation, accept);
             let answered = parties.answer(invitation, answer, |player| self.party_level(player), self.now);
-            self.tell_answer(invitation, answered, parties.slots_of(inviter));
+            self.tell_answer(invitation, answered, parties.slots_of(invitation.inviter));
         }
         self.parties = Some(parties);
+    }
+
+    fn party_answer(&self, Invitation { inviter, invitee }: Invitation, accept: bool) -> Answer {
+        if !accept {
+            return Answer::Decline;
+        }
+        let seen = self.world.sightings(invitee).iter().any(|seen| seen.player == inviter);
+        Answer::Accept(if seen {
+            self.reach(invitee, inviter)
+        } else {
+            Reach::Unavailable
+        })
     }
 
     fn tell_answer(
@@ -223,13 +230,9 @@ impl Simulation {
         } else {
             parties.expel(player, member)
         };
-        match departure {
-            Ok(departure) => self.announce_departure(member, departure),
-            Err(refusal) => {
-                if let Some(code) = refusal_code(refusal) {
-                    self.party_result(player, code);
-                }
-            }
+        // Removing someone without being the leader is ignored: the client expects no result for it.
+        if let Ok(departure) = departure {
+            self.announce_departure(member, departure);
         }
     }
 

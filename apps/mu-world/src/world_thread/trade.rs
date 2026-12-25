@@ -475,7 +475,7 @@ impl Simulation {
         }
     }
 
-    fn trade_connection_matches(&self, player: PlayerId, index: u16, outbox: &Outbox) -> bool {
+    pub(super) fn trade_connection_matches(&self, player: PlayerId, index: u16, outbox: &Outbox) -> bool {
         self.clients.get(&player).is_some_and(|client| {
             matches!(&client.attachment, Attachment::Online(connection)
                 if connection.index == index && !connection.outbox.is_closed()

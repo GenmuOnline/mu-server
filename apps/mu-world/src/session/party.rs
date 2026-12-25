@@ -17,9 +17,7 @@ impl GameSession {
         };
         let world = &self.services.game.playing.world;
         // It only fails once the world has stopped, which closes the connection anyway.
-        let _ = world
-            .party(playing.player, slot.index(), self.outbox.clone(), action)
-            .await;
+        let _ = world.party(playing.player, slot.index(), self.outbox.clone(), action);
         Flow::Ignore
     }
 }
