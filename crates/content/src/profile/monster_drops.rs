@@ -164,14 +164,27 @@ additional = [{ below = 4, grade = 3 }, { below = 8, grade = 2 }, { below = 12, 
     }
 
     fn load(text: String) -> Result<Option<MonsterDropRules>, ContentError> {
-        let source = Source {
-            path: "profile.toml".into(),
-            text,
-        };
-        let file: File = source.parse()?;
+        load_layers(&[("profile.toml", &text)])
+    }
+
+    fn load_layers(layers: &[(&str, &str)]) -> Result<Option<MonsterDropRules>, ContentError> {
         let mut draft = MonsterDropDraft::default();
-        draft.apply(&source, file.monsters)?;
-        draft.resolve(&source)
+        let mut sources = Vec::new();
+        for &(path, text) in layers {
+            let source = Source {
+                path: path.into(),
+                text: text.to_owned(),
+            };
+            let file: File = source.parse()?;
+            draft.apply(&source, file.monsters)?;
+            sources.push(source);
+        }
+        draft.resolve(&sources[0])
+    }
+
+    fn over(base: &str, world: &str) -> Result<Option<MonsterDropRules>, ContentError> {
+        let world = format!("[monsters]\n{world}\n");
+        load_layers(&[("repack.toml", base), ("world.toml", &world)])
     }
 
     #[test]
@@ -217,5 +230,101 @@ additional = [{ below = 4, grade = 3 }, { below = 8, grade = 2 }, { below = 12, 
         let error = load(extra).expect_err("four tiers").to_string();
 
         assert!(error.contains("loot.monsters.additional"), "{error}");
+    }
+
+    #[test]
+    fn a_later_layer_overrides_one_number_of_a_nested_table() {
+        let overrides = [
+            ("extra_zen = { one_in = 200 }", "one_in = 400,", "one_in = 200,"),
+            (
+                "common_options = { skill_below = 9 }",
+                "skill_below = 6,",
+                "skill_below = 9,",
+            ),
+            (
+                "common_options = { luck_below = 9 }",
+                "luck_below = 4 ",
+                "luck_below = 9 ",
+            ),
+            (
+                "excellent_options = { skill_below = 9 }",
+                "skill_below = 100,",
+                "skill_below = 9,",
+            ),
+            (
+                "excellent_options = { luck_below = 9 }",
+                "luck_below = 1 ",
+                "luck_below = 9 ",
+            ),
+        ];
+        for (world, from, to) in overrides {
+            let layered = over(COMPLETE, world).expect(world);
+
+            assert_eq!(layered, load(COMPLETE.replace(from, to)).expect(world), "{world}");
+        }
+    }
+
+    #[test]
+    fn a_nested_table_still_incomplete_after_every_layer_names_the_number() {
+        let partial = [
+            ("extra_zen", "extra_zen = { one_in = 200 }", "extra_zen.remainder"),
+            (
+                "common_options",
+                "common_options = { skill_below = 9 }",
+                "common_options.luck_below",
+            ),
+            (
+                "excellent_options",
+                "excellent_options = { luck_below = 9 }",
+                "excellent_options.skill_below",
+            ),
+        ];
+        for (left_out, world, named) in partial {
+            let error = over(&without(left_out), world).expect_err(world).to_string();
+
+            assert!(error.contains(&format!("loot.monsters.{named}")), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_invalid_inherited_number_is_reported_where_it_was_written() {
+        let invalid = [
+            (
+                "luck_below = 4 ",
+                "luck_below = 101 ",
+                "repack.toml:7: loot.monsters.common_options.luck_below",
+            ),
+            ("grade = 3", "grade = 8", "repack.toml:9: loot.monsters.additional"),
+            (
+                "excellent_one_in = 60",
+                "excellent_one_in = 1",
+                "repack.toml:3: loot.monsters.excellent_one_in",
+            ),
+            (
+                "offset_from = -2",
+                "offset_from = 126",
+                "repack.toml:6: loot.monsters.extra_zen.offset_from",
+            ),
+        ];
+        for (from, to, origin) in invalid {
+            let base = COMPLETE.replace(from, to);
+
+            let error = over(&base, "zen_threshold = 5").expect_err(origin).to_string();
+
+            assert!(error.starts_with(origin), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_override_that_strands_an_inherited_remainder_names_both_origins() {
+        let error = over(COMPLETE, "extra_zen = { one_in = 1 }")
+            .expect_err("remainder 1 of 1")
+            .to_string();
+
+        assert!(
+            error.starts_with("repack.toml:6: loot.monsters.extra_zen.remainder"),
+            "{error}"
+        );
+        assert!(error.contains("world.toml:2 loot.monsters.extra_zen.one_in"), "{error}");
     }
 }
