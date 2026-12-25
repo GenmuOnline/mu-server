@@ -366,3 +366,52 @@ async fn a_triple_shot_without_arrows_is_paid_and_shown_but_hurts_nobody(pool: P
     assert_eq!(blows(&heard, monsters), [0, 0], "{heard:?}");
     assert_watcher_sees(&mut scene, TRIPLE_SHOT).await;
 }
+
+#[sqlx::test]
+async fn an_announcement_out_of_range_spends_no_arrow(pool: PgPool) {
+    seed_archer(&pool, 255).await;
+    let mut scene = scene(&pool, "area-far-arrow", UNHURT_LIFE).await;
+    let echo = shown(TRIPLE_SHOT, scene.caster.key);
+    let [x, y] = MONSTER_CELL;
+    let far = AreaSkill {
+        skill: TRIPLE_SHOT,
+        x: x + 20,
+        y,
+        heading: HEADING,
+        toward: 0,
+        back: 0,
+        target: 0xffff,
+        magic_key: 0,
+    };
+
+    scene.caster.client.send(far.write().unwrap()).await;
+    let refused = collect_for(&mut scene.caster, TRAILING).await;
+    assert_eq!(units_told(&refused), Vec::<[u8; 2]>::new(), "{refused:?}");
+    assert_eq!(mana_told(&refused), Vec::<u16>::new(), "{refused:?}");
+    assert_eq!(stored_arrows(&pool).await, Some(255));
+
+    scene.caster.client.send(announce(TRIPLE_SHOT)).await;
+    let heard = until(&mut scene.caster, |packets| count(packets, &echo) > 0).await;
+
+    assert_eq!(units_told(&heard), [[0, 254]], "{heard:?}");
+    assert_eq!(stored_arrows(&pool).await, Some(254));
+}
+
+#[sqlx::test]
+async fn an_announcement_without_mana_spends_no_arrow(pool: PgPool) {
+    seed_archer(&pool, 255).await;
+    sqlx::query("UPDATE characters SET current_mana = 1 WHERE name = 'Caster'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut scene = scene(&pool, "area-no-mana-arrow", UNHURT_LIFE).await;
+
+    scene.caster.client.send(announce(TRIPLE_SHOT)).await;
+    let heard = collect_for(&mut scene.caster, TRAILING).await;
+
+    assert!(
+        heard.iter().all(|packet| !matches!(packet.code(), 0x1e | 0x27 | 0x2a)),
+        "{heard:?}"
+    );
+    assert_eq!(stored_arrows(&pool).await, Some(255));
+}
