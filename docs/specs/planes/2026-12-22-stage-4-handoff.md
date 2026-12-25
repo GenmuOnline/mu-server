@@ -4,7 +4,16 @@
 
 ## Por dónde seguir
 
-Después de ese corte se integraron la [14, fórmula de XP y medición](2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla), con [#197](https://github.com/GenmuOnline/mu-server/pull/197), y la [15, entrega de XP y subida de nivel](2026-12-22-etapa-4-combate.md#15-entregar-xp-y-subir-de-nivel), con [#198](https://github.com/GenmuOnline/mu-server/pull/198). Quedan pendientes 15a, 15b, el reparto de puntos, el botín de los monstruos y los [defectos conocidos de la entrega de XP](#defectos-conocidos-de-la-entrega-de-xp). La pérdida de XP al morir el personaje y la posible caída de un ítem de su mochila ya funcionan.
+**Actualización del 25 de diciembre de 2026.** Al integrar [#211](https://github.com/GenmuOnline/mu-server/commit/a7950599ec1675b082e6c825abe5c5de9f40ac97), el siguiente bloque es [grupos, tareas 26 a 28](2026-12-22-etapa-4-combate.md#g-grupos). Después siguen la pelea entre jugadores y la reputación (29 a 34), los controles de velocidad, la carga y la paridad con el original (35 a 37). La tabla indica qué llegó a `main`. Las casillas del plan registran por separado qué se comprobó.
+
+| Tareas | Qué se integró | PR |
+|---|---|---|
+| 14 a 16 | Fórmula de XP en MUna, subida de nivel, reglas por mundo, recarga y reparto de puntos | [#197](https://github.com/GenmuOnline/mu-server/pull/197), [#198](https://github.com/GenmuOnline/mu-server/pull/198), [#202](https://github.com/GenmuOnline/mu-server/pull/202), [#203](https://github.com/GenmuOnline/mu-server/pull/203), [#204](https://github.com/GenmuOnline/mu-server/pull/204), [#201](https://github.com/GenmuOnline/mu-server/pull/201) |
+| 17 a 19 | Plan del catálogo, sorteo, prioridad, recogida y entrega de Zen. E10 queda a cargo de llenar las listas y habilitar la caída de ítems | [#188](https://github.com/GenmuOnline/mu-server/pull/188), [#199](https://github.com/GenmuOnline/mu-server/pull/199), [#200](https://github.com/GenmuOnline/mu-server/pull/200), [#208](https://github.com/GenmuOnline/mu-server/pull/208) |
+| 20 a 22 | Lista de habilidades, aprendizaje y primeras habilidades contra un monstruo | [#190](https://github.com/GenmuOnline/mu-server/pull/190), [#191](https://github.com/GenmuOnline/mu-server/pull/191), [#192](https://github.com/GenmuOnline/mu-server/pull/192) |
+| 23 a 25 | Área y munición, curación y mejoras, Teleport e invocaciones. También se conservaron pruebas de integración con las recompensas | [#193](https://github.com/GenmuOnline/mu-server/pull/193), [#194](https://github.com/GenmuOnline/mu-server/pull/194), [#195](https://github.com/GenmuOnline/mu-server/pull/195), [#196](https://github.com/GenmuOnline/mu-server/pull/196), [#207](https://github.com/GenmuOnline/mu-server/pull/207), [#209](https://github.com/GenmuOnline/mu-server/pull/209), [#210](https://github.com/GenmuOnline/mu-server/pull/210), [#211](https://github.com/GenmuOnline/mu-server/pull/211) |
+
+Antes de cerrar, revisar los [defectos conocidos de la entrega de XP](#defectos-conocidos-de-la-entrega-de-xp), el [alcance del catálogo](#ítems-y-habilidades-qué-queda-abierto) y las pruebas de paridad.
 
 - **Para verificar el mundo actual**, comprobar la publicación de especies y zonas en PostgreSQL, la orientación al nacer y el intervalo entre golpes del Bull Fighter. Las [pruebas del mundo](../../../apps/mu-world/tests/behavior/monsters.rs) cubren el catálogo, la vista inicial y la reconexión. Faltan las [mediciones con el cliente original](../evidencia/etapa-4.md#preguntas-para-la-guía-de-windows).
 - **Para actualizar una instalación personalizada**, conservar las modificaciones antes de la migración 0010 e [importarlas en el editor](../../../tools/spot-editor/README.md). El mundo carga la publicación al arrancar. Los TXT del repack se usan para la conversión. Las tareas 6 a 13 no agregaron migraciones.
@@ -72,16 +81,16 @@ Para interpretar los resultados, distinguir la reconstrucción histórica del cr
 
 ## Ítems y habilidades: qué queda abierto
 
-El modelo está en [Ítems](../items.md) y [Habilidades](../habilidades.md). El orden y las [nueve decisiones del dueño](2026-12-24-catalogo-de-datos.md#decisiones-del-dueño) están en el [catálogo de datos](2026-12-24-catalogo-de-datos.md). Falta que apruebe esos tres documentos.
+El modelo está en [Ítems](../items.md) y [Habilidades](../habilidades.md). El orden y las [nueve decisiones del dueño](2026-12-24-catalogo-de-datos.md#decisiones-del-dueño) están en el [catálogo de datos](2026-12-24-catalogo-de-datos.md). El [PR #188](https://github.com/GenmuOnline/mu-server/pull/188) integró esos tres documentos.
 
 | A cargo de | Qué queda |
 |---|---|
-| Ramas 20 a 25 (E1 a E3) | Pasar cada una al formato nuevo, con [sus ajustes](2026-12-24-catalogo-de-datos.md#e3-las-demás-habilidades). |
+| Tareas 20 a 25 | Comprobar los [ajustes del catálogo](2026-12-24-catalogo-de-datos.md#e3-las-demás-habilidades) y contrastar los paquetes con el cliente original. |
 | Tarea 22, una parte sin rama | Seis habilidades con un blanco: Poison, Meteorite, Lightning, Ice, Power Wave y Fire Burst. Y los [efectos que duran sobre un monstruo](../habilidades.md#los-efectos): veneno, hielo, empuje, dejar quieto y bajar la defensa. Sus pergaminos entran al catálogo cuando esas habilidades existan. |
-| Tarea 18 y E10 | La 18 entrega el sorteo y el Zen con las listas de ítems vacías. E10 las llena y activa la caída. |
+| Tarea 18 y E10 | La 18 ya entrega Zen. Las listas de ítems siguen vacías hasta E10. |
 | E11 | Usar armaduras, armas de dos manos, ballestas, virotes, báculos, colgantes, mascotas y el anillo de transformación. Conectar el efecto de las alas y las mascotas, que hoy no se aplica. Leer en los descompilados qué daño suben los colgantes 25 a 28. |
 | P3, puede empezar ya | Dejar entrar a quien tiene un ítem que su mundo no conoce, o puesta una pieza a la que se le quitó la clase. Hoy no puede. |
-| E8a, puede empezar ya | Escribir los hechos de las tres tablas de datos. De ahí sale también la tabla de puertas, que espera la parte de puertas de la tarea 25. |
+| E8a, puede empezar ya | Escribir los hechos de las tres tablas de datos. De ahí sale también la tabla para los viajes por puertas. Teleport ya funciona con la puerta 0. |
 | P2 | Cambiar la casilla de la 15b que edita `items.toml` para subir la durabilidad de `kris`. Desde P2 el mundo no lee ese archivo. |
 | E9 | Vaciar la salida del proceso hijo en el [lanzador](../../../apps/mu-world/tests/behavior/program.rs) antes de cargar el catálogo completo. Si no, la prueba se cuelga. |
 | Sin tarea | Evolucionar de clase: lo piden siete habilidades. Force Wave, la de los cetros: su porcentaje tiene [dos lecturas](../habilidades.md#las-trece-que-todavía-no-tienen-rama). |
@@ -95,7 +104,7 @@ Los [bloques A a C](2026-12-22-etapa-4-combate.md#orden-y-alcance) cubren la ref
 | [#158][pr158] y [#163][pr163] | Tarea 1. Evidencia, reglas y discrepancias con el plan. |
 | [#157][pr157], [#160][pr160] y [#162][pr162] | Tarea 2. La simulación recibe el azar como dato. Las pruebas controlan las dependencias y los errores al obtener la semilla. |
 | [#159][pr159] y [#164][pr164] | Tarea 3. Perfil de juego, tasas, control de plazos y diagnóstico de errores. En el [perfil inicial](../../../generations/season-1/profiles/repack-1.02i.toml) rigen XP ×1000, umbral común 30 y Zen ×2500 independiente. Con `ItemRate = 130` pasan 30 de 130. |
-| [#161][pr161] y [#165][pr165] | El plan incorpora 15a y 15b para preparar y recargar reglas. Su implementación sigue pendiente. |
+| [#161][pr161] y [#165][pr165] | El plan incorpora 15a y 15b para preparar y recargar reglas. Los PR [#203](https://github.com/GenmuOnline/mu-server/pull/203) y [#204](https://github.com/GenmuOnline/mu-server/pull/204) las integraron. |
 | [#167][pr167] | Cada lanzamiento de prueba de `mu-world` reserva su propio directorio. |
 | [#168](https://github.com/GenmuOnline/mu-server/pull/168) y [#170](https://github.com/GenmuOnline/mu-server/pull/170) | Tarea 4. Catálogos del repack, áreas inclusivas y terreno fijo. |
 | [#174](https://github.com/GenmuOnline/mu-server/pull/174) y [#175](https://github.com/GenmuOnline/mu-server/pull/175) | Editor visual, publicación en PostgreSQL y tarea 5. Los monstruos entran y salen de la vista del jugador. |
@@ -110,12 +119,12 @@ Los [bloques A a C](2026-12-22-etapa-4-combate.md#orden-y-alcance) cubren la ref
 
 **Límites comprobados.** Con puntería 42 y esquive 6, [F21 y F22][golpe] usan `(2 × r) % 42`. El dado bruto 2 falla y 3 acierta. Para daños a partir de 4096, el [paquete de daño](../../../protocols/custom-1.02.09/game/attack-result.toml) conserva 16 bits y separa el tipo de golpe. Esa [diferencia](../../differences.md) afecta solo al aviso y queda pendiente de confirmación con el cliente y con Emanuel. Si falla la regla de muerte se aplican los importes del TOML. Si falta confirmar un cobro, [se consulta el recibo](../perdida-de-zen.md#si-postgresql-no-confirma-el-cobro) antes de permitir la reaparición.
 
-## Puntos para los bloques pendientes
+## Casos que conviene volver a comprobar
 
 - **15a.** Conservar las dos validaciones de plazos del botín. Validar [cada plazo declarado](../../../crates/content/src/profile/loot.rs#L277-L313) contra el reloj y exigir una vida positiva, incluso si otra capa la reemplaza. [Al resolver las capas](../../../crates/content/src/profile/loot.rs#L328-L341) se compara la prioridad con la vida y el acceso efectivos. Probar un perfil de grupo con 30 s de prioridad y 20 s de vida. Si el mundo eleva la vida a 60 s, debe aceptarse el resultado de 30/60 s. Si el perfil declara [vida de 0 s](../../../apps/mu-world/src/config/startup_tests/game_profile/loot.rs#L135-L142), debe rechazarse aunque el mundo la reemplace.
 - **15b.** A qué cambios se refiere [«retener todo»][reinicio] ya está resuelto, y hay tres resultados que no se confunden. Cuando el archivo trae un cambio recargable junto con otro que pide reinicio, como subir `limits.connections_per_address` junto con la tasa de XP, se publica entera la parte recargable, tasas y reglas de MUna como una sola unidad, y el límite anterior sigue en uso hasta reiniciar. Cuando cambia una modalidad, como un modo de `/move`, o la selección de perfil, generación o ruta de ajustes, el conjunto entero queda para el reinicio aunque las tasas sean válidas. Un alias que choca con `vault` o `wh` es un rechazo, con su origen, y no cambia nada. En los [ejemplos del plan][recargas], cambiar el límite de conexiones por dirección permite aplicar la nueva tasa de XP y deja el límite para el reinicio. Si cambia un modo de `/move`, tanto el modo como la tasa de XP esperan al reinicio. Distinguir ambos casos del rechazo por un alias en conflicto con el baúl. Comprobar en cada caso la tasa y la fórmula vigentes y el aviso que recibe el operador.
 - **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). La unicidad pasa a la [unidad E4](2026-12-24-catalogo-de-datos.md#e4-el-formato-de-los-ítems), que tiene que conservar esa regla. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
-- **Tarea 19.** Conservar el retiro exacto en un paso y respetar una recogida ya reservada. El equipo tiene 30 s de prioridad y 60 s de vida. Los plazos propios del Zen, 0 y 30 s, se agregan en esa tarea.
+- **Tarea 19.** Conservar el retiro exacto en un paso y respetar una recogida ya reservada. El equipo tiene 30 s de prioridad y 60 s de vida. Para el Zen del perfil, comprobar el acceso público desde que aparece y una vida de 30 s.
 
 ## Seguimiento de la carga de MUna por mundo
 
@@ -134,13 +143,13 @@ Puntos que dejaron las revisiones de [S2 de MUna](2026-12-18-muna.md#s2--cargar-
 | S3 · medición en Windows | El lector exige `/proc` en Linux. En otros sistemas queda la ventana entre comprobar la ruta y abrirla, y fuera de Unix no se detectan los enlaces duros. |
 | Próximo cambio de pruebas de kits | Fijar en `muna_uses_the_generation_types` la tabla literal de las otras cuatro clases, en lugar de compararlas con otra carga. |
 
-**Actualización de las filas 15a, 25 de diciembre.** La tabla conserva los puntos tal como se anotaron. La 15a está en el [PR #203](https://github.com/GenmuOnline/mu-server/pull/203), sin fusionar y con su aceptación pendiente. Sobre lo que dejó [#202](https://github.com/GenmuOnline/mu-server/pull/202), la rama:
+**Actualización de las filas 15a, 25 de diciembre.** La tabla conserva los puntos tal como se anotaron. La 15a se integró en el [PR #203](https://github.com/GenmuOnline/mu-server/pull/203). Sobre lo que dejó [#202](https://github.com/GenmuOnline/mu-server/pull/202), incorpora tres cambios.
 
 - Prueba la fórmula de XP antes de abrir con un Bull Fighter de nivel 6 y 120 de vida y dados en cero: un jugador de nivel 1 y, por separado, dos de nivel 10 en grupo. Los errores nombran perfil, fase y límite.
 - Prepara la [tabla de puntos por nivel](../muna.md#puntos-por-nivel) con el contrato del [PR #21 de MUna](https://github.com/GenmuOnline/MUna/pull/21), revisión `17d5128`.
 - Nombra el mundo en el error de un kit que no entra y ajusta las pruebas de plazos de kits señaladas arriba para que no dependan de una máquina descargada.
 
-La publicación en caliente sigue a cargo de la 15b.
+La publicación en caliente se integró con la 15b. Las [pruebas de recarga](../../../apps/mu-world/tests/behavior/reload.rs) distinguen lo que cambia en línea de lo que requiere reinicio.
 
 ## Controles y fallos intermitentes
 

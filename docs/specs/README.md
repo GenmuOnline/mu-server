@@ -1,6 +1,8 @@
 # Documentos del servidor
 
-**Etapa 4 en curso.** Las tareas 1 a 15 del [plan de combate](planes/2026-12-22-etapa-4-combate.md#orden-y-alcance) están en `main`. Los monstruos de Lorencia y Noria aparecen, deambulan, persiguen, atacan y reaparecen. El personaje puede defenderse con el golpe básico, curarse, morir, volver a la zona segura y reparar el equipo. El [relevo](planes/2026-12-22-stage-4-handoff.md) identifica los PR y las comprobaciones pendientes. MUna calcula la experiencia por baja. El mundo la entrega, avisa las subidas de nivel y guarda juntos el nivel, la XP y los puntos libres. Todavía faltan el reparto de esos puntos por el jugador y el botín de los monstruos. Los ítems y las habilidades siguen su propio orden en el [catálogo de datos](planes/2026-12-24-catalogo-de-datos.md).
+**Etapa 4 en curso.** En [`main` al integrar #211](https://github.com/GenmuOnline/mu-server/commit/a7950599ec1675b082e6c825abe5c5de9f40ac97), se puede luchar contra monstruos en Lorencia y Noria, ganar XP, subir de nivel, repartir puntos y recoger Zen. Ya funcionan habilidades con un blanco, de área y de apoyo, Teleport y las invocaciones de la elfa. El [relevo](planes/2026-12-22-stage-4-handoff.md#por-dónde-seguir) reúne los PR y las comprobaciones pendientes. El próximo bloque del [plan de combate](planes/2026-12-22-etapa-4-combate.md#g-grupos) es el de grupos.
+
+Quedan habilidades por incorporar y las listas de equipo que dejan los monstruos siguen vacías. El [catálogo de datos](planes/2026-12-24-catalogo-de-datos.md#las-unidades) prevé publicar ítems y habilidades en PostgreSQL, cargar los datos en E9 y habilitar la caída de ítems en E10.
 
 El [cierre de la etapa 3](planes/2026-12-17-etapa-3-items-y-guardado.md#e-cierre) sigue pendiente. Quedan comprobaciones de la matriz de fallas y las pruebas con dos clientes originales de las etapas [2](evidencia/etapa-2-windows.md) y [3](evidencia/etapa-3-windows.md).
 
@@ -21,7 +23,7 @@ El [cierre de la etapa 3](planes/2026-12-17-etapa-3-items-y-guardado.md#e-cierre
 
 ## Prioridades
 
-- **[MUna](muna.md).** `mu-world` lo usa en cada mundo para calcular la experiencia por baja. Cada mundo puede sumar reglas de viajes, [comisiones de retiro](comision-de-baul.md) y [pérdida de Zen al morir](perdida-de-zen.md). S1 integró la preparación de entregas en memoria y S2 carga al arrancar los módulos de kits que elija cada mundo. El [plan de MUna](planes/2026-12-18-muna.md) mantiene pendientes la recarga y el reset.
+- **[MUna](muna.md).** `mu-world` lo usa en cada mundo para calcular la experiencia por baja. Cada mundo puede sumar reglas de viajes, [comisiones de retiro](comision-de-baul.md) y [pérdida de Zen al morir](perdida-de-zen.md). El mundo prepara los kits y la tabla de puntos por nivel al arrancar. La [recarga](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) aplica tasas y reglas sin desconectar jugadores. Quedan la vista previa de kits y el reset.
 - **[Backlog de generaciones](backlog.md).** Temporadas originales de Webzen y mundos personalizados que combinan contenido de distintas temporadas, con [extensiones para un cliente propio](backlog.md#cliente-propio-con-extensiones-dentro-de-una-generación).
 
 ## Por tema

@@ -1,14 +1,14 @@
 # Habilidades
 
-2026-12-24. **Modelo definitivo, a aprobar en el pull request que lo trae.** Sigue el mismo criterio que los [ítems](items.md): una clave propia, el número del cliente solo en el adaptador y una revisión publicada en PostgreSQL. El [plan del catálogo de datos](planes/2026-12-24-catalogo-de-datos.md) dice en qué orden se construye.
+2026-12-24. **Modelo integrado en [#188](https://github.com/GenmuOnline/mu-server/pull/188).** Sigue el mismo criterio que los [ítems](items.md): una clave propia, el número del cliente solo en el adaptador y una revisión publicada en PostgreSQL. El [plan del catálogo de datos](planes/2026-12-24-catalogo-de-datos.md) dice en qué orden se construye.
 
 - **«A implementar (E1)»** nombra la unidad del plan que lo trae.
-- **Las ramas de la etapa 4** todavía no están en `main`. Acá se nombran por su tarea, y el plan dice [en qué commit se leyó cada una](planes/2026-12-24-catalogo-de-datos.md#las-ramas-en-curso).
+- Las ramas de las tareas 20 a 25 se compararon con `e42459b`. El [plan](planes/2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) identifica las revisiones originales. El [relevo de combate](planes/2026-12-22-stage-4-handoff.md#por-dónde-seguir) indica qué se integró después.
 - **Clases:** DW es Dark Wizard, DK Dark Knight, EL Fairy Elf, MG Magic Gladiator y DL Dark Lord. SM, BK y ME son las evoluciones: Soul Master, Blade Knight y Muse Elf.
 
 ## Qué funciona hoy y qué falta
 
-En `e42459b` no hay habilidades. Un ejemplar puede traer la opción de habilidad ([items.rs](../../crates/game/src/items.rs#L83-L96)) y no pasa nada con ella.
+En el punto de partida, `e42459b`, todavía no había habilidades. Un ejemplar puede traer la opción de habilidad ([items.rs](../../crates/game/src/items.rs#L83-L96)) y no pasa nada con ella.
 
 | Pieza | Qué traen las ramas | A implementar |
 |---|---|---|
