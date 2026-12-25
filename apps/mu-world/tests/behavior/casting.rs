@@ -8,7 +8,7 @@ use sqlx::PgPool;
 
 use crate::attack::{arrivals, attack, next, still_monster};
 use crate::characters::Generation;
-use crate::experience::until_experience;
+use crate::experience::{mana_told, until_experience};
 use crate::login::start;
 use crate::program::Running;
 use crate::skills::items_without_the_scroll;
@@ -156,14 +156,8 @@ async fn a_monster_felled_by_a_skill_costs_one_cast_and_gives_one_reward(pool: P
     let count = |code: u8| before.iter().filter(|packet| packet.code() == code).count();
     assert_eq!((count(0x19), count(0x17)), (1, 1), "{before:?}");
     // Counted from the echo, past whatever the entry still had to tell.
-    let mana: Vec<u16> = before
-        .iter()
-        .skip_while(|packet| packet.code() != 0x19)
-        .map(Packet::as_bytes)
-        .filter(|bytes| bytes.get(2..4) == Some(&[0x27, 0xff]))
-        .map(|bytes| u16::from_be_bytes([bytes[4], bytes[5]]))
-        .collect();
-    assert_eq!(mana, [399, level.max_mana]);
+    let echo = before.iter().position(|packet| packet.code() == 0x19).expect("an echo");
+    assert_eq!(mana_told(&before[echo..]), [399, level.max_mana]);
     assert!(reward.experience > 0, "{reward:?}");
     scene
         .caster
