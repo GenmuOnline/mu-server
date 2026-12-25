@@ -1,20 +1,24 @@
 //! What a monster leaves, picked up over TCP and PostgreSQL.
 
 use std::net::SocketAddr;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::items::{ItemInstance, ItemKey, OptionKind};
-use game::{Cell, MapNumber, PlacedLoot, PlayerId};
+use game::{Attribute, Cell, MapNumber, PlacedLoot, PlayerId, Spawn, SpawnFacing};
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::GroundItemsAppear;
 use sqlx::PgPool;
 use tokio::sync::{oneshot, watch};
 
 use super::super::Config;
+use super::death::GenerationCopy;
 use super::reentry::select_knight;
 use super::scrolls::{hold_advisory_lock_seven, wait_for_a_second_waiter};
 use super::wire::Wire;
-use super::{Server, Simulation, WAIT, example, login, receive, receive_code, send, start_with_admission};
+use super::{
+    Server, Simulation, WAIT, example, login, receive, receive_code, send, start_arranged, start_with_admission,
+};
 use crate::registry::Presence;
 use crate::world_thread::{LootDrop, LootGoods, ToWorld};
 
@@ -28,6 +32,142 @@ const APPEARS: u64 = 1_000_000;
 const REFUSED: [u8; 11] = [0xc3, 11, 0x22, 0xff, 0, 0, 0, 0, 0, 0, 0];
 /// A kris with luck and 20 of durability, as the backpack shows it.
 const KRIS: [u8; 7] = [0, 4, 20, 0, 0, 0, 0];
+const DEN: Cell = Cell { x: 179, y: 116 };
+/// Base experience 24 at the repack Zen rate of 2500 is 60,000, and the ordinary pile adds 7.
+const ORDINARY_PILE: [u8; 7] = [0xcf, 0x00, 0xea, 0x80, 0x67, 0x00, 0x00];
+// Every contributor is owed the same base, so the pile does not depend on the experience draw.
+const FIXED_BASE: &str = r#"
+MUna.on_monster_experience(function(kill)
+    local party = kill.mode == "party"
+    local shares = {}
+    for index, entry in ipairs(if party then kill.party_members else kill.contributions) do
+        shares[index] = { recipient = entry.recipient, base_experience = 24 }
+    end
+    if party then
+        return { shares = shares, party_total = 24 }
+    end
+    return { shares = shares }
+end)
+"#;
+
+#[sqlx::test]
+async fn the_ordinary_zen_of_a_killed_monster_is_picked_up_and_credited(pool: PgPool) -> TestResult {
+    let generation = GenerationCopy::of_the_packaged("zen-kill")?;
+    std::fs::write(generation.0.join("scripts/monster_experience.luau"), FIXED_BASE)?;
+    let mut config = example()?;
+    config.world.generation.clone_from(&generation.0);
+    let (server, simulation, address) = start_with_a_still_bull_fighter(&pool, config).await?;
+    let mut knight = enter_beside_the_den(&pool, address, 1_000).await?;
+
+    kill_the_monster(&mut knight).await?;
+    let pile = ordinary_pile(&mut knight).await?;
+    let reply = pick_up_once_free(&mut knight, pile).await?;
+
+    assert_eq!(reply, [0xc3, 9, 0x22, 0xfe, 0, 0, 0xee, 0x4f, 0]);
+    assert_eq!(zen(&pool, "Knight").await?, 61_007);
+    send(&mut knight, Packet::encrypted_short(PICK_UP, &pile.to_be_bytes())?).await;
+    assert_eq!(receive_code(&mut knight, PICK_UP).await.as_bytes(), REFUSED);
+    assert_eq!(zen(&pool, "Knight").await?, 61_007);
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// One Bull Fighter that neither moves nor strikes; its money divisor of 1 always leaves the ordinary pile.
+async fn start_with_a_still_bull_fighter(
+    pool: &PgPool,
+    config: Config,
+) -> TestResult<(Server, Simulation, SocketAddr)> {
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let (server, simulation, address, _) = start_arranged(pool.clone(), 65_536, config, registry, |generation| {
+        let mut monster = crate::test_monsters::bull_fighter();
+        monster.attribute = Attribute(0);
+        monster.respawn = Duration::from_secs(3_600);
+        generation.monsters = vec![monster];
+        generation.spawns = vec![Spawn {
+            id: None,
+            monster: "bull_fighter".into(),
+            map: MapNumber(0),
+            start: DEN,
+            end: DEN,
+            distance: 0,
+            facing: SpawnFacing::from(0),
+            count: NonZeroU16::MIN,
+            life: None,
+            respawn: None,
+        }];
+    })
+    .await?;
+    Ok((server, simulation, address))
+}
+
+/// A knight strong enough to fell the monster, one cell west of it.
+async fn enter_beside_the_den(pool: &PgPool, address: SocketAddr, balance: i64) -> TestResult<Wire> {
+    let mut knight = login(address, "Player", 1).await;
+    create(&mut knight, pool, "Knight", balance).await?;
+    sqlx::query(
+        "UPDATE characters SET position_x = 178, position_y = 116, strength = 2000, agility = 2000
+         WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await?;
+    select_knight(&mut knight).await?;
+    Ok(knight)
+}
+
+async fn kill_the_monster(knight: &mut Wire) -> TestResult {
+    let seen = tokio::time::timeout(WAIT, receive_code(knight, 0x13)).await?;
+    let number = [seen.as_bytes()[5] & 0x7f, seen.as_bytes()[6]];
+    let swing = Packet::short(0xd7, &[number[0], number[1], 0x78, 3])?;
+    for _ in 0..5 {
+        send(knight, swing.clone()).await;
+    }
+    Ok(())
+}
+
+/// The key of the pile with the ordinary amount; extra piles, if drawn, hold 7 less.
+async fn ordinary_pile(knight: &mut Wire) -> TestResult<u16> {
+    let mut experience_paid = false;
+    let found = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let packet = receive(knight).await;
+            experience_paid |= packet.code() == 0x16;
+            let Some(appeared) = GroundItemsAppear::read(&packet)? else {
+                continue;
+            };
+            if let Some(pile) = appeared.items.iter().find(|entry| entry.item == ORDINARY_PILE) {
+                assert_eq!((pile.x, pile.y), (179, 116));
+                return Ok::<_, Box<dyn std::error::Error>>(pile.key & 0x7fff);
+            }
+        }
+    })
+    .await;
+    match found {
+        Ok(key) => key,
+        Err(_) => Err(format!("no pile of 60,007 Zen appeared; experience paid: {experience_paid}").into()),
+    }
+}
+
+/// The level that the kill brings may still be saving, and a busy character is refused at once.
+async fn pick_up_once_free(knight: &mut Wire, key: u16) -> TestResult<Vec<u8>> {
+    let request = Packet::encrypted_short(PICK_UP, &key.to_be_bytes())?;
+    Ok(tokio::time::timeout(WAIT, async {
+        loop {
+            send(knight, request.clone()).await;
+            let reply = receive_code(knight, PICK_UP).await;
+            if reply.as_bytes() != REFUSED {
+                return reply.as_bytes().to_vec();
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await?)
+}
 
 #[sqlx::test]
 async fn picked_up_zen_is_added_once(pool: PgPool) -> TestResult {
