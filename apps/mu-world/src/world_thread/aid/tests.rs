@@ -123,6 +123,20 @@ fn attack_rules(skills: Arc<SkillCatalog>) -> AttackRules {
     }
 }
 
+fn full_book(skills: &SkillCatalog) -> SkillBook {
+    let keys: BTreeSet<_> = skills.kinds().map(|kind| kind.key.clone()).collect();
+    let mut book = SkillBook::new(20, keys.clone());
+    for (position, skill) in (0..).zip(keys) {
+        let place = SkillPlace {
+            position,
+            skill,
+            level: 0,
+        };
+        assert_eq!(book.restore(place), Restored::Listed);
+    }
+    book
+}
+
 /// An elf with 50 of 110 life and every skill of the catalog.
 fn elf() -> (Simulation, PlayerId) {
     let skills = Arc::new(catalog());
@@ -162,19 +176,9 @@ fn elf() -> (Simulation, PlayerId) {
     };
     let dice = SystemDice::from_system().expect("dice");
     let (_, mut sim, _) = simulation(world, limits, dice, features);
-    let keys: BTreeSet<_> = skills.kinds().map(|kind| kind.key.clone()).collect();
-    let mut book = SkillBook::new(20, keys.clone());
-    for (position, skill) in (0..).zip(keys) {
-        let place = SkillPlace {
-            position,
-            skill,
-            level: 0,
-        };
-        assert_eq!(book.restore(place), Restored::Listed);
-    }
     let combat = PlayerCombat::entering(attributes(), 50.0, 100.0)
         .of_class(ELF)
-        .with_skills(book, skills);
+        .with_skills(full_book(&skills), skills);
     let client = Client {
         name: "Elf".into(),
         index: VisibleIndex::Unmanaged(INDEX),

@@ -13,9 +13,9 @@ use game::skills::{
     SkillRequirements, SkillTarget, Terms,
 };
 use game::{
-    Aid, Aided, Arrival, AttackRefusal, Attacker, Bearer, CastRefusal, Caster, Cell, ClassKey, CountedHands,
-    DamageRange, Direction, Fact, Location, MapNumber, MapRules, Pace, PhysicalDamage, PlayerId, PlayerTarget,
-    ShareMode, Substitutions, Support, SupportOrder, SupportRefusal, SwingPace, Terrain, World,
+    Aid, Aided, Arrival, AttackRefusal, Attacker, Bearer, CastRefusal, CastTarget, Caster, Cell, ClassKey,
+    CountedHands, DamageRange, Direction, Fact, Location, MapNumber, MapRules, Pace, PhysicalDamage, PlayerId,
+    PlayerTarget, ShareMode, Substitutions, Support, SupportOrder, SupportRefusal, SwingPace, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -119,7 +119,7 @@ impl Scene {
 
     /// The player that number names to the elf now.
     fn aim(&self, number: u16) -> PlayerTarget {
-        self.world.player_at(self.elf, number).expect("in view")
+        self.world.player_at(self.elf, 1, number).expect("in view")
     }
 
     fn cast(&mut self, receiver: PlayerTarget, turns: &mut Turns) -> (Result<Aided, CastRefusal>, Vec<Fact>) {
@@ -177,12 +177,12 @@ impl Scene {
     }
 }
 
-fn shown(to: PlayerId, who: PlayerId) -> Fact {
+fn shown(to: PlayerId, who: PlayerId, receiver: PlayerId) -> Fact {
     Fact::SkillCast {
         to,
         who,
         skill: SkillKey(HEAL.to_owned()),
-        target: 2,
+        target: CastTarget::Player(receiver),
         succeeded: true,
     }
 }
@@ -195,7 +195,8 @@ fn a_heal_is_paid_and_shown_to_the_elf_and_those_who_see_her() {
 
     let aided = outcome.expect("accepted");
     assert_eq!((aided.aid, aided.paid.mana), (Aid::Heal(5), Amount::from_units(80)));
-    assert_eq!(facts, [shown(scene.elf, scene.elf), shown(scene.friend, scene.elf)]);
+    let shown = [scene.elf, scene.friend].map(|to| shown(to, scene.elf, scene.friend));
+    assert_eq!(facts, shown);
 }
 
 /// The refused cast shows nothing and leaves the only attack turn for the next one.
@@ -311,9 +312,19 @@ fn a_heal_that_comes_too_fast_is_refused() {
 fn a_number_names_the_player_themselves_or_one_in_view() {
     let scene = Scene::new(101);
 
-    let named = [1, 2, 3].map(|number| scene.world.player_at(scene.elf, number).map(|target| target.player));
+    let named = [1, 2, 3].map(|number| scene.world.player_at(scene.elf, 1, number).map(|target| target.player));
 
     assert_eq!(named, [Some(scene.elf), Some(scene.friend), None]);
+}
+
+// After a return the connection has a number of its own, and others keep seeing the first one.
+#[test]
+fn a_returned_player_names_themselves_by_their_new_number_only() {
+    let scene = Scene::new(101);
+
+    let named = [3, 1].map(|number| scene.world.player_at(scene.elf, 3, number).map(|target| target.player));
+
+    assert_eq!(named, [Some(scene.elf), None]);
 }
 
 #[test]
@@ -322,6 +333,6 @@ fn a_number_does_not_name_a_player_out_of_view_or_without_a_connection() {
     let mut gone = Scene::new(101);
     gone.world.set_connected(gone.friend, false);
 
-    assert_eq!(far.world.player_at(far.elf, 2), None);
-    assert_eq!(gone.world.player_at(gone.elf, 2), None);
+    assert_eq!(far.world.player_at(far.elf, 1, 2), None);
+    assert_eq!(gone.world.player_at(gone.elf, 1, 2), None);
 }

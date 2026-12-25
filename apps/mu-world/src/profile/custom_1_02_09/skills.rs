@@ -175,7 +175,7 @@ mod tests {
         ClientSkill, SkillAction, SkillCatalog, SkillChange, SkillDamage, SkillKey, SkillKind, SkillPlace,
         SkillRequirements, SkillTarget,
     };
-    use game::{ClassKey, Fact, PlayerId};
+    use game::{CastTarget, ClassKey, Fact, PlayerId};
 
     fn catalog() -> SkillCatalog {
         let mut catalog = SkillCatalog::default();
@@ -228,7 +228,7 @@ mod tests {
             to: PlayerId::default(),
             who: PlayerId::default(),
             skill: SkillKey(key.to_owned()),
-            target: 5,
+            target: CastTarget::Monster(5),
             succeeded: true,
         };
         let packets = skill_shown(&fact, catalog, |_| Some((1, [0; 17])));

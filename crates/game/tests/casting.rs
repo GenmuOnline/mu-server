@@ -18,10 +18,10 @@ use game::skills::{
     SkillKind, SkillPlace, SkillRequirements, SkillTarget, Terms, worn_skills,
 };
 use game::{
-    AreaCast, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell,
-    ClassKey, CombatAttributes, CountedHands, DamageRange, Dice, Direction, Fact, Halving, Hit, MapNumber, MapRules,
-    MonsterKind, MonsterTarget, Pace, PhysicalDamage, PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Spellcasting,
-    Substitutions, Support, SupportCast, SwingPace, Terrain, WeaponReach, Wizardry, World,
+    AreaCast, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, CastTarget,
+    Caster, Cell, ClassKey, CombatAttributes, CountedHands, DamageRange, Dice, Direction, Fact, Halving, Hit,
+    MapNumber, MapRules, MonsterKind, MonsterTarget, Pace, PhysicalDamage, PlayerId, Raise, ShareMode, Spawn,
+    SpawnFacing, Spellcasting, Substitutions, Support, SupportCast, SwingPace, Terrain, WeaponReach, Wizardry, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -676,7 +676,7 @@ fn the_caster_and_the_observers_see_the_skill_and_the_caster_gets_the_damage() {
         to,
         who: duel.player,
         skill: skill_key(ENERGY_BALL),
-        target: duel.index,
+        target: CastTarget::Monster(duel.index),
         succeeded: true,
     };
     let result = Fact::AttackResult {

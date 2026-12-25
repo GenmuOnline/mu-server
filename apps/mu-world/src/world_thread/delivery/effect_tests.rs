@@ -3,15 +3,17 @@
 use std::net::SocketAddr;
 use std::num::{NonZeroU8, NonZeroUsize};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::items::{ClassRequirement, Requirements};
 use game::skills::{
-    AreaLimits, ClientSkill, Quantity, SkillAction, SkillCatalog, SkillKey, SkillKind, SkillTarget, Terms,
+    AreaLimits, ClientSkill, Quantity, Restored, SkillAction, SkillBook, SkillCatalog, SkillKey, SkillKind, SkillPlace,
+    SkillTarget, Terms,
 };
 use game::{
-    Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Barrier, Cell, ClassKey, CriticalIncrease, Direction,
-    Fact, Fortitude, MapNumber, MapRules, PlayerId, Raise, Support, SupportCast, Terrain, World,
+    Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Barrier, CastTarget, Cell, ClassKey,
+    CombatAttributes, CountedHands, CriticalIncrease, Direction, Fact, Fortitude, MapNumber, MapRules, PlayerId, Raise,
+    Stats as Points, Support, SupportCast, Terrain, WeaponReach, World,
 };
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{Flow, Limits, Outbox, Service, Session, Stats, Transport};
@@ -22,8 +24,12 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::super::{AttackRules, Features, JoiningOutput, Simulation, VisibleIndex, WorldLimits, simulation};
+use super::super::cast::CastRequest;
+use super::super::{
+    AttackRules, Connection, Features, JoiningOutput, Simulation, ToWorld, VisibleIndex, WorldLimits, simulation,
+};
 use super::Deliveries;
+use crate::combat::PlayerCombat;
 use crate::dice::SystemDice;
 
 const NEAR: Cell = Cell { x: 141, y: 74 };
@@ -149,6 +155,59 @@ impl Stage {
         }
     }
 
+    /// Loses the connection and returns on another one, which greets with `index`.
+    async fn come_back(&mut self, viewer: &mut Viewer, index: u16) {
+        self.sim.detach(viewer.player);
+        viewer.socket = TcpStream::connect(self.address).await.expect("connect");
+        viewer.seen.clear();
+        let outbox = self.outboxes.recv().await.expect("outbox");
+        let connection = Connection::new(index, outbox);
+        let (attached, _position) = oneshot::channel();
+        let introduce = Box::new(|_, _: &Outbox| true);
+        assert!(self.sim.reattach(viewer.player, connection, introduce, attached));
+    }
+
+    /// Gives a joined player 100 mana and the ward, which lasts and costs 10.
+    fn arm(&mut self, player: PlayerId) {
+        let ward = SkillKey(WARD.0.to_owned());
+        let mut book = SkillBook::new(20, [ward.clone()].into());
+        let place = SkillPlace {
+            position: 0,
+            skill: ward,
+            level: 0,
+        };
+        assert_eq!(book.restore(place), Restored::Listed);
+        let combat = PlayerCombat::entering(attributes(), 100.0, 100.0)
+            .of_class("dark_knight")
+            .with_skills(book, Arc::new(catalog()));
+        self.sim.clients.get_mut(&player).expect("joined").combat = Some(combat);
+        let points = Points {
+            strength: 1,
+            agility: 1,
+            vitality: 1,
+            energy: 1,
+            command: None,
+        };
+        assert!(self.sim.world.set_stats(player, points));
+    }
+
+    /// One turn with the ward cast by the connection `own` on whoever it numbers `target`.
+    fn ward(&mut self, player: PlayerId, own: u16, target: u16) {
+        let request = CastRequest {
+            player,
+            player_index: own,
+            skill: Some(SkillKey(WARD.0.to_owned())),
+            target,
+            received: Instant::now(),
+        };
+        self.sim.handle(ToWorld::Cast(request));
+        self.sim.turn(Duration::from_secs(1));
+    }
+
+    fn mana(&self, player: PlayerId) -> f32 {
+        self.sim.clients[&player].combat.as_ref().expect("armed").mana()
+    }
+
     fn deliveries(&self) -> Deliveries<'_> {
         Deliveries::new(
             &self.sim.clients,
@@ -163,14 +222,14 @@ impl Stage {
         self.deliveries().aid_ended(&self.sim.world, player, &keys);
     }
 
-    fn cast(&self, caster: PlayerId, (key, _): (&str, u8), target: u16) {
+    fn cast(&self, caster: PlayerId, (key, _): (&str, u8), receiver: PlayerId) {
         let watchers = std::iter::once(caster).chain(self.sim.world.player_observers(caster));
         let facts = watchers
             .map(|to| Fact::SkillCast {
                 to,
                 who: caster,
                 skill: SkillKey(key.to_owned()),
-                target,
+                target: CastTarget::Player(receiver),
                 succeeded: true,
             })
             .collect();
@@ -251,15 +310,54 @@ fn catalog() -> SkillCatalog {
                 promoted: false,
             }],
             requires: Default::default(),
-            mana: 0,
+            mana: 10,
             ag: 0,
-            range: 0,
-            target: SkillTarget::Caster,
-            action: SkillAction::Teleport { reach: 1 },
+            range: 6,
+            target: SkillTarget::Ally,
+            action: action_of(number),
         };
         catalog.insert(skill).expect("distinct skills");
     }
     catalog
+}
+
+// Only the ward is cast in a turn; the others are told from facts and supports built by hand.
+fn action_of(number: u8) -> SkillAction {
+    if number == WARD.1 {
+        SkillAction::Support(Support::RaiseDefense(raise()))
+    } else {
+        SkillAction::Teleport { reach: 1 }
+    }
+}
+
+fn attributes() -> CombatAttributes {
+    CombatAttributes {
+        level: 7,
+        right_hand: [1, 2],
+        left_hand: [1, 2],
+        counted_hands: CountedHands::Left,
+        reach: WeaponReach::Hand,
+        magic_damage: [1, 2],
+        energy: 10,
+        magic_rise: 0,
+        attack_rating: 1,
+        defense: 1,
+        dodge: 1,
+        attack_speed: 1,
+        magic_speed: 1,
+        attack_interval_speed: 1,
+        critical_rate: 0,
+        excellent_rate: 0,
+        damage_reduction: 0,
+        damage_reflect: 0,
+        zen_bonus_percent: 0,
+        damage_bonus: 0,
+        resistances: [0; 4],
+        substitutions: Default::default(),
+        max_health: 110.0,
+        max_mana: 100.0,
+        max_ag: 20,
+    }
 }
 
 fn fixed(base: u16) -> Quantity {
@@ -359,7 +457,7 @@ async fn the_shield_defense_is_an_action_with_the_real_facing_and_only_for_the_o
     let mut holder = stage.join("Alice", 1, NEAR).await;
     let mut observer = stage.join("Bobby", 2, NEAR).await;
 
-    stage.cast(holder.player, GUARD, 1);
+    stage.cast(holder.player, GUARD, holder.player);
     stage.end(holder.player, &[WARD]);
 
     // South is 5 on the wire.
@@ -377,8 +475,58 @@ async fn the_critical_increase_succeeds_only_for_its_receiver_so_it_plays_once()
     let mut holder = stage.join("Alice", 1, NEAR).await;
     let mut observer = stage.join("Bobby", 2, NEAR).await;
 
-    stage.cast(holder.player, FURY, 1);
+    stage.cast(holder.player, FURY, holder.player);
 
     holder.expects(&[0xc3, 8, 0x19, 64, 0, 1, 0x80, 1]).await;
     observer.expects(&[0xc3, 8, 0x19, 64, 0, 1, 0, 1]).await;
+}
+
+/// Alice, first numbered 1 and back as 3, beside Bobby, numbered 2.
+async fn returned_pair() -> (Stage, Viewer, Viewer) {
+    let mut stage = Stage::new().await;
+    let mut returned = stage.join("Alice", 1, NEAR).await;
+    let friend = stage.join("Bobby", 2, NEAR).await;
+    stage.arm(returned.player);
+    stage.arm(friend.player);
+    stage.come_back(&mut returned, 3).await;
+    (stage, returned, friend)
+}
+
+#[tokio::test]
+async fn a_returned_player_supports_themselves_by_their_new_number() {
+    let (mut stage, mut returned, mut friend) = returned_pair().await;
+
+    stage.ward(returned.player, 3, 3);
+
+    returned.expects(&[0xc3, 8, 0x19, 27, 0, 3, 0x80, 3]).await;
+    friend.expects(&[0xc3, 8, 0x19, 27, 0, 1, 0x80, 1]).await;
+
+    stage.sim.turn(Duration::from_secs(62));
+
+    returned.expects(&[0xc1, 6, 0x1b, 27, 0, 3]).await;
+    friend.expects(&[0xc1, 6, 0x1b, 27, 0, 1]).await;
+}
+
+#[tokio::test]
+async fn others_support_a_returned_player_by_the_number_they_still_see() {
+    let (mut stage, mut returned, mut friend) = returned_pair().await;
+
+    stage.ward(friend.player, 2, 1);
+
+    returned.expects(&[0xc3, 8, 0x19, 27, 0, 2, 0x80, 3]).await;
+    friend.expects(&[0xc3, 8, 0x19, 27, 0, 2, 0x80, 1]).await;
+
+    stage.sim.turn(Duration::from_secs(62));
+
+    returned.expects(&[0xc1, 6, 0x1b, 27, 0, 3]).await;
+    friend.expects(&[0xc1, 6, 0x1b, 27, 0, 1]).await;
+}
+
+#[tokio::test]
+async fn the_number_left_behind_no_longer_names_the_returned_player_to_themselves() {
+    let (mut stage, returned, _friend) = returned_pair().await;
+
+    stage.ward(returned.player, 3, 1);
+
+    assert_eq!(stage.mana(returned.player), 100.0);
 }
