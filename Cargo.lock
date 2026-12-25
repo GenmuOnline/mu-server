@@ -1350,7 +1350,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 [[package]]
 name = "muna"
 version = "0.0.1"
-source = "git+https://github.com/GenmuOnline/MUna?rev=a3d01c7ff29da3d8289fa50a56463576033913e9#a3d01c7ff29da3d8289fa50a56463576033913e9"
+source = "git+https://github.com/GenmuOnline/MUna?rev=17d5128eaf8303051735faf5cca20b0cc322f78b#17d5128eaf8303051735faf5cca20b0cc322f78b"
 dependencies = [
  "mlua",
 ]
