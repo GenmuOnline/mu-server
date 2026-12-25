@@ -1,4 +1,4 @@
-//! A skill cast on one monster, from the request the world admits to what it costs.
+//! A skill cast on one target, from the request the world admits to what it costs.
 
 use std::time::Instant;
 
@@ -18,7 +18,7 @@ use crate::combat::{PlayerCombat, ag_word, resource_word};
 // The `27` packet tells the current values apart from the maximums by this byte.
 const CURRENT: u8 = 0xff;
 
-/// A skill on a monster as the session sends it, naming the target by its object number.
+/// A skill with a target as the session sends it, naming the target by its object number.
 pub struct CastRequest {
     pub player: PlayerId,
     pub player_index: u16,
@@ -32,16 +32,19 @@ pub struct CastRequest {
 /// A cast waiting for its turn, already bound to the monster life it named.
 pub(super) struct QueuedCast {
     target: Option<MonsterTarget>,
-    skill: Option<SkillKey>,
+    /// The player the same number named, whom only a support aims at.
+    pub(super) receiver: Option<PlayerId>,
+    pub(super) skill: Option<SkillKey>,
     arming: Arming,
     pub(super) received: Instant,
 }
 
 impl QueuedCast {
-    /// Binds the object number now, so that a monster born while this waits is never hit.
+    /// Binds the object number now, so that whoever takes it while this waits is never aimed at.
     pub(super) fn admit(world: &World, request: CastRequest) -> Self {
         Self {
             target: world.monster_at(request.player, request.target),
+            receiver: world.player_at(request.player, request.target),
             skill: request.skill,
             arming: Arming::bare(),
             received: request.received,
