@@ -246,7 +246,8 @@ fn the_kill_fixes_what_happened_at_that_instant() {
         Finisher {
             player: finisher,
             level: 33,
-            summoned: false
+            summoned: false,
+            zen_bonus_percent: 0,
         }
     );
     assert_eq!(kill.mode, ShareMode::Party);
@@ -409,7 +410,8 @@ fn the_forty_first_attacker_finishes_without_being_listed() {
         Finisher {
             player: players[40],
             level: 90,
-            summoned: false
+            summoned: false,
+            zen_bonus_percent: 0,
         }
     );
     assert_eq!(kill.mode, ShareMode::Party);

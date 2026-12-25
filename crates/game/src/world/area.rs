@@ -270,6 +270,7 @@ impl World {
                 target,
                 index,
                 now: sweep.now,
+                zen_bonus_percent: attacker.zen_bonus_percent,
             };
             self.settle(blow, &attack, facts)?;
             blows.push(AreaBlow { index, attack });

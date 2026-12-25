@@ -313,6 +313,7 @@ fn wizard() -> Attacker {
             critical_rate: 0,
             excellent_rate: 0,
         },
+        zen_bonus_percent: 0,
     }
 }
 
@@ -344,6 +345,7 @@ fn wizard_attributes() -> CombatAttributes {
         excellent_rate: 0,
         damage_reduction: 0,
         damage_reflect: 0,
+        zen_bonus_percent: 0,
         damage_bonus: 0,
         resistances: [0; 4],
         substitutions: Substitutions::default(),

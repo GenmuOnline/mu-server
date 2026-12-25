@@ -201,6 +201,7 @@ fn knight() -> Attacker {
             critical_rate: 0,
             excellent_rate: 0,
         },
+        zen_bonus_percent: 0,
     }
 }
 

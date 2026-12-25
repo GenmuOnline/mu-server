@@ -9,6 +9,7 @@ use slotmap::SlotMap;
 use thiserror::Error;
 
 use super::cast::Turn;
+use super::kills::BlowBy;
 use super::monsters::{Birth, LAST_OBJECT, Monster};
 use super::wandering::Wandering;
 use super::{CastRefusal, Caster, MapNumber, MonsterId, MonsterTarget, PlayerId, ShareMode, Strike, SwingPace, World};
@@ -462,7 +463,8 @@ impl World {
                 mode: blow.mode,
                 damage: amount,
             };
-            self.strike_by(blow.target, (strike, true), blow.now, facts).ok()?;
+            self.strike_by(blow.target, (strike, BlowBy::Summon), blow.now, facts)
+                .ok()?;
         }
         if self.living(blow.target).is_some() {
             let provoked = provokes(hit, dice);

@@ -128,15 +128,29 @@ pub struct Finisher {
     pub level: u16,
     /// Whether the player's summon gave the blow.
     pub summoned: bool,
+    /// Zen bonus worn by a hand that gave the blow; a summon adds none.
+    pub zen_bonus_percent: u32,
+}
+
+/// What delivered a blow, which decides what the finisher keeps of it.
+#[derive(Clone, Copy)]
+pub(super) enum BlowBy {
+    Hand { zen_bonus_percent: u32 },
+    Summon,
 }
 
 impl Finisher {
     /// Whoever gave this blow, by hand or through their summon.
-    fn of(strike: &Strike, summoned: bool) -> Self {
+    fn of(strike: &Strike, by: BlowBy) -> Self {
+        let (summoned, zen_bonus_percent) = match by {
+            BlowBy::Hand { zen_bonus_percent } => (false, zen_bonus_percent),
+            BlowBy::Summon => (true, 0),
+        };
         Self {
             player: strike.attacker,
             level: strike.level,
             summoned,
+            zen_bonus_percent,
         }
     }
 }
@@ -242,16 +256,27 @@ impl World {
         now: Duration,
         facts: &mut Vec<Fact>,
     ) -> Result<StrikeOutcome, StrikeRefusal> {
+        self.strike_by_hand(aim, (strike, 0), now, facts)
+    }
+
+    /// A player's own blow, with the Zen bonus their equipment had when it was thrown.
+    pub(super) fn strike_by_hand(
+        &mut self,
+        aim: MonsterTarget,
+        (strike, zen_bonus_percent): (Strike, u32),
+        now: Duration,
+        facts: &mut Vec<Fact>,
+    ) -> Result<StrikeOutcome, StrikeRefusal> {
         if self.summoner(aim.monster).is_some() {
             return Err(StrikeRefusal::Protected);
         }
-        self.strike_by(aim, (strike, false), now, facts)
+        self.strike_by(aim, (strike, BlowBy::Hand { zen_bonus_percent }), now, facts)
     }
 
     pub(super) fn strike_by(
         &mut self,
         aim: MonsterTarget,
-        (strike, summoned): (Strike, bool),
+        (strike, by): (Strike, BlowBy),
         now: Duration,
         facts: &mut Vec<Fact>,
     ) -> Result<StrikeOutcome, StrikeRefusal> {
@@ -303,7 +328,7 @@ impl World {
             map: monster.map,
             cell: sighting.cell,
             at: now,
-            finisher: Finisher::of(&strike, summoned),
+            finisher: Finisher::of(&strike, by),
             finishing_damage: strike.damage,
             mode: strike.mode,
             top_damager: monster.contributions.top(),

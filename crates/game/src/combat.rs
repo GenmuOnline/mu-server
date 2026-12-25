@@ -47,6 +47,8 @@ pub struct Attacker {
     pub spellcasting: Option<Spellcasting>,
     /// Equipment that replaces the swing with a skill.
     pub substitutions: Substitutions,
+    /// Percent added to the Zen of a kill this hand finishes.
+    pub zen_bonus_percent: u32,
 }
 
 /// What the target opposes to one swing.

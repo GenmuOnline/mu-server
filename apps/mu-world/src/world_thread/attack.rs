@@ -314,6 +314,7 @@ pub(super) fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackRe
     let range = |[min, max]: [u32; 2]| DamageRange { min, max };
     let chance = |percent: u32| u8::try_from(percent).unwrap_or(u8::MAX);
     Attacker {
+        zen_bonus_percent: attributes.zen_bonus_percent,
         alive: life > 0.0,
         life,
         level: attributes.level,
