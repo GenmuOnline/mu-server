@@ -258,7 +258,14 @@ impl Parties {
 
     /// Takes a member out of their party.
     pub fn leave(&mut self, player: PlayerId) -> Result<Departure, PartyRefusal> {
-        self.roster.remove(player).ok_or(PartyRefusal::NotInParty)
+        let departure = self.roster.remove(player).ok_or(PartyRefusal::NotInParty)?;
+        if let Departure::Disbanded {
+            members: [Some(leader), ..],
+        } = departure
+        {
+            self.invitations.remove(leader);
+        }
+        Ok(departure)
     }
 
     /// Lets a leader take a member out of the party.
@@ -273,14 +280,14 @@ impl Parties {
 
     fn require_free(&self, invitation: Invitation) -> Result<(), PartyRefusal> {
         let Invitation { inviter, invitee } = invitation;
-        if self.roster.leader_of(invitee).is_some() {
-            return Err(PartyRefusal::AlreadyGrouped);
-        }
         if self.invitation_of(inviter).is_some() || self.invitation_of(invitee).is_some() {
             return Err(PartyRefusal::Busy);
         }
         if self.roster.leader_of(inviter).is_some_and(|leader| leader != inviter) {
             return Err(PartyRefusal::NotLeader);
+        }
+        if self.roster.leader_of(invitee).is_some() {
+            return Err(PartyRefusal::AlreadyGrouped);
         }
         Ok(())
     }
