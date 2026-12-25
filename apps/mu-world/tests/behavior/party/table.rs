@@ -1,0 +1,172 @@
+//! Players in view of each other around one cell, and the party packets as the client writes and reads them.
+
+use protocol::profiles::custom_1_02_09::game::PlayersAppear;
+use protocol::{Packet, TextEncoding};
+use sqlx::PgPool;
+
+use crate::login::start;
+use crate::program::Running;
+use crate::support::{Client, delay_resources};
+use crate::world::{Player, seed};
+
+/// Invitation, result, list and end. The life of the members is not part of these behaviors.
+pub(super) const PARTY_CODES: [u8; 4] = [0x40, 0x41, 0x42, 0x43];
+pub(super) const ENDED: [u8; 3] = [0xc1, 3, 0x43];
+
+const FAR_CELL: [u8; 2] = [220, 110];
+
+#[derive(Clone, Copy)]
+pub(super) struct Who {
+    account: &'static str,
+    pub(super) name: &'static str,
+    pub(super) cell: [u8; 2],
+}
+
+const fn who(account: &'static str, name: &'static str, cell: [u8; 2]) -> Who {
+    Who { account, name, cell }
+}
+
+pub(super) const ANNA: Who = who("Player", "Anna", [178, 116]);
+pub(super) const BRUNO: Who = who("Second", "Bruno", [178, 117]);
+pub(super) const CARLA: Who = who("Third", "Carla", [177, 117]);
+pub(super) const DARIO: Who = who("Fourth", "Dario", [179, 116]);
+pub(super) const ELENA: Who = who("Fifth", "Elena", [180, 116]);
+pub(super) const FABIO: Who = who("Sixth", "Fabio", [178, 117]);
+/// Out of everyone's view.
+pub(super) const GINA: Who = who("Seventh", "Gina", FAR_CELL);
+
+pub(super) async fn seed_all(pool: &PgPool, people: &[Who]) {
+    for person in people {
+        seed(pool, person.account, person.name, person.cell).await;
+    }
+}
+
+pub(super) async fn run(pool: &PgPool, label: &str) -> Running {
+    start(pool, label, "[presence]\nleave_seconds = 1", delay_resources).await
+}
+
+/// In the world, once it and those already there who are near have been told of each other.
+pub(super) async fn enter(running: &Running, person: Who, there: &mut [(Who, &mut Player)]) -> Player {
+    let mut player = Player::login(running, person.account, false).await;
+    player.select(person.name).await;
+    let near: Vec<_> = there.iter_mut().filter(|(other, _)| sees(*other, person)).collect();
+    let names: Vec<_> = near.iter().map(|(other, _)| other.name).collect();
+    for (_, other) in near {
+        sees_players(&mut other.client, &[person.name]).await;
+    }
+    sees_players(&mut player.client, &names).await;
+    player
+}
+
+fn sees(one: Who, other: Who) -> bool {
+    (one.cell == FAR_CELL) == (other.cell == FAR_CELL)
+}
+
+/// Everyone in the world, in order.
+pub(super) async fn gather<const COUNT: usize>(running: &Running, people: [Who; COUNT]) -> [Player; COUNT] {
+    let mut there: Vec<(Who, Player)> = Vec::new();
+    for person in people {
+        let mut others: Vec<_> = there.iter_mut().map(|(other, player)| (*other, player)).collect();
+        let player = enter(running, person, &mut others).await;
+        there.push((person, player));
+    }
+    let players: Vec<_> = there.into_iter().map(|(_, player)| player).collect();
+    players
+        .try_into()
+        .unwrap_or_else(|_| unreachable!("one player per person"))
+}
+
+async fn sees_players(client: &mut Client, names: &[&str]) {
+    let mut missing = names.to_vec();
+    while !missing.is_empty() {
+        let packet = client.receive().await;
+        let Some(appeared) = PlayersAppear::read(&packet, TextEncoding::Ascii).unwrap() else {
+            continue;
+        };
+        missing.retain(|name| {
+            !appeared
+                .players
+                .iter()
+                .any(|player| player.name.trim_end_matches('\0') == *name)
+        });
+    }
+}
+
+/// The next party packet, whatever else the world has to tell before it.
+pub(super) async fn told(player: &mut Player) -> Packet {
+    loop {
+        let packet = player.client.receive().await;
+        if PARTY_CODES.contains(&packet.code()) {
+            return packet;
+        }
+    }
+}
+
+pub(super) async fn invite(from: &mut Player, key: [u8; 2]) {
+    let request = Packet::encrypted_short(0x40, &key).unwrap();
+    from.client.send(request).await;
+}
+
+async fn answer(from: &mut Player, accept: u8, [high, low]: [u8; 2]) {
+    let answer = Packet::encrypted_short(0x41, &[accept, high, low]).unwrap();
+    from.client.send(answer).await;
+}
+
+pub(super) async fn accept(from: &mut Player, inviter: [u8; 2]) {
+    answer(from, 1, inviter).await;
+}
+
+pub(super) async fn refuse(from: &mut Player, inviter: [u8; 2]) {
+    answer(from, 0, inviter).await;
+}
+
+/// Leaves by naming its own place, or expels by naming another's.
+pub(super) async fn remove(from: &mut Player, place: u8) {
+    from.client.send(Packet::short(0x43, &[place]).unwrap()).await;
+}
+
+pub(super) fn invitation_from([high, low]: [u8; 2]) -> [u8; 5] {
+    [0xc1, 5, 0x40, high, low]
+}
+
+pub(super) fn result(code: u8) -> [u8; 4] {
+    [0xc1, 4, 0x41, code]
+}
+
+/// The list of knights with all their 110 life, each in its place.
+pub(super) fn list_of(members: &[(u8, Who)]) -> Vec<u8> {
+    let count = u8::try_from(members.len()).unwrap();
+    let mut list = vec![0xc1, 5 + 24 * count, 0x42, u8::from(count > 0), count];
+    for &(place, person) in members {
+        let mut name = [0; 10];
+        name[..person.name.len()].copy_from_slice(person.name.as_bytes());
+        list.extend(name);
+        list.extend([place, 0, person.cell[0], person.cell[1], 0, 0]);
+        list.extend(110_u32.to_le_bytes());
+        list.extend(110_u32.to_le_bytes());
+    }
+    list
+}
+
+/// Asks for the list. Anything the world had told this player about parties would arrive first,
+/// so this also proves that it was told nothing else.
+pub(super) async fn expect_party(player: &mut Player, members: &[(u8, Who)]) {
+    player.client.send(Packet::short(0x42, &[]).unwrap()).await;
+    assert_eq!(told(player).await.as_bytes(), list_of(members));
+}
+
+pub(super) async fn expect_told(player: &mut Player, members: &[(u8, Who)]) {
+    assert_eq!(told(player).await.as_bytes(), list_of(members));
+}
+
+/// `guest` accepts an invitation of `leader`, and everyone in the party gets the resulting list.
+pub(super) async fn join(leader: &mut Player, guest: &mut Player, others: &mut [&mut Player], members: &[(u8, Who)]) {
+    invite(leader, guest.key).await;
+    assert_eq!(told(guest).await.as_bytes(), invitation_from(leader.key));
+    accept(guest, leader.key).await;
+    expect_told(leader, members).await;
+    expect_told(guest, members).await;
+    for other in others {
+        expect_told(other, members).await;
+    }
+}
