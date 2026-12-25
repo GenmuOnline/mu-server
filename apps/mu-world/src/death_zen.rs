@@ -248,7 +248,7 @@ impl ScriptDeathZen {
         let limit = || limits(config.memory_bytes, duration).ok_or("the deadline is out of range");
         let loading = limit()?;
         let module = Module::compile(name, source, loading.deadline)
-            .map_err(|error| format!("does not compile{}", at_line(&error.message, name)))?;
+            .map_err(|error| compile_cause(&error.message, name, config))?;
         module
             .validate_death_zen_loss(loading)
             .map_err(|error| located_cause(&error.message, name, config))?;
@@ -339,6 +339,14 @@ fn located_cause(message: &str, module: &str, config: &DeathZenModuleConfig) -> 
     // Judged on MUna's own words: the safe cause also covers a script that quotes a budget.
     let limit = exhausted(message, config);
     format!("{cause}{line}{limit}")
+}
+
+// MUna words a passed deadline alone; a syntax error that also ended late is still one.
+fn compile_cause(message: &str, module: &str, config: &DeathZenModuleConfig) -> String {
+    if message == "runtime error: time limit exceeded" {
+        return format!("{TIME_EXPIRED}{}", exhausted(message, config));
+    }
+    format!("does not compile{}", at_line(message, module))
 }
 
 fn exhausted(problem: &str, config: &DeathZenModuleConfig) -> String {

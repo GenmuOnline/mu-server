@@ -78,12 +78,13 @@ impl<'a> Budget<'a> {
         Err(format!("time limit exceeded{}", self.total_exhausted()))
     }
 
-    /// The setting behind a failure of MUna, or nothing when no budget ran out.
-    fn exhausted(&self, message: &str) -> String {
+    /// The setting behind a failure of MUna under `limits`, or nothing when no budget ran out.
+    fn exhausted(&self, message: &str, limits: Limits) -> String {
         // MUna appends this line to another error that ended late, and that error stays the cause.
         let cause = message.strip_suffix("\ntime limit exceeded").unwrap_or(message);
         let setting = exhausted_budget(cause, TABLE, self.config.memory_bytes, self.execution());
-        if Instant::now() >= self.end && setting.contains(".execution_milliseconds") {
+        // The deadline handed out tells which one ran out, however late the failure is seen.
+        if limits.deadline == self.end && setting.contains(".execution_milliseconds") {
             return self.total_exhausted();
         }
         setting
@@ -114,10 +115,10 @@ impl<'a> Rule<'a> {
         budget.check().map_err(|reason| format!("{name}: read: {reason}"))?;
         let limits = budget.limits();
         let module = Module::compile(name, &source, limits.deadline)
-            .map_err(|error| format!("{error}{}", budget.exhausted(&error.message)))?;
+            .map_err(|error| format!("{error}{}", budget.exhausted(&error.message, limits)))?;
         module
             .validate_stat_points(limits)
-            .map_err(|error| format!("{error}{}", budget.exhausted(without_phase(&error.message))))?;
+            .map_err(|error| format!("{error}{}", budget.exhausted(without_phase(&error.message), limits)))?;
         Ok(Self { budget, name, module })
     }
 
@@ -172,7 +173,10 @@ impl<'a> Rule<'a> {
         let points = self
             .module
             .stat_points(level_up, classes, self.budget.config.max_points, limits);
-        points.map_err(|error| format!("{error}{}", self.budget.exhausted(without_phase(&error.message))))
+        points.map_err(|error| {
+            let setting = self.budget.exhausted(without_phase(&error.message), limits);
+            format!("{error}{setting}")
+        })
     }
 }
 

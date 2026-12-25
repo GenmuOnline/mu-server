@@ -88,9 +88,10 @@ impl GameServices {
                 let origin = config.module_origin(RuleModule::VaultFee);
                 format!("vault withdrawal fees: {origin}{error}")
             })?,
-            death_zen: Self::prepare_death_zen(config, scripts, generation)?,
             experience: Self::prepare_experience(config, generation, scripts)
                 .map_err(|error| format!("monster experience: {error}"))?,
+            // Keep last: only its failed reading leaves the world open, and a later rule would reread that file.
+            death_zen: Self::prepare_death_zen(config, scripts, generation)?,
         })
     }
 

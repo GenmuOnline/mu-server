@@ -384,11 +384,11 @@ fn refused_at_start(label: &str, source: &str, memory_bytes: usize, milliseconds
 fn a_rule_out_of_time_while_loading_names_the_limit() {
     let source = "local key = 'token-abc123'\nwhile true do end";
 
-    let warning = refused_at_start("load-time", source, 4_194_304, 100);
+    let warning = refused_at_start("load-time", source, 4_194_304, 1_000);
 
     assert!(warning.contains("time limit exceeded"), "{warning}");
     assert!(
-        warning.contains("(death_zen_module.execution_milliseconds = 100)"),
+        warning.contains("(death_zen_module.execution_milliseconds = 1000)"),
         "{warning}"
     );
     assert!(!warning.contains("token-abc123"), "{warning}");
@@ -398,11 +398,11 @@ fn a_rule_out_of_time_while_loading_names_the_limit() {
 fn a_rule_out_of_time_in_a_startup_sample_names_the_limit() {
     let source = "MUna.on_death_zen_loss(function() local key = 'token-abc123' while true do end end)";
 
-    let warning = refused_at_start("sample-time", source, 4_194_304, 100);
+    let warning = refused_at_start("sample-time", source, 4_194_304, 1_000);
 
     assert!(warning.contains("startup sample: time limit exceeded"), "{warning}");
     assert!(
-        warning.contains("(death_zen_module.execution_milliseconds = 100)"),
+        warning.contains("(death_zen_module.execution_milliseconds = 1000)"),
         "{warning}"
     );
     assert!(!warning.contains("token-abc123"), "{warning}");
@@ -451,6 +451,46 @@ fn a_budget_failure_keeps_its_line_and_names_its_limit() {
         let cause = located_cause(message, "death_zen.luau", &settings(PathBuf::new()));
 
         assert_eq!(cause, expected, "{message}");
+    }
+}
+
+#[test]
+fn a_compilation_past_its_deadline_names_the_limit_and_a_syntax_error_its_line() {
+    let settings = settings(PathBuf::new());
+    let failure = |source, deadline| {
+        let error = Module::compile("death_zen.luau", source, deadline)
+            .err()
+            .expect("a failure");
+        compile_cause(&error.message, "death_zen.luau", &settings)
+    };
+
+    let late = failure("local key = 'token-abc123'", Instant::now());
+    let broken = failure("local = 'token-abc123'", Instant::now() + Duration::from_secs(30));
+
+    assert_eq!(
+        late,
+        "time limit exceeded (death_zen_module.execution_milliseconds = 2000)"
+    );
+    assert_eq!(broken, "does not compile at line 1");
+}
+
+#[test]
+fn only_the_refusal_of_the_source_budget_names_the_memory_limit() {
+    let settings = settings(PathBuf::new());
+    let refusal = "Luau source exceeds the 4194304-byte budget";
+    let memory = " (death_zen_module.memory_bytes = 4194304)";
+
+    for real in [refusal.to_owned(), format!("scripts/death_zen.luau: {refusal}")] {
+        assert_eq!(exhausted(&real, &settings), memory, "{real}");
+    }
+    for quoted in [
+        "runtime error: death_zen.luau:1: invalid 8-byte budget".to_owned(),
+        format!("runtime error: death_zen.luau:1: {refusal}"),
+        format!("runtime error: {refusal}"),
+        format!("runtime error: scripts/death_zen.luau: {refusal}"),
+        "scripts/death_zen.luau: Luau source exceeds the 8-byte budget".to_owned(),
+    ] {
+        assert_eq!(exhausted(&quoted, &settings), "", "{quoted}");
     }
 }
 

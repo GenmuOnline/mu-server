@@ -30,13 +30,23 @@ pub(crate) fn exhausted_budget(problem: &str, table: &str, memory_bytes: NonZero
         "memory error: not enough memory"
         | "runtime error: memory budget is too small for a Luau state"
         | "memory budget exceeded" => Some(false),
-        _ => cause.ends_with("-byte budget").then_some(false),
+        _ => None,
     });
+    let found = found.or_else(|| refused_source(problem, memory_bytes).then_some(false));
     match found {
         Some(true) => format!(" ({table}.execution_milliseconds = {})", duration.as_millis()),
         Some(false) => format!(" ({table}.memory_bytes = {memory_bytes})"),
         None => String::new(),
     }
+}
+
+// The refusal of this crate, alone or after a path; a script's error never starts with a bare path.
+fn refused_source(problem: &str, memory_bytes: NonZeroUsize) -> bool {
+    let refusal = SourceError::TooLarge(memory_bytes.get()).to_string();
+    let bare_path = |path: &str| path.contains(std::path::is_separator) && !path.contains(": ");
+    problem
+        .strip_suffix(&refusal)
+        .is_some_and(|before| before.is_empty() || before.strip_suffix(": ").is_some_and(bare_path))
 }
 
 /// Why a module's source could not be taken.
