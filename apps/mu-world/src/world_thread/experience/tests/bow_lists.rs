@@ -21,7 +21,8 @@ fn archer(reach: WeaponReach) -> CombatAttributes {
 
 /// An elf with a bow who has just announced on the four monsters.
 fn announced() -> (Arena, Worker) {
-    let (mut arena, worker) = held(fixed_rule("listed"), 8);
+    let (experience, jobs, replies) = Experience::new(Arc::new(season_one()), &budget(8));
+    let mut arena = arena_as(experience, monster(), "fairy_elf");
     let generation = season_skills();
     let mut book = SkillBook::new(20, BTreeSet::from([penetration()]));
     assert!(book.learn(&penetration(), 0).is_some());
@@ -38,7 +39,9 @@ fn announced() -> (Arena, Worker) {
     };
     queue(&mut arena, order, Ok(Some(Shot { slot: 0, remaining: 0 })));
     arena.turn(1_000);
-    (arena, worker)
+    let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
+    assert_eq!(combat.vitals().mana.units(), 13, "Penetration must be paid first");
+    (arena, Worker { jobs, replies })
 }
 
 fn queue(arena: &mut Arena, order: AreaOrder, shot: Result<Option<Shot>, NoAmmunition>) {
@@ -85,7 +88,7 @@ fn a_list_paid_with_the_last_arrow_hits_while_the_bow_is_still_on() {
     arena.turn(1_100);
 
     assert_eq!(targets.len(), 4);
-    assert!(alive(&arena, &targets) < 4, "nobody was hit");
+    assert_eq!(alive(&arena, &targets), 0, "each monster has one life and no evasion");
 }
 
 #[test]
