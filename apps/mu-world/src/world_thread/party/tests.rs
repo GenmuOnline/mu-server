@@ -1,4 +1,4 @@
-//! How long an invitation waits, measured from when it was asked and not from the last turn.
+//! Invitations on the world thread: how long one waits, and who hears that it failed.
 
 use std::net::SocketAddr;
 use std::num::NonZeroUsize;
@@ -9,12 +9,14 @@ use game::party::PartyRules;
 use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, PlayerId, Terrain, World};
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{Flow, Limits, Outbox, Service, Session, Stats, Transport};
+use tokio::io::AsyncReadExt;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::sync::oneshot;
+use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
-use super::super::{Features, JoiningOutput, Simulation, VisibleIndex, WorldLimits, simulation};
+use super::super::{Attachment, Features, JoiningOutput, Simulation, VisibleIndex, WorldLimits, simulation};
 use super::PartyAction;
 use crate::dice::SystemDice;
 
@@ -40,7 +42,42 @@ struct Member {
     player: PlayerId,
     outbox: Outbox,
     // Dropping it would close the connection.
-    _socket: TcpStream,
+    socket: TcpStream,
+}
+
+impl Member {
+    /// The party packets received up to the first list, which a test asks for to close them.
+    async fn party_packets(&mut self) -> Vec<Vec<u8>> {
+        let mut unread = Vec::new();
+        let mut party = Vec::new();
+        while !party
+            .last()
+            .is_some_and(|packet: &Vec<u8>| packet.get(2) == Some(&0x42))
+        {
+            let mut chunk = [0; 512];
+            let read = timeout(Duration::from_secs(3), self.socket.read(&mut chunk))
+                .await
+                .expect("the list arrives")
+                .expect("read");
+            assert_ne!(read, 0, "connection closed");
+            unread.extend_from_slice(&chunk[..read]);
+            party.extend(std::iter::from_fn(|| take_packet(&mut unread)).filter(|packet| is_party(packet)));
+        }
+        party
+    }
+}
+
+fn take_packet(unread: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let length = match *unread.as_slice() {
+        [0xc1 | 0xc3, length, ..] => usize::from(length),
+        [0xc2 | 0xc4, high, low, ..] => usize::from(u16::from_be_bytes([high, low])),
+        _ => return None,
+    };
+    (unread.len() >= length).then(|| unread.drain(..length).collect())
+}
+
+fn is_party(packet: &[u8]) -> bool {
+    matches!(packet, [0xc1, _, 0x40..=0x43, ..])
 }
 
 struct Stage {
@@ -109,7 +146,7 @@ impl Stage {
         Member {
             player: player.try_recv().expect("reply").expect("entered"),
             outbox,
-            _socket: socket,
+            socket,
         }
     }
 }
@@ -170,4 +207,37 @@ async fn an_invitation_can_be_accepted_until_its_whole_time_has_passed() {
 async fn an_invitation_is_over_once_its_time_has_passed() {
     assert!(!accepted(TIMEOUT, false).await, "with no turn in between");
     assert!(!accepted(TIMEOUT, true).await, "after a turn");
+}
+
+#[tokio::test]
+async fn both_hear_of_an_acceptance_refused_because_the_leader_got_busy() {
+    let mut stage = Stage::new().await;
+    let mut leader = stage.join("Anna", LEADER, Cell { x: 141, y: 74 }).await;
+    let mut guest = stage.join("Bruno", GUEST, Cell { x: 142, y: 74 }).await;
+    let sim = &mut stage.sim;
+    let at = sim.party_epoch;
+    let invite = PartyAction::Invite(GUEST);
+    sim.handle_party((leader.player, LEADER, &leader.outbox), invite, at);
+    let client = sim.clients.get_mut(&leader.player).expect("joined");
+    let Attachment::Online(connection) = &mut client.attachment else {
+        panic!("online");
+    };
+    connection.vault_selecting = true;
+
+    let answer = PartyAction::Answer {
+        inviter: LEADER,
+        accept: true,
+    };
+    sim.handle_party((guest.player, GUEST, &guest.outbox), answer, at);
+    sim.handle_party((leader.player, LEADER, &leader.outbox), PartyAction::List, at);
+    sim.handle_party((guest.player, GUEST, &guest.outbox), PartyAction::List, at);
+
+    let busy = vec![0xc1, 4, 0x41, 0];
+    let no_party = vec![0xc1, 5, 0x42, 0, 0];
+    let invitation = vec![0xc1, 5, 0x40, 0, 1];
+    assert_eq!(
+        guest.party_packets().await,
+        [invitation, busy.clone(), no_party.clone()]
+    );
+    assert_eq!(leader.party_packets().await, [busy, no_party]);
 }
