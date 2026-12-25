@@ -3,7 +3,8 @@
 use sqlx::PgPool;
 
 use super::{
-    ELF, GREATER_DEFENSE, HEAL, RECEIVER_CELL, Scene, cast, echo_of, execute, first_of_each, mana_of, scene, seed_pair,
+    ELF, GREATER_DEFENSE, HEAL, RECEIVER_CELL, Scene, cast, cast_on_self, echo_of, execute, first_of_each, mana_of,
+    scene, seed_pair,
 };
 use crate::attack::{arrivals, still_monster};
 use crate::login::start;
@@ -16,7 +17,7 @@ const GREATER_FORTITUDE: u8 = 48;
 /// Heals the elf herself, which has to be the first cast anyone hears of and to cost one Heal.
 async fn assert_only_the_next_heal_happens(scene: &mut Scene, mana_left: u16) {
     let echo = echo_of(HEAL, scene.caster.key, scene.caster.key);
-    cast(&mut scene.caster, HEAL, scene.caster.key).await;
+    cast_on_self(&mut scene.caster, HEAL).await;
 
     let [shown, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);
@@ -118,7 +119,7 @@ async fn assert_knight_is_refused(pool: &PgPool, label: &str, skill: u8, on_the_
     let echo = echo_of(GREATER_FORTITUDE, scene.caster.key, scene.caster.key);
 
     cast(&mut scene.caster, skill, target).await;
-    cast(&mut scene.caster, GREATER_FORTITUDE, scene.caster.key).await;
+    cast_on_self(&mut scene.caster, GREATER_FORTITUDE).await;
 
     let [shown, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);

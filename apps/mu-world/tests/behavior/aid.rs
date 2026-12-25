@@ -80,6 +80,11 @@ async fn cast(caster: &mut Player, skill: u8, [high, low]: [u8; 2]) {
     caster.client.send(request).await;
 }
 
+async fn cast_on_self(caster: &mut Player, skill: u8) {
+    let own = caster.key;
+    cast(caster, skill, own).await;
+}
+
 fn echo_of(skill: u8, [source_high, source_low]: [u8; 2], [high, low]: [u8; 2]) -> [u8; 8] {
     [0xc3, 8, 0x19, skill, source_high, source_low, high | 0x80, low]
 }
@@ -143,7 +148,7 @@ async fn an_elf_heals_herself(pool: PgPool) {
     let mut scene = scene(&pool, "aid-heal-self").await;
     let echo = echo_of(HEAL, scene.caster.key, scene.caster.key);
 
-    cast(&mut scene.caster, HEAL, scene.caster.key).await;
+    cast_on_self(&mut scene.caster, HEAL).await;
 
     let [shown, life, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x26, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);

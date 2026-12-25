@@ -2,7 +2,9 @@
 
 use sqlx::PgPool;
 
-use super::{ELF, RECEIVER_CELL, Scene, ag_of, cast, echo_of, first_of_each, join, mana_of, scene, seed_pair};
+use super::{
+    ELF, RECEIVER_CELL, Scene, ag_of, cast, cast_on_self, echo_of, first_of_each, join, mana_of, scene, seed_pair,
+};
 use crate::attack::{arrivals, attack, next, still_monster};
 use crate::casting::soft_monster_with_life;
 use crate::characters::Generation;
@@ -90,7 +92,7 @@ async fn greater_fortitude_raises_the_maximum_life_until_it_ends_and_does_not_ad
     let mut scene = join(running).await;
     let echo = echo_of(GREATER_FORTITUDE, scene.caster.key, scene.caster.key);
 
-    cast(&mut scene.caster, GREATER_FORTITUDE, scene.caster.key).await;
+    cast_on_self(&mut scene.caster, GREATER_FORTITUDE).await;
     let [shown, maximum, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x26, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);
     // 13 percent of 110: 12, plus a sixtieth of 100 energy.
@@ -98,7 +100,7 @@ async fn greater_fortitude_raises_the_maximum_life_until_it_ends_and_does_not_ad
     assert_eq!((mana_of(&mana), ag_of(&mana)), (78, 33));
     assert_eq!(next(&mut scene.receiver.client, 0x19).await.as_bytes(), echo);
 
-    cast(&mut scene.caster, GREATER_FORTITUDE, scene.caster.key).await;
+    cast_on_self(&mut scene.caster, GREATER_FORTITUDE).await;
 
     // The next life told is the bare maximum, once it ends: the second cast added nothing.
     let mut paid = None;
@@ -119,7 +121,7 @@ async fn assert_cast_on_self(pool: &PgPool, label: &str, skill: u8, left: (u16, 
     let mut scene = scene(pool, label).await;
     let echo = echo_of(skill, scene.caster.key, scene.caster.key);
 
-    cast(&mut scene.caster, skill, scene.caster.key).await;
+    cast_on_self(&mut scene.caster, skill).await;
 
     let [shown, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);
