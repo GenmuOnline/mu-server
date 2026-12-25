@@ -23,8 +23,17 @@ const NPC_ANSWER: u8 = 0x30;
 async fn patient_world(pool: &PgPool, label: &str, presence: &str) -> (Generation, Running) {
     run_edited(pool, label, presence, |generation| {
         edit_profile(generation, "invitation_seconds = 5", "invitation_seconds = 3600");
+        keep_the_shops(generation);
     })
     .await
+}
+
+// A copied generation starts with no NPCs or shops.
+fn keep_the_shops(generation: &Generation) {
+    let npcs = include_str!("../../../../../generations/season-1/content/npcs.toml");
+    let shops = include_str!("../../../../../generations/season-1/content/shops.toml");
+    generation.write("content/npcs.toml", npcs);
+    generation.write("content/shops.toml", shops);
 }
 
 async fn talk_to_shop(player: &mut Player) {
@@ -127,7 +136,7 @@ fn narrow_the_view(generation: &Generation) {
 async fn sees_leaving(player: &mut Player, [high, low]: [u8; 2]) {
     loop {
         let packet = next_of(player, 0x14).await;
-        if packet.as_bytes()[3..].chunks_exact(2).any(|key| key == [high, low]) {
+        if packet.as_bytes()[4..].chunks_exact(2).any(|key| key == [high, low]) {
             return;
         }
     }
