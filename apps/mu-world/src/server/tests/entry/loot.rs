@@ -12,6 +12,7 @@ use tokio::sync::watch;
 
 use super::super::Config;
 use super::reentry::select_knight;
+use super::scrolls::{hold_advisory_lock_seven, wait_for_a_second_waiter};
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, receive_code, send, start_with_admission};
 use crate::registry::Presence;
@@ -209,11 +210,15 @@ async fn zen_picked_up_while_dying_is_added_before_the_death_is_charged(pool: Pg
     let death = world.server.presence.active_death_for_test().await;
 
     send(&mut world.knight, request(pile)?).await;
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    wait_until_a_commit_sleeps(&pool).await?;
     death.die_for_test();
 
     assert_eq!(next_balance(&pool, 10_000).await?, 10_500);
     assert_eq!(next_balance(&pool, 10_500).await?, 10_395);
+    let picked_up = receive_code(&mut world.knight, PICK_UP).await;
+    assert_eq!(picked_up.as_bytes(), [0xc3, 9, 0x22, 0xfe, 0, 0, 0x29, 0x04, 0]);
+    let charged = receive_code(&mut world.knight, PICK_UP).await;
+    assert_eq!(charged.as_bytes(), [0xc3, 9, 0x22, 0xfe, 0, 0, 0x28, 0x9b, 0]);
     world.stop().await;
     Ok(())
 }
@@ -319,6 +324,120 @@ async fn a_disconnect_during_a_pickup_saves_the_item_once_and_removes_the_drop(p
     Ok(())
 }
 
+#[sqlx::test]
+async fn a_delayed_pickup_never_takes_what_later_uses_its_key(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.limits.ground_items_per_map = 1;
+    let mut world = TestWorld::start_with(&pool, config, 0).await?;
+    let asked = world.zen(10, 0, 30).await?;
+
+    // Hold up the first write of the request, the save of pending wear.
+    world.server.presence.wear_weapon_for_test().await;
+    let mut lock = pool.begin().await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .fetch_one(&mut *lock)
+        .await?;
+    send(&mut world.knight, request(asked)?).await;
+    super::reconcile::wait_for_session_lock(&pool, blocker).await;
+
+    world.clock(APPEARS * 1_000 + 30_000)?;
+    let later = LootDrop {
+        map: MapNumber(0),
+        cell: PILE,
+        owner: None,
+        priority: Duration::ZERO,
+        lifetime: Duration::from_secs(30),
+        goods: LootGoods::Zen(NonZeroU32::new(100).ok_or("a pile holds something")?),
+    };
+    let replacement = world
+        .simulation
+        .handle
+        .place_loot(later)
+        .await
+        .ok_or("the world stopped")?;
+    lock.commit().await?;
+    receive_code(&mut world.knight, PICK_UP).await;
+
+    // The asked pile keeps the only key, so nothing else can appear under it.
+    assert_eq!((zen(&pool, "Knight").await?, replacement.is_err()), (10, true));
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_pile_credited_without_a_receipt_is_not_paid_again(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let mut world = TestWorld::start_with(&pool, config, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    let pile = world.zen(10, 0, 30).await?;
+    purge_the_zen_receipt_at_commit(&pool).await?;
+    let (lock, blocker) = hold_advisory_lock_seven(&pool).await?;
+
+    send(&mut world.knight, request(pile)?).await;
+    wait_for_a_second_waiter(&pool, blocker).await?;
+    lock.commit().await?;
+    answered_or_closed(&mut world.knight).await?;
+    let credited = zen(&pool, "Knight").await?;
+    let receipts: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE kind = 'inventory'")
+        .fetch_one(&pool)
+        .await?;
+    sqlx::query("DROP TRIGGER purge_zen_receipt ON applied_operations")
+        .execute(&pool)
+        .await?;
+
+    let second = pick_up(&mut other, pile).await?;
+    let total = zen(&pool, "Knight").await? + zen(&pool, "Squire").await?;
+
+    assert_eq!((credited, receipts, total, second), (10, 0, 10, REFUSED.to_vec()));
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_confirmed_credit_is_answered_though_its_receipt_is_gone(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let pile = world.zen(10, 0, 30).await?;
+    purge_the_zen_receipt_at_commit(&pool).await?;
+
+    let balance = world.pick_up(pile).await?;
+
+    assert_eq!(balance, [0xc3, 9, 0x22, 0xfe, 0, 0, 0, 10, 0]);
+    assert_eq!(world.pick_up(pile).await?, REFUSED);
+    assert_eq!(zen(&pool, "Knight").await?, 10);
+    world.stop().await;
+    Ok(())
+}
+
+/// The pickup commits once advisory lock 7 is free, with its receipt already gone.
+async fn purge_the_zen_receipt_at_commit(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION purge_zen_receipt() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM set_config('lock_timeout', '0', true); PERFORM pg_advisory_xact_lock(7);
+                DELETE FROM applied_operations WHERE id = NEW.id; RETURN NEW; END $$;
+         CREATE CONSTRAINT TRIGGER purge_zen_receipt AFTER INSERT ON applied_operations
+             DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.kind = 'inventory')
+             EXECUTE FUNCTION purge_zen_receipt();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// The first request is over once its player has an answer or has been cut off.
+async fn answered_or_closed(client: &mut Wire) -> TestResult {
+    tokio::time::timeout(WAIT, async {
+        while let Ok(Some(packet)) = client.next().await {
+            if packet.code() == PICK_UP {
+                break;
+            }
+        }
+    })
+    .await?;
+    Ok(())
+}
+
 // The item is written, but its commit answers long after the request.
 async fn slow_insert(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(
@@ -329,6 +448,20 @@ async fn slow_insert(pool: &PgPool) -> Result<(), sqlx::Error> {
     )
     .execute(pool)
     .await?;
+    Ok(())
+}
+
+/// Returns once a write is inside the commit that one of these triggers delays.
+async fn wait_until_a_commit_sleeps(pool: &PgPool) -> TestResult {
+    let sleeping = "SELECT EXISTS (
+                        SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'PgSleep')";
+    tokio::time::timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>(sleeping).fetch_one(pool).await? {
+            tokio::task::yield_now().await;
+        }
+        Ok::<(), sqlx::Error>(())
+    })
+    .await??;
     Ok(())
 }
 

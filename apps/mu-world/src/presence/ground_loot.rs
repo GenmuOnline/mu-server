@@ -1,13 +1,20 @@
 //! Turns what a monster left into the property of whoever picks it up, exactly once.
 
+use std::time::Duration;
+
 use game::MAX_CARRIED_ZEN;
 use game::inventory::Size;
 use game::items::ItemInstance;
-use protocol::profiles::custom_1_02_09::game::{PickUpResult, ZenBalance};
-use runtime::{CloseReason, Flow};
-use storage::{InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, OperationId, ZenChange};
+use protocol::profiles::custom_1_02_09::game::PickUpResult;
+use runtime::{CloseReason, Flow, Outbox};
+use storage::{
+    InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
+    InventoryResult, OperationId, StoredInventory, ZenChange,
+};
+use tokio::time::Instant;
 use tracing::warn;
 
+use super::death::RESEND_WINDOW;
 use super::ground::{GroundAttempt, cancellable_attempt, invalidate_inventory};
 use super::shop::{free_backpack_cell, new_item};
 use super::{Played, Presence, database_deadline};
@@ -17,31 +24,37 @@ use crate::world_thread::{GroundPickupLease, LootGoods};
 
 /// What the client is told once the pickup is saved.
 enum Reply {
-    Item { slot: u8, bytes: [u8; 7] },
-    Zen(u32),
+    Item {
+        slot: u8,
+        bytes: [u8; 7],
+    },
+    /// The world queues the balance for the connection that asked, never for another player.
+    Zen(Outbox),
 }
 
-impl Reply {
-    fn flow(&self) -> Flow {
-        let packet = match *self {
-            Self::Item { slot, bytes } => PickUpResult {
-                result: slot,
-                item: bytes,
-            }
-            .write(),
-            Self::Zen(zen) => ZenBalance { zen }.write(),
-        };
-        packet.map_or(Flow::Close(CloseReason::CannotSend), |packet| Flow::Reply(vec![packet]))
-    }
+/// What became of the write of a pickup, once nothing can still change it.
+enum Write {
+    Credited(StoredInventory),
+    NotCredited(StoredInventory),
+    /// Another command holds the id, so this one credited nothing.
+    IdConflict,
+    /// It may have been credited, so the drop must not be handed out again.
+    InDoubt,
+}
+
+fn pick_up_result(result: u8, item: [u8; 7]) -> Flow {
+    PickUpResult { result, item }
+        .write()
+        .map_or(Flow::Close(CloseReason::CannotSend), |packet| Flow::Reply(vec![packet]))
 }
 
 fn refused() -> Flow {
-    PickUpResult {
-        result: 0xff,
-        item: [0; 7],
-    }
-    .write()
-    .map_or(Flow::Close(CloseReason::CannotSend), |packet| Flow::Reply(vec![packet]))
+    pick_up_result(0xff, [0; 7])
+}
+
+fn distrusted(played: &Played) -> Flow {
+    invalidate_inventory(played);
+    Flow::Close(CloseReason::Refused)
 }
 
 impl Presence {
@@ -52,20 +65,30 @@ impl Presence {
         (id, lease, goods): (OperationId, GroundPickupLease, LootGoods),
         attempt: GroundAttempt,
     ) -> Flow {
-        let Some((changes, reply)) = plan(played, &goods) else {
+        let Some((changes, reply)) = plan(played, &goods, &attempt.outbox) else {
             let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
             let _ = self.0.world.release_ground_movement(played.player, lease.movement);
             let _ = attempt.released.send(());
             return refused();
         };
         let operation = InventoryOperation { id, changes };
-        self.attempt_loot(played, &operation, &attempt).await;
+        // Taken before the write, so no receipt of it can be older than the window.
+        let started = Instant::now();
+        let answer = self.attempt_loot(played, &operation, &attempt).await;
         let _ = self.0.world.release_ground_movement(played.player, lease.movement);
         let _ = attempt.released.send(());
-        self.resolve_loot(played, &lease, &operation, &reply).await
+        let Some(write) = self.loot_write(played, &operation, answer, started).await else {
+            return Flow::Close(CloseReason::Shutdown);
+        };
+        self.settle_loot(played, &lease, reply, write).await
     }
 
-    async fn attempt_loot(&self, played: &Played, operation: &InventoryOperation, attempt: &GroundAttempt) {
+    async fn attempt_loot(
+        &self,
+        played: &Played,
+        operation: &InventoryOperation,
+        attempt: &GroundAttempt,
+    ) -> Option<InventoryResult> {
         let participants = [InventoryParticipant {
             character: played.character.id,
             run: self.0.run,
@@ -78,13 +101,14 @@ impl Presence {
                 self.may_save_loot(played, inventories)
             });
         let query = database_deadline(self.0.limits.database_timeout, "loot pickup", query);
-        if let Some(Err(error)) = cancellable_attempt(&attempt.cancel, query).await {
-            warn!(%error, id = ?operation.id, "resolving loot pickup");
-        }
+        cancellable_attempt(&attempt.cancel, query)
+            .await?
+            .inspect_err(|error| warn!(%error, id = ?operation.id, "resolving loot pickup"))
+            .ok()
     }
 
     // Checked again with the rows locked: the plan was made before them.
-    fn may_save_loot(&self, played: &Played, inventories: &[storage::StoredInventory]) -> bool {
+    fn may_save_loot(&self, played: &Played, inventories: &[StoredInventory]) -> bool {
         let [inventory] = inventories else { return false };
         self.economy_open()
             && !played.progress.stale.is_completed()
@@ -95,43 +119,128 @@ impl Presence {
                 .is_ok_and(|state| state.matches(inventory))
     }
 
-    async fn resolve_loot(
+    /// `None` when the server shuts down before knowing.
+    async fn loot_write(
+        &self,
+        played: &Played,
+        operation: &InventoryOperation,
+        answer: Option<InventoryResult>,
+        started: Instant,
+    ) -> Option<Write> {
+        // An answer of the write itself stands, whatever later happens to its receipt.
+        let applied = match answer {
+            Some(InventoryResult::Resolved(outcome)) => matches!(outcome, InventoryOutcome::Applied { .. }),
+            Some(InventoryResult::NotPlaying) => false,
+            Some(InventoryResult::IdConflict) => return Some(Write::IdConflict),
+            None => return self.recorded_write(played, operation, started).await,
+        };
+        let stored = self.wait_loot_inventory(played).await?;
+        Some(if applied {
+            Write::Credited(stored)
+        } else {
+            Write::NotCredited(stored)
+        })
+    }
+
+    async fn recorded_write(&self, played: &Played, operation: &InventoryOperation, started: Instant) -> Option<Write> {
+        match self.wait_loot_receipt(operation).await? {
+            InventoryReconciliation::Resolved { outcome, inventories } => {
+                let own = inventories
+                    .into_iter()
+                    .find(|inventory| inventory.character == played.character.id);
+                Some(match own {
+                    Some(stored) if matches!(outcome, InventoryOutcome::Applied { .. }) => Write::Credited(stored),
+                    Some(stored) => Write::NotCredited(stored),
+                    None => Write::InDoubt,
+                })
+            }
+            InventoryReconciliation::IdConflict => Some(Write::IdConflict),
+            InventoryReconciliation::NotCommitted => self.unrecorded_write(played, started).await,
+        }
+    }
+
+    // A purged receipt reads like a write that never happened, so the stored state has to agree.
+    async fn unrecorded_write(&self, played: &Played, started: Instant) -> Option<Write> {
+        let stored = self.wait_loot_inventory(played).await?;
+        let unchanged = played.inventory.state.lock().is_ok_and(|state| state.matches(&stored));
+        Some(if nothing_was_credited(unchanged, started.elapsed()) {
+            Write::NotCredited(stored)
+        } else {
+            Write::InDoubt
+        })
+    }
+
+    async fn settle_loot(&self, played: &Played, lease: &GroundPickupLease, reply: Reply, write: Write) -> Flow {
+        match write {
+            Write::Credited(stored) => self.credited_loot(played, lease, reply, stored).await,
+            Write::NotCredited(stored) => self.returned_loot(played, lease, stored).await,
+            Write::IdConflict => {
+                let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
+                Flow::Close(CloseReason::Refused)
+            }
+            Write::InDoubt => self.retired_loot(played, lease).await,
+        }
+    }
+
+    // The drop goes even when the credited inventory cannot be installed.
+    async fn credited_loot(
         &self,
         played: &Played,
         lease: &GroundPickupLease,
-        operation: &InventoryOperation,
-        reply: &Reply,
+        reply: Reply,
+        stored: StoredInventory,
     ) -> Flow {
-        let Some(receipt) = self.wait_loot_receipt(operation).await else {
-            return Flow::Close(CloseReason::Shutdown);
-        };
-        let (outcome, inventories) = match receipt {
-            storage::InventoryReconciliation::NotCommitted => (None, Vec::new()),
-            storage::InventoryReconciliation::Resolved { outcome, inventories } => (Some(outcome), inventories),
-            storage::InventoryReconciliation::IdConflict => {
-                let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
-                return Flow::Close(CloseReason::Refused);
+        let zen = u32::try_from(stored.zen).ok().filter(|zen| *zen <= MAX_CARRIED_ZEN);
+        let installed = self.replace_inventory(played, vec![stored]).is_some();
+        let (balance, answer) = match reply {
+            Reply::Item { slot, bytes } => (None, Some(pick_up_result(slot, bytes))),
+            Reply::Zen(asked) => {
+                let balance = zen.filter(|_| installed).map(|zen| (played.player, asked, zen));
+                let answer = balance.is_some().then(|| Flow::Reply(Vec::new()));
+                (balance, answer)
             }
         };
-        let applied = matches!(outcome, Some(InventoryOutcome::Applied { .. }));
-        let settled = self.0.world.finish_ground_pickup(lease.reservation, applied).await;
-        let unchanged = match outcome {
-            Some(_) => self.replace_inventory(played, inventories),
-            None => Some(true),
-        };
-        match unchanged {
-            Some(_) if !settled => {}
-            Some(_) if applied => return reply.flow(),
-            Some(true) => return refused(),
-            // A refusal that found other data: the client shows a balance or items that are gone.
-            Some(false) => return Flow::Close(CloseReason::Refused),
-            None => {}
+        let settled = self
+            .0
+            .world
+            .finish_ground_pickup_showing(lease.reservation, true, balance)
+            .await;
+        match answer {
+            Some(answer) if installed && settled => answer,
+            _ => distrusted(played),
         }
-        invalidate_inventory(played);
-        Flow::Close(CloseReason::Refused)
     }
 
-    async fn wait_loot_receipt(&self, operation: &InventoryOperation) -> Option<storage::InventoryReconciliation> {
+    async fn returned_loot(&self, played: &Played, lease: &GroundPickupLease, stored: StoredInventory) -> Flow {
+        let settled = self.0.world.finish_ground_pickup(lease.reservation, false).await;
+        match self.replace_inventory(played, vec![stored]) {
+            Some(true) if settled => refused(),
+            // A refusal that found other data: the client shows a balance or items that are gone.
+            Some(false) if settled => Flow::Close(CloseReason::Refused),
+            _ => distrusted(played),
+        }
+    }
+
+    /// Losing a drop is recoverable by an operator; paying it twice is not.
+    async fn retired_loot(&self, played: &Played, lease: &GroundPickupLease) -> Flow {
+        let (character, goods) = (&played.character.name, &lease.goods);
+        warn!(%character, ?goods, "retiring a drop that may have been credited");
+        let _ = self.0.world.finish_ground_pickup(lease.reservation, true).await;
+        distrusted(played)
+    }
+
+    async fn wait_loot_inventory(&self, played: &Played) -> Option<StoredInventory> {
+        loop {
+            if let Some(stored) = self.stored_inventory(played).await {
+                return Some(stored);
+            }
+            if !self.ground_retry_wait().await {
+                return None;
+            }
+        }
+    }
+
+    async fn wait_loot_receipt(&self, operation: &InventoryOperation) -> Option<InventoryReconciliation> {
         loop {
             let query = self.0.database.reconcile_inventory_operation(operation);
             match database_deadline(self.0.limits.database_timeout, "recover loot pickup", query).await {
@@ -145,8 +254,13 @@ impl Presence {
     }
 }
 
+/// Without a receipt, only an untouched inventory inside the window proves that nothing was saved.
+fn nothing_was_credited(unchanged: bool, since_the_write: Duration) -> bool {
+    unchanged && since_the_write < RESEND_WINDOW
+}
+
 /// `None` when it does not fit: no room in the backpack, or the balance would pass the cap.
-fn plan(played: &Played, goods: &LootGoods) -> Option<(Vec<InventoryChange>, Reply)> {
+fn plan(played: &Played, goods: &LootGoods, asked: &Outbox) -> Option<(Vec<InventoryChange>, Reply)> {
     let state = played.inventory.state.lock().ok()?;
     let character = played.character.id;
     match goods {
@@ -166,7 +280,7 @@ fn plan(played: &Played, goods: &LootGoods) -> Option<(Vec<InventoryChange>, Rep
                 expected: state.zen,
                 balance,
             });
-            Some((vec![change], Reply::Zen(u32::try_from(balance).ok()?)))
+            Some((vec![change], Reply::Zen(asked.clone())))
         }
     }
 }
@@ -184,4 +298,18 @@ fn item_cell(state: &CharacterInventory, instance: &ItemInstance) -> Option<(u8,
         .ok()?;
     let [width, height] = definition.size;
     Some((free_backpack_cell(state, Size { width, height })?, bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drop_without_a_receipt_returns_only_while_nothing_can_have_paid_it() {
+        let in_time = RESEND_WINDOW - Duration::from_millis(1);
+
+        assert!(nothing_was_credited(true, in_time));
+        assert!(!nothing_was_credited(false, in_time));
+        assert!(!nothing_was_credited(true, RESEND_WINDOW));
+    }
 }
