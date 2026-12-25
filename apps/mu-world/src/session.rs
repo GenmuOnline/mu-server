@@ -34,6 +34,7 @@ use runtime::{CloseReason, Flow, Outbox, Session};
 use tracing::error;
 
 mod exit;
+mod party;
 
 const FIRST_PLAYER: usize = 4800;
 const LAST_PLAYER: usize = 0x7fff;
@@ -528,6 +529,10 @@ impl GameSession {
             | ClientMessage::TradeCancel(_)
             | ClientMessage::TradeConfirm(_)
             | ClientMessage::TradeZenOffer(_)) => self.trade_message(message).await,
+            message @ (ClientMessage::PartyRequest(_)
+            | ClientMessage::PartyAnswer(_)
+            | ClientMessage::PartyListRequest(_)
+            | ClientMessage::PartyLeave(_)) => self.party_message(message).await,
             ClientMessage::Chat(chat) => self.chat(&chat.text).await,
             message @ (ClientMessage::TalkToNpc(_)
             | ClientMessage::CloseShop(_)
