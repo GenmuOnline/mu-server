@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod admission;
 #[cfg(test)]
+mod aid;
+#[cfg(test)]
 mod ammunition;
 #[cfg(test)]
 mod area_skills;

@@ -18,6 +18,7 @@ const NEW_PLAYER: u16 = 0x8000;
 // The low half of the class byte; the client plays the arrival of a jump with it.
 const TELEPORTED: u8 = 1;
 pub(crate) const STANDING_TURN_ACTION: u8 = 0x7a;
+const GUARDING_ACTION: u8 = 0x12;
 const NORMAL_PK: u8 = 2;
 const APPEAR_COUNT_LIMIT: usize = 255;
 const DISAPPEAR_COUNT_LIMIT: usize = (255 - 4) / 2;
@@ -75,13 +76,20 @@ pub(crate) fn packets(
         | Fact::SummonLife { .. }
         | Fact::SummonStrike { .. } => Vec::new(),
         Fact::ExperienceGained { .. } => experience_packets(&fact),
-        Fact::SkillCast { .. } => skills::skill_shown(&fact, skills, appearance),
+        Fact::SkillCast { .. } => cast_packets(&fact, skills, appearance, world),
         Fact::AreaSkillCast { .. } => skills::area_skill_shown(&fact, skills, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
         | Fact::PlayerDamaged { .. } => attack::packets(&fact, appearance),
-        Fact::Appeared { who, .. } => appearances(who, appearance, arrivals, encoding),
+        Fact::Appeared { who, .. } => {
+            let marks = |player| {
+                world
+                    .buffs(player)
+                    .map_or(0, |buffs| skills::effect_marks(skills, buffs))
+            };
+            appearances(who, appearance, arrivals, encoding, marks)
+        }
         Fact::Disappeared { who, .. } => disappearances(
             who.into_iter()
                 .filter_map(|player| appearance(player).map(|(index, _)| index)),
@@ -91,7 +99,9 @@ pub(crate) fn packets(
         } => moved(appearance(who).map(|(index, _)| index), target, facing)
             .into_iter()
             .collect(),
-        Fact::Turned { who, facing, .. } => turned(appearance(who).map(|(index, _)| index), facing),
+        Fact::Turned { who, facing, .. } => {
+            acted(appearance(who).map(|(index, _)| index), facing, STANDING_TURN_ACTION)
+        }
         Fact::WalkRefused { player, at } => world
             .facing(player)
             .and_then(|facing| moved(appearance(player).map(|(index, _)| index), at, facing))
@@ -105,10 +115,14 @@ fn appearances(
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     arrivals: Arrivals,
     encoding: TextEncoding,
+    marks: impl Fn(PlayerId) -> u32,
 ) -> Vec<Result<Packet, WriteError>> {
     let players = who
         .into_iter()
-        .filter_map(|sighting| appeared_player(sighting, &appearance, arrivals, encoding))
+        .filter_map(|sighting| {
+            let effects = marks(sighting.player);
+            appeared_player(sighting, &appearance, arrivals, (effects, encoding))
+        })
         .collect::<Vec<_>>();
     players
         .chunks(APPEAR_COUNT_LIMIT)
@@ -121,12 +135,30 @@ fn appearances(
         .collect()
 }
 
-fn turned(key: Option<u16>, facing: Direction) -> Vec<Result<Packet, WriteError>> {
+fn cast_packets(
+    fact: &Fact,
+    catalog: &SkillCatalog,
+    appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
+    world: &World,
+) -> Vec<Result<Packet, WriteError>> {
+    match fact {
+        Fact::SkillCast { to, who, skill, .. } if skills::raises_shield(catalog, skill) => {
+            // The caster's client already plays it on its own.
+            let seen = world.facing(*who).filter(|_| to != who);
+            seen.map_or_else(Vec::new, |facing| {
+                acted(appearance(*who).map(|(index, _)| index), facing, GUARDING_ACTION)
+            })
+        }
+        _ => skills::skill_shown(fact, catalog, appearance),
+    }
+}
+
+fn acted(key: Option<u16>, facing: Direction, action: u8) -> Vec<Result<Packet, WriteError>> {
     key.map(|key| {
         ActionShown {
             key,
             facing: direction_byte(facing),
-            action: STANDING_TURN_ACTION,
+            action,
         }
         .write()
     })
@@ -190,7 +222,7 @@ fn appeared_player(
     sighting: Sighting,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     arrivals: Arrivals,
-    encoding: TextEncoding,
+    (effects, encoding): (u32, TextEncoding),
 ) -> Option<PlayersAppearPlayer> {
     let (mut key, equipment) = appearance(sighting.player)?;
     if Some(sighting.player) == arrivals.newcomer {
@@ -210,7 +242,7 @@ fn appeared_player(
             class
         },
         equipment: equipment.to_vec(),
-        effects: 0,
+        effects,
         name: visible_name(sighting.player, sighting.name, encoding)?,
         target_x: sighting.target.x,
         target_y: sighting.target.y,

@@ -1,12 +1,13 @@
 //! Kills and brings back characters. Monster and player attacks reach it through `damage_player`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::{Cell, Location, MapNumber, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{ItemRemoved, Life, ObjectDied, Respawn, ZenBalance};
 
+use super::combat::Softened;
 use super::{Attachment, Client, Simulation, ToWorld};
 use crate::combat::resource_word;
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
@@ -59,6 +60,12 @@ impl Simulation {
 
     /// The only place that lowers life, so that no hit is taken twice.
     pub(super) fn damage_player(&mut self, player: PlayerId, amount: u32, cause: DeathCause) -> DamageOutcome {
+        let softened = self.soften(player, amount);
+        self.damage_softened(player, softened, cause)
+    }
+
+    /// For a blow already softened, so that what was shown is what is taken.
+    pub(super) fn damage_softened(&mut self, player: PlayerId, blow: Softened, cause: DeathCause) -> DamageOutcome {
         let Some(client) = self.clients.get_mut(&player) else {
             return DamageOutcome::Ignored;
         };
@@ -69,13 +76,15 @@ impl Simulation {
         if leaving || client.fallen.is_some() || client.death.is_none() {
             return DamageOutcome::Ignored;
         }
-        if combat.damage(amount) {
+        let paid = blow.mana.map_or_else(|| Ok(Vec::new()), |mana| combat.keep_mana(mana));
+        let killed = combat.damage(blow.amount);
+        let life = resource_word(combat.life());
+        self.send_values(player, paid);
+        if killed {
             self.kill(player, cause);
             DamageOutcome::Killed
         } else {
-            DamageOutcome::Hurt {
-                life: resource_word(combat.life()),
-            }
+            DamageOutcome::Hurt { life }
         }
     }
 
@@ -115,6 +124,8 @@ impl Simulation {
             level: death.level(),
         });
         self.announce_death(player);
+        // The world dropped the supports of the fallen.
+        self.refresh_aid(player);
         self.retire_summon(player);
     }
 
@@ -215,6 +226,9 @@ impl Simulation {
         if let Some(client) = self.clients.get_mut(&player) {
             client.combat = Some(combat);
             client.fallen = None;
+            if let Attachment::Online(connection) = &mut client.attachment {
+                connection.renewed = Instant::now();
+            }
         }
         death.inbox.revived();
         self.send_facts(facts, None);

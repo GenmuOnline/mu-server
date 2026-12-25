@@ -6,14 +6,16 @@ use thiserror::Error;
 
 use super::area::stroke_of;
 use super::combat::{Aim, Blow};
-use super::{AttackJudges, AttackRefusal, ClassKey, Map, MonsterTarget, PlayerId, SwingPace, World};
+use super::{AttackJudges, AttackRefusal, ClassKey, Map, MonsterTarget, PlayerId, SupportRefusal, SwingPace, World};
 use crate::ammunition::{NoAmmunition, Shot};
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
 use crate::skills::{AreaLimits, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
-use crate::{AttackOutcome, Attacker, Dice, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
+use crate::{
+    AttackOutcome, Attacker, CastTarget, Dice, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit,
+};
 
-const TENTHS_PER_CELL: u8 = 10;
+pub(super) const TENTHS_PER_CELL: u8 = 10;
 
 /// One request to use a skill on a monster.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,6 +90,9 @@ pub enum CastRefusal {
     /// What would also stop a basic swing.
     #[error(transparent)]
     Attack(#[from] AttackRefusal),
+    /// The support cannot reach that receiver.
+    #[error(transparent)]
+    Support(#[from] SupportRefusal),
 }
 
 /// A cast that passed every check and is paid for.
@@ -257,7 +262,7 @@ impl World {
                 to,
                 who: cast.player,
                 skill: skill.clone(),
-                target,
+                target: CastTarget::Monster(target),
                 succeeded,
             });
         }
@@ -318,6 +323,15 @@ impl<'a> Caster<'a> {
             .then(|| self.skills.get(&key.0))
             .flatten()
             .ok_or(CastRefusal::UnknownSkill)
+    }
+
+    /// The level of a held skill.
+    pub(super) fn level_of(&self, key: &SkillKey) -> u8 {
+        let listed = self.book.listed();
+        listed
+            .iter()
+            .find(|place| place.skill == *key)
+            .map_or(0, |place| place.level)
     }
 
     /// A bow skill needs the bow; with its quiver empty the cast still counts.

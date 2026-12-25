@@ -32,7 +32,7 @@ fn rules() -> MonsterRules {
     }
 }
 
-async fn with_bull_fighter() -> Arena {
+pub(super) async fn with_bull_fighter() -> Arena {
     let mut arena = Arena::new().await;
     let den = Cell { x: AT.x + 1, y: AT.y };
     let spawn = Spawn {

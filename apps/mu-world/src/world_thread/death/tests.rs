@@ -24,6 +24,7 @@ use super::DamageOutcome;
 use crate::death::{DeathCause, DeathHandle};
 use crate::dice::SystemDice;
 
+mod aid;
 mod equipment;
 mod experience;
 mod strikes;

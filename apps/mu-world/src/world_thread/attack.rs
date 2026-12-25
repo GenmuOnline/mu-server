@@ -54,7 +54,7 @@ pub(super) struct Swing {
     loaded: Option<Loaded>,
 }
 
-/// What the weapons were worth while still loaded, good until the next change of equipment.
+/// The equipment with loaded weapons, without supports, good until the next change of equipment.
 #[derive(Clone, Copy)]
 struct Loaded {
     attributes: CombatAttributes,
@@ -64,7 +64,7 @@ struct Loaded {
 impl Loaded {
     fn or_worn(loaded: Option<Self>, combat: &PlayerCombat) -> CombatAttributes {
         match loaded {
-            Some(loaded) if loaded.revision == combat.revision() => loaded.attributes,
+            Some(loaded) if loaded.revision == combat.revision() => combat.under_aid(loaded.attributes),
             _ => *combat.attributes(),
         }
     }

@@ -7,9 +7,9 @@
 | Sentido | servidor a cliente |
 | Cabecera y código | `C1 18` |
 | Estado | deducido |
-| Se manda cuando | Un personaje visible gira estando quieto con la acción 7A. |
-| Qué provoca | El cliente actualiza la orientación corporal y la postura de pie del personaje indicado. |
-| Evidencia | `docs/specs/2026-12-19-giro-en-reposo.md`, `main.exe 0x4cb750` |
+| Se manda cuando | Un personaje a la vista gira estando quieto (7A) o levanta el escudo (12). Quien levanta el escudo ya ve la acción en su propio cliente. |
+| Qué provoca | El cliente actualiza la orientación del personaje y muestra la postura o la guardia indicada. |
+| Evidencia | `docs/specs/2026-12-19-giro-en-reposo.md`, `main.exe 0x4cb750`, `GameServer 1.02i, ObjUseSkill.cpp:181-205`, `MuRet e4b5ed16, Client/src/game/Actors/In/ActionReply.cpp:48-51` |
 
 ## Campos
 
@@ -27,4 +27,12 @@ Bytes sin cifrar, de `Ejemplo construido desde el receptor original; no es una c
 
 ```text
 C1 07 18 12 C0 03 7A
+```
+
+## Ejemplo 2
+
+Bytes sin cifrar, de `Guardia de escudo de un personaje que mira al este. Ejemplo lógico sin captura.`:
+
+```text
+C1 07 18 12 C0 03 12
 ```

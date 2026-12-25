@@ -14,10 +14,10 @@ use protocol::profiles::custom_1_02_09::game::{
     Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow,
     NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply,
     PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn,
-    SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillShown, SummonLife,
-    SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm,
-    TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult,
-    TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
+    SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillCancelled, SkillShown,
+    SummonLife, SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult, TradeCancel,
+    TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen,
+    TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
     VaultZenResult, Walk, read,
 };
 
@@ -75,6 +75,32 @@ fn action_shown_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x7a]
+    );
+}
+
+#[test]
+fn action_shown_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x12]).unwrap();
+    assert_eq!(
+        ActionShown::read(&packet),
+        Ok(Some(ActionShown {
+            key: 4800,
+            facing: 3,
+            action: 18
+        }))
+    );
+}
+
+#[test]
+fn action_shown_example_2_writes_as_its_bytes() {
+    let value = ActionShown {
+        key: 4800,
+        facing: 3,
+        action: 18,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x12]
     );
 }
 
@@ -2405,6 +2431,21 @@ fn skill_attack_example_1_is_found_by_its_code() {
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::SkillAttack(SkillAttack { skill: 17, target: 692 })))
     );
+}
+
+#[test]
+fn skill_cancelled_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x06, 0x1b, 0x1c, 0x12, 0xc0]).unwrap();
+    assert_eq!(
+        SkillCancelled::read(&packet),
+        Ok(Some(SkillCancelled { skill: 28, key: 4800 }))
+    );
+}
+
+#[test]
+fn skill_cancelled_example_1_writes_as_its_bytes() {
+    let value = SkillCancelled { skill: 28, key: 4800 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x1b, 0x1c, 0x12, 0xc0]);
 }
 
 #[test]

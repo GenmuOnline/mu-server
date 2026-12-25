@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
 use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
-use game::{CombatAttributes, Wizardry};
+use game::{Buffs, CombatAttributes, Wizardry};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{LevelUp, Life, Mana};
@@ -22,13 +22,16 @@ mod tests;
 const MAXIMUM: u8 = 0xfe;
 const CURRENT: u8 = 0xff;
 
-/// Attributes of the worn equipment and what the character has now: life, mana, AG and experience.
+/// Attributes of equipment and supports, and what the character has now: life, mana, AG and experience.
 #[derive(Debug, Clone)]
 pub struct PlayerCombat {
+    /// The equipment's values with the lasting supports added.
     attributes: CombatAttributes,
+    /// Boxed so that the message that carries a joining player stays small.
+    unaided: Box<Unaided>,
     /// Absent when nothing loaded it, so that a save never writes a made-up value.
     experience: Option<u64>,
-    /// Counts the changes of `attributes`, so that values kept aside can be told apart.
+    /// Counts the changes of `gear`, so that values kept aside can be told apart.
     revision: u64,
     resources: Resources,
     /// Maximums of the same character without equipment, which potions and pools tell apart.
@@ -42,6 +45,13 @@ pub struct PlayerCombat {
     calling: Calling,
     /// Gives each skill the number its client knows it by.
     catalog: Arc<SkillCatalog>,
+}
+
+/// What `attributes` are calculated from, so that a support is never added twice.
+#[derive(Debug, Clone)]
+struct Unaided {
+    gear: CombatAttributes,
+    aid: Buffs,
 }
 
 /// What the class decides about casting.
@@ -79,6 +89,10 @@ impl PlayerCombat {
             catalog: Arc::default(),
             revision: 0,
             attributes,
+            unaided: Box::new(Unaided {
+                gear: attributes,
+                aid: Buffs::default(),
+            }),
             experience: None,
         }
     }
@@ -208,7 +222,7 @@ impl PlayerCombat {
         }
     }
 
-    /// The values calculated from the equipment worn now.
+    /// The values of the equipment worn now with the lasting supports.
     pub fn attributes(&self) -> &CombatAttributes {
         &self.attributes
     }
@@ -254,19 +268,69 @@ impl PlayerCombat {
         self.put(vitals);
     }
 
+    /// The values of the equipment worn now, without supports.
+    pub(crate) fn gear(&self) -> CombatAttributes {
+        self.unaided.gear
+    }
+
+    /// What equipment would be worth with the supports active now.
+    pub(crate) fn under_aid(&self, gear: CombatAttributes) -> CombatAttributes {
+        self.unaided.aid.boost(gear)
+    }
+
     /// Takes the attributes of new equipment and returns what the client has to be told.
-    pub(crate) fn refit(&mut self, attributes: CombatAttributes) -> Result<Vec<Packet>, WriteError> {
+    pub(crate) fn refit(&mut self, gear: CombatAttributes) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
-        if self.attributes != attributes {
+        if self.unaided.gear != gear {
             self.revision = self.revision.wrapping_add(1);
         }
+        self.unaided.gear = gear;
+        self.recalculate();
+        Shown::of(self).changes_since(before)
+    }
+
+    /// Takes the supports active now and returns what the client has to be told.
+    pub(crate) fn take_aid(&mut self, aid: Buffs) -> Result<Vec<Packet>, WriteError> {
+        let before = Shown::of(self);
+        self.unaided.aid = aid;
+        self.recalculate();
+        Shown::of(self).aid_changes_since(before)
+    }
+
+    /// Maximum life from class, level and vitality alone.
+    pub(crate) fn support_base_health(&self) -> f32 {
+        self.base_life
+    }
+
+    /// Gives back life to a standing character and tells it, even when nothing changed.
+    pub(crate) fn heal(&mut self, points: u32) -> Result<Packet, WriteError> {
+        let mut vitals = self.vitals();
+        vitals.heal(points, self.maxima().life);
+        self.put(vitals);
+        Life {
+            slot: CURRENT,
+            amount: resource_word(self.life()),
+        }
+        .write()
+    }
+
+    /// Keeps the mana a barrier left and returns what the client has to be told.
+    pub(crate) fn keep_mana(&mut self, mana: Amount) -> Result<Vec<Packet>, WriteError> {
+        let before = Shown::of(self);
+        let mut vitals = self.vitals();
+        vitals.mana = mana;
+        self.put(vitals);
+        Shown::of(self).changes_since(before)
+    }
+
+    fn recalculate(&mut self) {
+        let attributes = self.under_aid(self.unaided.gear);
         self.attributes = attributes;
         let mut vitals = self.vitals();
         vitals.life = vitals.life.min(Amount::from_single(attributes.max_health));
         vitals.mana = vitals.mana.min(Amount::from_single(attributes.max_mana));
         vitals.ag = vitals.ag.min(Amount::from_units(attributes.max_ag));
         self.put(vitals);
-        Shown::of(self).changes_since(before)
     }
 
     /// Fills life and mana to the new base of a level, which leaves a fallen character down.
@@ -422,24 +486,60 @@ impl Shown {
         }
     }
 
+    // The GameServer trims life before announcing the maximums, and mana after.
     fn changes_since(self, before: Self) -> Result<Vec<Packet>, WriteError> {
-        let life = |slot, amount| Life { slot, amount }.write();
-        let mana = |kind, mana, ag| Mana { kind, mana, ag }.write();
         let mut packets = Vec::new();
-        // The GameServer trims life before announcing the maximums, and mana after.
-        if self.life != before.life {
-            packets.push(life(CURRENT, self.life)?);
-        }
+        packets.extend(self.life_since(before)?);
+        packets.extend(self.maxima_since(before)?);
+        packets.extend(self.mana_since(before)?);
+        Ok(packets)
+    }
+
+    // A support announces the maximum before the life or mana it trims.
+    fn aid_changes_since(self, before: Self) -> Result<Vec<Packet>, WriteError> {
+        let mut packets = self.maxima_since(before)?;
+        packets.extend(self.life_since(before)?);
+        packets.extend(self.mana_since(before)?);
+        Ok(packets)
+    }
+
+    fn life_since(self, before: Self) -> Result<Option<Packet>, WriteError> {
+        let life = Life {
+            slot: CURRENT,
+            amount: self.life,
+        };
+        (self.life != before.life).then(|| life.write()).transpose()
+    }
+
+    fn maxima_since(self, before: Self) -> Result<Vec<Packet>, WriteError> {
+        let mut packets = Vec::new();
         if self.max_life != before.max_life {
-            packets.push(life(MAXIMUM, self.max_life)?);
+            let life = Life {
+                slot: MAXIMUM,
+                amount: self.max_life,
+            };
+            packets.push(life.write()?);
         }
         if (self.max_mana, self.max_ag) != (before.max_mana, before.max_ag) {
-            packets.push(mana(MAXIMUM, self.max_mana, self.max_ag)?);
-        }
-        if (self.mana, self.ag) != (before.mana, before.ag) {
-            packets.push(mana(CURRENT, self.mana, self.ag)?);
+            let mana = Mana {
+                kind: MAXIMUM,
+                mana: self.max_mana,
+                ag: self.max_ag,
+            };
+            packets.push(mana.write()?);
         }
         Ok(packets)
+    }
+
+    fn mana_since(self, before: Self) -> Result<Option<Packet>, WriteError> {
+        let mana = Mana {
+            kind: CURRENT,
+            mana: self.mana,
+            ag: self.ag,
+        };
+        ((self.mana, self.ag) != (before.mana, before.ag))
+            .then(|| mana.write())
+            .transpose()
     }
 }
 

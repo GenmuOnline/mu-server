@@ -236,7 +236,9 @@ impl Simulation {
         let Some((attributes, base)) = attributes else {
             return;
         };
-        let level = level_packet(level, unspent_stat_points, &attributes);
+        let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+        let told = combat.map_or(attributes, |combat| combat.under_aid(attributes));
+        let level = level_packet(level, unspent_stat_points, &told);
         self.send_level(player, level.map(|packet| vec![packet]));
         self.refit_player(player, attributes);
         let Some(combat) = self.clients.get_mut(&player).and_then(Client::combat_mut) else {

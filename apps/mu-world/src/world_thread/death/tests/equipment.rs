@@ -1,11 +1,13 @@
 //! A change of gear that was calculated before a level and applied after it.
 
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use game::skills::SkillBook;
-use game::{Arrival, ClassKey, Direction, MapNumber, PlayerId, Progress};
+use game::{Arrival, ClassKey, CombatAttributes, Direction, MapNumber, PlayerId, Progress, Stat};
+use game::{ExperienceWaiting, LevelPoints, PointTier, ProgressionRules, ShareMode, Strike};
 use protocol::Packet;
 use sqlx::PgPool;
 use storage::{Creation, Database, ItemId, ItemSlot, NewAccount, NewCharacter, PoolLimits};
@@ -13,13 +15,20 @@ use storage::{StoredCharacter, StoredInventory, StoredItem, StoredItemOption};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 
+use super::super::super::experience::kills_in;
+use super::super::super::stats::{StatOutcome, StatRequest};
 use super::super::super::wear::GearTracking;
-use super::super::super::{EquipmentChange, JoiningOutput, PlayerCombat, VisibleIndex};
+use super::super::super::{EquipmentChange, Experience, JoiningOutput, PlayerCombat, VisibleIndex};
+use super::aid::fortitude;
+use super::strikes::with_bull_fighter;
 use super::{AT, Arena, Hero};
 use crate::character_inventory::{CharacterInventory, SharedInventory, granted_skills};
 use crate::combat::{ag_word, resource_word};
+use crate::config::MonsterExperienceLimits;
 use crate::death::DeathHandle;
+use crate::dice::SystemDice;
 use crate::live_character::LiveCharacter;
+use crate::monster_experience::tests::custom;
 use crate::profile::items::appearance_equipment;
 
 const TRIPLE_SHOT_ADDED: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 0xfe, 0, 24, 0];
@@ -273,4 +282,121 @@ async fn a_level_reached_alive_tells_each_current_value_once(pool: PgPool) {
         current_resources(&arena, hero.player),
         "{told:x?}"
     );
+}
+
+fn combat_values(arena: &Arena, player: PlayerId) -> CombatAttributes {
+    let combat = arena.sim.clients[&player].combat.as_ref().expect("combat");
+    *combat.attributes()
+}
+
+fn maximum_life(maximum: f32) -> Vec<u8> {
+    let [high, low] = resource_word(maximum).to_be_bytes();
+    vec![0xc1, 7, 0x26, 0xfe, high, low, 0]
+}
+
+#[sqlx::test]
+async fn a_level_reached_under_fortitude_tells_the_raised_maximum(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, ..) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    let player = hero.player;
+    arena.buff(player, &fortitude());
+
+    arena.sim.reach_level(player, 2, 5);
+
+    let told = told_from_the_level(&mut hero, &arena).await;
+    let raised = combat_values(&arena, player).max_health;
+    assert!(raised > arena.sim.gear_attributes(player).expect("gear values").max_health);
+    let level = told.first().expect("the level");
+    assert_eq!(level[8..10], resource_word(raised).to_le_bytes(), "{told:x?}");
+    assert!(told.contains(&maximum_life(raised)), "{told:x?}");
+}
+
+#[sqlx::test]
+async fn a_vitality_point_under_fortitude_tells_the_raised_maximum(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, ..) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    let player = hero.player;
+    arena.sim.world.set_maximum_stat_value(u16::MAX);
+    let unspent = Progress {
+        level: 1,
+        experience: 0,
+        unspent_stat_points: 5,
+    };
+    assert!(arena.sim.world.set_progress(player, unspent));
+    arena.buff(player, &fortitude());
+    let before = combat_values(&arena, player).max_health;
+    let (reply, mut outcome) = oneshot::channel();
+
+    arena.sim.handle_stat_point(StatRequest {
+        player,
+        player_index: 1,
+        stat: Stat::Vitality,
+        reply,
+    });
+
+    assert!(matches!(outcome.try_recv(), Ok(StatOutcome::Spent(_))));
+    let raised = combat_values(&arena, player).max_health;
+    assert!(raised > before);
+    hero.expects(&maximum_life(raised)).await;
+}
+
+/// Has `player` kill the monster beside them and leaves its proposal for the next turn to apply.
+fn propose_a_level(arena: &mut Arena, player: PlayerId) {
+    let budget = MonsterExperienceLimits::default();
+    let body = "local member = kill.contributions[1]
+         return { shares = { { recipient = member.recipient, base_experience = 100000 } } }";
+    let rule = custom("level-as-fortitude-ends", body, &budget).expect("a valid rule");
+    let (experience, mut jobs, replies) = Experience::new(Arc::new(rule), &budget);
+    arena.sim.experience = Some(experience);
+    let points = LevelPoints::new(vec![PointTier {
+        from_level: 2,
+        points: 5,
+    }]);
+    let rules = ProgressionRules {
+        maximum_level: 400,
+        maximum_stat_value: 64_000,
+        stat_points: [(ClassKey("fairy_elf".into()), points.expect("covers level two"))].into(),
+    };
+    // Long enough for the proposal to be in time when the support ends.
+    let waiting = ExperienceWaiting {
+        capacity: NonZeroUsize::MIN,
+        wait: Duration::from_secs(120),
+    };
+    arena.sim.world.set_progression_rules(rules, waiting);
+    let aim = arena.sim.world.monster_at(player, 1).expect("the monster");
+    let strike = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 10_000,
+    };
+    let mut facts = Vec::new();
+    let struck = arena.sim.world.strike_monster(aim, strike, arena.sim.now, &mut facts);
+    struck.expect("an applied blow");
+    arena.sim.request_experience(kills_in(&facts).collect());
+    let mut dice = SystemDice::from_system().expect("dice");
+    let reply = jobs.try_recv().expect("a queued kill").evaluate(&mut dice);
+    assert!(replies.send(reply).is_ok(), "the world reads replies");
+}
+
+#[sqlx::test]
+async fn a_level_in_the_turn_fortitude_ends_is_told_without_it(pool: PgPool) {
+    let mut arena = with_bull_fighter().await;
+    let (mut hero, ..) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    let player = hero.player;
+    let unraised = combat_values(&arena, player).max_health;
+    arena.buff(player, &fortitude());
+    propose_a_level(&mut arena, player);
+
+    arena.sim.turn(Duration::from_secs(60));
+
+    let told = told_from_the_level(&mut hero, &arena).await;
+    let bare = arena.sim.gear_attributes(player).expect("gear values");
+    assert_eq!(bare.level, 2);
+    assert_eq!(combat_values(&arena, player).max_health, bare.max_health);
+    let level = told.first().expect("the level");
+    assert_eq!(level[8..10], resource_word(bare.max_health).to_le_bytes(), "{told:x?}");
+    let at = |bytes: &[u8]| hero.seen.windows(bytes.len()).position(|window| window == bytes);
+    let ended = at(&maximum_life(unraised)).expect("the end of fortitude");
+    assert!(Some(ended) < at(level), "{:x?}", hero.seen);
 }

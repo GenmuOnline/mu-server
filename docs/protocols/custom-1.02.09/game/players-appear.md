@@ -8,8 +8,8 @@
 | Cabecera y código | `C2 12` |
 | Estado | deducido |
 | Se manda cuando | Uno o más jugadores entran a la vista de otro. |
-| Qué provoca | El cliente dibuja los jugadores con registros de 44 bytes. El bit 15 de la clave indica que el jugador acaba de llegar. El nibble bajo de class_and_state vale 0 en una aparición normal; 1 ejecuta teleport. El nibble alto conserva la clase. |
-| Evidencia | `docs/specs/evidencia/gameserver.md`, `docs/specs/2026-12-19-aparicion-sin-teleport.md`, `main.exe 0x4c8860` |
+| Qué provoca | El cliente dibuja los jugadores con registros de 44 bytes. El bit 15 de la clave indica que el jugador acaba de llegar. El nibble bajo de class_and_state vale 0 en una aparición normal. El valor 1 ejecuta teleport. El nibble alto conserva la clase. El campo effects reúne las marcas activas en hexadecimal. La barrera usa 0100, la defensa de la elfa 0008, el daño 0004, la fortaleza 0010 y el aumento de crítico 0800. |
+| Evidencia | `docs/specs/evidencia/gameserver.md`, `docs/specs/2026-12-19-aparicion-sin-teleport.md`, `main.exe 0x4c8860`, `MuRet e4b5ed16, Client/src/game/Protocol/Actors/Viewport.cpp:92-109 y Client/src/game/Skills/In/SkillReplies.cpp:812-876` |
 
 ## Campos
 

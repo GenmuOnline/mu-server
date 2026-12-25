@@ -325,11 +325,26 @@ En el juego, un Dark Lord puede llevar un escudo o un arma con habilidad. La pie
 
 ### Lo que trae la tarea 24
 
-Son siete: `heal`, `greater_defense`, `greater_damage`, `greater_fortitude`, `soul_barrier`, `defense` e `increase_critical_damage`. Llegan los datos y las reglas del mundo: quién puede recibirlas, qué dan y cuánto duran (`World::support`).
+El jugador elige una habilidad de su lista y señala a un personaje con el [pedido `19`](../protocols/custom-1.02.09/game/skill-attack.md). Para usarla sobre sí mismo señala su propio número. La sesión identifica al destinatario al poner el pedido en cola y vuelve a comprobarlo en el turno. Ambos tienen que seguir vivos y conectados. El otro jugador tiene que estar a la vista, en el mismo mapa y dentro del alcance de la habilidad. Si cualquiera de los dos muere, se desconecta o cambia de mapa, el pedido queda sin efecto aunque regrese antes del turno. Un pedido anterior a la confirmación del ingreso o la reaparición se descarta sin gastar maná ni AG.
 
-- **Ningún jugador puede lanzarlas todavía.** La sesión, los paquetes y el cobro de maná y AG no están. `World::support` no comprueba el alcance, ni que quien lanza tenga la habilidad.
-- **Ningún ítem las enseña ni las otorga,** así que el arranque avisa por las siete.
-- **Un efecto por habilidad, y sin daño a la vez.** `heal`, `raise_defense` y `raise_damage` piden `target = ally`. Los otros cuatro piden `self` hasta que haya grupos.
+Al volver durante la gracia, el jugador usa el número de su nueva conexión para curarse. Los demás siguen usando el número que ven en el mundo. Cada uno recibe la [animación](../protocols/custom-1.02.09/game/skill-shown.md) con los números que conoce.
+
+| Habilidad | Quién la recibe ahora | Qué ve el jugador |
+|---|---|---|
+| `heal` | La elfa u otro jugador a seis celdas o menos | La vida actual, incluso si ya estaba al máximo. Con 200 de energía y habilidad de nivel 0 recupera hasta 45 puntos. |
+| `greater_defense`, `greater_damage` | La elfa u otro jugador a seis celdas o menos | La mejora dura 60 segundos. Otro lanzamiento reemplaza el aporte y renueva el plazo. |
+| `soul_barrier` | Quien la lanza | El golpe muestra el daño reducido y se actualiza el maná gastado al absorberlo. |
+| `greater_fortitude` | Quien la lanza | Sube el máximo de vida. Al vencer, baja el máximo y se recorta la vida que lo exceda. |
+| `defense` | Quien tiene el escudo con la opción de habilidad en la mano izquierda | El cliente propio hace el gesto. Los demás reciben la [acción de guardia](../protocols/custom-1.02.09/game/action-shown.md). |
+| `increase_critical_damage` | Quien la lanza | Aumenta el máximo de daño de la mano izquierda durante 60 segundos. La probabilidad de crítico sigue igual. |
+
+La sesión cobra el maná y el AG de una sola vez. El jugador sin recursos pierde el turno de ataque, conserva ambos saldos y no produce el efecto. Las mejoras se calculan sobre el equipo actual. Al subir de nivel se recupera la vida hasta el máximo base y sigue vigente el máximo temporal ([F52 y F103](evidencia/etapa-4.md)). Morir o salir del mundo borra las mejoras. Durante la gracia de desconexión el reloj sigue corriendo.
+
+Quien entra en vista recibe las marcas de los efectos activos en [`12`](../protocols/custom-1.02.09/game/players-appear.md). El vencimiento se avisa al jugador y a quienes lo ven mediante [`1B`](../protocols/custom-1.02.09/game/skill-cancelled.md). La guardia del escudo termina en el cliente sin ese aviso.
+
+**Cómo probarlas.** Las [pruebas de sesión](../../apps/mu-world/tests/behavior/aid.rs) usan personajes con habilidades aprendidas y una copia de la generación para probar el escudo. El catálogo inicial aún no trae los ítems de estas siete habilidades. Los escudos, pergaminos y orbes corresponden a [E9](planes/2026-12-24-catalogo-de-datos.md#e9-los-datos).
+
+- **Un efecto por habilidad.** La curación y los aumentos de defensa y daño de la elfa piden `target = ally`. La guardia del escudo protege a quien lo lleva. Barrera, fortaleza y aumento de crítico usan `self` hasta que haya grupos.
 - **Un nivel de habilidad de más de 7 cuenta como 0** (F101).
 - **Al cargar se mira lo máximo que pueden dar las duraciones y el porcentaje de `reduce_damage`,** por clase: nivel de habilidad 7 y cada atributo en 65.535. Una duración que aun así da 0 es un error. Si la habilidad no tiene clases, se miran los términos comunes.
 - **El porcentaje de `reduce_damage` no puede pasar de 100** con esos mismos máximos, aunque crezca con el nivel o un atributo.
