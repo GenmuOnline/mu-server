@@ -5,7 +5,7 @@ use sqlx::PgPool;
 
 use super::table::{
     ANNA, BRUNO, CARLA, DARIO, ENDED, Who, come_back, expect_party, expect_told, gather, invitation_from, invite, join,
-    list_of, remove, run, run_with_short_grace, seed_all, told,
+    list_of, remove, result, run, run_with_short_grace, seed_all, told,
 };
 use crate::program::Running;
 use crate::world::Player;
@@ -123,10 +123,9 @@ async fn a_member_who_is_not_the_leader_cannot_invite(pool: PgPool) {
     join(&mut anna, &mut bruno, &mut [], &THREE[..2]).await;
 
     invite(&mut bruno, carla.key).await;
-    bruno.client.send(Packet::short(0x42, &[]).unwrap()).await;
-    // A refusal may be told to the member first.
-    while told(&mut bruno).await.code() != 0x42 {}
 
+    assert_eq!(told(&mut bruno).await.as_bytes(), result(0));
+    expect_party(&mut bruno, &THREE[..2]).await;
     expect_party(&mut carla, &[]).await;
     join(&mut anna, &mut carla, &mut [&mut bruno], &THREE).await;
 }

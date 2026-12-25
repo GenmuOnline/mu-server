@@ -4,6 +4,7 @@ use protocol::profiles::custom_1_02_09::game::PlayersAppear;
 use protocol::{Packet, TextEncoding};
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
 use crate::support::{Client, delay_resources};
@@ -49,6 +50,32 @@ pub(super) async fn run(pool: &PgPool, label: &str) -> Running {
 pub(super) async fn run_with_short_grace(pool: &PgPool, label: &str) -> Running {
     let presence = "[presence]\nleave_seconds = 1\nreconnect_seconds = 1";
     start(pool, label, presence, delay_resources).await
+}
+
+/// A world whose invitations stand for one second. The generation has to live as long as the world.
+pub(super) async fn run_with_short_invitations(pool: &PgPool, label: &str) -> (Generation, Running) {
+    let generation = Generation::copy(label);
+    let profile = include_str!("../../../../../generations/season-1/profiles/repack-1.02i.toml");
+    assert!(profile.contains("invitation_seconds = 5"));
+    let shortened = profile.replace("invitation_seconds = 5", "invitation_seconds = 1");
+    generation.write("profiles/repack-1.02i.toml", &shortened);
+    let presence = "[presence]\nleave_seconds = 1";
+    let running = start(pool, label, presence, |config| {
+        delay_resources(generation.apply(config))
+    })
+    .await;
+    (generation, running)
+}
+
+/// The chat notice that names the other side of a new party.
+pub(super) fn joined_notice(other: Who) -> Vec<u8> {
+    let text = format!("Voce esta em party com {} ", other.name);
+    let length = u8::try_from(13 + text.len() + 1).unwrap();
+    let mut notice = vec![0xc1, length, 0x0d, 1];
+    notice.extend([0; 9]);
+    notice.extend(text.as_bytes());
+    notice.push(0);
+    notice
 }
 
 /// In the world, once it and those already there who are near have been told of each other.

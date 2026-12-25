@@ -5,7 +5,8 @@ use sqlx::PgPool;
 
 use super::table::{
     ANNA, BRUNO, CARLA, DARIO, ELENA, FABIO, GINA, accept, come_back, expect_party, expect_party_after_results,
-    expect_told, gather, invitation_from, invite, join, list_of, refuse, result, run, seed_all, told,
+    expect_told, gather, invitation_from, invite, join, joined_notice, list_of, refuse, result, run,
+    run_with_short_invitations, seed_all, told,
 };
 use crate::world::Player;
 
@@ -218,4 +219,37 @@ async fn a_sixth_member_is_refused_when_it_accepts(pool: PgPool) {
         expect_told(member, &party).await;
     }
     expect_party(&mut fabio, &[]).await;
+}
+
+#[sqlx::test]
+async fn an_expired_invitation_is_answered_busy_and_can_be_made_again(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO]).await;
+    let (_generation, running) = run_with_short_invitations(&pool, "party-expiry").await;
+    let [mut anna, mut bruno] = gather(&running, [ANNA, BRUNO]).await;
+    invite(&mut anna, bruno.key).await;
+    expect_invitation(&mut bruno, anna.key).await;
+
+    expect_result(&mut anna, 0).await;
+
+    accept(&mut bruno, anna.key).await;
+    expect_party_after_results(&mut bruno, &[]).await;
+    expect_party(&mut anna, &[]).await;
+    join(&mut anna, &mut bruno, &mut [], &[(0, ANNA), (1, BRUNO)]).await;
+}
+
+#[sqlx::test]
+async fn a_new_party_names_the_other_player_in_a_notice_before_the_list(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO]).await;
+    let running = run(&pool, "party-notice").await;
+    let [mut anna, mut bruno] = gather(&running, [ANNA, BRUNO]).await;
+    invite(&mut anna, bruno.key).await;
+    expect_invitation(&mut bruno, anna.key).await;
+
+    accept(&mut bruno, anna.key).await;
+
+    let party = list_of(&[(0, ANNA), (1, BRUNO)]);
+    for (player, other) in [(&mut anna, BRUNO), (&mut bruno, ANNA)] {
+        assert_eq!(player.client.receive().await.as_bytes(), joined_notice(other));
+        assert_eq!(player.client.receive().await.as_bytes(), party);
+    }
 }
