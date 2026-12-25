@@ -2,7 +2,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use game::skills::SkillCatalog;
+use game::skills::{SkillCatalog, SkillKey};
 
 use game::{Cell, Direction, Fact, GroundIdentity, GroundSighting, PlayerId, World};
 use protocol::profiles::WriteError;
@@ -71,6 +71,9 @@ impl<'a> Deliveries<'a> {
             teleported: None,
         }
     }
+
+    /// Tells a player and those who see them which lasting skills are over.
+    pub(super) fn aid_ended(&mut self, _world: &World, _player: PlayerId, _skills: &[SkillKey]) {}
 
     pub(super) fn showing_teleport_of(&mut self, player: PlayerId) {
         self.teleported = Some(player);
@@ -278,6 +281,9 @@ fn observer_movement(fact: &Fact) -> Option<(PlayerId, Cell, Direction)> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod effect_tests;
 
 #[cfg(test)]
 mod tests {
