@@ -14,6 +14,16 @@ lifetime_seconds = 60
 priority_seconds = 0
 lifetime_seconds = 30
 
+[loot.monsters] # The draws of the 1.02i; the item lists arrive with the equipment that can be worn.
+common_threshold = 70 # Over the ItemRate of the species, before the common chance rate.
+excellent_one_in = 60
+zen_threshold = 10 # A roll of the MoneyRate below this leaves the ordinary pile.
+zen_extra = 7.0 # Added to the ordinary pile after its percent.
+extra_zen = { one_in = 400, remainder = 1, offset_from = -2, offset_count = 3 } # Four piles around the death.
+common_options = { skill_below = 6, luck_below = 4 }
+excellent_options = { skill_below = 100, luck_below = 1 }
+additional = [{ below = 4, grade = 3 }, { below = 8, grade = 2 }, { below = 12, grade = 1 }]
+
 [monsters]
 decision_milliseconds = 500 # How often a monster may decide, as 1.02i does.
 path_step_milliseconds = 300 # How often walks in progress are checked.
