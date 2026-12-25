@@ -283,8 +283,17 @@ async fn a_scroll_is_not_spent_on_a_level_held_back_by_a_debt(pool: PgPool) -> T
 async fn wizard_leveled_under_a_debt(pool: &PgPool, config: Config) -> TestResult<(Server, Simulation, Wire)> {
     let (server, simulation, address, _) = start_beside_a_still_monster(pool, config).await?;
     let mut wizard = login(address, "Player", 1).await;
-    send(&mut wizard, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
-    assert_eq!(&receive(&mut wizard).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    create_wizard_owing_a_level(pool, &mut wizard).await?;
+    let monster = enter_beside_the_monster(&mut wizard).await?;
+    server.presence.give_up_zen_for_test("Knight").await;
+    swing_until_paid(&mut wizard, monster).await?;
+    Ok((server, simulation, wizard))
+}
+
+/// A Dark Wizard one monster away from level 2, carrying Zen and the scroll of Fire Ball.
+async fn create_wizard_owing_a_level(pool: &PgPool, client: &mut Wire) -> TestResult {
+    send(client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
     sqlx::query(
         "UPDATE characters SET class = 'dark_wizard', energy = 40, position_x = 178, position_y = 116,
          strength = 2000, agility = 2000, zen = $1 WHERE name = 'Knight'",
@@ -298,18 +307,7 @@ async fn wizard_leveled_under_a_debt(pool: &PgPool, config: Config) -> TestResul
     )
     .execute(pool)
     .await?;
-    // A wizard is listed with its starting skill, so the knight's selection helper does not fit.
-    send(&mut wizard, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
-    let monster = receive_matching_code(&mut wizard, 0x13).await?;
-    let monster = [monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]];
-    server.presence.give_up_zen_for_test("Knight").await;
-    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
-    for _ in 0..5 {
-        send(&mut wizard, swing.clone()).await;
-    }
-    receive_matching_code(&mut wizard, 0x16).await?;
-
-    Ok((server, simulation, wizard))
+    Ok(())
 }
 
 #[sqlx::test]
@@ -500,10 +498,19 @@ async fn seed_wizard_whose_level_writes(pool: &PgPool, on_write: &str) -> Result
 
 /// Enters the world and returns once the monster beside it paid its experience.
 async fn fell_the_monster(client: &mut Wire) -> TestResult {
+    let monster = enter_beside_the_monster(client).await?;
+    swing_until_paid(client, monster).await
+}
+
+/// Selects the character, listed with its skills, and returns the number of the monster it sees.
+async fn enter_beside_the_monster(client: &mut Wire) -> TestResult<[u8; 2]> {
     send(client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
     let monster = receive_matching_code(client, 0x13).await?;
-    let monster = [monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]];
-    let swing = Packet::short(0xd7, &[monster[0], monster[1], 0x78, 3])?;
+    Ok([monster.as_bytes()[5] & 0x7f, monster.as_bytes()[6]])
+}
+
+async fn swing_until_paid(client: &mut Wire, [high, low]: [u8; 2]) -> TestResult {
+    let swing = Packet::short(0xd7, &[high, low, 0x78, 3])?;
     for _ in 0..5 {
         send(client, swing.clone()).await;
     }
