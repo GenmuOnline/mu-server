@@ -52,7 +52,7 @@ fn announced() -> (Arena, Worker) {
     (arena, worker)
 }
 
-fn mana(arena: &Arena) -> u16 {
+fn mana(arena: &Arena) -> u32 {
     let combat = arena.sim.clients[&arena.hero].combat.as_ref().expect("combat");
     combat.vitals().mana.units()
 }
