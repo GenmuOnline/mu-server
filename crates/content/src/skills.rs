@@ -14,6 +14,7 @@ use serde::de::{self, MapAccess, Unexpected, Visitor};
 use serde::{Deserialize, Deserializer};
 use toml::Spanned;
 
+use crate::monsters::is_key;
 use crate::requirements;
 use crate::vip::valid_key;
 use crate::{ClassData, ContentError, FileError, Source};
@@ -59,7 +60,7 @@ struct SkillRecord {
     damage: Option<DamageRecord>,
     #[serde(default)]
     effects: Vec<EffectRecord>,
-    summons: Option<String>,
+    summons: Option<Spanned<String>>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -337,9 +338,7 @@ impl SkillRecord {
             (None, [effect], None) => Reading { classes, admitted }
                 .action(effect, self.target.into())
                 .map_err(wrong),
-            (None, [], Some(monster)) if matches!(self.target, TargetRecord::Caster {}) => Ok(SkillAction::Summon {
-                monster: monster.clone(),
-            }),
+            (None, [], Some(monster)) if matches!(self.target, TargetRecord::Caster {}) => summon(monster, source, key),
             (None, [], Some(_)) => Err(wrong("a summon needs target kind \"self\"".to_owned())),
             _ => Err(wrong(
                 "needs either damage, one effect or a monster to summon".to_owned(),
@@ -371,6 +370,16 @@ impl SkillRecord {
             },
         })
     }
+}
+
+/// Whether some monster has the key is only known once the population arrives.
+fn summon(monster: &Spanned<String>, source: &Source, key: &str) -> Result<SkillAction, ContentError> {
+    let name = monster.get_ref();
+    if !is_key(name) {
+        let problem = format!("skill {key:?}: summons = {name:?} is not a monster key");
+        return Err(source.wrong(monster, problem));
+    }
+    Ok(SkillAction::Summon { monster: name.clone() })
 }
 
 impl QuantityTerms {

@@ -191,6 +191,39 @@ fn a_summon_that_takes_another_target_is_rejected_with_its_line() {
     );
 }
 
+/// Season 1 with one more summon skill, which names this monster.
+fn with_stray_summon(monster: &str) -> impl FnOnce(String) -> String {
+    let stray = format!(
+        "[skills.stray_summon]\nclient = {{ number = 200 }}\nclasses = [\"fairy_elf\"]\n\
+         target = {{ kind = \"self\" }}\nsummons = \"{monster}\"\n"
+    );
+    move |text| format!("{text}\n{stray}")
+}
+
+#[test]
+fn a_summon_of_a_malformed_monster_key_is_rejected_with_its_skill_and_field() {
+    for monster in ["", "Goblin", "my-assassin", "goblin "] {
+        let error = error_after("skills.toml", with_stray_summon(monster)).unwrap();
+
+        assert!(
+            error.contains("skills.toml:")
+                && error.contains("\"stray_summon\"")
+                && error.contains("summons")
+                && error.contains(&format!("{monster:?}")),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_summon_takes_any_key_a_monster_can_have() {
+    for monster in ["my_assassin", "9_lives", "_guard"] {
+        let error = error_after("skills.toml", with_stray_summon(monster)).unwrap();
+
+        assert_eq!(error, "the generation loaded", "{monster:?}");
+    }
+}
+
 #[test]
 fn only_the_dark_wizard_is_born_with_a_skill() {
     let season = season().unwrap();

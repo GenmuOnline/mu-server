@@ -110,7 +110,7 @@ impl Generation {
 }
 
 impl Generation {
-    /// Refuses monsters that lack one some skill summons: an elf would pay for nothing.
+    /// Every skill that summons needs its monster among these, or no elf could ever call it.
     pub(crate) fn check_summonable(&self, path: PathBuf, monsters: &[MonsterKind]) -> Result<(), ContentError> {
         // A world with no monster at all is judged by whoever requires some.
         if monsters.is_empty() {
@@ -128,7 +128,10 @@ impl Generation {
         let Some((key, monster)) = missing else {
             return Ok(());
         };
-        let reason = format!("skill {key:?} summons {monster:?}, which no monster defines");
+        let reason = format!(
+            "skill {key:?}: summons = {monster:?} names no published monster; \
+             set summons to the key under which it is published"
+        );
         Err(unlocated(path, reason))
     }
 }

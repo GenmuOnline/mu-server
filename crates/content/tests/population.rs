@@ -181,6 +181,37 @@ fn a_summoned_monster_is_found_by_key_and_not_by_number() -> io::Result<()> {
 }
 
 #[test]
+fn a_renamed_summoned_species_is_recovered_by_naming_its_key() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let skill = SUMMON.replace("goblin", "assassin");
+    fixture.write("content/skills.toml", &skill)?;
+    let renamed = MONSTER
+        .replace("bull_fighter", "my_assassin")
+        .replace("\"number\":0", "\"number\":21");
+    let monsters = list(&[MONSTER, &renamed]);
+
+    let mut generation = fixture.load().expect("monsters have not arrived yet");
+
+    let refused = generation.apply_population(&monsters, &list(&[ROW]));
+
+    let reason = refused.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        reason.contains("\"summon_assassin\"") && reason.contains("summons = \"assassin\""),
+        "{reason}"
+    );
+    assert!(reason.contains("the key under which it is published"), "{reason}");
+    fixture.write(
+        "content/skills.toml",
+        &skill.replace("summons = 'assassin'", "summons = 'my_assassin'"),
+    )?;
+    let mut generation = fixture.load().expect("valid generation");
+    generation
+        .apply_population(&monsters, &list(&[ROW]))
+        .expect("the skill names the key of the population");
+    Ok(())
+}
+
+#[test]
 fn monster_files_without_a_summoned_monster_are_refused() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/skills.toml", SUMMON)?;
