@@ -484,36 +484,7 @@ async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: Pg
     player.client.receive().await;
     player.client.receive().await;
     player.client.expect_empty_skill_list().await;
-    let mut first_lock = pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM items FOR UPDATE")
-        .execute(&mut *first_lock)
-        .await
-        .unwrap();
-    player
-        .client
-        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], 12]).unwrap())
-        .await;
-    wait_for_item_waiters(&pool, 1).await;
-    let other_pool = pool.clone();
-    let second_lock = tokio::spawn(async move {
-        let mut transaction = other_pool.begin().await.unwrap();
-        sqlx::query("SELECT id FROM items FOR UPDATE /* receipt-delay */")
-            .execute(&mut *transaction)
-            .await
-            .unwrap();
-        transaction
-    });
-    wait_for_item_waiters(&pool, 2).await;
-    first_lock.commit().await.unwrap();
-    let second_lock = tokio::time::timeout(crate::support::WAIT, second_lock)
-        .await
-        .unwrap()
-        .unwrap();
-    let location: String = sqlx::query_scalar("SELECT location FROM items")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(location, "ground");
+    let second_lock = hold_drop_receipt(&pool, &mut player, 12).await;
     player.client.expect_silence(std::time::Duration::from_secs(6)).await;
     player
         .client
@@ -554,6 +525,56 @@ async fn a_committed_drop_waits_for_its_receipt_without_sending_failure(pool: Pg
         .client
         .expect_silence(std::time::Duration::from_millis(300))
         .await;
+}
+
+#[sqlx::test]
+async fn a_point_spent_while_an_equipped_drop_awaits_its_receipt_keeps_its_maximums(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points=1 WHERE name='Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO items (character_id, location, slot, definition, level, durability) SELECT id, 'equipment', 0, 'small_axe', 0, 18 FROM characters WHERE name = 'Knight'").execute(&pool).await.unwrap();
+    let world = start(&pool, "ground-receipt-point", "", crate::support::delay_resources).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.select("Knight").await;
+    player.client.receive().await;
+    player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
+    let second_lock = hold_drop_receipt(&pool, &mut player, 0).await;
+
+    player.client.send(Packet::short(0xf3, &[6, 2]).unwrap()).await;
+    let (mut max_life, mut max_ag) = (110, 25);
+    loop {
+        let packet = player.client.receive().await;
+        note_maximums(packet.as_bytes(), &mut max_life, &mut max_ag);
+        if packet.code() == 0xf3 {
+            assert_eq!(packet.as_bytes(), [0xc1, 10, 0xf3, 6, 0x12, 0, 113, 0, 26, 0]);
+            break;
+        }
+    }
+    assert_eq!((max_life, max_ag), (113, 26));
+
+    second_lock.commit().await.unwrap();
+    // The world takes the new equipment before the drop is answered.
+    loop {
+        let packet = player.client.receive().await;
+        note_maximums(packet.as_bytes(), &mut max_life, &mut max_ag);
+        if packet.code() == 0x23 {
+            assert_eq!(packet.as_bytes(), [0xc1, 5, 0x23, 1, 0]);
+            break;
+        }
+    }
+    assert_eq!((max_life, max_ag), (113, 26), "the drop must not undo the spent point");
+}
+
+/// Follows the maximum life and AG that the client was last told.
+fn note_maximums(packet: &[u8], life: &mut u16, ag: &mut u16) {
+    match *packet {
+        [0xc1, _, 0x26, 0xfe, high, low, ..] => *life = u16::from_be_bytes([high, low]),
+        [0xc1, _, 0x27, 0xfe, _, _, high, low] => *ag = u16::from_be_bytes([high, low]),
+        _ => {}
+    }
 }
 
 #[sqlx::test]
@@ -753,6 +774,42 @@ async fn wait_for_cleanup_waiter(pool: &PgPool, lock_pid: i32) {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     }).await.expect("expiry is waiting on the durable item row");
+}
+
+/// Commits a drop from `slot` and returns the lock that keeps its receipt unread.
+async fn hold_drop_receipt(pool: &PgPool, player: &mut Player, slot: u8) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut first_lock = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM items FOR UPDATE")
+        .execute(&mut *first_lock)
+        .await
+        .unwrap();
+    player
+        .client
+        .send(Packet::encrypted_short(0x23, &[OPEN_CELL[0], OPEN_CELL[1], slot]).unwrap())
+        .await;
+    wait_for_item_waiters(pool, 1).await;
+    let other_pool = pool.clone();
+    // Queued behind the transfer, so that it commits and its receipt cannot be read.
+    let second_lock = tokio::spawn(async move {
+        let mut transaction = other_pool.begin().await.unwrap();
+        sqlx::query("SELECT id FROM items FOR UPDATE /* receipt-delay */")
+            .execute(&mut *transaction)
+            .await
+            .unwrap();
+        transaction
+    });
+    wait_for_item_waiters(pool, 2).await;
+    first_lock.commit().await.unwrap();
+    let second_lock = tokio::time::timeout(crate::support::WAIT, second_lock)
+        .await
+        .unwrap()
+        .unwrap();
+    let location: String = sqlx::query_scalar("SELECT location FROM items")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(location, "ground");
+    second_lock
 }
 
 async fn wait_for_item_waiters(pool: &PgPool, count: i64) {
