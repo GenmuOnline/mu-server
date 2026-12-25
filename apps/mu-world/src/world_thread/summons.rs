@@ -84,6 +84,13 @@ pub(super) fn blows_in(facts: &[Fact]) -> Vec<(MonsterId, MonsterTarget)> {
 }
 
 impl Simulation {
+    /// Takes the owner's summon out at once: a return before the next pulse would keep it.
+    pub(super) fn retire_summon(&mut self, owner: PlayerId) {
+        let mut facts = Vec::new();
+        self.world.dismiss(owner, &mut facts);
+        self.send_facts(facts, None);
+    }
+
     /// Lands each blow for its owner; the deaths start what this turn's movements add to.
     pub(super) fn land_summon_blows(&mut self, orders: Vec<(MonsterId, MonsterTarget)>) -> Moved {
         let mut facts = Vec::new();
