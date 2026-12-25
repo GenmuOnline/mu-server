@@ -26,7 +26,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::cast::CastRequest;
 use super::super::{
-    AttackRules, Connection, Features, JoiningOutput, Simulation, ToWorld, VisibleIndex, WorldLimits, simulation,
+    Attachment, AttackRules, Connection, Features, JoiningOutput, Simulation, ToWorld, VisibleIndex, WorldLimits,
+    simulation,
 };
 use super::Deliveries;
 use crate::combat::PlayerCombat;
@@ -155,16 +156,18 @@ impl Stage {
         }
     }
 
-    /// Loses the connection and returns on another one, which greets with `index`.
-    async fn come_back(&mut self, viewer: &mut Viewer, index: u16) {
+    /// Loses the connection and returns on another one; tells when that one was being introduced.
+    async fn come_back(&mut self, viewer: &mut Viewer, index: u16) -> Instant {
         self.sim.detach(viewer.player);
         viewer.socket = TcpStream::connect(self.address).await.expect("connect");
         viewer.seen.clear();
         let outbox = self.outboxes.recv().await.expect("outbox");
         let connection = Connection::new(index, outbox);
         let (attached, _position) = oneshot::channel();
-        let introduce = Box::new(|_, _: &Outbox| true);
+        let (introducing, introduced) = std::sync::mpsc::channel();
+        let introduce = Box::new(move |_, _: &Outbox| introducing.send(Instant::now()).is_ok());
         assert!(self.sim.reattach(viewer.player, connection, introduce, attached));
+        introduced.try_recv().expect("introduced")
     }
 
     /// Gives a joined player 100 mana and the ward, which lasts and costs 10.
@@ -189,6 +192,15 @@ impl Stage {
             command: None,
         };
         assert!(self.sim.world.set_stats(player, points));
+    }
+
+    /// Marks the player's life as starting now, as standing up does.
+    fn renew(&mut self, player: PlayerId) {
+        let client = self.sim.clients.get_mut(&player).expect("joined");
+        let Attachment::Online(connection) = &mut client.attachment else {
+            panic!("online");
+        };
+        connection.renewed = Instant::now();
     }
 
     /// One turn with the ward cast by the connection `own` on whoever it numbers `target`.
@@ -535,16 +547,50 @@ async fn the_number_left_behind_no_longer_names_the_returned_player_to_themselve
     assert_eq!(stage.mana(returned.player), 100.0);
 }
 
+/// Alice, numbered 1, beside Bobby, numbered 2, both able to cast the ward.
+async fn armed_pair() -> (Stage, Viewer, Viewer) {
+    let mut stage = Stage::new().await;
+    let alice = stage.join("Alice", 1, NEAR).await;
+    let bobby = stage.join("Bobby", 2, NEAR).await;
+    stage.arm(alice.player);
+    stage.arm(bobby.player);
+    (stage, alice, bobby)
+}
+
 #[tokio::test]
 async fn a_support_asked_before_the_receiver_returned_is_not_given_to_the_new_connection() {
-    let mut stage = Stage::new().await;
-    let mut returned = stage.join("Alice", 1, NEAR).await;
-    let friend = stage.join("Bobby", 2, NEAR).await;
-    stage.arm(friend.player);
+    let (mut stage, mut returned, friend) = armed_pair().await;
     let received = Instant::now();
     stage.come_back(&mut returned, 3).await;
 
     stage.ward_asked(friend.player, (2, 1), received);
-
     assert_eq!(stage.mana(friend.player), 100.0);
+
+    stage.ward(friend.player, 2, 1);
+    assert_eq!(stage.mana(friend.player), 90.0);
+}
+
+#[tokio::test]
+async fn a_support_asked_while_the_receiver_was_being_introduced_is_refused() {
+    let (mut stage, mut returned, friend) = armed_pair().await;
+    let received = stage.come_back(&mut returned, 3).await;
+
+    stage.ward_asked(friend.player, (2, 1), received);
+    assert_eq!(stage.mana(friend.player), 100.0);
+
+    stage.ward(friend.player, 2, 1);
+    assert_eq!(stage.mana(friend.player), 90.0);
+}
+
+#[tokio::test]
+async fn a_support_asked_before_the_casters_new_life_is_refused() {
+    let (mut stage, caster, _friend) = armed_pair().await;
+    let received = Instant::now();
+    stage.renew(caster.player);
+
+    stage.ward_asked(caster.player, (1, 2), received);
+    assert_eq!(stage.mana(caster.player), 100.0);
+
+    stage.ward(caster.player, 1, 2);
+    assert_eq!(stage.mana(caster.player), 90.0);
 }
