@@ -20,6 +20,14 @@ pub struct EquipmentChange {
     pub skills: Vec<(SkillKey, u8)>,
 }
 
+/// A blow once the supports took their share.
+#[derive(Clone, Copy)]
+pub(super) struct Softened {
+    pub(super) amount: u32,
+    /// The mana left, absent when nothing could have charged it.
+    pub(super) mana: Option<Amount>,
+}
+
 /// What the world kept of a player who is coming back.
 pub struct Reentry {
     pub position: PlayerPosition,
@@ -53,9 +61,9 @@ impl Simulation {
         }
     }
 
-    /// Applies the change at once, and returns the loaded values for the shots already paid.
+    /// Applies the change at once, and returns the loaded equipment for the shots already paid.
     pub(super) fn empty_hand(&mut self, player: PlayerId, change: EquipmentChange) -> Option<(CombatAttributes, u64)> {
-        let armed = self.combat_of(player).map(|combat| *combat.attributes());
+        let armed = self.combat_of(player).map(PlayerCombat::gear);
         self.change_equipment(player, change);
         let (armed, revision) = (armed?, self.combat_of(player).map(PlayerCombat::revision)?);
         for queued in self.pending.get_mut(&player).into_iter().flatten() {
@@ -124,10 +132,16 @@ impl Simulation {
         }
     }
 
-    /// What a blow takes through the supports, with the mana they leave; nothing is paid here.
-    pub(super) fn softened(&self, player: PlayerId, amount: u32) -> Option<(u32, Amount)> {
-        let mana = self.combat_of(player)?.vitals().mana;
-        Some(self.world.buffs(player)?.soften(amount, mana))
+    /// What a blow takes through the supports; nothing is paid until it lands.
+    pub(super) fn soften(&self, player: PlayerId, amount: u32) -> Softened {
+        let through = self.combat_of(player).zip(self.world.buffs(player));
+        match through.map(|(combat, buffs)| buffs.soften(amount, combat.vitals().mana)) {
+            Some((amount, mana)) => Softened {
+                amount,
+                mana: Some(mana),
+            },
+            None => Softened { amount, mana: None },
+        }
     }
 
     pub(super) fn send_values(&self, player: PlayerId, packets: Result<Vec<Packet>, WriteError>) {

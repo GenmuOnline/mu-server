@@ -3,6 +3,7 @@
 use game::{Fact, Hit, MonsterId, PlayerId, Victim};
 use protocol::profiles::custom_1_02_09::game::Life;
 
+use super::combat::Softened;
 use super::death::DamageOutcome;
 use super::{Attachment, Deliveries, Simulation};
 use crate::death::DeathCause;
@@ -19,31 +20,18 @@ impl Simulation {
         self.send_facts(facts, None);
         for (monster, player) in orders {
             let mut results = Vec::new();
-            let outcome = self.roll_blow(monster, player, &mut results);
-            self.show_softened(&mut results);
-            self.send_facts(results, None);
-            let Some(Hit::Damaged { amount, .. }) = outcome else {
+            let Some(Hit::Damaged { amount, .. }) = self.roll_blow(monster, player, &mut results) else {
+                self.send_facts(results, None);
                 continue;
             };
-            self.take_blow(player, amount);
+            let blow = self.soften(player, amount);
+            show_amount(&mut results, blow.amount);
+            self.send_facts(results, None);
+            self.take_blow(player, blow);
             if amount > 0
                 && let Some(minimum) = self.world.monster_min_damage(monster)
             {
                 self.wear_received_hit(player, minimum);
-            }
-        }
-    }
-
-    // The number shown is what the supports let through.
-    fn show_softened(&self, facts: &mut [Fact]) {
-        for fact in facts {
-            if let Fact::PlayerDamaged {
-                to,
-                hit: Hit::Damaged { amount, .. },
-            } = fact
-                && let Some((left, _)) = self.softened(*to, *amount)
-            {
-                *amount = left;
             }
         }
     }
@@ -63,8 +51,8 @@ impl Simulation {
             .monster_strike((monster, player), victim, &mut self.dice, facts)
     }
 
-    fn take_blow(&mut self, player: PlayerId, amount: u32) {
-        if let DamageOutcome::Hurt { life } = self.damage_player(player, amount, DeathCause::Monster) {
+    fn take_blow(&mut self, player: PlayerId, blow: Softened) {
+        if let DamageOutcome::Hurt { life } = self.damage_softened(player, blow, DeathCause::Monster) {
             let packet = Life {
                 slot: 0xff,
                 amount: life,
@@ -77,6 +65,19 @@ impl Simulation {
                 self.skills(),
             )
             .push(player, packet);
+        }
+    }
+}
+
+// The number shown is what the supports let through.
+fn show_amount(facts: &mut [Fact], left: u32) {
+    for fact in facts {
+        if let Fact::PlayerDamaged {
+            hit: Hit::Damaged { amount, .. },
+            ..
+        } = fact
+        {
+            *amount = left;
         }
     }
 }
