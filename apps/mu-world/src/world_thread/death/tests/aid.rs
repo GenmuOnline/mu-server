@@ -27,7 +27,7 @@ fn fixed(base: u16) -> Quantity {
     }
 }
 
-fn fortitude() -> Support {
+pub(super) fn fortitude() -> Support {
     Support::Fortitude(Fortitude {
         percent: fixed(12),
         seconds: fixed(60),
@@ -52,7 +52,7 @@ fn barrier() -> Support {
 
 impl Arena {
     /// The player casts on themselves and the world applies it, as the session does.
-    fn buff(&mut self, player: PlayerId, support: &Support) {
+    pub(super) fn buff(&mut self, player: PlayerId, support: &Support) {
         let skill = SkillKey("support".to_owned());
         let cast = SupportCast {
             caster: player,
@@ -177,7 +177,7 @@ async fn a_buff_stays_over_new_equipment_without_adding_up() {
 }
 
 #[tokio::test]
-async fn a_level_fills_life_up_to_the_raised_maximum() {
+async fn a_level_refills_life_to_its_base_and_keeps_the_raised_maximum() {
     let mut arena = Arena::new().await;
     let hero = arena.hero("Alice", 1).await;
     let player = hero.player;
@@ -186,9 +186,14 @@ async fn a_level_fills_life_up_to_the_raised_maximum() {
     arena.sim.refit_player(player, sturdier());
     arena.combat(player).refill_for_level(&sturdier());
 
+    assert_eq!(arena.combat(player).life(), 114.0);
     // The 13 points were fixed when it was cast, over the 110 of then.
+    assert_eq!(arena.values(player).max_health, 127.0);
+    arena.combat(player).heal(100).expect("packet");
     assert_eq!(arena.combat(player).life(), 127.0);
-    assert_eq!(arena.combat(player).support_base_health(), 114.0);
+    arena.sim.expire_aid(END);
+    assert_eq!(arena.values(player).max_health, 114.0);
+    assert_eq!(arena.combat(player).life(), 114.0);
 }
 
 #[tokio::test]
