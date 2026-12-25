@@ -18,6 +18,7 @@ mod execute;
 mod request;
 mod roles;
 mod rules;
+mod startup;
 
 use execute::Outcome;
 use request::{MoveRequest, StaffRequest};
@@ -73,7 +74,9 @@ impl MoveService {
         scripts: &Scripts,
         generation: &Generation,
         world_id: u16,
+        encoding: TextEncoding,
     ) -> Result<Option<Self>, String> {
+        config.check_aliases()?;
         if !config.travel.enabled && !config.staff.enabled {
             return Ok(None);
         }
@@ -90,11 +93,13 @@ impl MoveService {
             .filter(|class| class.command != 0 || class.bp_weights[4] != 0)
             .map(|class| class.key.0.clone())
             .collect();
-        Ok(Some(Self {
+        let service = Self {
             rules,
             world_id,
             command_classes,
-        }))
+        };
+        service.try_filter(generation, &config.module, encoding)?;
+        Ok(Some(service))
     }
 
     pub(crate) async fn chat(&self, world: &WorldHandle, presence: &PresenceSession, command: ChatCommand<'_>) -> Flow {

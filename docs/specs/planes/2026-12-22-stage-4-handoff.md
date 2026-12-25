@@ -134,6 +134,14 @@ Puntos que dejaron las revisiones de [S2 de MUna](2026-12-18-muna.md#s2--cargar-
 | S3 · medición en Windows | El lector exige `/proc` en Linux. En otros sistemas queda la ventana entre comprobar la ruta y abrirla, y fuera de Unix no se detectan los enlaces duros. |
 | Próximo cambio de pruebas de kits | Fijar en `muna_uses_the_generation_types` la tabla literal de las otras cuatro clases, en lugar de compararlas con otra carga. |
 
+**Actualización de las filas 15a, 25 de diciembre.** La tabla conserva los puntos tal como se anotaron. La 15a está en el [PR #203](https://github.com/GenmuOnline/mu-server/pull/203), sin fusionar y con su aceptación pendiente. Sobre lo que dejó [#202](https://github.com/GenmuOnline/mu-server/pull/202), la rama:
+
+- Prueba la fórmula de XP antes de abrir con un Bull Fighter de nivel 6 y 120 de vida y dados en cero: un jugador de nivel 1 y, por separado, dos de nivel 10 en grupo. Los errores nombran perfil, fase y límite.
+- Prepara la [tabla de puntos por nivel](../muna.md#puntos-por-nivel) con el contrato del [PR #21 de MUna](https://github.com/GenmuOnline/MUna/pull/21), revisión `17d5128`.
+- Nombra el mundo en el error de un kit que no entra y ajusta las pruebas de plazos de kits señaladas arriba para que no dependan de una máquina descargada.
+
+La publicación en caliente sigue a cargo de la 15b.
+
 ## Controles y fallos intermitentes
 
 Comprobar el CI de cada PR y el de `main` por separado. Las suites locales del bloque C pasaron con y sin ofuscación. En la tarea 11 se aislaron los pulsos automáticos de maná y AG en [pruebas que esperan otros paquetes](../../../apps/mu-world/tests/shared/delayed-resources.toml). En la tarea 13, una renovación de registro devolvió `Replaced` en lugar de `Renewed`. La misma prueba pasó al repetirla en serie. La causa no está confirmada.

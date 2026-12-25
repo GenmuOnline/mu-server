@@ -13,7 +13,7 @@ use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
 use crate::config::DeathZenModuleConfig;
-use crate::luau_module::{limits, read_source};
+use crate::luau_module::{Scripts, exhausted_budget, limits};
 
 mod account;
 #[cfg(test)]
@@ -83,6 +83,7 @@ impl DeathZen {
     /// `rules` are the effective ones of the world. Only a wrong host configuration is an error.
     pub(crate) fn prepare(
         config: Option<&DeathZenModuleConfig>,
+        scripts: &Scripts,
         rules: Option<&DeathRules>,
         extra_count: u16,
     ) -> Result<Self, String> {
@@ -94,13 +95,27 @@ impl DeathZen {
         };
         let name = content::diagnostic_path(&config.path);
         let rules = check_host(config, rules).map_err(|error| format!("{name}: {error}"))?;
-        let loaded = read_source(&config.path, config.memory_bytes)
+        let loaded = scripts
+            .read(&config.path, config.memory_bytes.get())
+            .map_err(|error| {
+                let reason = error.to_string();
+                let limit = exhausted(&reason, config);
+                format!("{reason}{limit}")
+            })
             .and_then(|source| ScriptDeathZen::compile(&name, &source, config, rules, extra_count));
         let rule = match loaded {
             Ok(script) => Rule::Script(script),
             Err(reason) => Rule::Unloaded(format!("{name}: {reason}")),
         };
         Ok(Self { extra_count, rule })
+    }
+
+    /// Keeps where the rule was asked for with the reason it was not loaded.
+    pub(crate) fn declared_at(mut self, origin: &str) -> Self {
+        if let Rule::Unloaded(reason) = &mut self.rule {
+            reason.insert_str(0, origin);
+        }
+        self
     }
 
     /// Call once the log is open.
@@ -233,14 +248,14 @@ impl ScriptDeathZen {
         let limit = || limits(config.memory_bytes, duration).ok_or("the deadline is out of range");
         let loading = limit()?;
         let module = Module::compile(name, source, loading.deadline)
-            .map_err(|error| format!("does not compile{}", at_line(&error.message, name)))?;
+            .map_err(|error| compile_cause(&error.message, name, config))?;
         module
             .validate_death_zen_loss(loading)
-            .map_err(|error| located_cause(&error.message, name))?;
+            .map_err(|error| located_cause(&error.message, name, config))?;
         for (death, vaults) in startup_samples(rules, extra_count) {
             module
                 .death_zen_losses(death, &vaults, limit()?)
-                .map_err(|error| format!("startup sample: {}", located_cause(&error.message, name)))?;
+                .map_err(|error| format!("startup sample: {}", located_cause(&error.message, name, config)))?;
         }
         Ok(Self {
             name: name.to_owned(),
@@ -318,8 +333,25 @@ fn safe_cause(message: &str, module: &str) -> &'static str {
 }
 
 // Only while loading, when a rule has no account to quote.
-fn located_cause(message: &str, module: &str) -> String {
-    format!("{}{}", safe_cause(message, module), at_line(message, module))
+fn located_cause(message: &str, module: &str, config: &DeathZenModuleConfig) -> String {
+    let cause = safe_cause(message, module);
+    let line = at_line(message, module);
+    // Judged on MUna's own words: the safe cause also covers a script that quotes a budget.
+    let limit = exhausted(message, config);
+    format!("{cause}{line}{limit}")
+}
+
+// MUna words a passed deadline alone; a syntax error that also ended late is still one.
+fn compile_cause(message: &str, module: &str, config: &DeathZenModuleConfig) -> String {
+    if message == "runtime error: time limit exceeded" {
+        return format!("{TIME_EXPIRED}{}", exhausted(message, config));
+    }
+    format!("does not compile{}", at_line(message, module))
+}
+
+fn exhausted(problem: &str, config: &DeathZenModuleConfig) -> String {
+    let duration = Duration::from_millis(config.execution_milliseconds.get());
+    exhausted_budget(problem, "death_zen_module", config.memory_bytes, duration)
 }
 
 fn at_line(message: &str, module: &str) -> String {

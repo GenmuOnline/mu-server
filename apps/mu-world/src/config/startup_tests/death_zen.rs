@@ -1,4 +1,8 @@
 use super::*;
+use crate::config::DeathZenModuleConfig;
+use crate::death_zen::DeathZen;
+use crate::luau_module::Scripts;
+use crate::luau_module::captured_warnings::capture;
 
 #[test]
 fn a_world_has_no_death_zen_rule_unless_it_configures_one() {
@@ -22,10 +26,32 @@ fn resolves_the_death_zen_module_relative_to_the_config() {
 
 #[test]
 fn a_death_zen_rule_with_a_syntax_error_does_not_stop_the_world() {
-    let scratch = Scratch::new("death-zen-syntax");
-    scratch.write("death_zen_loss.luau", "local =");
+    let scratch = Scratch::with_scripts("death-zen-syntax");
+    scratch.write("scripts/death_zen_loss.luau", "local =");
+    let path = scratch.0.join("scripts/death_zen_loss.luau");
+    let mut config = config_with(&path);
+    config.world.generation = scratch.0.clone();
+    let generation = config.load_generation().expect("valid generation");
 
-    assert_eq!(prepare_with(&scratch.0.join("death_zen_loss.luau")), Ok(()));
+    crate::session::GameServices::prepare_rules(&config, &generation)
+        .map(drop)
+        .expect("the world opens without the rule");
+
+    // The prepared rules keep this one private, so it is prepared again to see what they hold.
+    let rule = DeathZen::prepare(
+        config.death_zen_module.as_ref(),
+        &Scripts::of(&config.world.generation),
+        generation.game_rules().death.as_ref(),
+        config.vaults.extra_count,
+    )
+    .expect("a broken script is not a host error");
+    assert!(!rule.is_scripted(), "the configured losses apply");
+    let (warnings, _subscriber) = capture("mu_world::death_zen");
+    rule.report_unloaded();
+    let warnings = warnings.lock().unwrap();
+    let reason = format!("{}: does not compile at line 1", content::diagnostic_path(&path));
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains(&reason), "{warnings:?}");
 }
 
 #[test]
@@ -48,16 +74,21 @@ fn an_unknown_death_zen_setting_is_still_rejected() {
     assert!(error.contains("unknown field `fallback`"), "{error}");
 }
 
-fn prepare_with(path: &std::path::Path) -> Result<(), String> {
+fn config_with(path: &std::path::Path) -> Config {
     let mut config = example_config();
     config.commands.movement = None;
-    config.death_zen_module = Some(crate::config::DeathZenModuleConfig {
+    config.death_zen_module = Some(DeathZenModuleConfig {
         path: path.to_owned(),
         memory_bytes: 4_194_304.try_into().unwrap(),
         execution_milliseconds: 2_000.try_into().unwrap(),
         concurrent_evaluations: 1.try_into().unwrap(),
         waiting_evaluations: 0,
     });
+    config
+}
+
+fn prepare_with(path: &std::path::Path) -> Result<(), String> {
+    let config = config_with(path);
     let generation = config.load_generation().expect("valid generation");
     crate::session::GameServices::prepare_rules(&config, &generation).map(drop)
 }

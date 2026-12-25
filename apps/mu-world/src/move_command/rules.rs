@@ -8,7 +8,7 @@ use muna::{CommandConfig, CommandRegistry, Limits, Module};
 
 use super::roles::Roles;
 use crate::config::{MoveConfig, TravelConfig};
-use crate::luau_module::Scripts;
+use crate::luau_module::{Scripts, exhausted_budget};
 
 pub(super) struct MoveRules {
     pub(super) registry: CommandRegistry,
@@ -51,7 +51,8 @@ impl MoveRules {
             memory_bytes: config.memory_bytes,
             duration: Duration::from_millis(config.execution_milliseconds.get()),
         };
-        let registry = prepare_registry(config, scripts, classes, &budget)?;
+        let registry = prepare_registry(config, scripts, classes, &budget)
+            .map_err(|error| format!("{error}{}", budget.exhausted(&error)))?;
         Ok(Self {
             registry,
             routes,
@@ -82,7 +83,8 @@ fn prepare_registry(
     let overrides = aliases.as_deref().map(|aliases| [("move", aliases)]);
     let options = CommandConfig {
         aliases: overrides.as_slice().as_flattened(),
-        reserved: &["gm"],
+        // The session takes the vault commands before movement sees them.
+        reserved: &["gm", "vault", "wh"],
         disabled: &["post", "reset"],
     };
     let registry = CommandRegistry::prepare_with_move(&[&module], &classes, options, limits)
@@ -94,6 +96,11 @@ fn prepare_registry(
 }
 
 impl Budget {
+    /// Empty unless `problem` is one of these budgets running out.
+    pub(super) fn exhausted(&self, problem: &str) -> String {
+        exhausted_budget(problem, "commands.move", self.memory_bytes, self.duration)
+    }
+
     pub(super) fn start(&self) -> Result<Limits, String> {
         let deadline = Instant::now()
             .checked_add(self.duration)
@@ -146,6 +153,13 @@ impl Destinations {
                 .find_map(|(name, &map)| (map == number).then_some((map, name.as_str())));
         }
         self.keys.get_key_value(&key).map(|(name, &map)| (map, name.as_str()))
+    }
+
+    /// The configured arrival of the first map in key order.
+    pub(super) fn first_arrival(&self) -> Option<(&str, Cell)> {
+        self.keys
+            .iter()
+            .find_map(|(name, &map)| self.arrival(map).map(|cell| (name.as_str(), cell)))
     }
 
     pub(super) fn arrival(&self, map: MapNumber) -> Option<Cell> {

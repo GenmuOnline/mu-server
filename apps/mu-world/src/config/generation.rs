@@ -4,7 +4,8 @@ use content::{ClassData, Generation, ServerContent, diagnostic_path};
 use game::items::ItemCatalog;
 use protocol::profiles::custom_1_02_09::{MAX_CHARACTER_NAME_BYTES, MAX_CHARACTER_SLOTS, NAME};
 
-use super::Config;
+use super::{Config, RuleModule};
+use crate::luau_module::Scripts;
 use crate::profile::items::{Item, ItemWireError, creation_equipment, inventory_bytes};
 
 type Loader = fn(&Path, &str, Option<&Path>, Option<&Path>) -> Result<ServerContent, content::ContentError>;
@@ -26,6 +27,8 @@ pub enum GenerationError {
         world: String,
         source: Box<crate::muna::MunaError>,
     },
+    #[error("world {world:?}: {reason}")]
+    StatPoints { world: String, reason: String },
     #[error("{}: {problem}", diagnostic_path(.path))]
     Incompatible { path: PathBuf, problem: ProfileProblem },
 }
@@ -54,7 +57,7 @@ pub enum ProfileProblem {
     #[error("class {class:?} has invalid starting equipment{context}: {reason}")]
     Starter {
         class: String,
-        /// The world's settings and where the rejected piece was asked for.
+        /// The world, its settings and where the rejected piece was asked for.
         context: String,
         reason: ItemWireError,
     },
@@ -62,12 +65,21 @@ pub enum ProfileProblem {
 
 impl Config {
     pub fn load_generation(&self) -> Result<Generation, GenerationError> {
-        self.load_with(content::load_for_world)
+        self.load_with(content::load_for_world, &self.scripts())
     }
 
     /// The server's start: monsters and spawns come from the database, not from the files.
     pub fn load_database_generation(&self) -> Result<Generation, GenerationError> {
-        self.load_with(content::load_for_database)
+        self.database_generation_from(&self.scripts())
+    }
+
+    /// Like [`Self::load_database_generation`], inside a preparation that goes on to read more rules.
+    pub(crate) fn database_generation_from(&self, scripts: &Scripts) -> Result<Generation, GenerationError> {
+        self.load_with(content::load_for_database, scripts)
+    }
+
+    fn scripts(&self) -> Scripts {
+        Scripts::of(&self.world.generation)
     }
 
     /// The content as configured, before any rule runs or anything is checked.
@@ -94,7 +106,7 @@ impl Config {
         })
     }
 
-    fn load_with(&self, load: Loader) -> Result<Generation, GenerationError> {
+    fn load_with(&self, load: Loader, scripts: &Scripts) -> Result<Generation, GenerationError> {
         let path = &self.world.generation;
         let ServerContent { mut generation, muna } = self.read_with(load)?;
         if generation.protocol == "webzen-1.02i" {
@@ -113,11 +125,22 @@ impl Config {
         check_attack_rules(&generation, path)?;
         if let Some(settings) = &muna {
             let prepared =
-                crate::muna::prepare(path, &generation, settings).map_err(|error| self.muna_closed(error))?;
+                crate::muna::prepare_from(scripts, &generation, settings).map_err(|error| self.muna_closed(error))?;
             self.check_starter_kits(prepared.classes(), generation.items(), path)?;
             generation.classes = prepared.in_time().map_err(|error| self.muna_closed(error))?;
         }
+        self.apply_stat_points(&mut generation, scripts)?;
         Ok(generation)
+    }
+
+    fn apply_stat_points(&self, generation: &mut Generation, scripts: &Scripts) -> Result<(), GenerationError> {
+        let Some(settings) = &self.stat_points_module else {
+            return Ok(());
+        };
+        crate::stat_points::apply(settings, scripts, generation).map_err(|reason| GenerationError::StatPoints {
+            world: self.world.name.clone(),
+            reason: format!("{}{reason}", self.module_origin(RuleModule::StatPoints)),
+        })
     }
 
     pub(crate) fn muna_closed(&self, error: crate::muna::MunaError) -> GenerationError {
@@ -190,9 +213,10 @@ impl Config {
 
     fn starter_context(&self, class: &ClassData, slot: Option<u8>) -> String {
         let settings = self.world.content_settings.as_deref();
-        let mut context = settings.map_or_else(String::new, |path| {
-            format!(" with world settings {}", diagnostic_path(path))
-        });
+        let mut context = format!(" in world {:?}", self.world.name);
+        if let Some(path) = settings {
+            context.push_str(&format!(" with world settings {}", diagnostic_path(path)));
+        }
         if let Some((file, line)) = slot.and_then(|slot| class.starter_origin(slot)) {
             context.push_str(&format!(" (asked for at {}:{line})", diagnostic_path(file)));
         }

@@ -14,7 +14,10 @@ fn world_with(name: &str, module: &str, settings: &str) -> (Scratch, Config) {
 }
 
 fn selecting_welcome() -> String {
-    SETTINGS.replace("modules = []", "modules = [\"welcome\"]")
+    // None of these tests is about the time limit, so a loaded machine must not reach it.
+    let settings = SETTINGS.replace("timeout_ms = 500", "timeout_ms = 30000");
+    assert_ne!(settings, SETTINGS);
+    settings.replace("modules = []", "modules = [\"welcome\"]")
 }
 
 fn lord_items(config: &Config) -> Vec<(u8, String)> {
@@ -61,7 +64,7 @@ fn a_module_that_equips_what_creation_cannot_show_keeps_the_world_closed() {
     );
     let (_scratch, config) = world_with("muna-raven", module, &settings);
     let error = config.load_generation().expect_err("an equipped Raven").to_string();
-    for detail in ["dark_lord", "13:5", "slot 1", "welcome.luau:2"] {
+    for detail in ["world \"Main\"", "dark_lord", "13:5", "slot 1", "welcome.luau:2"] {
         assert!(error.contains(detail), "{error}");
     }
 }
@@ -82,4 +85,19 @@ fn a_misspelled_item_names_the_world_module_class_line_and_suggestion() {
     ] {
         assert!(error.contains(detail), "{error}");
     }
+}
+
+#[test]
+fn a_selected_module_without_a_file_names_its_declaration_and_source() {
+    let settings = selecting_welcome().replace("\"welcome\"", "\"absent\"");
+    let (scratch, config) = world_with("muna-no-file", "", &settings);
+    let error = config
+        .load_generation()
+        .expect_err("there is no such module")
+        .to_string();
+    let source = content::diagnostic_path(&scratch.0.join("scripts/absent.luau"));
+    assert!(
+        error.contains("muna.modules: module \"absent\"") && error.contains(&source),
+        "{error}"
+    );
 }

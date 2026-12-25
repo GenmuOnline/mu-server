@@ -1,5 +1,14 @@
 use super::{Config, ConfigProblem, VaultFeeModuleConfig, example::EXAMPLE, load, parse};
 
+/// Fails, instead of hanging the suite, when the limit under test never stops the work.
+fn within_outer_timeout<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    let (finished, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || finished.send(work()));
+    result
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("the preparation must finish within the outer timeout")
+}
+
 fn without_obfuscation() -> String {
     EXAMPLE.replace("obfuscation = true", "obfuscation = false")
 }
@@ -875,6 +884,9 @@ fn rejects_a_game_profile_without_its_attack_tables() {
 
 mod death_zen;
 mod declarations;
+mod experience;
 mod game_profile;
+mod move_filter;
 mod muna;
 mod scripts;
+mod stat_points;

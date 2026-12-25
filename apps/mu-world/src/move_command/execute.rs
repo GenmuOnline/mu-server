@@ -1,13 +1,17 @@
 use std::sync::Arc;
 
 use game::{Cell, MapNumber};
-use muna::{Character, GmContext, MOVE_PERMISSION, MoveContext, MoveDecision, MoveDestination, Player, Stats};
+use muna::{
+    Character, GmContext, Limits, ListenerError, MOVE_PERMISSION, MoveContext, MoveDecision, MoveDestination, Player,
+    Stats,
+};
 use storage::StoredCharacter;
 use tokio::time::timeout_at;
 use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
 use super::request::MoveRequest;
+use super::rules::MoveRules;
 use super::{MoveActor, MoveAudit, MoveService, NO_PERMISSION, UNAVAILABLE};
 use crate::presence::{TravelDestination, TravelError};
 use crate::world_thread::OnlineTarget;
@@ -26,9 +30,49 @@ struct MovePlan<'a> {
     staff: bool,
 }
 
-struct MoveGrant {
-    active: bool,
-    permitted: bool,
+pub(super) struct MoveGrant {
+    pub(super) active: bool,
+    pub(super) permitted: bool,
+}
+
+/// Everything a filter is lent for one decision, owned so that it can leave the thread.
+pub(super) struct FilterCall {
+    pub(super) command: String,
+    pub(super) world: u16,
+    pub(super) character: Character,
+    pub(super) grant: MoveGrant,
+    pub(super) map: String,
+    pub(super) cell: Cell,
+    pub(super) target: Option<String>,
+}
+
+impl FilterCall {
+    /// None when the command no longer resolves to `/move`.
+    pub(super) fn run(&self, rules: &MoveRules, limits: Limits) -> Option<Result<MoveDecision, ListenerError>> {
+        let route = rules
+            .registry
+            .resolve(&self.command)
+            .filter(|route| route.name() == "move")?;
+        let permissions = [(MOVE_PERMISSION, self.grant.permitted)];
+        let gm = GmContext {
+            gm_active: self.grant.active,
+            permissions: &permissions,
+        };
+        let destination = MoveDestination {
+            map: &self.map,
+            x: u16::from(self.cell.x),
+            y: u16::from(self.cell.y),
+        };
+        let context = MoveContext {
+            target: self.target.as_deref(),
+            destination,
+        };
+        let player = Player {
+            character: &self.character,
+            world: self.world,
+        };
+        Some(route.execute_move(player, gm, context, limits))
+    }
 }
 
 impl MoveService {
@@ -122,40 +166,16 @@ impl MoveService {
             UNAVAILABLE
         })?;
         let rules = Arc::clone(&self.rules);
-        let world = self.world_id;
-        let command = command.to_owned();
-        let map = plan.map_name.to_owned();
-        let cell = plan.cell;
-        let target = plan.staff.then(|| plan.target.name.clone());
-        let worker = AbortOnDropHandle::new(tokio::task::spawn_blocking(move || {
-            let route = rules
-                .registry
-                .resolve(&command)
-                .filter(|route| route.name() == "move")?;
-            let permissions = [(MOVE_PERMISSION, grant.permitted)];
-            let gm = GmContext {
-                gm_active: grant.active,
-                permissions: &permissions,
-            };
-            let destination = MoveDestination {
-                map: &map,
-                x: u16::from(cell.x),
-                y: u16::from(cell.y),
-            };
-            let context = MoveContext {
-                target: target.as_deref(),
-                destination,
-            };
-            Some(route.execute_move(
-                Player {
-                    character: &character,
-                    world,
-                },
-                gm,
-                context,
-                limits,
-            ))
-        }));
+        let call = FilterCall {
+            command: command.to_owned(),
+            world: self.world_id,
+            character,
+            grant,
+            map: plan.map_name.to_owned(),
+            cell: plan.cell,
+            target: plan.staff.then(|| plan.target.name.clone()),
+        };
+        let worker = AbortOnDropHandle::new(tokio::task::spawn_blocking(move || call.run(&rules, limits)));
         match timeout_at(limits.deadline.into(), worker).await {
             Ok(Ok(Some(Ok(decision)))) => Ok(decision),
             failure => {

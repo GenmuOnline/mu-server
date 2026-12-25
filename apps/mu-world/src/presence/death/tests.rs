@@ -1,3 +1,4 @@
+use crate::luau_module::Scripts;
 use std::cell::{Cell as Shared, RefCell};
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
@@ -222,7 +223,7 @@ fn session_over(zen: LevelTiers, main_vault_zen: LevelTiers) -> DeathSession {
         ranks: std::array::from_fn(|_| rank.clone()),
     };
     let handle = DeathHandle::new(Arc::new(rules), Arc::new(|| None), 0);
-    let zen_rule = DeathZen::prepare(None, None, 3).unwrap();
+    let zen_rule = DeathZen::prepare(None, &Scripts::of(std::path::Path::new("")), None, 3).unwrap();
     DeathSession::new(handle, Arc::new(zen_rule))
 }
 

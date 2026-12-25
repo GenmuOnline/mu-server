@@ -10,7 +10,7 @@ use tokio_util::task::AbortOnDropHandle;
 use tracing::warn;
 
 use crate::config::{VaultConfig, VaultFeeModuleConfig};
-use crate::luau_module::{Scripts, limits};
+use crate::luau_module::{Scripts, exhausted_budget, limits};
 
 pub(crate) enum VaultFees {
     Default,
@@ -31,7 +31,13 @@ impl VaultFees {
         match (&config.fee_module, config.withdrawal_fee_zen) {
             (None, None) => Ok(Self::Default),
             (None, Some(zen)) => Ok(Self::Fixed(zen)),
-            (Some(settings), None) => ScriptFees::prepare(settings, scripts).map(Self::Script),
+            (Some(settings), None) => ScriptFees::prepare(settings, scripts)
+                .map(Self::Script)
+                .map_err(|error| {
+                    let duration = Duration::from_millis(settings.execution_milliseconds.get());
+                    let limit = exhausted_budget(&error, "vaults.fee_module", settings.memory_bytes, duration);
+                    format!("{error}{limit}")
+                }),
             (Some(_), Some(_)) => Err("choose one of vaults.fee_module and vaults.withdrawal_fee_zen".to_owned()),
         }
     }

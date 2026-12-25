@@ -1,7 +1,7 @@
 //! The hello index belongs to a connection until it leaves, including during a countdown.
 
 use crate::characters::{CharacterSession, ListedLevels};
-use crate::config::Config;
+use crate::config::{Config, RuleModule};
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
 use crate::luau_module::Scripts;
@@ -71,29 +71,55 @@ impl SessionRules {
 }
 
 impl GameServices {
+    #[cfg(test)]
     pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<SessionRules, String> {
-        let scripts = Scripts::of(&config.world.generation);
+        Self::prepare_rules_from(config, generation, &Scripts::of(&config.world.generation))
+    }
+
+    pub(super) fn prepare_rules_from(
+        config: &Config,
+        generation: &content::Generation,
+        scripts: &Scripts,
+    ) -> Result<SessionRules, String> {
         Ok(SessionRules {
-            moves: Self::prepare_moves(config, &scripts, generation).map_err(|error| format!("/move: {error}"))?,
-            vault_fees: VaultFees::prepare(&config.vaults, &scripts)
-                .map_err(|error| format!("vault withdrawal fees: {error}"))?,
-            death_zen: DeathZen::prepare(
-                config.death_zen_module.as_ref(),
-                generation.game_rules().death.as_ref(),
-                config.vaults.extra_count,
-            )
-            .map_err(|error| format!("death Zen loss: {error}"))?,
-            experience: Self::prepare_experience(config, generation)
+            moves: Self::prepare_moves(config, scripts, generation)
+                .map_err(|error| format!("/move: {}{error}", config.move_origin(&error)))?,
+            vault_fees: VaultFees::prepare(&config.vaults, scripts).map_err(|error| {
+                let origin = config.module_origin(RuleModule::VaultFee);
+                format!("vault withdrawal fees: {origin}{error}")
+            })?,
+            experience: Self::prepare_experience(config, generation, scripts)
                 .map_err(|error| format!("monster experience: {error}"))?,
+            // Keep last: only its failed reading leaves the world open, and a later rule would reread that file.
+            death_zen: Self::prepare_death_zen(config, scripts, generation)?,
         })
+    }
+
+    fn prepare_death_zen(
+        config: &Config,
+        scripts: &Scripts,
+        generation: &content::Generation,
+    ) -> Result<DeathZen, String> {
+        let origin = config.module_origin(RuleModule::DeathZen);
+        DeathZen::prepare(
+            config.death_zen_module.as_ref(),
+            scripts,
+            generation.game_rules().death.as_ref(),
+            config.vaults.extra_count,
+        )
+        .map(|rule| rule.declared_at(&origin))
+        .map_err(|error| format!("death Zen loss: {origin}{error}"))
     }
 
     fn prepare_experience(
         config: &Config,
         generation: &content::Generation,
-    ) -> Result<Arc<MonsterExperienceRule>, crate::monster_experience::LoadError> {
+        scripts: &Scripts,
+    ) -> Result<Arc<MonsterExperienceRule>, String> {
         let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
-        MonsterExperienceRule::load(&config.world.generation, &config.limits.monster_experience, classes).map(Arc::new)
+        MonsterExperienceRule::prepare(scripts, &config.limits.monster_experience, classes)
+            .map(Arc::new)
+            .map_err(|error| format!("profile {}: {error}", config.world.game_profile))
     }
 
     fn prepare_moves(
@@ -105,7 +131,7 @@ impl GameServices {
             return Ok(None);
         };
         let world_id = u16::try_from(config.world.id).map_err(|_| "commands.move requires a nonnegative world id")?;
-        MoveService::prepare(rules, scripts, generation, world_id)
+        MoveService::prepare(rules, scripts, generation, world_id, config.client.text_encoding)
     }
 
     pub(super) fn new(

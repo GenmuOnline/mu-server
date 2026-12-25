@@ -15,7 +15,7 @@ pub enum MunaError {
     DeadlineRange { at: String },
     #[error("{at}: time limit exceeded (muna.limits.timeout_ms = {limit})")]
     TimedOut { at: String, limit: NonZeroU64 },
-    #[error("{at}: module {name:?}{problem}")]
+    #[error("{at}: muna.modules: module {name:?}{problem}")]
     Module {
         at: String,
         name: String,

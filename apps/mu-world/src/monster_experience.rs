@@ -12,6 +12,7 @@ use crate::config::MonsterExperienceLimits;
 use crate::luau_module::{Scripts, limits};
 
 mod request;
+mod startup;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worker;
@@ -63,7 +64,10 @@ impl MonsterExperienceRule {
         budget: &MonsterExperienceLimits,
         classes: Vec<String>,
     ) -> Result<Self, LoadError> {
-        let scripts = Scripts::of(generation);
+        Self::load_from(&Scripts::of(generation), budget, classes)
+    }
+
+    fn load_from(scripts: &Scripts, budget: &MonsterExperienceLimits, classes: Vec<String>) -> Result<Self, LoadError> {
         let path = scripts.module(MODULE);
         let name = content::diagnostic_path(&path);
         let source = scripts
@@ -89,7 +93,6 @@ impl MonsterExperienceRule {
         request: &ExperienceRequest,
         dice: &mut dyn Dice,
     ) -> Result<ExperienceProposal, EvaluationError> {
-        let budget = limits(self.budget.memory_bytes, duration(&self.budget)).ok_or(EvaluationError::Deadline)?;
         let contributions = request.contributions().ok_or(EvaluationError::UnknownRecipient)?;
         let members = request.members().ok_or(EvaluationError::UnknownRecipient)?;
         let kill = MonsterExperience {
@@ -103,11 +106,21 @@ impl MonsterExperienceRule {
                 ExperienceDivision::Individual
             },
         };
+        let proposal = self.propose(&kill, dice)?;
+        answer(request, proposal)
+    }
+
+    /// One call of the rule, under a budget of its own.
+    fn propose(
+        &self,
+        kill: &MonsterExperience<'_>,
+        dice: &mut dyn Dice,
+    ) -> Result<MonsterExperienceProposal, EvaluationError> {
+        let budget = limits(self.budget.memory_bytes, duration(&self.budget)).ok_or(EvaluationError::Deadline)?;
         // A draw too wide for the contract is passed on as the widest value, which MUna refuses.
         let roll = |_| u16::try_from(dice.roll(DRAW_SIDES)).unwrap_or(u16::MAX);
         let classes: Vec<&str> = self.classes.iter().map(String::as_str).collect();
-        let proposal = self.module.monster_experience(&kill, &classes, roll, budget)?;
-        answer(request, proposal)
+        Ok(self.module.monster_experience(kill, &classes, roll, budget)?)
     }
 }
 

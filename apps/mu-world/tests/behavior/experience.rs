@@ -161,6 +161,72 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     );
 }
 
+/// A stat points rule that gives a Dark Knight two more points than the configured table.
+const TWO_MORE_FOR_KNIGHTS: &str = "MUna.on_stat_points(function(level_up)
+    if level_up.class.key == 'dark_knight' then
+        return level_up.default_points + 2
+    end
+    return level_up.default_points
+end)";
+
+/// Ends the copied progression at level 3, so that startup prepares a few rows of the points table.
+fn end_progression_at_level_three(generation: &Generation) {
+    let profile = "profiles/repack-1.02i.toml";
+    let original = std::fs::read_to_string(generation.path(profile)).unwrap();
+    let mut rules = original.parse::<toml::Table>().unwrap();
+    let progression = rules["progression"].as_table_mut().unwrap();
+    progression.insert("maximum_level".into(), toml::Value::Integer(3));
+    // A tier above the last level stops the load.
+    for (_, class) in progression["stat_points"].as_table_mut().unwrap().iter_mut() {
+        let tiers = class["by_level"].as_array_mut().unwrap();
+        tiers.retain(|tier| tier["from_level"].as_integer().unwrap() <= 3);
+    }
+    generation.write(profile, &toml::to_string(&rules).unwrap());
+}
+
+/// The generation goes back too, since it is deleted when dropped.
+async fn start_with_points_rule(pool: &PgPool, label: &str, rule: &str) -> (Running, Generation) {
+    let generation = Generation::copy(label);
+    end_progression_at_level_three(&generation);
+    generation.write("scripts/points.luau", rule);
+    let settings = format!(
+        "[stat_points_module]\npath = '{}'\nsource_bytes = 65536\nmemory_bytes = 4194304\n\
+         execution_milliseconds = 2000\npreparation_milliseconds = 60000\nmax_points = 100\n",
+        generation.path("scripts/points.luau").display()
+    );
+    let running = start(pool, label, &settings, |config| generation.apply(config)).await;
+    (running, generation)
+}
+
+#[sqlx::test]
+async fn a_level_reached_in_play_gives_the_points_prepared_before_the_start(pool: PgPool) {
+    seed_hunt(&pool).await;
+    let (running, generation) = start_with_points_rule(&pool, "experience-points", TWO_MORE_FOR_KNIGHTS).await;
+    // Without a reload, the file on disk no longer decides anything.
+    generation.write("scripts/points.luau", "MUna.on_stat_points(function() return 1 end)");
+    let (mut knight, entry, monster) = enter(&running).await;
+    assert_eq!(entry.points_to_assign, 0);
+
+    hunt(&mut knight, monster).await;
+    let (before, _) = until_experience(&mut knight).await;
+
+    let level = before
+        .iter()
+        .find_map(|packet| LevelUp::read(packet).unwrap())
+        .expect("the level is told before the experience");
+    assert_eq!((level.level, level.points_to_assign), (2, 7));
+    let saved = tokio::time::timeout(WAIT, async {
+        while stored(&pool).await != (2, 100, 7) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(saved.is_ok(), "stored {:?}", stored(&pool).await);
+    drop(knight);
+    let (_returned, entry) = enter_alone(&running).await;
+    assert_eq!((entry.experience, entry.points_to_assign), (100, 7));
+}
+
 /// The hunting knight turned into a weak wizard, short of mana, whose Energy Ball alone fells the monster at once.
 async fn seed_skill_hunt(pool: &PgPool) {
     seed_hunt(pool).await;
@@ -588,8 +654,23 @@ async fn enter_among(running: &Running, count: usize) -> (Player, Vec<[u8; 2]>) 
     }
 }
 
-/// A rule that keeps the worker busy for as long as the budget lets it.
-const NEVER_ENDS: &str = "MUna.on_monster_experience(function(kill, classes) while true do end end)";
+/// A rule that answers the startup samples and does `in_play` for any other monster.
+pub(super) fn rule_that_in_play(in_play: &str) -> String {
+    format!(
+        "MUna.on_monster_experience(function(kill, classes)
+            if kill.monster_level ~= 6 then {in_play} end
+            local party = kill.mode == 'party'
+            local shares = {{}}
+            for _, member in if party then kill.party_members else kill.contributions do
+                shares[#shares + 1] = {{ recipient = member.recipient, base_experience = 1 }}
+            end
+            return {{ shares = shares, party_total = if party then 1 else nil }}
+        end)"
+    )
+}
+
+/// Keeps the worker busy for as long as the budget lets it.
+const NEVER_ENDS: &str = "while true do end";
 
 /// The generation goes back too, since it is deleted when dropped.
 async fn start_with_rule(pool: &PgPool, label: &str, rule: &str, limits: &str) -> (Running, Generation) {
@@ -615,8 +696,8 @@ async fn stopped_log(mut running: Running) -> String {
 #[sqlx::test]
 async fn a_rule_that_fails_grants_nothing_and_is_recorded(pool: PgPool) {
     seed_hunt(&pool).await;
-    let rule = "MUna.on_monster_experience(function(kill, classes) error('broken rule') end)";
-    let (running, _generation) = start_with_rule(&pool, "experience-broken", rule, "").await;
+    let rule = rule_that_in_play("error('broken rule')");
+    let (running, _generation) = start_with_rule(&pool, "experience-broken", &rule, "").await;
     let (mut knight, _, monster) = enter(&running).await;
 
     hunt(&mut knight, monster).await;
@@ -637,7 +718,8 @@ async fn a_full_queue_grants_nothing_to_the_kill_it_refuses(pool: PgPool) {
         .await
         .unwrap();
     let limits = "queue_capacity = 1\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500";
-    let (running, _generation) = start_with_rule(&pool, "experience-queue", NEVER_ENDS, limits).await;
+    let (running, _generation) =
+        start_with_rule(&pool, "experience-queue", &rule_that_in_play(NEVER_ENDS), limits).await;
     let (mut knight, monsters) = enter_among(&running, 3).await;
 
     // The worker holds the first, the queue the second, and the third finds no room.
@@ -658,7 +740,8 @@ async fn a_death_beyond_those_awaited_grants_nothing_and_is_recorded(pool: PgPoo
         .await
         .unwrap();
     let limits = "pending_capacity = 1\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500";
-    let (running, _generation) = start_with_rule(&pool, "experience-crowded", NEVER_ENDS, limits).await;
+    let (running, _generation) =
+        start_with_rule(&pool, "experience-crowded", &rule_that_in_play(NEVER_ENDS), limits).await;
     let (mut knight, monsters) = enter_among(&running, 2).await;
 
     kill_all(&mut knight, &monsters).await;

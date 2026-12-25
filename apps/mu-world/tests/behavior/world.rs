@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use storage::{Creation, NewCharacter};
 
 use crate::characters::Generation;
+use crate::experience::rule_that_in_play;
 use crate::login::{VERSION, greet, start};
 use crate::program::Running;
 use crate::support::{Client, PASSWORD, WAIT, account, database_of, wait_for_listed};
@@ -503,6 +504,8 @@ dual_wield_percent = 55
         "content/items.toml",
         "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
     );
+    // The copied experience formula asks for classes this generation no longer declares.
+    generation.write("scripts/monster_experience.luau", &rule_that_in_play(""));
     // The copied skills name classes this generation no longer declares.
     generation.write("content/skills.toml", "places = 0\n");
     // An empty item catalog has no keys for the profile's potion rules.
