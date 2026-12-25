@@ -994,7 +994,9 @@ fn the_support_skills_have_the_numbers_of_the_evidence() {
     let season = season().unwrap();
     let support = |key| match &season.skills().get(key).expect(key).action {
         SkillAction::Support(support) => support.clone(),
-        other @ (SkillAction::Damage(_) | SkillAction::Teleport { .. }) => panic!("{key}: {other:?}"),
+        other @ (SkillAction::Damage(_) | SkillAction::Teleport { .. } | SkillAction::Summon { .. }) => {
+            panic!("{key}: {other:?}")
+        }
     };
     let raise = |per_level, energy| Raise {
         amount: by_level(per_level, energy),

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use game::ammunition::{NoAmmunition, Shot};
 use game::items::ClassRequirement;
 use game::recovery::{Amount, Shortage, Vitals};
 use game::skills::{
@@ -13,10 +14,11 @@ use game::skills::{
     SkillPlace, SkillRequirements, SkillTarget,
 };
 use game::{
-    AreaCast, Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, Cast, CastRefusal, Caster, Cell,
-    ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Location, MapNumber, MapRules, MonsterId, MonsterKind,
-    MonsterRules, MonsterSighting, MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing,
-    Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SummonRules, SwingPace, Terrain, World,
+    AreaCast, Arrival, AttackJudges, AttackOrder, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal,
+    Caster, Cell, ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Hit, Location, MapNumber, MapRules,
+    MonsterId, MonsterKind, MonsterRules, MonsterSighting, MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode,
+    Spawn, SpawnFacing, Substitutions, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SummonRules, SwingPace,
+    Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -364,6 +366,40 @@ impl Arena {
         self.world
             .attack(order, &elf(), judges, &mut self.facts)
             .expect("in reach");
+    }
+
+    /// The elf casts this skill on the monster with this number.
+    fn cast_on(
+        &mut self,
+        index: u16,
+        skill: SkillKind,
+        shot: Result<Option<Shot>, NoAmmunition>,
+    ) -> Result<CastOutcome, CastRefusal> {
+        let held = skill.key.clone();
+        let mut skills = SkillCatalog::default();
+        skills.insert(skill).expect("one skill");
+        let attacker = elf();
+        let caster = Caster {
+            attacker: &attacker,
+            wizardry: None,
+            energy: 0,
+            vitals: Vitals::new(200, self.mana, 0),
+            book: &self.book,
+            skills: &skills,
+            limits: LIMITS,
+            shot,
+        };
+        let cast = Cast {
+            player: self.elf,
+            skill: &held,
+            target: self.world.monster_at(self.elf, index).expect("installed"),
+            now: millis(self.now),
+        };
+        let judges = AttackJudges {
+            dice: &mut Lowest,
+            pace: &mut Timing(Pace::OnTime),
+        };
+        self.world.cast(cast, &caster, judges, &mut self.facts)
     }
 
     /// Lands every summon blow ordered so far, as the program does after advancing.
@@ -861,37 +897,43 @@ fn a_skill_cast_on_a_monster_is_paid_once_and_sends_the_summon_after_it() {
     let mut arena = Arena::new(&[], &dens, species());
     arena.call();
     let distant = arena.wild().index;
-    let mut skills = SkillCatalog::default();
-    skills
-        .insert(hitting(SkillTarget::EnemyThenListed { radius: 2 }))
-        .expect("one skill");
-    let attacker = elf();
-    let caster = Caster {
-        attacker: &attacker,
-        wizardry: None,
-        energy: 0,
-        vitals: Vitals::new(200, arena.mana, 0),
-        book: &arena.book,
-        skills: &skills,
-        limits: LIMITS,
-        shot: Ok(None),
-    };
-    let skill = key(GOBLIN);
-    let cast = Cast {
-        player: arena.elf,
-        skill: &skill,
-        target: arena.world.monster_at(arena.elf, distant).expect("installed"),
-        now: millis(arena.now),
-    };
-    let judges = AttackJudges {
-        dice: &mut Lowest,
-        pace: &mut Timing(Pace::OnTime),
-    };
+    let skill = hitting(SkillTarget::EnemyThenListed { radius: 2 });
 
-    let outcome = arena.world.cast(cast, &caster, judges, &mut arena.facts);
+    let outcome = arena.cast_on(distant, skill, Ok(None));
     arena.run(4_000);
 
     assert_eq!(outcome.map(|outcome| outcome.mana), Ok(Amount::from_units(940)));
+    assert!(arena.summon_targets().contains(&distant), "it did not take the target");
+}
+
+#[test]
+fn a_shot_without_arrows_is_paid_hurts_nothing_and_still_sends_the_idle_summon() {
+    let dens = [Den {
+        at: cell(106, 101),
+        count: 1,
+    }];
+    let mut arena = Arena::new(&[], &dens, species());
+    arena.call();
+    let distant = arena.wild().index;
+    arena.run(600);
+    assert!(arena.summon_targets().is_empty(), "the summon was not idle");
+    let shot = SkillKind {
+        action: SkillAction::Damage(SkillDamage::Bow {
+            percent: 100,
+            element: None,
+        }),
+        ..hitting(SkillTarget::EnemyThenListed { radius: 2 })
+    };
+
+    let outcome = arena
+        .cast_on(distant, shot, Err(NoAmmunition))
+        .expect("the cast counts");
+    arena.run(4_000);
+
+    assert_eq!(
+        (outcome.attack.hit, outcome.shot, outcome.mana),
+        (Hit::Missed, None, Amount::from_units(940))
+    );
     assert!(arena.summon_targets().contains(&distant), "it did not take the target");
 }
 
