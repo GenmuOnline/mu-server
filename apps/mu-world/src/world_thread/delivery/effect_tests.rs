@@ -193,12 +193,16 @@ impl Stage {
 
     /// One turn with the ward cast by the connection `own` on whoever it numbers `target`.
     fn ward(&mut self, player: PlayerId, own: u16, target: u16) {
+        self.ward_asked(player, (own, target), Instant::now());
+    }
+
+    fn ward_asked(&mut self, player: PlayerId, (own, target): (u16, u16), received: Instant) {
         let request = CastRequest {
             player,
             player_index: own,
             skill: Some(SkillKey(WARD.0.to_owned())),
             target,
-            received: Instant::now(),
+            received,
         };
         self.sim.handle(ToWorld::Cast(request));
         self.sim.turn(Duration::from_secs(1));
@@ -529,4 +533,18 @@ async fn the_number_left_behind_no_longer_names_the_returned_player_to_themselve
     stage.ward(returned.player, 3, 1);
 
     assert_eq!(stage.mana(returned.player), 100.0);
+}
+
+#[tokio::test]
+async fn a_support_asked_before_the_receiver_returned_is_not_given_to_the_new_connection() {
+    let mut stage = Stage::new().await;
+    let mut returned = stage.join("Alice", 1, NEAR).await;
+    let friend = stage.join("Bobby", 2, NEAR).await;
+    stage.arm(friend.player);
+    let received = Instant::now();
+    stage.come_back(&mut returned, 3).await;
+
+    stage.ward_asked(friend.player, (2, 1), received);
+
+    assert_eq!(stage.mana(friend.player), 100.0);
 }
