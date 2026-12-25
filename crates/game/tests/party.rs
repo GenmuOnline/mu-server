@@ -308,6 +308,31 @@ fn only_the_leader_invites() {
 }
 
 #[test]
+fn a_member_inviting_a_grouped_player_is_refused_for_not_leading() {
+    let [leader, member, other_leader, other_member] = players();
+    let mut parties = party_of([leader, member]);
+    join(&mut parties, other_leader, other_member);
+
+    let invited = invite(&mut parties, member, other_member);
+
+    assert_eq!(invited, Err(PartyRefusal::NotLeader));
+}
+
+#[test]
+fn a_pending_invitation_refuses_before_an_existing_party_does() {
+    let [leader, member, newcomer, other_leader, other_member] = players();
+    let mut parties = party_of([leader, member]);
+    join(&mut parties, other_leader, other_member);
+    invite(&mut parties, leader, newcomer).unwrap();
+
+    let from_inviting_leader = invite(&mut parties, leader, other_member);
+    let to_inviting_leader = invite(&mut parties, other_leader, leader);
+
+    assert_eq!(from_inviting_leader, Err(PartyRefusal::Busy));
+    assert_eq!(to_inviting_leader, Err(PartyRefusal::Busy));
+}
+
+#[test]
 fn the_sixth_member_is_refused_on_acceptance() {
     let [leader, second, third, fourth, fifth, sixth] = players();
     let mut parties = party_of([leader, second, third, fourth, fifth]);
