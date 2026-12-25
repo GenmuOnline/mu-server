@@ -105,9 +105,11 @@ impl GameServices {
     fn prepare_experience(
         config: &Config,
         generation: &content::Generation,
-    ) -> Result<Arc<MonsterExperienceRule>, crate::monster_experience::LoadError> {
+    ) -> Result<Arc<MonsterExperienceRule>, String> {
         let classes = generation.classes.iter().map(|class| class.key.0.clone()).collect();
-        MonsterExperienceRule::load(&config.world.generation, &config.limits.monster_experience, classes).map(Arc::new)
+        MonsterExperienceRule::prepare(&config.world.generation, &config.limits.monster_experience, classes)
+            .map(Arc::new)
+            .map_err(|error| format!("profile {}: {error}", config.world.game_profile))
     }
 
     fn prepare_moves(

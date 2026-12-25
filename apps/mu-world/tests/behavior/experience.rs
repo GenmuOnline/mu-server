@@ -588,8 +588,23 @@ async fn enter_among(running: &Running, count: usize) -> (Player, Vec<[u8; 2]>) 
     }
 }
 
-/// A rule that keeps the worker busy for as long as the budget lets it.
-const NEVER_ENDS: &str = "MUna.on_monster_experience(function(kill, classes) while true do end end)";
+/// A rule that answers the startup samples and does `in_play` for any other monster.
+fn rule_that_in_play(in_play: &str) -> String {
+    format!(
+        "MUna.on_monster_experience(function(kill, classes)
+            if kill.monster_level ~= 6 then {in_play} end
+            local party = kill.mode == 'party'
+            local shares = {{}}
+            for _, member in if party then kill.party_members else kill.contributions do
+                shares[#shares + 1] = {{ recipient = member.recipient, base_experience = 1 }}
+            end
+            return {{ shares = shares, party_total = if party then 1 else nil }}
+        end)"
+    )
+}
+
+/// Keeps the worker busy for as long as the budget lets it.
+const NEVER_ENDS: &str = "while true do end";
 
 /// The generation goes back too, since it is deleted when dropped.
 async fn start_with_rule(pool: &PgPool, label: &str, rule: &str, limits: &str) -> (Running, Generation) {
@@ -615,8 +630,8 @@ async fn stopped_log(mut running: Running) -> String {
 #[sqlx::test]
 async fn a_rule_that_fails_grants_nothing_and_is_recorded(pool: PgPool) {
     seed_hunt(&pool).await;
-    let rule = "MUna.on_monster_experience(function(kill, classes) error('broken rule') end)";
-    let (running, _generation) = start_with_rule(&pool, "experience-broken", rule, "").await;
+    let rule = rule_that_in_play("error('broken rule')");
+    let (running, _generation) = start_with_rule(&pool, "experience-broken", &rule, "").await;
     let (mut knight, _, monster) = enter(&running).await;
 
     hunt(&mut knight, monster).await;
@@ -637,7 +652,8 @@ async fn a_full_queue_grants_nothing_to_the_kill_it_refuses(pool: PgPool) {
         .await
         .unwrap();
     let limits = "queue_capacity = 1\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500";
-    let (running, _generation) = start_with_rule(&pool, "experience-queue", NEVER_ENDS, limits).await;
+    let (running, _generation) =
+        start_with_rule(&pool, "experience-queue", &rule_that_in_play(NEVER_ENDS), limits).await;
     let (mut knight, monsters) = enter_among(&running, 3).await;
 
     // The worker holds the first, the queue the second, and the third finds no room.
@@ -658,7 +674,8 @@ async fn a_death_beyond_those_awaited_grants_nothing_and_is_recorded(pool: PgPoo
         .await
         .unwrap();
     let limits = "pending_capacity = 1\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500";
-    let (running, _generation) = start_with_rule(&pool, "experience-crowded", NEVER_ENDS, limits).await;
+    let (running, _generation) =
+        start_with_rule(&pool, "experience-crowded", &rule_that_in_play(NEVER_ENDS), limits).await;
     let (mut knight, monsters) = enter_among(&running, 2).await;
 
     kill_all(&mut knight, &monsters).await;
