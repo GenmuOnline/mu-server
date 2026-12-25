@@ -7,7 +7,7 @@ fn season() -> PathBuf {
 }
 
 fn load_season(settings: Option<&Path>) -> content::Generation {
-    match content::load_for_world(&season(), "repack-1.02i", settings, None) {
+    match content::load_for_world(&season(), "repack-1.02i", settings, None).map(|server| server.generation) {
         Ok(generation) => generation,
         Err(error) => panic!("{error}"),
     }

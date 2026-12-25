@@ -1,0 +1,40 @@
+message      = "ExperienceGained"
+direction    = "server-to-client"
+header       = "C1"
+code         = 0x16
+encrypted    = true
+exact_length = true
+status       = "verified"
+sent_when    = "La muerte de un monstruo entrega experiencia. En reparto individual solo con experiencia positiva."
+effect       = "El cliente suma la experiencia a su contador y la muestra en el chat si es distinta de cero. Los tres valores viajan con sus 16 bits bajos."
+evidence     = ["docs/specs/evidencia/etapa-4.md (P07, F56)", "GameServer 1.02i protocol.cpp, GCKillPlayerExpSend"]
+
+[[field]]
+at   = 3
+type = "u16-be"
+name = "key"
+
+[[field]]
+at   = 5
+type = "u16-be"
+name = "experience"
+
+[[field]]
+at   = 7
+type = "u16-be"
+name = "damage"
+
+[[example]]
+source = "tests/fixtures/gameserver/server-experience-first-16.hex"
+bytes  = "C1 09 16 09 A4 6C 40 9F 30"
+value  = { key = 0x09A4, experience = 27712, damage = 40752 }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-experience-second-16.hex"
+bytes  = "C1 09 16 09 A9 62 C4 9C E4"
+value  = { key = 0x09A9, experience = 25284, damage = 40164 }
+
+[[example]]
+source = "tests/fixtures/gameserver/server-experience-third-16.hex"
+bytes  = "C1 09 16 09 C7 EF 64 F6 D8"
+value  = { key = 0x09C7, experience = 61284, damage = 63192 }

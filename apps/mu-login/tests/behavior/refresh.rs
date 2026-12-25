@@ -18,22 +18,26 @@ const EVERY: Duration = Duration::from_secs(60);
 const WORLD: WorldCode = WorldCode::new(0);
 
 async fn wait_for_reader(lock: &mut sqlx::Transaction<'_, sqlx::Postgres>) {
+    wait_for_waiters(lock, 1).await;
+}
+
+async fn wait_for_waiters(lock: &mut sqlx::Transaction<'_, sqlx::Postgres>, expected: i64) {
     timeout(WAIT, async {
         loop {
-            let blocked: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))",
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))",
             )
             .fetch_one(&mut **lock)
             .await
             .unwrap();
-            if blocked {
+            if waiting >= expected {
                 return;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
     .await
-    .expect("the list reader should be waiting for the table");
+    .expect("the table should have the expected waiters");
 }
 
 async fn next_list(receiver: &mut watch::Receiver<Arc<Directory>>, load: u8) -> Arc<Directory> {
@@ -50,8 +54,14 @@ async fn next_list(receiver: &mut watch::Receiver<Arc<Directory>>, load: u8) -> 
 #[sqlx::test]
 async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(pool: PgPool) {
     let (database, run) = announce_world_0(&pool, 100).await;
-    let store = Arc::new(Store::new(database.clone()));
-    store.ready().await.unwrap();
+    let limits = storage::PoolLimits {
+        connections: 1,
+        acquire: Duration::from_secs(5),
+    };
+    let reads = storage::Database::connect_lazy(&url_of(&pool), limits).unwrap();
+    let store = Arc::new(Store::new(reads));
+    // Prepared here, the query is one statement, so the next table lock cannot enter between prepare and run.
+    store.ready().await.unwrap().list_worlds().await.unwrap();
     let mut lock = block_the_worlds_table(&pool).await;
     let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
     let stop = CancellationToken::new();
@@ -63,16 +73,31 @@ async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(p
     let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
 
     wait_for_reader(&mut lock).await;
+    let second_pool = pool.clone();
+    let second = tokio::spawn(async move { block_the_worlds_table(&second_pool).await });
+    wait_for_waiters(&mut lock, 2).await;
     pause();
     advance(Duration::from_secs(31)).await;
     resume();
     lock.commit().await.unwrap();
+    let mut second = timeout(WAIT, second).await.unwrap().unwrap();
 
     timeout(WAIT, receiver.changed()).await.unwrap().unwrap();
     let stale = receiver.borrow_and_update().clone();
     assert_eq!(stale.entries()[0].load, 128);
     assert_eq!(stale.select(WORLD), Selection::Unavailable);
 
+    // Expired in SQL before the lock goes, so no later read can offer the world until it renews.
+    sqlx::query("UPDATE worlds SET last_seen_at = now() - interval '2 minutes' WHERE id = 0")
+        .execute(&mut *second)
+        .await
+        .unwrap();
+    second.commit().await.unwrap();
+
+    // The clock moves before the renewal, so it cannot time out the read that the renewal asks for.
+    pause();
+    advance(EVERY).await;
+    resume();
     database
         .renew_world(
             storage::WorldId::new(0),
@@ -82,9 +107,6 @@ async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(p
         )
         .await
         .unwrap();
-    pause();
-    advance(EVERY).await;
-    resume();
     let current = next_list(&mut receiver, 99).await;
     assert!(matches!(current.select(WORLD), Selection::Address { .. }));
     stop.cancel();

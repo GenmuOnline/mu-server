@@ -5,21 +5,21 @@ use std::time::Duration;
 use thiserror::Error;
 
 use super::combat::{Aim, Blow};
-use super::{AttackJudges, AttackRefusal, MonsterTarget, PlayerId, World};
+use super::{AttackJudges, AttackRefusal, ClassKey, MonsterTarget, PlayerId, World};
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
-use crate::skills::{SkillBook, SkillCatalog, SkillEffect, SkillKind};
+use crate::skills::{SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
 use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
 
 /// One request to use a skill on a monster.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Cast {
+pub struct Cast<'a> {
     /// Casting player.
     pub player: PlayerId,
-    /// Skill number the client asked for.
-    pub skill: u8,
+    /// Skill the player asked for.
+    pub skill: &'a SkillKey,
     /// Targeted monster.
     pub target: MonsterTarget,
     /// Instant the skill is resolved.
@@ -35,8 +35,6 @@ pub struct Caster<'a> {
     pub wizardry: Option<Wizardry>,
     /// Energy, which raises the weapon skills.
     pub energy: u16,
-    /// Whether the weapon skills scale as a Magic Gladiator's.
-    pub magic_gladiator: bool,
     /// What the player has to pay with.
     pub vitals: Vitals,
     /// The skills the player holds.
@@ -89,7 +87,7 @@ impl World {
     /// Uses a skill on a monster; an accepted cast is paid and shown even if it misses.
     pub fn cast(
         &mut self,
-        cast: Cast,
+        cast: Cast<'_>,
         caster: &Caster<'_>,
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
@@ -133,7 +131,7 @@ impl World {
     /// Checks target, skill, speed and resources in the order of the original, without using the dice.
     fn admit_cast(
         &mut self,
-        cast: Cast,
+        cast: Cast<'_>,
         caster: &Caster<'_>,
         pace: &mut dyn super::SwingPace,
     ) -> Result<Admitted, CastRefusal> {
@@ -141,16 +139,15 @@ impl World {
             return Err(AttackRefusal::AttackerDead.into());
         }
         let (at, aim) = self.aim_at(cast.target)?;
-        let skill = caster.targeted(cast.skill)?;
+        let (skill, damage) = caster.targeted(cast.skill)?;
         let (number, map) = self.map_of_player(cast.player)?;
-        if !map
+        let class = map
             .players
             .get(cast.player)
-            .is_some_and(|player| skill.allows(&player.class))
-        {
-            return Err(CastRefusal::WrongClass);
-        }
-        let force = caster.force(skill);
+            .map(|player| &player.class)
+            .filter(|class| skill.allows(class))
+            .ok_or(CastRefusal::WrongClass)?;
+        let force = caster.force(damage, class)?;
         caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
         let reach = skill.range.saturating_mul(TENTHS_PER_CELL);
         map.check_aim(number == at, cast.player, aim, reach)?;
@@ -166,16 +163,16 @@ impl World {
         Ok(Admitted { aim, force, paid })
     }
 
-    fn show_cast(&self, cast: Cast, target: u16, attack: &AttackOutcome, facts: &mut Vec<Fact>) {
+    fn show_cast(&self, cast: Cast<'_>, target: u16, attack: &AttackOutcome, facts: &mut Vec<Fact>) {
         // The original shows the skill that replaced the one asked for.
-        let skill = attack.spell.map_or(cast.skill, Spell::number);
+        let skill = attack.spell.map_or_else(|| cast.skill.clone(), Spell::key);
         let succeeded = attack.spell.is_none() || attack.ailment.is_some();
         let observers = self.player_observers(cast.player);
         for to in std::iter::once(cast.player).chain(observers) {
             facts.push(Fact::SkillCast {
                 to,
                 who: cast.player,
-                skill,
+                skill: skill.clone(),
                 target,
                 succeeded,
             });
@@ -184,28 +181,32 @@ impl World {
 }
 
 impl<'a> Caster<'a> {
-    /// A weapon skill hits with the hands whatever the class; any other uses the magic count if there is one.
-    fn force(&self, skill: &SkillKind) -> SkillForce {
-        match (skill.weapon_scaling, self.wizardry) {
-            (Some(scaling), _) => SkillForce::Hands {
-                percent: scaling.percent_for(self.energy, self.magic_gladiator),
+    /// A weapon skill hits with the hands whatever the class; a magic one uses the magic count if there is one.
+    fn force(&self, damage: &SkillDamage, class: &ClassKey) -> Result<SkillForce, CastRefusal> {
+        Ok(match damage {
+            SkillDamage::Weapon { percent, .. } => SkillForce::Hands {
+                percent: percent.of(class, self.energy),
             },
-            (None, Some(wizardry)) => SkillForce::Magic(wizardry.skill_damage(skill.damage), wizardry.bonus),
-            (None, None) => SkillForce::Hands { percent: 100 },
-        }
+            // No cast spends an arrow yet.
+            SkillDamage::Bow { .. } => return Err(CastRefusal::NotTargeted),
+            &SkillDamage::Magic { base, .. } => self.wizardry.map_or(SkillForce::Hands { percent: 100 }, |wizardry| {
+                SkillForce::Magic(wizardry.skill_damage(base), wizardry.bonus)
+            }),
+        })
     }
 
-    fn targeted(&self, number: u8) -> Result<&'a SkillKind, CastRefusal> {
+    fn targeted(&self, key: &SkillKey) -> Result<(&'a SkillKind, &'a SkillDamage), CastRefusal> {
         let skill = self
             .book
             .listed()
             .iter()
-            .filter_map(|place| self.skills.get(&place.skill.0))
-            .find(|kind| kind.number == number)
+            .any(|place| place.skill == *key)
+            .then(|| self.skills.get(&key.0))
+            .flatten()
             .ok_or(CastRefusal::UnknownSkill)?;
-        match skill.effect {
-            SkillEffect::Targeted => Ok(skill),
-            SkillEffect::Area | SkillEffect::Teleport { .. } | SkillEffect::Support(_) => Err(CastRefusal::NotTargeted),
+        match (skill.target, &skill.action) {
+            (SkillTarget::Enemy, SkillAction::Damage(damage)) => Ok((skill, damage)),
+            _ => Err(CastRefusal::NotTargeted),
         }
     }
 }

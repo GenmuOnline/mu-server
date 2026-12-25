@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 
 use crate::Dice;
+use crate::skills::SkillKey;
 
 const CRYSTAL_SWORD_SIDES: NonZeroU32 = NonZeroU32::MIN.saturating_add(19);
 
@@ -50,12 +51,12 @@ pub enum Spell {
 }
 
 impl Spell {
-    /// The skill number the client is shown.
-    pub(crate) fn number(self) -> u8 {
-        match self {
-            Self::Poison => 1,
-            Self::Ice => 7,
-        }
+    /// The key of the skill it stands for, whether or not the catalog has it yet.
+    pub(crate) fn key(self) -> SkillKey {
+        SkillKey(match self {
+            Self::Poison => "poison".to_owned(),
+            Self::Ice => "ice".to_owned(),
+        })
     }
 }
 

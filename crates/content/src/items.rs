@@ -3,9 +3,9 @@ use std::path::Path;
 
 use game::items::{
     ClassRequirement, ClientItem, DurabilityRules, EquipKind, ItemCatalog, ItemDefinition, ItemKey, ItemProblem,
-    OptionKind, Requirements, Weapon,
+    ItemSkill, OptionKind, Requirements, Weapon,
 };
-use game::skills::{SkillCatalog, SkillKey};
+use game::skills::{SkillCatalog, SkillKind};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -51,7 +51,8 @@ struct ItemRecord {
     #[serde(default)]
     max_level: u8,
     options: Option<Spanned<Vec<Spanned<String>>>>,
-    skill: Option<Spanned<String>>,
+    grants_skill: Option<Spanned<String>>,
+    teaches_skill: Option<Spanned<String>>,
     /// Ice, poison, lightning and fire resistance per upgrade level.
     #[serde(default)]
     resistance: [u8; 4],
@@ -93,6 +94,13 @@ enum EquipRecord {
 struct WeaponRecord {
     damage: [u16; 2],
     attack_speed: u16,
+}
+
+fn known<'a>(source: &Source, skills: &'a SkillCatalog, name: &Spanned<String>) -> Result<&'a SkillKind, ContentError> {
+    let key = name.get_ref();
+    skills
+        .get(key)
+        .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))
 }
 
 pub(crate) fn load(
@@ -158,17 +166,11 @@ impl ItemRecord {
         let client = self.client(source)?;
         let equip = self.equip.map(EquipKind::from);
         let options = self.options(source, equip)?;
-        let skill = self.skill(source, skills)?;
-        // Worn gear needs both to give anything, and a scroll or orb teaches without the option.
-        let teaches = equip.is_none() && skill.is_some();
-        if !teaches && options.contains(&OptionKind::Skill) != skill.is_some() {
-            let reason = format!("item {name:?} needs both the skill option and a skill, or neither");
-            return Err(source.wrong(&self.key, reason));
-        }
         let classes = requirements::resolve(source, classes, &self.classes)?;
-        if teaches {
-            self.check_teaching(source, skills, &classes)?;
-        }
+        let skill = match &self.teaches_skill {
+            Some(taught) => Some(self.teaches(source, (skills, &classes), taught)?),
+            None => self.grants(source, skills, &options)?,
+        };
         Ok(ItemDefinition {
             key: ItemKey(name.clone()),
             client,
@@ -188,39 +190,53 @@ impl ItemRecord {
         })
     }
 
-    /// A scroll or orb must teach a skill that someone can learn, or using it would only waste the item.
-    fn check_teaching(
+    /// Worn gear needs both the skill and the option to give anything.
+    fn grants(
         &self,
         source: &Source,
         skills: &SkillCatalog,
-        classes: &[ClassRequirement],
-    ) -> Result<(), ContentError> {
-        let Some(name) = &self.skill else {
-            return Ok(());
-        };
-        let Some(skill) = skills.get(name.get_ref()) else {
-            return Ok(());
-        };
-        if skill.equipment_only {
-            return Err(source.wrong(name, "an item that teaches cannot name a skill only equipment gives"));
+        options: &BTreeSet<OptionKind>,
+    ) -> Result<Option<ItemSkill>, ContentError> {
+        let name = self.key.get_ref();
+        if let Some(granted) = self.grants_skill.as_ref().filter(|_| self.equip.is_none()) {
+            let reason = format!("item {name:?}: grants_skill is only for equipment");
+            return Err(source.wrong(granted, reason));
         }
-        if !classes.iter().any(|class| skill.allows(&class.key)) {
-            return Err(source.wrong(name, "an item that teaches needs a class that its skill admits"));
+        if options.contains(&OptionKind::Skill) != self.grants_skill.is_some() {
+            let reason = format!("item {name:?} needs both the skill option and a skill, or neither");
+            return Err(source.wrong(&self.key, reason));
         }
-        Ok(())
+        let granted = self.grants_skill.as_ref().map(|skill| known(source, skills, skill));
+        Ok(granted.transpose()?.map(|skill| ItemSkill::Grants(skill.key.clone())))
     }
 
-    fn skill(&self, source: &Source, skills: &SkillCatalog) -> Result<Option<SkillKey>, ContentError> {
-        self.skill
-            .as_ref()
-            .map(|name| {
-                let key = name.get_ref();
-                skills
-                    .get(key)
-                    .map(|skill| skill.key.clone())
-                    .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))
-            })
-            .transpose()
+    /// A scroll or orb must teach a skill that someone can learn, or using it would only waste the item.
+    fn teaches(
+        &self,
+        source: &Source,
+        (skills, classes): (&SkillCatalog, &[ClassRequirement]),
+        taught: &Spanned<String>,
+    ) -> Result<ItemSkill, ContentError> {
+        let name = self.key.get_ref();
+        let refused = |reason: &str| Err(source.wrong(taught, format!("item {name:?}: {reason}")));
+        if self.equip.is_some() {
+            return refused("teaches_skill is not for equipment");
+        }
+        if self.grants_skill.is_some() {
+            return refused("teaches_skill excludes grants_skill");
+        }
+        if self.requirements.is_some() {
+            return refused("teaches_skill takes its requirements from the skill, so the item has none");
+        }
+        let skill = known(source, skills, taught)?;
+        // An evolved skill counts for its base class, whose characters can still be promoted.
+        if !classes
+            .iter()
+            .any(|class| skill.classes.iter().any(|admitted| admitted.key == class.key))
+        {
+            return refused("an item that teaches needs a class that its skill admits");
+        }
+        Ok(ItemSkill::Teaches(skill.key.clone()))
     }
 
     fn client(&self, source: &Source) -> Result<ClientItem, ContentError> {

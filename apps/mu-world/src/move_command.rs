@@ -10,6 +10,7 @@ use storage::AccountId;
 use tracing::{info, warn};
 
 use crate::config::MoveConfig;
+use crate::luau_module::Scripts;
 use crate::presence::PresenceSession;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
 
@@ -67,12 +68,18 @@ struct MoveAudit {
 }
 
 impl MoveService {
-    pub(crate) fn prepare(config: &MoveConfig, generation: &Generation, world_id: u16) -> Result<Option<Self>, String> {
+    pub(crate) fn prepare(
+        config: &MoveConfig,
+        scripts: &Scripts,
+        generation: &Generation,
+        world_id: u16,
+    ) -> Result<Option<Self>, String> {
         if !config.travel.enabled && !config.staff.enabled {
             return Ok(None);
         }
         let rules = Arc::new(MoveRules::prepare(
             config,
+            scripts,
             &generation.maps,
             &generation.map_keys,
             &generation.classes,

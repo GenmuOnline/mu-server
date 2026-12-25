@@ -9,6 +9,8 @@ pub(super) struct VipConsole {
     pub(super) database: Database,
     pub(super) vip: Arc<content::VipCatalog>,
     pub(super) world: storage::WorldId,
+    /// Absent while the world is not accepting players.
+    pub(super) presence: Option<crate::presence::Presence>,
 }
 
 pub(super) async fn wait_vip_job(job: &mut Option<JoinHandle<String>>) -> String {
@@ -63,10 +65,15 @@ impl VipConsole {
             Err(error) => return format!("cannot find account: {error}"),
         };
         match self.database.grant_vip(account.id, terms).await {
-            Ok(grant) => format!(
-                "VIP {} granted to {} from {} until {}",
-                grant.package, account.login_name, grant.starts_at, grant.expires_at
-            ),
+            Ok(grant) => {
+                if let Some(presence) = &self.presence {
+                    presence.vip_granted(account.id).await;
+                }
+                format!(
+                    "VIP {} granted to {} from {} until {}",
+                    grant.package, account.login_name, grant.starts_at, grant.expires_at
+                )
+            }
             Err(error) => format!("cannot confirm VIP grant: {error}; check status before retrying"),
         }
     }

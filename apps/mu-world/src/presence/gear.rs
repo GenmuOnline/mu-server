@@ -13,7 +13,7 @@ use storage::{
 use tracing::warn;
 
 use super::owners::Link;
-use super::saves::Checkpoint;
+use super::saves::{Blocked, Checkpoint};
 use super::{Played, Playing, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::CharacterInventory;
 use crate::wear::{Hold, charges, is_own_revision, repair_offer, repair_packets, repair_result};
@@ -79,16 +79,24 @@ fn answer(zen: u32) -> Flow {
 impl Presence {
     /// Saves pending wear before an operation reads the rows; no wear is added while the hold lives.
     pub(super) async fn flush_wear(&self, played: &Played, token: SessionToken) -> Option<Hold> {
-        let (hold, unsaved) = hold_for_flush(played)?;
+        self.flush_wear_or_why(played, token).await.ok()
+    }
+
+    /// Like [`Presence::flush_wear`], saying whether it is worth trying again.
+    pub(super) async fn flush_wear_or_why(&self, played: &Played, token: SessionToken) -> Result<Hold, Blocked> {
+        let (hold, unsaved) = hold_for_flush(played).ok_or(Blocked::ForNow)?;
         if !unsaved {
-            return Some(hold);
+            return Ok(hold);
         }
         let wait = self.0.limits.database_timeout;
         let mut checkpoint = tokio::time::timeout(wait, played.progress.checkpoint.lock())
             .await
-            .ok()?;
+            .map_err(|_| Blocked::ForNow)?;
         let settled = self.flush_wear_locked(played, token, &mut checkpoint).await;
-        saved(played, settled).then_some(hold)
+        if matches!(settled, Ok(settled) if settled.refusal().is_some()) {
+            return Err(Blocked::SelectionLost);
+        }
+        saved(played, settled).then_some(hold).ok_or(Blocked::ForNow)
     }
 
     /// Like [`Presence::flush_wear`] where a caller may already hold the checkpoint: never waits for it.
@@ -397,7 +405,7 @@ impl Presence {
         };
         let customer = RepairCustomer {
             zen: 0,
-            level: played.character.level,
+            level: played.inventory.live.level(),
             place,
         };
         let order = RepairOrder {

@@ -15,9 +15,14 @@ mod combat;
 mod death;
 mod death_zen;
 mod dice;
+mod live_character;
 mod login;
 mod luau_module;
+#[doc(hidden)]
+pub mod measurement;
+mod monster_experience;
 mod move_command;
+mod muna;
 mod name_pattern;
 mod playing;
 mod presence;

@@ -10,16 +10,17 @@ use std::time::Duration;
 use game::durability::Stroke;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
-use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, OptionKind};
+use game::items::{ClientItem, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind};
 use game::recovery::{Amount, Shortage, Vitals};
 use game::skills::{
-    Restored, SkillBook, SkillCatalog, SkillEffect, SkillKey, SkillKind, SkillPlace, WeaponScaling, worn_skills,
+    ClientSkill, Quantity, Restored, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind,
+    SkillPlace, SkillRequirements, SkillTarget, Terms, worn_skills,
 };
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
-    CountedHands, DamageRange, Dice, Direction, Fact, Growth, Halving, Hit, MapNumber, MapRules, MonsterKind,
-    MonsterTarget, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions, Support,
-    SupportCast, SwingPace, Terrain, Wizardry, World,
+    CombatAttributes, CountedHands, DamageRange, Dice, Direction, Fact, Halving, Hit, MapNumber, MapRules, MonsterKind,
+    MonsterTarget, Pace, PhysicalDamage, PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions,
+    Support, SupportCast, SwingPace, Terrain, WeaponReach, Wizardry, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -33,8 +34,7 @@ const DEATH_STAB: u8 = 43;
 const DEFENSE: u8 = 18;
 const HEAL: u8 = 26;
 const RAGEFUL_BLOW: u8 = 42;
-const POISON: u8 = 1;
-const ICE: u8 = 7;
+const BOW_SHOT: u8 = 24;
 
 /// Rolls in order, each with the number of sides the game is expected to ask for.
 struct Scripted(VecDeque<(u32, u32)>);
@@ -78,23 +78,30 @@ fn cell(x: u8, y: u8) -> Cell {
     Cell { x, y }
 }
 
-fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], effect: SkillEffect) -> SkillKind {
+fn kind(key: &str, number: u8, damage: u16, [mana, ag]: [u16; 2], target: SkillTarget) -> SkillKind {
     SkillKind {
         key: SkillKey(key.to_owned()),
-        number,
-        required_level: 1,
-        required_energy: 0,
-        damage,
+        client: ClientSkill { number },
+        requires: SkillRequirements {
+            level: 1,
+            ..SkillRequirements::default()
+        },
         mana,
         ag,
         range: 6,
-        classes: vec![ClassRequirement {
-            key: ClassKey("dark_wizard".to_owned()),
-            promoted: false,
-        }],
-        effect,
-        equipment_only: false,
-        weapon_scaling: None,
+        classes: vec![class("dark_wizard"), class("magic_gladiator")],
+        target,
+        action: SkillAction::Damage(SkillDamage::Magic {
+            base: damage,
+            element: None,
+        }),
+    }
+}
+
+fn class(name: &str) -> ClassRequirement {
+    ClassRequirement {
+        key: ClassKey(name.to_owned()),
+        promoted: false,
     }
 }
 
@@ -104,45 +111,74 @@ fn only_for(class: &str, promoted: bool, number: u8) -> SkillKind {
             key: ClassKey(class.to_owned()),
             promoted,
         }],
-        ..kind(class, number, 0, [0, 0], SkillEffect::Targeted)
+        ..kind(class, number, 0, [0, 0], SkillTarget::Enemy)
     }
 }
 
 fn weapon_skill(key: &str, number: u8, percent: u16, [energy, gladiator]: [u16; 2], costs: [u16; 2]) -> SkillKind {
-    let divisor = |value| NonZeroU16::new(value).expect("divisor");
+    let divided = |base, divisor| Terms {
+        base,
+        energy_divisor: NonZeroU16::new(divisor),
+        ..Terms::default()
+    };
     SkillKind {
-        weapon_scaling: Some(WeaponScaling {
-            percent,
-            energy_divisor: divisor(energy),
-            magic_gladiator_energy_divisor: divisor(gladiator),
+        action: SkillAction::Damage(SkillDamage::Weapon {
+            percent: Quantity {
+                terms: divided(Some(percent), energy),
+                by_class: vec![(ClassKey("magic_gladiator".to_owned()), divided(None, gladiator))],
+            },
+            element: None,
         }),
-        ..kind(key, number, 0, costs, SkillEffect::Targeted)
+        ..kind(key, number, 0, costs, SkillTarget::Enemy)
     }
 }
 
 fn catalog() -> SkillCatalog {
     let mut catalog = SkillCatalog::default();
     for skill in [
-        kind("energy_ball", ENERGY_BALL, 3, [1, 0], SkillEffect::Targeted),
-        kind("fire_ball", FIRE_BALL, 8, [3, 0], SkillEffect::Targeted),
-        kind("meteorite", METEORITE, 21, [12, 0], SkillEffect::Targeted),
-        kind("twisting_slash", TWISTING_SLASH, 0, [10, 10], SkillEffect::Area),
+        kind("energy_ball", ENERGY_BALL, 3, [1, 0], SkillTarget::Enemy),
+        kind("fire_ball", FIRE_BALL, 8, [3, 0], SkillTarget::Enemy),
+        kind("meteorite", METEORITE, 21, [12, 0], SkillTarget::Enemy),
+        kind(
+            "twisting_slash",
+            TWISTING_SLASH,
+            0,
+            [10, 10],
+            SkillTarget::Listed { radius: 4 },
+        ),
         weapon_skill("falling_slash", FALLING_SLASH, 200, [10, 30], [9, 0]),
         weapon_skill("death_stab", DEATH_STAB, 230, [10, 10], [15, 12]),
         only_for("dark_knight", false, DEFENSE),
         only_for("dark_wizard", true, RAGEFUL_BLOW),
-        kind("heal", HEAL, 0, [20, 0], heal()),
+        SkillKind {
+            action: SkillAction::Damage(SkillDamage::Bow {
+                percent: 100,
+                element: None,
+            }),
+            ..kind("bow_shot", BOW_SHOT, 0, [5, 0], SkillTarget::Enemy)
+        },
+        SkillKind {
+            action: SkillAction::Support(heal()),
+            ..kind("heal", HEAL, 0, [20, 0], SkillTarget::Ally)
+        },
     ] {
         catalog.insert(skill).expect("distinct skills");
     }
     catalog
 }
 
-fn heal() -> SkillEffect {
-    SkillEffect::Support(Support::Heal(Growth {
-        per_level: 5,
-        energy_divisor: NonZeroU16::new(5).expect("divisor"),
-    }))
+fn flat(base: u16) -> Quantity {
+    Quantity {
+        terms: Terms {
+            base: Some(base),
+            ..Terms::default()
+        },
+        by_class: Vec::new(),
+    }
+}
+
+fn heal() -> Support {
+    Support::Heal(flat(5))
 }
 
 /// Puts the player behind a skilled shield, with the shield defense running.
@@ -166,7 +202,7 @@ fn guard(duel: &mut Duel) {
         max_level: 15,
         options: Default::default(),
         resistance: [0; 4],
-        skill: None,
+        skill: Some(ItemSkill::Grants(skill_key(DEFENSE))),
     };
     let instance = ItemInstance {
         definition: definition.key.clone(),
@@ -175,15 +211,14 @@ fn guard(duel: &mut Duel) {
         options: BTreeMap::from([(OptionKind::Skill, 1)]),
     };
     let support = Support::Halving(Halving {
-        damage_percent: 50,
-        lasting: Duration::from_secs(4),
-        shield_group: 6,
-        lowest_shield_number: 4,
+        percent: flat(50),
+        seconds: flat(4),
     });
+    let skill = skill_key(DEFENSE);
     let cast = SupportCast {
         caster: duel.player,
         receiver: duel.player,
-        skill: DEFENSE,
+        skill: &skill,
         support: &support,
         stats: Requirements::default(),
         skill_level: 0,
@@ -205,7 +240,7 @@ fn skill_key(number: u8) -> SkillKey {
     let catalog = catalog();
     let mut kinds = catalog.kinds();
     kinds
-        .find(|kind| kind.number == number)
+        .find(|kind| kind.client.number == number)
         .expect("catalog skill")
         .key
         .clone()
@@ -223,6 +258,7 @@ fn book() -> SkillBook {
             DEATH_STAB,
             DEFENSE,
             RAGEFUL_BLOW,
+            BOW_SHOT,
             HEAL,
         ]
         .map(skill_key),
@@ -236,7 +272,8 @@ fn book() -> SkillBook {
         (4, DEATH_STAB),
         (5, DEFENSE),
         (6, RAGEFUL_BLOW),
-        (7, HEAL),
+        (7, BOW_SHOT),
+        (8, HEAL),
     ] {
         let place = SkillPlace {
             position,
@@ -280,6 +317,98 @@ const ENERGY_30: Wizardry = Wizardry {
     bonus: 0,
 };
 
+/// The wizard of `ENERGY_30`, as the attributes that a buff is added to.
+fn wizard_attributes() -> CombatAttributes {
+    CombatAttributes {
+        level: 1,
+        right_hand: [4, 7],
+        left_hand: [4, 7],
+        counted_hands: CountedHands::Left,
+        reach: WeaponReach::Hand,
+        magic_damage: [3, 7],
+        magic_rise: 0,
+        energy: 30,
+        attack_rating: 42,
+        defense: 3,
+        dodge: 6,
+        attack_speed: 1,
+        magic_speed: 1,
+        attack_interval_speed: 1,
+        critical_rate: 0,
+        excellent_rate: 0,
+        damage_reduction: 0,
+        damage_reflect: 0,
+        damage_bonus: 0,
+        resistances: [0; 4],
+        substitutions: Substitutions::default(),
+        max_health: 60.0,
+        max_mana: 60.0,
+        max_ag: 20,
+    }
+}
+
+/// An elf of 98 energy gives the duelling wizard 15 damage for 60 seconds.
+fn greater_damage(duel: &mut Duel) {
+    let elf = enter_as(&mut duel.world, "fairy_elf", "Elf", cell(100, 99));
+    let support = Support::RaiseDamage(Raise {
+        amount: Quantity {
+            terms: Terms {
+                base: Some(3),
+                per_skill_level: Some(3),
+                energy_divisor: NonZeroU16::new(7),
+                ..Terms::default()
+            },
+            by_class: Vec::new(),
+        },
+        seconds: flat(60),
+        class_percents: vec![(ClassKey("dark_wizard".to_owned()), 90)],
+    });
+    let skill = SkillKey("greater_damage".to_owned());
+    let cast = SupportCast {
+        caster: elf,
+        receiver: duel.player,
+        skill: &skill,
+        support: &support,
+        stats: Requirements {
+            energy: 98,
+            ..Requirements::default()
+        },
+        skill_level: 0,
+        receiver_base_health: 60.0,
+        left_hand: None,
+    };
+    duel.world.support(cast, Duration::ZERO).expect("in view");
+}
+
+/// The highest Energy Ball of the duelling wizard with whatever buffs run at that moment.
+fn top_energy_ball(duel: &mut Duel, millis: u64) -> Hit {
+    let buffs = duel.world.buffs(duel.player).expect("in the world");
+    let attributes = buffs.boost(wizard_attributes());
+    duel.attacker.damage.bonus = attributes.damage_bonus;
+    duel.wizardry = Some(attributes.wizardry());
+    let mut dice = Scripted::new([(42, 3), (1, 0), (6, 5), (26, 1)]);
+    let outcome = duel.cast_paced(
+        (ENERGY_BALL, millis),
+        &mut Verdict(Pace::OnTime),
+        &mut dice,
+        &mut Vec::new(),
+    );
+    outcome.expect("cast").attack.hit
+}
+
+#[test]
+fn greater_damage_adds_to_a_magic_skill_after_defense_until_it_expires() {
+    let mut duel = Duel::beside();
+    greater_damage(&mut duel);
+
+    // Eleven against six defense, then the fifteen of the buff.
+    assert_eq!(top_energy_ball(&mut duel, 1_000), hit_for(20));
+    let early = duel.world.expire_buffs(duel.player, Duration::from_millis(59_999));
+    assert!(early.is_empty());
+    assert!(!duel.world.expire_buffs(duel.player, Duration::from_secs(60)).is_empty());
+    assert_eq!(top_energy_ball(&mut duel, 60_000), hit_for(5));
+}
+
 fn bull_fighter() -> MonsterKind {
     MonsterKind {
         key: "bull_fighter".into(),
@@ -309,9 +438,13 @@ fn bull_fighter() -> MonsterKind {
 }
 
 fn enter(world: &mut World, name: &str, at: Cell) -> PlayerId {
+    enter_as(world, "dark_wizard", name, at)
+}
+
+fn enter_as(world: &mut World, class: &str, name: &str, at: Cell) -> PlayerId {
     let arrival = Arrival {
         name: name.into(),
-        class: ClassKey("dark_wizard".into()),
+        class: ClassKey(class.into()),
         map: MAP,
         cell: at,
         facing: Direction::North,
@@ -327,7 +460,6 @@ struct Duel {
     attacker: Attacker,
     wizardry: Option<Wizardry>,
     energy: u16,
-    magic_gladiator: bool,
     vitals: Vitals,
     book: SkillBook,
 }
@@ -376,7 +508,6 @@ impl Duel {
             attacker: wizard(),
             wizardry: Some(ENERGY_30),
             energy: 30,
-            magic_gladiator: false,
             book: book(),
             vitals: Vitals::new(60, 60, 20),
         }
@@ -398,14 +529,14 @@ impl Duel {
             attacker: &self.attacker,
             wizardry: self.wizardry,
             energy: self.energy,
-            magic_gladiator: self.magic_gladiator,
             vitals: self.vitals,
             book: &self.book,
             skills: &skills,
         };
+        let key = skill_key(skill);
         let cast = Cast {
             player: self.player,
-            skill,
+            skill: &key,
             target: self.target,
             now: Duration::from_millis(millis),
         };
@@ -534,7 +665,7 @@ fn the_caster_and_the_observers_see_the_skill_and_the_caster_gets_the_damage() {
     let shown = |to| Fact::SkillCast {
         to,
         who: duel.player,
-        skill: ENERGY_BALL,
+        skill: skill_key(ENERGY_BALL),
         target: duel.index,
         succeeded: true,
     };
@@ -553,7 +684,7 @@ fn a_missed_skill_is_still_shown_as_successful() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, Scripted::new([(42, 2)]));
 
-    assert_eq!(shown, (ENERGY_BALL, true));
+    assert_eq!(shown, ("energy_ball".to_owned(), true));
 }
 
 #[test]
@@ -581,6 +712,12 @@ fn a_skill_the_player_does_not_hold_is_refused() {
 fn an_area_skill_cannot_be_cast_on_one_target() {
     let mut duel = Duel::beside();
     assert_eq!(duel.refused(TWISTING_SLASH, Pace::OnTime), CastRefusal::NotTargeted);
+}
+
+#[test]
+fn a_bow_skill_is_never_struck_with_the_hands() {
+    let mut duel = Duel::beside();
+    assert_eq!(duel.refused(BOW_SHOT, Pace::OnTime), CastRefusal::NotTargeted);
 }
 
 #[test]
@@ -783,6 +920,17 @@ fn a_weapon_skill_scales_the_damage_after_defense() {
 }
 
 #[test]
+fn a_weapon_skill_also_scales_the_damage_buff() {
+    let mut duel = swordsman(50);
+    duel.attacker.damage.bonus = 18;
+
+    let outcome = duel.cast(DEATH_STAB, &mut weapon_hit()).expect("cast");
+
+    // (106 - 6 + 18) at 235 percent.
+    assert_eq!(outcome.attack.hit, hit_for(277));
+}
+
+#[test]
 fn a_wizard_with_a_weapon_skill_hits_with_the_hands() {
     let mut duel = swordsman(60);
     assert!(duel.wizardry.is_some());
@@ -795,7 +943,9 @@ fn a_wizard_with_a_weapon_skill_hits_with_the_hands() {
 #[test]
 fn a_magic_gladiator_gains_less_from_energy() {
     let mut duel = swordsman(60);
-    duel.magic_gladiator = true;
+    let gladiator = enter_as(&mut duel.world, "magic_gladiator", "Gladiator", cell(100, 100));
+    duel.target = duel.world.monster_at(gladiator, duel.index).expect("in view");
+    duel.player = gladiator;
 
     let outcome = duel.cast(FALLING_SLASH, &mut weapon_hit()).expect("cast");
 
@@ -818,12 +968,14 @@ fn kill(duel: &mut Duel) {
 }
 
 /// The skill and the success bit the caster is shown.
-fn echo_of(duel: &mut Duel, skill: u8, mut dice: Scripted) -> (u8, bool) {
+fn echo_of(duel: &mut Duel, skill: u8, mut dice: Scripted) -> (String, bool) {
     let mut facts = Vec::new();
     duel.cast_paced((skill, 0), &mut Verdict(Pace::OnTime), &mut dice, &mut facts)
         .expect("cast");
     let shown = facts.iter().find_map(|fact| match *fact {
-        Fact::SkillCast { skill, succeeded, .. } => Some((skill, succeeded)),
+        Fact::SkillCast {
+            ref skill, succeeded, ..
+        } => Some((skill.0.clone(), succeeded)),
         _ => None,
     });
     let Some(shown) = shown else {
@@ -887,7 +1039,7 @@ fn a_crystal_sword_turns_a_weapon_skill_into_an_unscaled_ice_blow() {
     // The requested skill is the one paid.
     assert_eq!(outcome.mana, Amount::from_units(51));
     assert!(
-        matches!(facts.first(), Some(&Fact::SkillCast { skill: ICE, .. })),
+        matches!(facts.first(), Some(Fact::SkillCast { skill, .. }) if skill.0 == "ice"),
         "{facts:?}"
     );
 }
@@ -922,7 +1074,7 @@ fn a_transformation_ring_turns_a_magic_skill_into_poison() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, dice);
 
-    assert_eq!(shown, (POISON, true));
+    assert_eq!(shown, ("poison".to_owned(), true));
 }
 
 #[test]
@@ -937,7 +1089,7 @@ fn a_crystal_sword_takes_over_from_the_ring() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, dice);
 
-    assert_eq!(shown, (ICE, true));
+    assert_eq!(shown, ("ice".to_owned(), true));
 }
 
 #[test]
@@ -954,7 +1106,7 @@ fn a_resisted_replacement_is_shown_as_unsuccessful() {
 
     let shown = echo_of(&mut duel, ENERGY_BALL, dice);
 
-    assert_eq!(shown, (ICE, false));
+    assert_eq!(shown, ("ice".to_owned(), false));
 }
 
 #[test]
@@ -967,7 +1119,7 @@ fn a_monster_can_be_frozen_again_while_ice_does_not_last() {
     let first = echo_of(&mut duel, ENERGY_BALL, dice());
     let second = echo_of(&mut duel, ENERGY_BALL, dice());
 
-    assert_eq!((first, second), ((ICE, true), (ICE, true)));
+    assert_eq!((first, second), (("ice".to_owned(), true), ("ice".to_owned(), true)));
 }
 
 /// A worn-out blade with the skill option, which gives Falling Slash.
@@ -992,7 +1144,7 @@ fn worn_out_blade() -> (ItemDefinition, ItemInstance) {
         max_level: 13,
         options: BTreeSet::from([OptionKind::Skill]),
         resistance: [0; 4],
-        skill: Some(skill_key(FALLING_SLASH)),
+        skill: Some(ItemSkill::Grants(skill_key(FALLING_SLASH))),
     };
     let instance = ItemInstance {
         definition: key,

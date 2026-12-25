@@ -23,7 +23,7 @@ execution_milliseconds = 50
 concurrent_evaluations = 4
 ```
 
-La ruta relativa parte del directorio del archivo de configuración. Como en `/move`, el operador puede indicar un archivo fuera del directorio de la generación, incluso mediante una ruta absoluta. Dejar ambas rutas dentro de `scripts/` y rechazar enlaces que salgan de ese directorio queda como seguimiento del [diseño de MUna](muna.md).
+La ruta relativa parte del directorio del archivo de configuración. El archivo tiene que estar dentro de `scripts/` de la generación del mundo, igual que el de `/move`: un archivo fuera de ese directorio, o un enlace que salga de él, impide abrir el mundo.
 
 Al arrancar, `mu-world` valida el registro y cotiza un retiro de ítem y otro de Zen para un personaje de nivel 1 sin PIN, con la comisión por defecto y el tope de Zen que permite llevar. Cada cotización usa los límites configurados. Si falla el registro o falla alguna cotización de prueba, el mundo no arranca. Las dos muestras comprueban que la regla puede ejecutarse; no garantizan que cotice para todos los personajes.
 

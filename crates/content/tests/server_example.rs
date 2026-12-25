@@ -18,13 +18,14 @@ impl Dice for NoRolls {
 fn load_servers() -> Result<(Generation, Generation), ContentError> {
     let content = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = content.join("../../generations/season-1");
-    let standard = load_for_world(&folder, "repack-1.02i", None, None)?;
+    let standard = load_for_world(&folder, "repack-1.02i", None, None).map(|server| server.generation)?;
     let custom = load_for_world(
         &folder,
         "repack-1.02i",
         Some(&content.join("tests/fixtures/server.toml")),
         None,
-    )?;
+    )
+    .map(|server| server.generation)?;
     Ok((standard, custom))
 }
 
@@ -36,6 +37,7 @@ fn switching_the_example_to_public_access_requires_zero_priority() {
     let path = directory.path().join("world.toml");
     std::fs::write(&path, input.replace("access = \"group\"", "access = \"public\"")).expect("public settings");
     let error = load_for_world(&root.join("generations/season-1"), "repack-1.02i", Some(&path), None)
+        .map(|server| server.generation)
         .expect_err("public loot with positive priority accepted")
         .to_string();
     assert!(
@@ -52,7 +54,8 @@ fn the_server_example_applies_the_monster_experience_override() -> Result<(), Co
         "repack-1.02i",
         Some(&root.join("config/content.example.toml")),
         None,
-    )?;
+    )
+    .map(|server| server.generation)?;
     assert_eq!(
         world.game_rules().rewards.monster_experience_multiplier.get().to_bits(),
         5.0_f64.to_bits()

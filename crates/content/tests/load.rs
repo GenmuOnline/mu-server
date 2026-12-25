@@ -67,11 +67,11 @@ bp_weights = [20, 25, 30, 15, 0]
 ";
 
 fn load_fixture(folder: &Path) -> Result<Generation, ContentError> {
-    load_for_world(folder, "fixture", None, None)
+    load_for_world(folder, "fixture", None, None).map(|server| server.generation)
 }
 
 fn load_with_settings(folder: &Path, settings: &Path) -> Result<Generation, ContentError> {
-    load_for_world(folder, "fixture", Some(settings), None)
+    load_for_world(folder, "fixture", Some(settings), None).map(|server| server.generation)
 }
 
 #[test]
@@ -835,11 +835,14 @@ fn vip_profile_replaces_generation_catalog_and_world_can_clear_it() -> io::Resul
     fixture.write("settings.toml", "[vip]\npackages = []\n")?;
     let profile = fixture.path().join("profile.toml");
     let settings = fixture.path().join("settings.toml");
-    let generation = load_for_world(fixture.path(), "fixture", None, Some(&profile)).expect("valid VIP profile");
+    let generation = load_for_world(fixture.path(), "fixture", None, Some(&profile))
+        .map(|server| server.generation)
+        .expect("valid VIP profile");
     assert!(generation.vip.package("gold").is_none());
     assert_eq!(generation.vip.package("hunter").unwrap().item_drop_bonus_percent, 10);
-    let generation =
-        load_for_world(fixture.path(), "fixture", Some(&settings), Some(&profile)).expect("valid VIP profile");
+    let generation = load_for_world(fixture.path(), "fixture", Some(&settings), Some(&profile))
+        .map(|server| server.generation)
+        .expect("valid VIP profile");
     assert!(generation.vip.package("hunter").is_none());
     Ok(())
 }
@@ -870,6 +873,7 @@ fn vip_inherits_missing_lists_and_resolves_each_effect_independently() -> io::Re
         Some(&fixture.path().join("settings.toml")),
         Some(&fixture.path().join("profile.toml")),
     )
+    .map(|server| server.generation)
     .unwrap();
     let gold = generation.vip.package("gold").unwrap();
     assert_eq!(gold.item_drop_bonus_percent, 0);
@@ -923,6 +927,7 @@ fn vip_rejects_duplicate_keys_even_when_a_later_layer_replaces_them() -> io::Res
         None,
         Some(&fixture.path().join("profile.toml")),
     )
+    .map(|server| server.generation)
     .expect_err("invalid VIP catalog")
     .to_string();
     assert!(error.contains("generation.toml:6"), "{error}");
@@ -945,6 +950,7 @@ fn vip_reports_invalid_package_fields_in_their_source_file() -> io::Result<()> {
             None,
             Some(&fixture.path().join("profile.toml")),
         )
+        .map(|server| server.generation)
         .expect_err("invalid VIP catalog")
         .to_string();
         assert!(error.contains("profile.toml:3"), "{error}");
@@ -963,6 +969,7 @@ fn vip_profile_rejects_unrelated_settings() -> io::Result<()> {
         None,
         Some(&fixture.path().join("profile.toml")),
     )
+    .map(|server| server.generation)
     .expect_err("invalid VIP catalog")
     .to_string();
     assert!(error.contains("profile.toml:1"), "{error}");
@@ -984,6 +991,7 @@ fn vip_can_cap_overlapping_grants_and_restore_max_in_a_child_layer() -> io::Resu
         None,
         Some(&fixture.path().join("profile.toml")),
     )
+    .map(|server| server.generation)
     .expect("valid VIP profile");
     let bonuses = generation.vip.bonuses([("gold", false), ("gold", true)]);
     assert_eq!(bonuses.experience_bonus_percent, 30);
@@ -1052,6 +1060,7 @@ fn the_public_loader_rejects_names_outside_the_profile_grammar() -> io::Result<(
     let fixture = Fixture::new()?;
     for name in ["", "../fast", "/fast", "a/b", "  "] {
         let error = load_for_world(fixture.path(), name, None, None)
+            .map(|server| server.generation)
             .expect_err("profile name must be checked by content")
             .to_string();
         assert!(

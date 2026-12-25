@@ -1,6 +1,6 @@
 //! Starts the game after registration and retires it after the last connection.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -172,6 +172,16 @@ impl StopReason {
     }
 }
 
+/// The editor declarations of the configured generation, without opening or running anything.
+pub fn muna_types(config_path: &Path) -> Result<String, StartError> {
+    let config = config::load(config_path)?;
+    let content = config.read_content()?;
+    if let Some(settings) = &content.muna {
+        crate::muna::check_api(settings).map_err(|error| config.muna_closed(error))?;
+    }
+    Ok(crate::muna::declarations(&content.generation))
+}
+
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.
 pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let config = config::load(&config_path)?;
@@ -182,8 +192,10 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     load_population(&database, &mut generation, &config.world.generation).await?;
     // Before registering, so that a refused start leaves the database as it was.
     catalog::check_saved_skills(&database, (generation.skills(), generation.skill_places())).await?;
+    catalog::warn_unobtainable_skills(&generation);
     catalog::register(&database, generation.items()).await?;
-    let simulation = Simulation::start(&config, &mut generation).map_err(StartError::WorldThread)?;
+    let simulation =
+        Simulation::start(&config, &mut generation, rules.experience_rule()).map_err(StartError::WorldThread)?;
     let limit = Duration::from_secs(config.supervision.watchdog_seconds.get());
     let watch = watch_world(simulation.handle.clone(), limit).map_err(StartError::Watchdog)?;
     let game = Arc::new(GameServices::new(
@@ -545,6 +557,7 @@ impl Program<'_> {
             database: self.database.clone(),
             vip: self.vip.clone(),
             world: storage::WorldId::new(self.config.world.id),
+            presence: self.server.as_ref().map(|server| server.presence.clone()),
         };
         let timeout = Duration::from_secs(self.config.database.acquire_seconds.get());
         self.vip_job = Some(tokio::spawn(async move {

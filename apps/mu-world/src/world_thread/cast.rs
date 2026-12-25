@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use game::durability::Stroke;
 use game::recovery::Vitals;
+use game::skills::SkillKey;
 use game::{AttackJudges, Cast, CastOutcome, CastRefusal, Caster, Fact, MonsterTarget, PlayerId, World};
 use protocol::Packet;
 use protocol::profiles::WriteError;
@@ -19,23 +20,23 @@ const CURRENT: u8 = 0xff;
 pub struct CastRequest {
     pub player: PlayerId,
     pub player_index: u16,
-    pub skill: u8,
+    /// `None` for a number that names no skill: the request still takes its place in the queue.
+    pub skill: Option<SkillKey>,
     pub target: u16,
     /// When the session received it; the pace is measured on arrivals, not on turns.
     pub received: Instant,
 }
 
 /// A cast waiting for its turn, already bound to the monster life it named.
-#[derive(Clone, Copy)]
 pub(super) struct QueuedCast {
     target: Option<MonsterTarget>,
-    skill: u8,
+    skill: Option<SkillKey>,
     pub(super) received: Instant,
 }
 
 impl QueuedCast {
     /// Binds the object number now, so that a monster born while this waits is never hit.
-    pub(super) fn admit(world: &World, request: &CastRequest) -> Self {
+    pub(super) fn admit(world: &World, request: CastRequest) -> Self {
         Self {
             target: world.monster_at(request.player, request.target),
             skill: request.skill,
@@ -46,7 +47,9 @@ impl QueuedCast {
 
 /// The world decides whether the skill is cast; a refusal tells the client nothing.
 pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, facts: &mut Vec<Fact>) {
-    let (Some(target), Some(combat), Some(rules)) = (queued.target, actor.combat, &actor.attacks.rules) else {
+    let (Some(target), Some(skill), Some(combat), Some(rules)) =
+        (queued.target, &queued.skill, actor.combat, &actor.attacks.rules)
+    else {
         return;
     };
     let (speed, reach, skills) = (rules.speed, rules.reach, rules.skills.clone());
@@ -56,14 +59,13 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         attacker: &attacker,
         wizardry: combat.wizardry(),
         energy: attributes.energy,
-        magic_gladiator: combat.is_magic_gladiator(),
         vitals: actor.purse.unwrap_or_else(|| combat.vitals()),
         book: combat.skills(),
         skills: &skills,
     };
     let cast = Cast {
         player: actor.player,
-        skill: queued.skill,
+        skill,
         target,
         now: actor.now,
     };

@@ -197,9 +197,9 @@ async fn a_refused_teleport_charges_nothing(pool: PgPool) {
 async fn wizards_paying_ag(pool: &PgPool, label: &str, ag: u16) -> Pair {
     let generation = Generation::copy(label);
     let skills = include_str!("../../../../generations/season-1/content/skills.toml");
-    let (before, teleport) = skills.split_once("key = \"teleport\"").expect("the teleport skill");
-    let teleport = teleport.replacen("ag = 0", &format!("ag = {ag}"), 1);
-    generation.write("content/skills.toml", &format!("{before}key = \"teleport\"{teleport}"));
+    let (before, teleport) = skills.split_once("[skills.teleport]").expect("the teleport skill");
+    let teleport = teleport.replacen("mana = 30 }", &format!("mana = 30, ag = {ag} }}"), 1);
+    generation.write("content/skills.toml", &format!("{before}[skills.teleport]{teleport}"));
     seed_wizard(pool, OPEN_CELL, 100.0).await;
     pair_with(pool, label, OPEN_CELL, &WIZARD_LIST, |config| {
         generation.apply(delay_resources(config))

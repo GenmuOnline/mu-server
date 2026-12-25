@@ -6,7 +6,7 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{ContentError, FileError, Generation, Source, escape_controls, spawns};
+use crate::{ContentError, Generation, Source, escape_controls, spawns};
 
 // NPCs and monsters share the client's actor indices.
 const ACTOR_CAPACITY: usize = 4799;
@@ -121,5 +121,5 @@ fn source<T: DeserializeOwned, D: Serialize>(
 }
 
 fn unlocated(path: PathBuf, reason: String) -> ContentError {
-    ContentError(FileError::Unlocated { path, reason })
+    ContentError::unlocated(&path, reason)
 }

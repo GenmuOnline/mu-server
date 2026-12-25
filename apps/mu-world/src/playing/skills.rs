@@ -22,8 +22,7 @@ impl SkillRules {
     /// The saved skills in their places, for this character.
     fn book(&self, character: &StoredCharacter, saved: &[StoredSkill]) -> SkillBook {
         let class = ClassKey(character.class.clone());
-        let mut book = SkillBook::new(self.places, self.catalog.usable_by(&class))
-            .with_equipment_only(self.catalog.equipment_only());
+        let mut book = SkillBook::new(self.places, self.catalog.usable_by(&class));
         for skill in saved {
             let restored = book.restore(SkillPlace {
                 position: skill.position,
