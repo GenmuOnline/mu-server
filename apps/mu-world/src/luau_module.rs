@@ -227,7 +227,8 @@ fn read_bounded(file: &File, maximum: usize) -> Result<String, SourceError> {
     Ok(String::from_utf8(bytes)?)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[cfg(target_os = "linux")]
 mod tests {
     use super::*;
 
