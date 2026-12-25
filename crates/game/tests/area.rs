@@ -16,8 +16,8 @@ use game::skills::{
 use game::{
     AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Boost, Cast,
     CastRefusal, Caster, Cell, ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Hit, Location, MapNumber,
-    MapRules, MonsterKind, MonsterRules, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike,
-    Substitutions, SummonOrder, SummonRules, SwingPace, TeleportOrder, Terrain, World,
+    MapRules, MonsterKind, MonsterRules, Pace, PhysicalDamage, PlayerId, Released, ShareMode, Spawn, SpawnFacing,
+    Strike, Substitutions, SummonOrder, SummonRules, SwingPace, TeleportOrder, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -1314,4 +1314,72 @@ fn a_player_in_view_sees_the_announcement() {
         })
         .collect();
     assert_eq!(told, [field.player, watcher]);
+}
+
+/// Announces Triple Shot with an arrow to spend, and keeps it waiting.
+fn hold_triple_shot(field: &mut Field, facts: &mut Vec<Fact>) {
+    let (book, skills) = (book(), catalog());
+    let caster = Caster {
+        attacker: &field.attacker,
+        wizardry: None,
+        energy: field.energy,
+        vitals: field.vitals,
+        book: &book,
+        skills: &skills,
+        limits: field.limits,
+        shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
+    };
+    let skill = key(TRIPLE_SHOT);
+    let cast = AreaCast {
+        player: field.player,
+        skill: &skill,
+        cell: cell(100, 100),
+        heading: 0x43,
+        now: Duration::ZERO,
+    };
+    let mut verdict = Verdict(Pace::OnTime);
+    let judges = AttackJudges {
+        dice: &mut no_dice(),
+        pace: &mut verdict,
+    };
+    let outcome = field.world.hold_area(cast, &caster, judges, facts).expect("accepted");
+    assert_eq!(outcome, None, "it waits for the arrow");
+}
+
+fn release(field: &mut Field, facts: &mut Vec<Fact>) -> Option<Released> {
+    let order = (field.vitals, Duration::from_millis(100));
+    field
+        .world
+        .release(field.player, order, &mut no_dice(), facts)
+        .expect("released")
+}
+
+#[test]
+fn a_held_area_skill_shows_and_charges_only_once_it_is_released() {
+    let mut field = Field::with(&[cell(101, 100)]);
+    let mut facts = Vec::new();
+    hold_triple_shot(&mut field, &mut facts);
+    assert!(facts.is_empty(), "{facts:?}");
+
+    let released = release(&mut field, &mut facts).expect("held");
+
+    assert_eq!(
+        (released.mana, released.ag),
+        (Amount::from_units(55), Amount::from_units(60))
+    );
+    assert!(matches!(facts.as_slice(), [Fact::AreaSkillCast { .. }]), "{facts:?}");
+    assert_eq!(release(&mut field, &mut facts), None);
+}
+
+#[test]
+fn dying_while_the_arrow_is_spent_drops_the_held_skill() {
+    let mut field = Field::with(&[cell(101, 100)]);
+    let index = field.index(cell(101, 100));
+    let mut facts = Vec::new();
+    hold_triple_shot(&mut field, &mut facts);
+    field.world.set_fallen(field.player, true);
+    field.world.set_fallen(field.player, false);
+
+    assert_eq!(release(&mut field, &mut facts), None);
+    assert_eq!(field.list_with(TRIPLE_SHOT, 100, &[index], &mut no_dice()), []);
 }

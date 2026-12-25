@@ -9,7 +9,7 @@ use crate::ammunition::Shot;
 use crate::durability::Stroke;
 use crate::recovery::Amount;
 use crate::skills::{AreaLimits, SkillAction, SkillDamage, SkillKey, SkillTarget};
-use crate::{AttackOutcome, Cell, Dice, Fact, Pace, SkillForce, resolve_skill_hit};
+use crate::{AttackOutcome, Attacker, Cell, Dice, Fact, Pace, SkillForce, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -92,10 +92,12 @@ impl AreaWindow {
 }
 
 /// An announcement that passed every check and is paid for.
-struct Announced {
-    /// Present when the server chooses the targets now.
-    around: Option<(u8, SkillForce)>,
-    charge: Charge,
+pub(super) struct Announced {
+    radius: u8,
+    /// The client lists the targets, instead of the server choosing them now.
+    listed: bool,
+    force: SkillForce,
+    pub(super) charge: Charge,
 }
 
 /// Everything the blows of one announcement or list share.
@@ -105,7 +107,7 @@ struct Sweep<'a> {
     center: Cell,
     radius: u8,
     force: SkillForce,
-    caster: &'a Caster<'a>,
+    attacker: &'a Attacker,
 }
 
 impl World {
@@ -117,24 +119,44 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<AreaOutcome, CastRefusal> {
-        let Announced { around, charge } = self.admit_area(cast, caster, judges.pace)?;
+        let announced = self.admit_area(cast, caster, judges.pace)?;
+        self.perform_area(cast, announced, caster.attacker, (judges.dice, facts))
+    }
+
+    /// Gives a paid announcement its effect: the window, what is shown and the blows the server chooses.
+    pub(super) fn perform_area(
+        &mut self,
+        cast: AreaCast<'_>,
+        announced: Announced,
+        attacker: &Attacker,
+        (dice, facts): (&mut dyn Dice, &mut Vec<Fact>),
+    ) -> Result<AreaOutcome, CastRefusal> {
+        let Announced {
+            radius,
+            listed,
+            force,
+            charge,
+        } = announced;
+        let loaded = charge.projectile != Projectile::Missing;
+        if let Some(player) = self.player_mut(cast.player) {
+            player.area = (listed && loaded).then(|| AreaWindow::new(cast.skill.clone(), cast.cell, radius, cast.now));
+        }
         self.end_guard(cast.player);
         self.show_area_cast(cast, facts);
-        let blows = match around {
-            Some((radius, force)) => {
-                let sweep = Sweep {
-                    player: cast.player,
-                    now: cast.now,
-                    center: cast.cell,
-                    radius,
-                    force,
-                    caster,
-                };
-                let (_, map) = self.map_of_player(cast.player)?;
-                let everyone: Vec<u16> = map.monsters.keys().copied().collect();
-                self.sweep(&sweep, &everyone, judges.dice, facts)?
-            }
-            None => Vec::new(),
+        let blows = if !listed && loaded {
+            let sweep = Sweep {
+                player: cast.player,
+                now: cast.now,
+                center: cast.cell,
+                radius,
+                force,
+                attacker,
+            };
+            let (_, map) = self.map_of_player(cast.player)?;
+            let everyone: Vec<u16> = map.monsters.keys().copied().collect();
+            self.sweep(&sweep, &everyone, dice, facts)?
+        } else {
+            Vec::new()
         };
         Ok(AreaOutcome {
             pace: charge.pace,
@@ -169,14 +191,14 @@ impl World {
             center,
             radius,
             force,
-            caster,
+            attacker: caster.attacker,
         };
         let read = list.targets.len().min(caster.limits.targets_per_list.into());
         self.sweep(&sweep, &list.targets[..read], dice, facts)
     }
 
     /// Checks skill, place, speed and resources, without using the dice.
-    fn admit_area(
+    pub(super) fn admit_area(
         &mut self,
         cast: AreaCast<'_>,
         caster: &Caster<'_>,
@@ -201,12 +223,10 @@ impl World {
             pace,
         };
         let charge = map.charge(turn, skill, caster)?;
-        let loaded = charge.projectile != Projectile::Missing;
-        if let Some(player) = map.players.get_mut(cast.player) {
-            player.area = (listed && loaded).then(|| AreaWindow::new(skill.key.clone(), cast.cell, radius, cast.now));
-        }
         Ok(Announced {
-            around: (!listed && loaded).then_some((radius, force)),
+            radius,
+            listed,
+            force,
             charge,
         })
     }
@@ -259,17 +279,14 @@ impl World {
         dice: &mut dyn Dice,
         facts: &mut Vec<Fact>,
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
-        let mut attacker = sweep.caster.attacker.clone();
+        let mut attacker = sweep.attacker.clone();
         let mut blows = Vec::new();
         for &index in indexes {
             let Some((target, aim)) = self.area_target(sweep, index) else {
                 continue;
             };
             self.point_summon(sweep.player, target);
-            let (stroke, defense) = match sweep.force {
-                SkillForce::Magic(..) => (Stroke::Magical, self.monster_magic_defense(target)),
-                SkillForce::Hands { .. } => (Stroke::Physical, self.monster_defense(target)),
-            };
+            let defense = self.blow_defense(target, sweep.force);
             let attack = resolve_skill_hit(&attacker, sweep.force, aim.defender, dice)?;
             attacker.life = attack.life_left;
             let blow = Blow {
@@ -285,8 +302,8 @@ impl World {
             blows.push(AreaBlow {
                 index,
                 attack,
-                defense: defense.unwrap_or_default(),
-                stroke,
+                defense,
+                stroke: stroke_of(sweep.force),
             });
         }
         Ok(blows)
@@ -300,6 +317,25 @@ impl World {
         let cell = map.visible_target(sweep.player, aim).ok()?;
         let reach = sweep.radius.saturating_mul(TENTHS_PER_CELL);
         cell.within_tenths(sweep.center, reach).then_some((target, aim))
+    }
+}
+
+impl World {
+    /// What the blow meets, read while the monster is sure to live.
+    pub(super) fn blow_defense(&self, target: MonsterTarget, force: SkillForce) -> u32 {
+        let defense = match stroke_of(force) {
+            Stroke::Magical => self.monster_magic_defense(target),
+            Stroke::Physical => self.monster_defense(target),
+        };
+        defense.unwrap_or_default()
+    }
+}
+
+/// Magic wears as a staff does, everything else as a weapon.
+pub(super) fn stroke_of(force: SkillForce) -> Stroke {
+    match force {
+        SkillForce::Magic(..) => Stroke::Magical,
+        SkillForce::Hands { .. } => Stroke::Physical,
     }
 }
 
