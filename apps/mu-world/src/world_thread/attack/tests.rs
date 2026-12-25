@@ -378,7 +378,7 @@ fn greater_damage_reaches_the_swing_until_it_expires() {
     assert_eq!(facts, [duel.swung(), duel.result(19, false)]);
     duel.world.expire_buffs(duel.player, Duration::from_secs(60));
     let attributes = buffed_knight(&duel);
-    let facts = duel.strike(1_000, attributes, one_point());
+    let facts = duel.strike(60_000, attributes, one_point());
     assert_eq!(facts, duel.landed());
 }
 

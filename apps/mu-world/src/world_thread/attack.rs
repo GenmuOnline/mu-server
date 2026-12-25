@@ -326,7 +326,7 @@ pub(super) fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackRe
             right: range(attributes.right_hand),
             left: range(attributes.left_hand),
             counted: attributes.counted_hands,
-            bonus: 0,
+            bonus: attributes.damage_bonus,
             boosts: Vec::new(),
             ignore_defense_rate: 0,
             critical_rate: chance(attributes.critical_rate),
