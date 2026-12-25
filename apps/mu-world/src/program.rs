@@ -547,6 +547,7 @@ impl Program<'_> {
             database: self.database.clone(),
             vip: self.vip.clone(),
             world: storage::WorldId::new(self.config.world.id),
+            presence: self.server.as_ref().map(|server| server.presence.clone()),
         };
         let timeout = Duration::from_secs(self.config.database.acquire_seconds.get());
         self.vip_job = Some(tokio::spawn(async move {

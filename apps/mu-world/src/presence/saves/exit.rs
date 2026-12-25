@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use storage::{CharacterPosition, PaidTravel, SessionToken, StorageError, TravelRecovery};
+use storage::{CharacterCondition, CharacterPosition, PaidTravel, SessionToken, StorageError, TravelRecovery};
 use tokio::time::Instant;
 
 use super::{Checkpoint, Sample};
@@ -12,7 +12,7 @@ use crate::presence::{Played, Presence, database_deadline};
 /// What every retry of one exit shares.
 #[derive(Default)]
 pub(super) struct ExitState {
-    /// The first final state of the character, which every retry writes.
+    /// The first final state; until a write closes the stay, only its experience still grows.
     frozen: Option<Sample>,
     /// A trip payment whose outcome is unknown.
     trip: Option<PaidTravel>,
@@ -31,6 +31,19 @@ enum Debt {
     GivenUp,
 }
 
+impl Sample {
+    /// Adopts the experience, and the level it brought, granted since this state was taken.
+    fn gain(&mut self, later: Option<CharacterCondition>) {
+        let (Some(kept), Some(later)) = (self.condition.as_mut(), later) else {
+            return;
+        };
+        if later.experience > kept.experience {
+            kept.experience = later.experience;
+            kept.level_up = later.level_up.or(kept.level_up);
+        }
+    }
+}
+
 /// A trip that could not be shown to the traveler.
 pub(super) enum Unshown {
     Paid(CharacterPosition),
@@ -39,7 +52,11 @@ pub(super) enum Unshown {
 
 impl ExitState {
     pub(super) fn freeze(&mut self, taken: Option<Sample>) -> Option<Sample> {
-        self.frozen = self.frozen.or(taken);
+        match (&mut self.frozen, taken) {
+            (Some(frozen), Some(later)) => frozen.gain(later.condition),
+            (None, taken) => self.frozen = taken,
+            (Some(_), None) => {}
+        }
         self.frozen
     }
 
@@ -137,7 +154,7 @@ impl Presence {
         Ok(true)
     }
 
-    async fn holds_session(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
+    pub(super) async fn holds_session(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
         let query = self.0.database.owns_session(played.account, self.0.run, token);
         database_deadline(self.0.limits.database_timeout, "owns_session", query).await
     }
@@ -212,6 +229,28 @@ mod tests {
         state.freeze(sample(2));
         state.freeze(None);
         assert_eq!(map(&state), Some(1));
+    }
+
+    fn grown(experience: u64, health: f32) -> Option<Sample> {
+        Some(Sample {
+            position: at(0),
+            condition: Some(CharacterCondition {
+                experience: Some(experience),
+                health,
+                mana: 1.0,
+                level_up: None,
+            }),
+        })
+    }
+
+    #[test]
+    fn a_retry_of_an_exit_keeps_the_experience_granted_meanwhile() {
+        let mut state = ExitState::default();
+        state.freeze(grown(100, 50.0));
+        state.freeze(grown(124, 60.0));
+        state.freeze(grown(90, 70.0));
+        let condition = state.frozen.and_then(|sample| sample.condition).expect("frozen");
+        assert_eq!((condition.experience, condition.health), (Some(124), 50.0));
     }
 
     #[test]

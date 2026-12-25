@@ -21,6 +21,8 @@ pub struct DeathFacts {
     pub cause: DeathCause,
     pub map: MapNumber,
     pub cell: Cell,
+    /// The level held when it fell, which decides the losses even if it grows before the charge.
+    pub level: u16,
 }
 
 /// The rank of a stored reputation name; the schema admits no other.
@@ -45,6 +47,8 @@ pub(crate) struct DeathInbox {
     /// Set for the rest of the stay once a charge is given up without being on record as taken.
     zen_abandoned: AtomicBool,
     arrived: Notify,
+    /// Woken by each debt paid, for the save that waited for it.
+    paid: Notify,
 }
 
 impl DeathInbox {
@@ -68,9 +72,22 @@ impl DeathInbox {
     /// The outcome of the Zen of death `serial` is known; a newer death stays owed.
     pub(crate) fn zen_settled(&self, serial: u64) {
         // Failing means another death is owed, or this one was already settled.
-        let _ = self
+        let paid = self
             .zen_owed
             .compare_exchange(serial, 0, Ordering::AcqRel, Ordering::Acquire);
+        if paid.is_ok() {
+            self.paid.notify_one();
+        }
+    }
+
+    /// Returns once a payment leaves nothing owed, which never happens after giving up.
+    pub(crate) async fn settled(&self) {
+        loop {
+            self.paid.notified().await;
+            if !self.owes_zen() {
+                return;
+            }
+        }
     }
 
     pub(crate) fn owes_zen(&self) -> bool {
@@ -124,6 +141,15 @@ impl DeathHandle {
         }
     }
 
+    pub(crate) fn level(&self) -> u16 {
+        self.level
+    }
+
+    /// A level reached while playing changes what the next death takes.
+    pub(crate) fn set_level(&mut self, level: u16) {
+        self.level = level;
+    }
+
     /// The rank held when the character was loaded.
     pub(crate) fn ranked(mut self, reputation: Reputation) -> Self {
         self.reputation = reputation;
@@ -147,7 +173,9 @@ impl DeathHandle {
 
 #[cfg(test)]
 mod tests {
+    use std::pin::pin;
     use std::sync::atomic::AtomicUsize;
+    use std::task::{Context, Waker};
     use std::thread;
 
     use super::*;
@@ -159,6 +187,7 @@ mod tests {
             cause: DeathCause::Monster,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
+            level: 1,
         });
         inbox
     }
@@ -171,6 +200,39 @@ mod tests {
             }
         }
         true
+    }
+
+    fn wakes(inbox: &DeathInbox) -> bool {
+        let mut waiting = pin!(inbox.settled());
+        waiting
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+            .is_ready()
+    }
+
+    #[test]
+    fn only_the_payment_of_the_newest_death_wakes_who_waits() {
+        let inbox = owing();
+        inbox.push(DeathFacts {
+            serial: 2,
+            ..inbox.pop().unwrap()
+        });
+
+        inbox.zen_settled(1);
+        assert!(!wakes(&inbox));
+
+        inbox.zen_settled(2);
+        assert!(wakes(&inbox));
+    }
+
+    #[test]
+    fn a_debt_given_up_never_wakes_who_waits() {
+        let inbox = owing();
+
+        inbox.abandon_zen();
+        inbox.zen_settled(1);
+
+        assert!(!wakes(&inbox));
     }
 
     #[test]

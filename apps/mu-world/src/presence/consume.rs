@@ -16,6 +16,7 @@ use tracing::warn;
 
 use super::inventory::Resolution;
 use super::learn::{Use, holds_teaching_item};
+use super::saves::Blocked;
 use super::{Played, Playing, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::{CharacterInventory, CharacterItem, release};
 use crate::world_thread::{ConsumeRequest, Readiness};
@@ -49,6 +50,8 @@ pub(super) enum Spend {
     Refused,
     /// Nobody knows any more what the inventory holds, so the connection has to end.
     Lost,
+    /// Nothing was written because the token no longer plays this character.
+    Disowned,
 }
 
 /// What the client is told about the place the unit came from.
@@ -151,8 +154,9 @@ impl Presence {
             return refused(ready.life);
         };
         // Unsaved wear would make the rows differ from memory, and the spend would end the connection.
-        let Some(_wear) = self.flush_wear(played, token).await else {
-            return refused(ready.life);
+        let _wear = match self.flush_wear_or_why(played, token).await {
+            Ok(hold) => hold,
+            Err(blocked) => return self.blocked_use(played, token, blocked, ready.life).await,
         };
         let Some(id) = self.spend_id().await else {
             return refused(ready.life);
@@ -175,6 +179,20 @@ impl Presence {
             Spend::Spent => self.pour(played, used, &unit),
             Spend::Refused => refused(ready.life),
             Spend::Lost => Flow::Close(CloseReason::Refused),
+            Spend::Disowned => {
+                self.blocked_use(played, token, Blocked::SelectionLost, ready.life)
+                    .await
+            }
+        }
+    }
+
+    pub(super) async fn blocked_use(&self, played: &Played, token: SessionToken, why: Blocked, life: u16) -> Flow {
+        match why {
+            Blocked::ForNow => refused(life),
+            Blocked::SelectionLost => {
+                self.discard_if_disowned(played, token).await;
+                Flow::Close(CloseReason::Refused)
+            }
         }
     }
 
@@ -199,7 +217,7 @@ impl Presence {
         let request = ConsumeRequest::Drink {
             player: played.player,
             potion: used.potion,
-            level: played.character.level,
+            level: played.inventory.live.level(),
             item,
         };
         match self.0.world.consume(request) {
@@ -218,7 +236,8 @@ impl Presence {
     ) -> Spend {
         match self.write_spend(played, token, &operation).await {
             Ok(InventoryResult::Resolved(outcome)) => self.settle_spend(played, operation.id, unit, &outcome).await,
-            Ok(InventoryResult::NotPlaying | InventoryResult::IdConflict) => Spend::Lost,
+            Ok(InventoryResult::NotPlaying) => Spend::Disowned,
+            Ok(InventoryResult::IdConflict) => Spend::Lost,
             Err(error) => {
                 warn!(%error, id = ?operation.id, "checking an uncertain item use");
                 self.recover_spend(played, &operation, unit).await

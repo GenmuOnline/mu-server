@@ -8,15 +8,15 @@ use protocol::profiles::custom_1_02_09::game::{
     ActionRequest, ActionShown, Attack, AttackResult, BuyItem, BuyItemResult, CharacterList, CharacterListCharacter,
     CharacterListRequest, ClientMessage, ClientSettings, CloseRequest, CloseResult, CloseShop, CloseVault,
     ContainerItems, ContainerItemsItem, CreateCharacter, CreateCharacterResult, DeleteCharacter, DeleteCharacterResult,
-    DropItem, DropItemResult, EnterWorld, EquipmentShown, GroundItemsAppear, GroundItemsAppearItem,
+    DropItem, DropItemResult, EnterWorld, EquipmentShown, ExperienceGained, GroundItemsAppear, GroundItemsAppearItem,
     GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
-    Keepalive, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow, NpcsAppear,
-    NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply, PlayersAppear,
-    PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn, SaveClientSettings,
-    SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillShown, TalkToNpc, TradeAnswer,
-    TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd,
-    TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction,
-    VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow,
+    NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply,
+    PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn,
+    SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillShown, TalkToNpc,
+    TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite,
+    TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed,
+    VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -764,6 +764,84 @@ fn equipment_shown_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn experience_gained_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x09, 0x16, 0x09, 0xa4, 0x6c, 0x40, 0x9f, 0x30]).unwrap();
+    assert_eq!(
+        ExperienceGained::read(&packet),
+        Ok(Some(ExperienceGained {
+            key: 2468,
+            experience: 27712,
+            damage: 40752
+        }))
+    );
+}
+
+#[test]
+fn experience_gained_example_1_writes_as_its_bytes() {
+    let value = ExperienceGained {
+        key: 2468,
+        experience: 27712,
+        damage: 40752,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x09, 0x16, 0x09, 0xa4, 0x6c, 0x40, 0x9f, 0x30]
+    );
+}
+
+#[test]
+fn experience_gained_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x09, 0x16, 0x09, 0xa9, 0x62, 0xc4, 0x9c, 0xe4]).unwrap();
+    assert_eq!(
+        ExperienceGained::read(&packet),
+        Ok(Some(ExperienceGained {
+            key: 2473,
+            experience: 25284,
+            damage: 40164
+        }))
+    );
+}
+
+#[test]
+fn experience_gained_example_2_writes_as_its_bytes() {
+    let value = ExperienceGained {
+        key: 2473,
+        experience: 25284,
+        damage: 40164,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x09, 0x16, 0x09, 0xa9, 0x62, 0xc4, 0x9c, 0xe4]
+    );
+}
+
+#[test]
+fn experience_gained_example_3_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x09, 0x16, 0x09, 0xc7, 0xef, 0x64, 0xf6, 0xd8]).unwrap();
+    assert_eq!(
+        ExperienceGained::read(&packet),
+        Ok(Some(ExperienceGained {
+            key: 2503,
+            experience: 61284,
+            damage: 63192
+        }))
+    );
+}
+
+#[test]
+fn experience_gained_example_3_writes_as_its_bytes() {
+    let value = ExperienceGained {
+        key: 2503,
+        experience: 61284,
+        damage: 63192,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc3, 0x09, 0x16, 0x09, 0xc7, 0xef, 0x64, 0xf6, 0xd8]
+    );
+}
+
+#[test]
 fn ground_items_appear_example_1_reads_as_its_value() {
     let packet = packet_of(&[
         0xc2, 0x00, 0x10, 0x20, 0x01, 0x01, 0x23, 0x8d, 0x49, 0x21, 0x0b, 0x2c, 0x00, 0x00, 0x70, 0x00,
@@ -1026,6 +1104,45 @@ fn keepalive_example_2_is_found_by_its_code() {
             attack_speed: 0,
             magic_speed: 0
         })))
+    );
+}
+
+#[test]
+fn level_up_example_1_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x12, 0xf3, 0x05, 0x02, 0x00, 0x05, 0x00, 0x70, 0x00, 0x14, 0x00, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        LevelUp::read(&packet),
+        Ok(Some(LevelUp {
+            level: 2,
+            points_to_assign: 5,
+            max_life: 112,
+            max_mana: 20,
+            max_ability_points: 25,
+            added_points: 0,
+            max_added_points: 0
+        }))
+    );
+}
+
+#[test]
+fn level_up_example_1_writes_as_its_bytes() {
+    let value = LevelUp {
+        level: 2,
+        points_to_assign: 5,
+        max_life: 112,
+        max_mana: 20,
+        max_ability_points: 25,
+        added_points: 0,
+        max_added_points: 0,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [
+            0xc1, 0x12, 0xf3, 0x05, 0x02, 0x00, 0x05, 0x00, 0x70, 0x00, 0x14, 0x00, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00
+        ]
     );
 }
 

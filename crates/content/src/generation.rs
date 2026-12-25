@@ -16,7 +16,7 @@ use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::profile::{
     self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
-    RecoveryLayer, RewardLayer, Table,
+    ProgressionLayer, RecoveryLayer, RewardLayer, Table,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
@@ -83,6 +83,7 @@ struct Manifest {
     attack_reach: Option<Table<AttackReachLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
+    progression: Option<Table<ProgressionLayer>>,
 }
 
 #[derive(Deserialize)]
@@ -103,6 +104,7 @@ struct ServerSettings {
     attack_reach: Option<Table<AttackReachLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
+    progression: Option<Table<ProgressionLayer>>,
     step_milliseconds: Option<Spanned<u64>>,
     walk_receive_milliseconds: Option<u64>,
     visibility_update: Option<VisibilitySetting>,
@@ -159,11 +161,12 @@ pub fn load_for_database(
     rules.apply_attack_reach(manifest.attack_reach);
     rules.apply_recovery(&source, manifest.recovery, &items)?;
     rules.apply_death(&source, manifest.death)?;
-    rules.apply_profile(&game_profile_source, &items)?;
+    rules.apply_progression(&source, manifest.progression, &classes)?;
+    rules.apply_profile(&game_profile_source, &items, &classes)?;
     let settings = settings
-        .map(|path| ServerSettings::load(path, &mut rules, &items))
+        .map(|path| ServerSettings::load(path, &mut rules, &items, &classes))
         .transpose()?;
-    let game_rules = rules.resolve(&game_profile_source, &items)?;
+    let game_rules = rules.resolve(&game_profile_source, &items, &classes)?;
     check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
     let mut generation = Generation {
         name,
@@ -208,7 +211,12 @@ fn vip_catalog(
 }
 
 impl ServerSettings {
-    fn load(path: &Path, rules: &mut GameRuleLayers, items: &ItemCatalog) -> Result<(Source, Self), ContentError> {
+    fn load(
+        path: &Path,
+        rules: &mut GameRuleLayers,
+        items: &ItemCatalog,
+        classes: &[ClassData],
+    ) -> Result<(Source, Self), ContentError> {
         let source = Source::open(path.to_owned())?;
         let mut settings: Self = source.parse()?;
         rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
@@ -217,6 +225,7 @@ impl ServerSettings {
         rules.apply_monsters(&source, settings.monsters.take())?;
         rules.apply_recovery(&source, settings.recovery.take(), items)?;
         rules.apply_death(&source, settings.death.take())?;
+        rules.apply_progression(&source, settings.progression.take(), classes)?;
         Ok((source, settings))
     }
 }
@@ -362,7 +371,7 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_monsters(&source, manifest.monsters)?;
     layers.apply_recovery(&source, manifest.recovery, &catalog)?;
-    let rules = layers.resolve(&source, &catalog)?;
+    let rules = layers.resolve(&source, &catalog, &classes)?;
 
     let rates = rules.rewards;
     let actual = [

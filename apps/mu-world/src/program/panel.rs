@@ -60,8 +60,8 @@ impl WorldPanel {
                 (
                     "Without XP",
                     format!(
-                        "kills {} · late replies {}",
-                        experience.without_experience, experience.discarded
+                        "kills {} · departed shares {} · late replies {}",
+                        experience.without_experience, experience.left, experience.discarded
                     ),
                 ),
             ],

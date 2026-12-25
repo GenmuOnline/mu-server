@@ -57,6 +57,65 @@ impl super::Presence {
         None
     }
 
+    /// Leaves the character owing the Zen of a death it did not have to die for.
+    pub(crate) async fn owe_zen_for_test(&self, name: &str) -> bool {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            let Some(death) = played.death.as_ref().filter(|_| played.character.name == name) else {
+                continue;
+            };
+            death.handle.inbox.push(crate::death::DeathFacts {
+                serial: u64::MAX,
+                cause: crate::death::DeathCause::Monster,
+                map: game::MapNumber(0),
+                cell: game::Cell { x: 178, y: 116 },
+                level: 10,
+            });
+            return true;
+        }
+        false
+    }
+
+    /// As after a charge nobody could confirm: the character plays on, and its losses stay unsaved.
+    pub(crate) async fn give_up_zen_for_test(&self, name: &str) {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if let Some(death) = played.death.as_ref().filter(|_| played.character.name == name) {
+                death.handle.inbox.abandon_zen();
+            }
+        }
+    }
+
+    /// Holds what every writer of the playing character waits for.
+    pub(crate) async fn hold_checkpoint_for_test(&self, held: oneshot::Sender<()>, release: oneshot::Receiver<()>) {
+        let link = self.only_online_link().await;
+        let played = link
+            .playing
+            .lock()
+            .await
+            .as_ref()
+            .expect("a character")
+            .played()
+            .clone();
+        let _checkpoint = played.progress.checkpoint.lock().await;
+        let _ = held.send(());
+        let _ = release.await;
+    }
+
     pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;

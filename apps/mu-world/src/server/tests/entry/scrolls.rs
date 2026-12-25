@@ -1,12 +1,17 @@
+use std::future::Future;
+
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use sqlx::{PgPool, Postgres, Transaction};
 use storage::AccountId;
 use tokio::sync::oneshot;
 
+use super::credentials::PASSWORD;
 use super::reconcile::wait_for_session_lock;
 use super::reentry::reservation;
 use super::wire::Wire;
-use super::{Server, WAIT, example, login, receive, send, start, start_with_config};
+use super::wire::login_packet;
+use super::{Server, Simulation, WAIT, example, login, receive, send, start, start_with_config};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -454,7 +459,7 @@ async fn lock_items_behind(
         sqlx::query("LOCK TABLE items").execute(&mut *unreadable).await?;
         Ok::<_, sqlx::Error>(unreadable)
     });
-    wait_for_table_lock(pool).await?;
+    wait_for_table_lock(pool, "items").await?;
     spend.commit().await?;
     Ok(reader.await??)
 }
@@ -473,11 +478,16 @@ async fn lesson_left_in_doubt(pool: &PgPool, server: &Server, client: &mut Wire,
     Ok(())
 }
 
-async fn wait_for_table_lock(pool: &PgPool) -> TestResult {
-    let waiting = "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND relation = 'items'::regclass
+async fn wait_for_table_lock(pool: &PgPool, table: &str) -> TestResult {
+    let waiting = "SELECT EXISTS (SELECT FROM pg_locks WHERE NOT granted AND relation = $1::regclass
+                                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
                                   AND mode = 'AccessExclusiveLock')";
     tokio::time::timeout(WAIT, async {
-        while !sqlx::query_scalar::<_, bool>(waiting).fetch_one(pool).await? {
+        while !sqlx::query_scalar::<_, bool>(waiting)
+            .bind(table)
+            .fetch_one(pool)
+            .await?
+        {
             tokio::task::yield_now().await;
         }
         Ok::<(), sqlx::Error>(())
@@ -528,4 +538,265 @@ async fn a_return_does_not_enter_while_another_holds_a_lesson_in_doubt(pool: PgP
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
     Ok(())
+}
+
+/// Reads whatever was still on its way until the world closes the connection.
+async fn until_closed(client: &mut Wire) {
+    tokio::time::timeout(WAIT, async { while let Ok(Some(_)) = client.next().await {} })
+        .await
+        .unwrap_or_else(|_| panic!("the connection must close"));
+}
+
+async fn worn_student(
+    pool: &PgPool,
+    server: &Server,
+    address: std::net::SocketAddr,
+) -> Result<Wire, Box<dyn std::error::Error>> {
+    let client = student(pool, address).await?;
+    server.presence.wear_weapon_for_test().await;
+    Ok(client)
+}
+
+#[sqlx::test]
+async fn a_selection_found_lost_while_saving_wear_discards_the_character(pool: PgPool) -> TestResult {
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await?;
+    let mut client = worn_student(&pool, &server, address).await?;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await?;
+
+    use_scroll(&mut client).await?;
+    until_closed(&mut client).await;
+
+    wait_until_released(&server, &simulation, account).await;
+    assert_eq!(counts(&pool).await?, (1, 0));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_rotated_token_found_while_saving_wear_leaves_the_character_to_its_owner(pool: PgPool) -> TestResult {
+    let (server, simulation, address, account) = start(pool.clone(), 65_536).await?;
+    let mut client = worn_student(&pool, &server, address).await?;
+    sqlx::query("UPDATE account_sessions SET token = gen_random_uuid()")
+        .execute(&pool)
+        .await?;
+
+    use_scroll(&mut client).await?;
+    until_closed(&mut client).await;
+
+    reservation(&server, account).await;
+    assert_eq!(counts(&pool).await?, (1, 0));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn wear_that_cannot_be_saved_for_now_only_refuses_the_use(pool: PgPool) -> TestResult {
+    let (server, simulation, address, _) = start(pool.clone(), 65_536).await?;
+    let mut client = worn_student(&pool, &server, address).await?;
+    sqlx::raw_sql(
+        "CREATE FUNCTION refuse_wear() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN RAISE EXCEPTION 'not now'; END $$;
+         CREATE TRIGGER refuse_wear BEFORE UPDATE OF durability ON items
+             FOR EACH ROW EXECUTE FUNCTION refuse_wear();",
+    )
+    .execute(&pool)
+    .await?;
+
+    use_scroll(&mut client).await?;
+    assert_eq!(answer(&mut client).await[2..4], [0x26, 0xfd]);
+    sqlx::raw_sql("DROP TRIGGER refuse_wear ON items")
+        .execute(&pool)
+        .await?;
+    use_scroll(&mut client).await?;
+
+    assert_eq!(answer(&mut client).await[2..4], [0x28, FIRST_CELL]);
+    assert_eq!(counts(&pool).await?, (0, 1));
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// The character left the world and nothing of it is kept for a return.
+async fn wait_until_released(server: &Server, simulation: &Simulation, account: AccountId) {
+    tokio::time::timeout(WAIT, async {
+        while !simulation.handle.players().is_empty() || server.presence.reservation(account).await.is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("a character without a selection must not wait for a return"));
+}
+
+/// A save finds the selection lost and nobody can say whose it is until the returned transaction ends.
+pub(super) async fn lose_the_selection_without_saying_whose(
+    pool: &PgPool,
+    trigger_the_save: impl Future<Output = Result<(), protocol::PacketError>>,
+) -> Result<Transaction<'static, Postgres>, Box<dyn std::error::Error>> {
+    // Uncommitted, so the save waits for the row and then reads that the character is no longer selected.
+    let mut save_held = pool.begin().await?;
+    let blocker = sqlx::query_scalar("UPDATE account_sessions SET character_id = NULL RETURNING pg_backend_pid()")
+        .fetch_one(&mut *save_held)
+        .await?;
+    trigger_the_save.await?;
+    wait_for_session_lock(pool, blocker).await;
+    let mut sessions = pool.begin().await?;
+    // Queued behind the save, so it is granted before the question that follows it.
+    let queued = tokio::spawn(async move {
+        sqlx::query("LOCK TABLE account_sessions IN ACCESS EXCLUSIVE MODE")
+            .execute(&mut *sessions)
+            .await
+            .map(|_| sessions)
+    });
+    wait_for_table_lock(pool, "account_sessions").await?;
+    save_held.commit().await?;
+    Ok(queued.await??)
+}
+
+/// Selects the knight again, however many connections it takes to be let back in.
+pub(super) async fn return_to_the_knight(
+    address: std::net::SocketAddr,
+) -> Result<(Wire, Packet), Box<dyn std::error::Error>> {
+    for _ in 0..3 {
+        let mut client = login(address, "Player", 1).await;
+        send(&mut client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+        let entered = tokio::time::timeout(WAIT, entry_with_its_skills(&mut client)).await?;
+        if let Some(entry) = entered {
+            return Ok((client, entry));
+        }
+    }
+    Err("the knight could not come back".into())
+}
+
+/// The entry packet, once the list that ends an entry arrives; `None` if the connection closed first.
+async fn entry_with_its_skills(client: &mut Wire) -> Option<Packet> {
+    let mut entry = None;
+    while let Ok(Some(packet)) = client.next().await {
+        match packet.as_bytes().get(2..4) {
+            Some([0xf3, 3]) => entry = Some(packet),
+            Some([0xf3, 0x11]) => return entry,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The connection is gone and the character waits for a return.
+async fn worn_student_of_an_unknown_owner(
+    pool: &PgPool,
+) -> Result<(Server, Simulation, std::net::SocketAddr, Transaction<'static, Postgres>), Box<dyn std::error::Error>> {
+    let mut config = example()?;
+    config.database.acquire_seconds = std::num::NonZeroU64::MIN;
+    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = worn_student(pool, &server, address).await?;
+    let unanswered = lose_the_selection_without_saying_whose(pool, use_scroll(&mut client)).await?;
+    until_closed(&mut client).await;
+    reservation(&server, account).await;
+    Ok((server, simulation, address, unanswered))
+}
+
+#[sqlx::test]
+async fn a_return_does_not_resume_a_selection_lost_while_its_owner_was_unknown(pool: PgPool) -> TestResult {
+    let (server, simulation, address, unanswered) = worn_student_of_an_unknown_owner(&pool).await?;
+    unanswered.commit().await?;
+
+    let (returned, _) = return_to_the_knight(address).await?;
+
+    // The unit the lost session wore down was never saved.
+    assert_eq!(
+        server.presence.weapon_durability_for_test().await,
+        stored_axe(&pool).await?
+    );
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_return_resumes_once_the_unknown_owner_turns_out_to_keep_the_character(pool: PgPool) -> TestResult {
+    let (server, simulation, address, mut unanswered) = worn_student_of_an_unknown_owner(&pool).await?;
+    sqlx::query("UPDATE account_sessions SET character_id = (SELECT id FROM characters WHERE name = 'Knight')")
+        .execute(&mut *unanswered)
+        .await?;
+    unanswered.commit().await?;
+
+    let (returned, _) = return_to_the_knight(address).await?;
+
+    assert_eq!(
+        server.presence.weapon_durability_for_test().await,
+        stored_axe(&pool).await? - 1
+    );
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_return_does_not_resume_over_a_revision_that_another_writer_saved(pool: PgPool) -> TestResult {
+    let (server, simulation, address, mut unanswered) = worn_student_of_an_unknown_owner(&pool).await?;
+    sqlx::query("UPDATE account_sessions SET character_id = (SELECT id FROM characters WHERE name = 'Knight')")
+        .execute(&mut *unanswered)
+        .await?;
+    // The character stays where it was, so only the revision and its progress tell the difference.
+    sqlx::query("UPDATE characters SET save_version = save_version + 1, experience = 7 WHERE name = 'Knight'")
+        .execute(&mut *unanswered)
+        .await?;
+    unanswered.commit().await?;
+
+    let (returned, entry) = return_to_the_knight(address).await?;
+
+    assert_eq!(EnterWorld::read(&entry)?.map(|entry| entry.experience), Some(7));
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_return_overtaken_while_settling_the_doubt_leaves_the_character_to_the_new_one(pool: PgPool) -> TestResult {
+    let (server, simulation, address, mut unanswered) = worn_student_of_an_unknown_owner(&pool).await?;
+    sqlx::query("UPDATE account_sessions SET character_id = (SELECT id FROM characters WHERE name = 'Knight')")
+        .execute(&mut *unanswered)
+        .await?;
+    unanswered.commit().await?;
+    let worn = stored_axe(&pool).await? - 1;
+    let mut overtaken = login(address, "Player", 1).await;
+    let mut held = pool.begin().await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM account_sessions FOR UPDATE")
+        .fetch_one(&mut *held)
+        .await?;
+    // The takeover queues first, so the return that asks after it finds its token replaced.
+    let mut successor = Wire::connect(address, true, None).await?;
+    receive(&mut successor).await;
+    send(&mut successor, login_packet("Player", PASSWORD, b"10209", true)).await;
+    wait_for_session_lock(&pool, blocker).await;
+    send(&mut overtaken, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    wait_for_a_second_waiter(&pool, blocker).await?;
+    held.commit().await?;
+    assert_eq!(receive(&mut successor).await.as_bytes(), [0xc1, 5, 0xf1, 1, 1]);
+    until_closed(&mut overtaken).await;
+
+    send(&mut successor, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    let entered = tokio::time::timeout(WAIT, entry_with_its_skills(&mut successor)).await?;
+
+    // The new holder keeps what the character had reached.
+    assert!(entered.is_some());
+    assert_eq!(server.presence.weapon_durability_for_test().await, worn);
+    drop(successor);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn stored_axe(pool: &PgPool) -> Result<u8, Box<dyn std::error::Error>> {
+    let durability: i32 = sqlx::query_scalar("SELECT durability::int4 FROM items WHERE definition = 'small_axe'")
+        .fetch_one(pool)
+        .await?;
+    Ok(u8::try_from(durability)?)
 }

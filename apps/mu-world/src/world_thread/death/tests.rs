@@ -24,6 +24,7 @@ use super::DamageOutcome;
 use crate::death::{DeathCause, DeathHandle};
 use crate::dice::SystemDice;
 
+mod equipment;
 mod experience;
 mod strikes;
 
@@ -94,6 +95,16 @@ async fn the_return_waits_for_the_carried_balance() {
     hero.busy.store(false, Ordering::Release);
     arena.sim.turn(Duration::from_secs(11));
     assert!(!arena.sim.is_dead(hero.player));
+}
+
+#[tokio::test]
+async fn a_death_keeps_the_level_held_when_it_happened() {
+    let mut arena = Arena::new().await;
+    let hero = arena.hero("Alice", 1).await;
+    arena.sim.reach_level(hero.player, 99, 0);
+    arena.hit(hero.player, 500);
+    arena.sim.reach_level(hero.player, 100, 0);
+    assert_eq!(hero.handle.inbox.pop().map(|facts| facts.level), Some(99));
 }
 
 #[tokio::test]

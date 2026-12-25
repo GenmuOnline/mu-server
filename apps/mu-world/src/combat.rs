@@ -5,11 +5,11 @@ use std::time::Duration;
 
 use game::recovery::{Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, Surroundings, Vitals};
 use game::skills::{Restored, SkillBook, SkillCatalog, SkillKey, SkillPlace};
-use game::{CombatAttributes, Wizardry};
+use game::{CombatAttributes, Progress, Wizardry};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::custom_1_02_09::game::{Life, Mana};
-use storage::CharacterCondition;
+use protocol::profiles::custom_1_02_09::game::{LevelUp, Life, Mana};
+use storage::{CharacterCondition, LevelReached};
 
 use crate::profile::skills::{SkillPacketError, skill_addition, skill_change, skill_list};
 
@@ -28,6 +28,9 @@ pub struct PlayerCombat {
     attributes: CombatAttributes,
     /// Absent when nothing loaded it, so that a save never writes a made-up value.
     experience: Option<u64>,
+    unspent_stat_points: u16,
+    /// The level reached since entering, so that a save writes it only when it happened.
+    level_up: Option<LevelReached>,
     /// Counts the changes of `attributes`, so that values kept aside can be told apart.
     revision: u64,
     resources: Resources,
@@ -80,12 +83,44 @@ impl PlayerCombat {
             revision: 0,
             attributes,
             experience: None,
+            unspent_stat_points: 0,
+            level_up: None,
         }
     }
 
     pub(crate) fn with_experience(mut self, experience: u64) -> Self {
         self.experience = Some(experience);
         self
+    }
+
+    pub(crate) fn with_stat_points(mut self, unspent: u16) -> Self {
+        self.unspent_stat_points = unspent;
+        self
+    }
+
+    /// The level the character has, even while its attributes are still being recalculated.
+    pub(crate) fn level(&self) -> u16 {
+        self.level_up.map_or(self.attributes.level, |reached| reached.level)
+    }
+
+    /// What a death may add to, when the experience was loaded.
+    pub(crate) fn progress(&self) -> Option<Progress> {
+        Some(Progress {
+            level: self.level(),
+            experience: self.experience?,
+            unspent_stat_points: self.unspent_stat_points,
+        })
+    }
+
+    pub(crate) fn set_progress(&mut self, progress: Progress) {
+        if progress.level != self.level() {
+            self.level_up = Some(LevelReached {
+                level: progress.level,
+                unspent_stat_points: progress.unspent_stat_points,
+            });
+        }
+        self.experience = Some(progress.experience);
+        self.unspent_stat_points = progress.unspent_stat_points;
     }
 
     pub(crate) fn with_skills(mut self, skills: SkillBook, catalog: Arc<SkillCatalog>) -> Self {
@@ -176,6 +211,7 @@ impl PlayerCombat {
             experience: self.experience,
             health: self.life(),
             mana: self.mana(),
+            level_up: self.level_up,
         }
     }
 
@@ -257,6 +293,30 @@ impl PlayerCombat {
         Shown::of(self).changes_since(before)
     }
 
+    /// Fills life and mana to the new base of a level, which leaves a fallen character down.
+    pub(crate) fn refill_for_level(&mut self, base: &CombatAttributes) {
+        self.base_life = base.max_health;
+        self.base_mana = base.max_mana;
+        self.base_ag = base.max_ag;
+        let refilled = self.vitals().refilled_by_level_up(self.maxima());
+        self.put(refilled);
+    }
+
+    /// A level notice fills the client's life and mana bars. The mana packet also carries current AG.
+    pub(crate) fn current_resources(&self) -> Result<[Packet; 2], WriteError> {
+        let shown = Shown::of(self);
+        let life = Life {
+            slot: CURRENT,
+            amount: shown.life,
+        };
+        let mana = Mana {
+            kind: CURRENT,
+            mana: shown.mana,
+            ag: shown.ag,
+        };
+        Ok([life.write()?, mana.write()?])
+    }
+
     /// Applies every recovery pulse due by `now` and returns what changed for the client.
     pub(crate) fn advance(&mut self, now: Duration, safe_zone: bool) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
@@ -324,6 +384,20 @@ impl PlayerCombat {
             ag: Pool::whole(self.base_ag, self.attributes.max_ag.saturating_sub(self.base_ag)),
         }
     }
+}
+
+/// The level and free points, with the maxima they bring.
+pub(crate) fn level_packet(level: u16, points: u16, attributes: &CombatAttributes) -> Result<Packet, WriteError> {
+    LevelUp {
+        level,
+        points_to_assign: points,
+        max_life: resource_word(attributes.max_health),
+        max_mana: resource_word(attributes.max_mana),
+        max_ability_points: ag_word(attributes.max_ag),
+        added_points: 0,
+        max_added_points: 0,
+    }
+    .write()
 }
 
 /// The resources in wire units.

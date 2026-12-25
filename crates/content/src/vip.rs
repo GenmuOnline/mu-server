@@ -6,7 +6,7 @@ use toml::Spanned;
 use crate::{ContentError, Source};
 
 /// VIP packages available in this world.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct VipCatalog {
     packages: Vec<VipPackage>,
     experience_stacking: Stacking,
@@ -14,7 +14,7 @@ pub struct VipCatalog {
 }
 
 /// Effects assigned to a stable account entitlement.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct VipPackage {
     /// Stable entitlement key.
     pub key: String,
@@ -132,7 +132,7 @@ pub(crate) struct VipProfile {
     pub(crate) vip: Option<VipLayer>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(untagged)]
 enum Stacking {
     Named(MaxRule),
@@ -154,13 +154,13 @@ impl Stacking {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum MaxRule {
     Max,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SumRule {
     sum_cap_percent: u32,

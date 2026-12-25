@@ -387,6 +387,12 @@ La trae la tarea 21. El orden de los controles no cambia con el formato.
 
 Después el ítem se destruye y la habilidad se guarda en la misma transacción. Un corte no deja las dos cosas ni ninguna.
 
+**El nivel es el alcanzado jugando y ya guardado.** Si hay uno más nuevo sin guardar, el mundo lo guarda antes de enseñar. Mientras no pueda (la escritura falló o tarda más que el plazo, o el cobro de Zen de una muerte lo retiene), la habilidad que lo pide se rechaza con `26 FD` y el ítem queda. Una habilidad que no pide más que el nivel guardado se aprende igual. La espera tiene plazo: si otro escritor no deja ni leer el nivel guardado, el uso se rechaza pida lo que pida, porque la lección se decide con el nivel confirmado. Antes de enseñar, ese guardado y el del desgaste pendiente pueden descubrir dos cosas, y en las dos la conexión se cierra sin gastar nada:
+  - **Selección perdida:** el token sigue siendo el de la sesión y ya no tiene al personaje elegido. Se descarta lo que había en memoria, y volver dentro de la gracia carga lo guardado.
+  - **`Stale`:** otro escritor cambió la revisión guardada del personaje. También se descarta lo que había en memoria.
+
+  Si el token cambió porque otra conexión tomó la sesión, esta se cierra y el personaje queda para su dueño. Un fallo pasajero del guardado rechaza solo lo que dependía de él. El gasto del ítem, también el de una poción, puede ser el primero en descubrir la selección perdida: no se escribe nada y se trata igual. Un conflicto de identificador, una respuesta desconocida o un recibo que falta no son eso. Si no se puede saber si la selección se perdió o la tomó otra conexión, el personaje espera su gracia, y una vuelta solo lo retoma cuando se comprueba que el token nuevo lo tiene en la revisión que la memoria conoce o en la de su propio guardado sin respuesta. Si otra conexión toma la sesión mientras se comprueba, esa vuelta se niega y la memoria queda para la nueva. Los demás requisitos salen del personaje cargado, porque en el juego todavía no cambian.
+
 **`teaches_skill` y `grants_skill` son dos campos del ítem** (E2). Un pergamino con `grants_skill` o un arma con `teaches_skill` son un error al cargar. El Orb of Summoning son siete ítems con [nivel fijo](items.md#tres-cosas-separadas), uno por habilidad.
 
 ### Usar
