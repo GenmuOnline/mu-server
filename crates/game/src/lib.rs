@@ -8,7 +8,6 @@ mod attributes;
 mod cell;
 mod combat;
 mod death;
-#[expect(dead_code, reason = "the loot rules are the first to use `ExactDecimal::ONE`")]
 mod decimal;
 mod dice;
 pub mod durability;
@@ -18,6 +17,7 @@ mod experience_proposal;
 mod ground;
 pub mod inventory;
 pub mod items;
+pub mod loot;
 mod monster;
 mod npc;
 mod progression;
