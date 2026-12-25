@@ -4,7 +4,7 @@
 
 ## Por dónde seguir
 
-La primera tarea pendiente es la [14, fórmula de XP y medición](2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla). Cada baja ya tiene una identidad y conserva sus contribuciones y tasas. Quedan pendientes el cálculo y la entrega de XP, la subida de nivel, el reparto de puntos y el botín de los monstruos. La pérdida de XP al morir el personaje y la posible caída de un ítem de su mochila ya funcionan.
+Después de ese corte se integraron la [14, fórmula de XP y medición](2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla), con [#197](https://github.com/GenmuOnline/mu-server/pull/197), y la [15, entrega de XP y subida de nivel](2026-12-22-etapa-4-combate.md#15-entregar-xp-y-subir-de-nivel), con [#198](https://github.com/GenmuOnline/mu-server/pull/198). Quedan pendientes 15a, 15b, el reparto de puntos, el botín de los monstruos y los [defectos conocidos de la entrega de XP](#defectos-conocidos-de-la-entrega-de-xp). La pérdida de XP al morir el personaje y la posible caída de un ítem de su mochila ya funcionan.
 
 - **Para verificar el mundo actual**, comprobar la publicación de especies y zonas en PostgreSQL, la orientación al nacer y el intervalo entre golpes del Bull Fighter. Las [pruebas del mundo](../../../apps/mu-world/tests/behavior/monsters.rs) cubren el catálogo, la vista inicial y la reconexión. Faltan las [mediciones con el cliente original](../evidencia/etapa-4.md#preguntas-para-la-guía-de-windows).
 - **Para actualizar una instalación personalizada**, conservar las modificaciones antes de la migración 0010 e [importarlas en el editor](../../../tools/spot-editor/README.md). El mundo carga la publicación al arrancar. Los TXT del repack se usan para la conversión. Las tareas 6 a 13 no agregaron migraciones.
@@ -128,7 +128,7 @@ Puntos que dejaron las revisiones de [S2 de MUna](2026-12-18-muna.md#s2--cargar-
 | 15a | Nombrar el mundo en el error de una pieza que no entra en el inventario o en la vista de creación. Ya da clase, ajustes y línea del módulo. |
 | 15a | Dar a la prueba del bucle sin fin una guarda de tiempo externa y vencer el plazo sin dormir un segundo en `the_host_checks_count_against_the_preparation_deadline`. La prueba del cuervo usa los 500 ms del ejemplo y puede agotarlos en una máquina cargada. |
 | MUna | Entregar una causa tipada para tiempo, memoria y copias. El mundo las reconoce por texto, así que un `error("time limit exceeded", 0)` de un módulo se atribuye al límite. |
-| MUna y quien fije la revisión (14a) | Comprobar con `prepare_kit` en `a3d01c7` que un argumento con metatabla y poca memoria devuelve un error controlado. Esa revisión tiene el mismo árbol que `2e9fcc9`, donde está la corrección posterior a `121305ca`. |
+| MUna | Comprobar con `prepare_kit` que un argumento con metatabla y poca memoria devuelve un error controlado. La revisión `a3d01c7` ya está fijada y tiene el mismo árbol que `2e9fcc9`, donde está la corrección posterior a `121305ca`. |
 | S3 | Partir siempre de la base del arranque. `modules = []` copia las clases recibidas y conservaría premios ya preparados. |
 | S3 | Probar una generación sin clases, que hoy no ejecutaría ningún módulo ni exigiría que registre su función. |
 | S3 · medición en Windows | El lector exige `/proc` en Linux. En otros sistemas queda la ventana entre comprobar la ruta y abrirla, y fuera de Unix no se detectan los enlaces duros. |

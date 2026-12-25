@@ -21,7 +21,7 @@ El [cierre de la etapa 3](planes/2026-12-17-etapa-3-items-y-guardado.md#e-cierre
 
 ## Prioridades
 
-- **[MUna](muna.md).** `mu-world` lo usa para viajes, [comisiones de retiro](comision-de-baul.md) y [pérdida de Zen al morir](perdida-de-zen.md). S1 integró la preparación de entregas en memoria y S2 carga los módulos de kits de cada mundo al arrancar. El [plan de MUna](planes/2026-12-18-muna.md) mantiene pendientes la recarga y el reset.
+- **[MUna](muna.md).** `mu-world` lo usa en cada mundo para calcular la experiencia por baja. Cada mundo puede sumar reglas de viajes, [comisiones de retiro](comision-de-baul.md) y [pérdida de Zen al morir](perdida-de-zen.md). S1 integró la preparación de entregas en memoria y S2 carga al arrancar los módulos de kits que elija cada mundo. El [plan de MUna](planes/2026-12-18-muna.md) mantiene pendientes la recarga y el reset.
 - **[Backlog de generaciones](backlog.md).** Temporadas originales de Webzen y mundos personalizados que combinan contenido de distintas temporadas, con [extensiones para un cliente propio](backlog.md#cliente-propio-con-extensiones-dentro-de-una-generación).
 
 ## Por tema
