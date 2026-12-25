@@ -1515,9 +1515,8 @@ impl Simulation {
 
     fn queue_movement(&mut self, player: PlayerId, movement: Movement, index: Option<u16>) {
         let reserved = self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some();
-        // A shot whose ammunition is already spent starts nothing new, so no reservation stops it.
-        let paid = matches!(movement, Movement::Loose { .. });
-        if self.is_dead(player) || (reserved && !paid) {
+        // What continues a paid skill starts nothing new, so no reservation stops it.
+        if self.is_dead(player) || (reserved && !movement.is_paid()) {
             self.movements.release(player, 1);
             self.refuse_movement(player, &movement, index);
             return;
