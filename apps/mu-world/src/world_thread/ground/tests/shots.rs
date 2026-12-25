@@ -1,0 +1,186 @@
+//! A shot whose arrow is already spent, against a reservation of the player.
+
+use std::collections::BTreeSet;
+use std::num::NonZeroU8;
+use std::time::Instant;
+
+use game::ammunition::Shot;
+use game::items::ClassRequirement;
+use game::recovery::Amount;
+use game::skills::{
+    AreaLimits, ClientSkill, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillRequirements,
+    SkillTarget,
+};
+use game::{AttackReachRules, AttackSpeedMode, AttackSpeedRules, CombatAttributes, CountedHands, WeaponReach};
+
+use super::*;
+use crate::combat::PlayerCombat;
+use crate::world_thread::{AreaOrder, AreaRequest, Arming, AttackRules, LooseRequest};
+
+fn bow_skill() -> SkillKey {
+    SkillKey("triple_shot".to_owned())
+}
+
+/// A bow skill the hero of the floor may use.
+fn catalog() -> Arc<SkillCatalog> {
+    let mut catalog = SkillCatalog::default();
+    let kind = SkillKind {
+        key: bow_skill(),
+        client: ClientSkill { number: 24 },
+        requires: SkillRequirements::default(),
+        mana: 5,
+        ag: 0,
+        range: 6,
+        classes: vec![ClassRequirement {
+            key: ClassKey("dark_knight".to_owned()),
+            promoted: false,
+        }],
+        target: SkillTarget::Listed { radius: 8 },
+        action: SkillAction::Damage(SkillDamage::Bow {
+            percent: 100,
+            element: None,
+        }),
+    };
+    catalog.insert(kind).expect("one skill");
+    Arc::new(catalog)
+}
+
+fn rules(skills: Arc<SkillCatalog>) -> AttackRules {
+    let tenths = |value| NonZeroU8::new(value).expect("a positive reach");
+    let ms = Duration::from_millis;
+    let speed = AttackSpeedRules::new(
+        AttackSpeedMode::Observe,
+        NonZeroU8::MIN,
+        ms(800),
+        Duration::ZERO,
+        ms(200),
+    );
+    AttackRules {
+        speed: speed.expect("valid rules"),
+        reach: AttackReachRules {
+            hand: tenths(18),
+            spear: tenths(22),
+            bow: tenths(60),
+        },
+        skills,
+        area_skills: AreaLimits {
+            window: ms(8000),
+            lists_per_cast: 5,
+            targets_per_list: 5,
+        },
+    }
+}
+
+fn attributes() -> CombatAttributes {
+    CombatAttributes {
+        level: 7,
+        right_hand: [40, 70],
+        left_hand: [40, 70],
+        counted_hands: CountedHands::Left,
+        reach: WeaponReach::Bow,
+        magic_damage: [1, 2],
+        energy: 10,
+        magic_rise: 0,
+        attack_rating: 1_000,
+        defense: 3,
+        dodge: 6,
+        attack_speed: 1,
+        magic_speed: 1,
+        attack_interval_speed: 1,
+        critical_rate: 0,
+        excellent_rate: 0,
+        damage_reduction: 0,
+        damage_reflect: 0,
+        zen_bonus_percent: 0,
+        damage_bonus: 0,
+        resistances: [0; 4],
+        substitutions: Default::default(),
+        max_health: 110.0,
+        max_mana: 20.0,
+        max_ag: 25,
+    }
+}
+
+fn turn(floor: &mut Floor, milliseconds: u64) {
+    assert!(
+        floor
+            .handle
+            .send(ToWorld::Time(Duration::from_millis(milliseconds)))
+            .is_ok()
+    );
+    floor.run_inbox();
+}
+
+/// A floor whose hero announced with an arrow to spend, and was told to spend it.
+async fn held_shot() -> Floor {
+    let mut floor = Floor::new(1).await;
+    let skills = catalog();
+    let mut book = SkillBook::new(20, BTreeSet::from([bow_skill()]));
+    assert!(book.learn(&bow_skill(), 0).is_some());
+    let combat = PlayerCombat::entering(attributes(), 110.0, 20.0).with_skills(book, Arc::clone(&skills));
+    floor.sim.clients.get_mut(&floor.player).expect("the hero").combat = Some(combat);
+    floor.sim.attacks.rules = Some(rules(skills));
+    let (held, mut accepted) = oneshot::channel();
+    let request = AreaRequest {
+        player: floor.player,
+        player_index: INDEX,
+        order: AreaOrder::Announce {
+            skill: Some(bow_skill()),
+            cell: HERO,
+            heading: 0,
+        },
+        arming: Arming {
+            shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
+            held: Some(held),
+        },
+        received: Instant::now(),
+    };
+    assert!(floor.handle.send(ToWorld::Area(request)).is_ok());
+    floor.run_inbox();
+    turn(&mut floor, 1_000);
+    assert_eq!(accepted.try_recv(), Ok(()));
+    floor
+}
+
+/// The session stored the spent arrow.
+fn confirm(floor: &mut Floor) {
+    let request = LooseRequest {
+        player: floor.player,
+        player_index: INDEX,
+        emptied: None,
+        announced: true,
+    };
+    assert!(floor.handle.send(ToWorld::Loose(request)).is_ok());
+    floor.run_inbox();
+}
+
+fn reserve(floor: &mut Floor) {
+    assert!(floor.sim.hold_ground_player(floor.player, INDEX).is_some());
+}
+
+fn mana(floor: &Floor) -> Amount {
+    let client = &floor.sim.clients[&floor.player];
+    client.combat.as_ref().expect("combat").vitals().mana
+}
+
+#[tokio::test]
+async fn a_confirmed_shot_waiting_for_its_turn_survives_a_reservation() {
+    let mut floor = held_shot().await;
+
+    confirm(&mut floor);
+    reserve(&mut floor);
+    turn(&mut floor, 1_100);
+
+    assert_eq!(mana(&floor), Amount::from_units(15));
+}
+
+#[tokio::test]
+async fn a_shot_confirmed_while_the_player_is_reserved_still_takes_effect() {
+    let mut floor = held_shot().await;
+
+    reserve(&mut floor);
+    confirm(&mut floor);
+    turn(&mut floor, 1_100);
+
+    assert_eq!(mana(&floor), Amount::from_units(15));
+}

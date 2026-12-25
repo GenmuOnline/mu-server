@@ -19,6 +19,8 @@ use crate::world_thread::{
     WorldHandle, WorldLimits, simulation,
 };
 
+mod shots;
+
 const MAP: MapNumber = MapNumber(0);
 const ELSEWHERE: MapNumber = MapNumber(1);
 const HERO: Cell = Cell { x: 100, y: 100 };
