@@ -62,6 +62,16 @@ pub struct GameRules {
     pub progression: Option<ProgressionRules>,
 }
 
+impl GameRules {
+    /// A replacement catalog must keep the potions to what a profile may declare as one.
+    pub(crate) fn check_potions(&self, catalog: &ItemCatalog) -> Result<(), String> {
+        let potions = self.recovery.iter().flat_map(|rules| rules.potions.keys());
+        potions
+            .filter_map(|key| catalog.get(&key.0))
+            .try_for_each(recovery::check_potion)
+    }
+}
+
 /// Overriding one reward leaves the other two rates unchanged.
 #[derive(Debug, Clone, Copy)]
 pub struct RewardRates {

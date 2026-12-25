@@ -2,7 +2,9 @@
 
 mod attack;
 pub mod items;
+pub(crate) mod skills;
 
+use game::skills::SkillCatalog;
 use game::{Cell, ClassKey, Direction, Fact, PlayerId, Sighting, World};
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::MAX_CHARACTER_NAME_BYTES;
@@ -43,7 +45,7 @@ pub(crate) fn packets(
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     newcomer: Option<PlayerId>,
     world: &World,
-    encoding: TextEncoding,
+    (encoding, skills): (TextEncoding, &SkillCatalog),
 ) -> Vec<Result<Packet, WriteError>> {
     match fact {
         Fact::GroundAppeared { .. }
@@ -60,6 +62,7 @@ pub(crate) fn packets(
         | Fact::ExperienceExpired(_)
         | Fact::LeveledUp { .. } => Vec::new(),
         Fact::ExperienceGained { .. } => experience_packets(&fact),
+        Fact::SkillCast { .. } => skills::skill_shown(&fact, skills, appearance),
         Fact::Attacked { .. }
         | Fact::AttackResult { .. }
         | Fact::MonsterAttacked { .. }
@@ -88,23 +91,26 @@ pub(crate) fn packets(
         } => moved(appearance(who).map(|(index, _)| index), target, facing)
             .into_iter()
             .collect(),
-        Fact::Turned { who, facing, .. } => appearance(who)
-            .map(|(key, _)| {
-                ActionShown {
-                    key,
-                    facing: direction_byte(facing),
-                    action: STANDING_TURN_ACTION,
-                }
-                .write()
-            })
-            .into_iter()
-            .collect(),
+        Fact::Turned { who, facing, .. } => turned(appearance(who).map(|(index, _)| index), facing),
         Fact::WalkRefused { player, at } => world
             .facing(player)
             .and_then(|facing| moved(appearance(player).map(|(index, _)| index), at, facing))
             .into_iter()
             .collect(),
     }
+}
+
+fn turned(key: Option<u16>, facing: Direction) -> Vec<Result<Packet, WriteError>> {
+    key.map(|key| {
+        ActionShown {
+            key,
+            facing: direction_byte(facing),
+            action: STANDING_TURN_ACTION,
+        }
+        .write()
+    })
+    .into_iter()
+    .collect()
 }
 
 fn experience_packets(fact: &Fact) -> Vec<Result<Packet, WriteError>> {

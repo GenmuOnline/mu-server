@@ -75,7 +75,7 @@ async fn enter_second(address: std::net::SocketAddr) -> Result<Wire, protocol::P
     assert_eq!(&receive(&mut second).await.as_bytes()[2..5], &[0xf3, 1, 1]);
     send(&mut second, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
-    assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    super::reentry::expect_inventory(&mut second).await;
     Ok(second)
 }
 

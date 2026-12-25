@@ -46,6 +46,7 @@ async fn enter(player: &mut Player) -> ([u16; 6], [u8; 7]) {
         u16::from_le_bytes([entry.as_bytes()[at], entry.as_bytes()[at + 1]])
     });
     let inventory = player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     assert_eq!(&inventory.as_bytes()[3..5], &[0xf3, 0x10]);
     (words, inventory.as_bytes()[7..14].try_into().unwrap())
 }

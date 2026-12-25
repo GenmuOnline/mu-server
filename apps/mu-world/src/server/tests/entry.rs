@@ -28,6 +28,7 @@ mod moves;
 mod periodic;
 mod reconcile;
 mod reentry;
+mod scrolls;
 mod staff;
 mod vaults;
 mod wear;
@@ -70,6 +71,7 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
     send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    reentry::expect_no_skills(&mut second).await;
     assert_eq!(receive(&mut second).await.as_bytes(), TOWN_VIEW);
     let view = receive_code(&mut first, 0x12).await;
     let target = u16::from_be_bytes([view.as_bytes()[5] & 0x7f, view.as_bytes()[6]]);
@@ -175,6 +177,7 @@ async fn ordinary_trade_invitation_can_be_declined_or_accepted_and_cancelled(poo
     send(&mut returned, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut returned).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut returned).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    reentry::expect_no_skills(&mut returned).await;
     assert_eq!(receive(&mut returned).await.as_bytes(), TOWN_VIEW);
     let (_, reconnected, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
     assert_ne!(reconnected, target);
@@ -229,6 +232,7 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
     send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    reentry::expect_no_skills(&mut second).await;
     reentry::expect_lumen(&mut second).await;
     let (alice, a_index, a_outbox) = server.presence.trade_connection_for_test("Knight").await.unwrap();
     let (bob, b_index, b_outbox) = server.presence.trade_connection_for_test("Squire").await.unwrap();
@@ -531,6 +535,7 @@ async fn losing_the_connection_after_the_entry_packet_keeps_the_last_place(pool:
     send(&mut returned, select).await;
     assert_eq!(&receive(&mut returned).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut returned).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    reentry::expect_no_skills(&mut returned).await;
     assert_eq!(simulation.handle.players(), ["Knight"]);
     drop(returned);
     server.stop(WAIT).await;
@@ -718,6 +723,7 @@ async fn vault_window_and_player_trade_exclude_each_other_over_tcp(pool: sqlx::P
     send(&mut second, Packet::short(0xf3, b"\x03Squire\0\0\0\0").unwrap()).await;
     assert_eq!(&receive(&mut second).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut second).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    reentry::expect_no_skills(&mut second).await;
     let (_, target, _) = server.presence.trade_connection_for_test("Squire").await.unwrap();
     send(&mut first, Packet::encrypted_short(0x30, &2_u16.to_be_bytes()).unwrap()).await;
     let window = receive_code(&mut first, 0x30).await;

@@ -239,6 +239,8 @@ async fn packets_in_flight_do_not_disconnect_a_player_returning_to_selection(poo
         .send_sequence([
             Packet::short(0xd3, &[OPEN_CELL[0], OPEN_CELL[1], 0x71, 0x30]).unwrap(),
             Packet::short(0x18, &[3, 0x7a]).unwrap(),
+            Packet::short(0xd7, &[0x20, 0, 0x78, 3]).unwrap(),
+            Packet::encrypted_short(0x19, &[17, 0x20, 0]).unwrap(),
             Packet::encrypted_short(0xf1, &[2, 1]).unwrap(),
             Packet::short(0xf3, &[0]).unwrap(),
         ])
@@ -246,6 +248,53 @@ async fn packets_in_flight_do_not_disconnect_a_player_returning_to_selection(poo
     assert_eq!(&player.client.receive().await.as_bytes()[2..4], &[0xf3, 0]);
     player.step_east(OPEN_CELL, false).await;
     player.client.expect_closed(WAIT).await;
+}
+
+#[sqlx::test]
+async fn a_scroll_used_while_returning_to_selection_does_not_disconnect_and_is_kept(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let running = start(&pool, "return-with-scroll", "[presence]\nleave_seconds = 1", |config| {
+        config
+    })
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.select("Knight").await;
+    for _ in 0..3 {
+        player.client.receive().await;
+    }
+    let started = request_exit(&mut player, 1).await;
+    expect_exit(&mut player, 1, started, Duration::from_secs(1)).await;
+
+    player
+        .client
+        .send_sequence([
+            Packet::encrypted_short(0x26, &[12, 0, 0]).unwrap(),
+            Packet::short(0xf3, &[0]).unwrap(),
+        ])
+        .await;
+
+    assert_eq!(&player.client.receive().await.as_bytes()[2..4], &[0xf3, 0]);
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM items")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(kept, 1);
+    let skills: i64 = sqlx::query_scalar("SELECT count(*) FROM character_skills")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(skills, 1);
 }
 
 #[sqlx::test]

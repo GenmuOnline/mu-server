@@ -36,7 +36,10 @@ impl Exit {
             && matches!(
                 message,
                 ClientMessage::ActionRequest(_)
+                    | ClientMessage::Attack(_)
+                    | ClientMessage::SkillAttack(_)
                     | ClientMessage::MoveItem(_)
+                    | ClientMessage::UseItem(_)
                     | ClientMessage::DropItem(_)
                     | ClientMessage::PickUpItem(_)
                     | ClientMessage::Walk(_)

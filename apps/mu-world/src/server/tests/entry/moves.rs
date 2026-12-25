@@ -422,6 +422,7 @@ async fn enter_target(address: SocketAddr) -> Result<Wire, protocol::PacketError
     send(&mut client, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&receive(&mut client).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    super::reentry::expect_no_skills(&mut client).await;
     expect_lumen(&mut client).await;
     Ok(client)
 }

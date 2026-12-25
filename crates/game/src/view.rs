@@ -1,3 +1,4 @@
+use crate::skills::SkillKey;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -76,6 +77,19 @@ pub enum Fact {
         facing: Direction,
         /// Animation the client asked for.
         action: u8,
+    },
+    /// A player in view used a skill on a monster; also told to the caster.
+    SkillCast {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Casting player.
+        who: PlayerId,
+        /// The skill shown, which an equipment's spell may have put in place of the one asked for.
+        skill: SkillKey,
+        /// Object number of the target.
+        target: u16,
+        /// Off only when a resistance or a running state stopped its effect; a miss leaves it on.
+        succeeded: bool,
     },
     /// The outcome of the recipient's own swing on a monster that survived it.
     AttackResult {

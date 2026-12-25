@@ -5,22 +5,28 @@ use std::time::Duration;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
+mod cast;
 mod combat;
 mod experience;
 mod hunting;
 mod kills;
 mod monsters;
+mod support;
 mod viewport;
 mod wandering;
 
 use crate::view::Grid;
 use crate::walk::Walk;
-use crate::{Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate};
+use crate::{
+    Buffs, Cell, Dice, Direction, Fact, GroundIndex, GroundSighting, Path, Sighting, Terrain, VisibilityUpdate,
+};
+pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
+pub use support::{Aid, SupportCast, SupportRefusal};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -269,6 +275,7 @@ impl World {
                 fallen: false,
                 game_master: false,
                 last_swing: None,
+                buffs: Buffs::default(),
                 progress: None,
             },
             facts,
@@ -539,6 +546,7 @@ struct Player {
     last_swing: Option<Duration>,
     fallen: bool,
     game_master: bool,
+    buffs: Buffs,
     progress: Option<crate::experience::Progress>,
 }
 

@@ -98,7 +98,7 @@ fn settle_shot<T>(
             Some(swing(emptied_hand(played, unit)))
         }
         Spend::Refused => None,
-        Spend::Lost => {
+        Spend::Lost | Spend::Disowned => {
             outbox.close();
             None
         }

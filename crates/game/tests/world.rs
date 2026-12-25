@@ -1484,6 +1484,7 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::NpcRangeLost { .. }
         | Fact::Attacked { .. }
         | Fact::AttackResult { .. }
+        | Fact::SkillCast { .. }
         | Fact::MonsterAttacked { .. }
         | Fact::MonsterStrike { .. }
         | Fact::ExperienceExpired(_)

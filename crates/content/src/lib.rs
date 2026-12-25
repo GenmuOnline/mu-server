@@ -10,7 +10,9 @@ mod muna;
 mod npcs;
 mod population;
 mod profile;
+mod requirements;
 mod shops;
+mod skills;
 mod spawns;
 mod vip;
 mod wear;
@@ -59,6 +61,13 @@ impl ContentError {
     /// A missing profile points back to the caller that selected its name.
     pub fn is_missing_game_profile(&self) -> bool {
         matches!(self.0, FileError::MissingProfile { .. })
+    }
+
+    fn unlocated(path: &Path, reason: String) -> Self {
+        Self(FileError::Unlocated {
+            path: path.to_owned(),
+            reason,
+        })
     }
 
     fn new(path: &Path, line: usize, reason: impl Into<String>) -> Self {

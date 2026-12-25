@@ -10,6 +10,7 @@ mod heartbeats;
 mod inventory;
 pub(crate) use inventory::matches_cursor as item_cursor_matches;
 mod jobs;
+mod learn;
 mod owners;
 mod probe;
 mod saves;
@@ -36,7 +37,7 @@ use protocol::profiles::custom_1_02_09::game::{ClientSettings, Ping};
 use runtime::{CloseReason, Outbox};
 use storage::{
     AccountId, AccountRole, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation,
-    SessionToken, StorageError, StoredCharacter, Takeover, VipWindow, WorldId,
+    SessionToken, StorageError, StoredCharacter, Takeover, WorldId,
 };
 use tokio::sync::{Semaphore, watch};
 use tokio::time::{Instant, sleep_until};
@@ -45,12 +46,14 @@ use tracing::warn;
 
 use crate::character_inventory::SharedInventory;
 use crate::combat::PlayerCombat;
+use crate::live_character::EntryVip;
 use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
 use crate::world_thread::{
     Introduction, PlayerPosition, Reentry, ReturningSession, ToWorld, WorldHandle, pending_introduction,
 };
 
+pub(crate) use self::consume::UseRules;
 pub(crate) use self::creation::CreationFailure;
 use self::cuts::Cuts;
 pub(crate) use self::cuts::{Cut, CutCounts};
@@ -1244,7 +1247,8 @@ impl PresenceSession {
     }
 
     async fn prepare_return(&self, detached: &mut Detached) -> Option<ReturningSession> {
-        if self.link.gone.is_cancelled() {
+        // Selecting again would hide a lost selection, so any doubt about it is settled first.
+        if self.link.gone.is_cancelled() || !self.presence.settle_doubt(&detached.played, self.token).await {
             return None;
         }
         if !matches!(
@@ -1256,9 +1260,13 @@ impl PresenceSession {
         {
             return None;
         }
-        // A busy inventory is settled by whoever holds it; re-entry does not wait for a death charge.
-        if let Some(_hold) = detached.played.inventory.try_hold()
-            && self.presence.reconcile_inventory(&detached.played).await.is_none()
+        if !self.presence.inventory_fits_return(&detached.played).await {
+            return None;
+        }
+        // The list shown on return is the one in the world, so it must match the saved one first.
+        let played = &detached.played;
+        if played.progress.skills_unsynced.load(Ordering::Acquire)
+            && self.presence.reload_book(played, None).await != Some(true)
         {
             return None;
         }
@@ -1272,9 +1280,16 @@ impl PresenceSession {
         })
     }
 
-    /// The VIP time this account has on this world, read now.
-    pub(crate) async fn vip_windows(&self) -> Result<Vec<VipWindow>, StorageError> {
-        self.presence.vip_windows(self.account.id).await
+    /// The VIP time of this account on this world, read now and kept up to date for who plays.
+    pub(crate) async fn read_vip(&self) -> EntryVip {
+        let since = self
+            .presence
+            .refresh_vip(self.account.id, &self.account.vip, "entry")
+            .await;
+        EntryVip {
+            account: Arc::clone(&self.account.vip),
+            since,
+        }
     }
 
     pub(crate) async fn release_expired(&self) -> RetainedSelection {

@@ -2,8 +2,10 @@
 
 use std::num::NonZeroU32;
 
+pub(crate) mod buffs;
 mod damage;
 mod hit;
+mod magic;
 mod substitution;
 #[cfg(test)]
 mod tests;
@@ -13,6 +15,7 @@ use damage::Landing;
 pub(crate) use damage::resolve_monster_hit;
 pub use damage::{Boost, DamageError, DamageRange, DamageSource, PhysicalDamage, Spellcasting};
 pub use hit::{Accuracy, roll_accuracy};
+pub use magic::Wizardry;
 pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};
 
 use crate::{Dice, ShareMode};
@@ -114,27 +117,102 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
     let (spell, ailment) = attacker
         .substitutions
         .roll(defender.resistances, defender.running, dice);
-    let mut outcome = AttackOutcome {
-        pace: Pace::default(),
-        hit: Hit::Missed,
-        base_damaged: false,
+    let landing = Landing {
+        magic: attacker.substituted(spell),
+        replaced: spell.is_some(),
+        percent: 100,
+        defense: defender.defense,
+        reduced: false,
+    };
+    let unresolved = AttackOutcome {
         spell,
         ailment,
-        life_left: attacker.life,
-        provokes: false,
+        ..AttackOutcome::missed(attacker)
     };
-    let reduced = match roll_accuracy(attacker.attack_rating, defender.evasion, dice) {
+    strike(attacker, defender.evasion, landing, unresolved, dice)
+}
+
+/// What a cast skill hits with.
+#[derive(Clone, Copy)]
+pub(crate) enum SkillForce {
+    /// The magic damage range of the skill and the flat bonus added after defense.
+    Magic(DamageRange, u32),
+    /// The hands, scaled after defense.
+    Hands { percent: u32 },
+}
+
+impl Attacker {
+    /// Refuses a skill whose damage cannot be rolled, before anything is spent or drawn.
+    pub(crate) fn check_skill(&self, force: SkillForce) -> Result<(), DamageError> {
+        self.check_damage()?;
+        match force {
+            SkillForce::Magic(range, bonus) => self.check_magic(range, bonus),
+            SkillForce::Hands { percent } => self.check_scaled(percent),
+        }
+    }
+}
+
+/// The blow of a cast skill, or of the skill the equipment turns it into.
+pub(crate) fn resolve_skill_hit(
+    attacker: &Attacker,
+    force: SkillForce,
+    defender: Defender,
+    dice: &mut dyn Dice,
+) -> Result<AttackOutcome, DamageError> {
+    attacker.check_skill(force)?;
+    // Equipment rolls before accuracy, as on a swing, and takes the whole blow over.
+    let (spell, ailment) = attacker
+        .substitutions
+        .roll(defender.resistances, defender.running, dice);
+    let (magic, percent) = match (spell, force) {
+        (Some(_), _) => (attacker.substituted(spell), 100),
+        (None, SkillForce::Magic(range, bonus)) => (Some((range, bonus)), 100),
+        (None, SkillForce::Hands { percent }) => (None, percent),
+    };
+    let landing = Landing {
+        magic,
+        percent,
+        replaced: true,
+        defense: defender.defense,
+        reduced: false,
+    };
+    let unresolved = AttackOutcome {
+        spell,
+        ailment,
+        ..AttackOutcome::missed(attacker)
+    };
+    strike(attacker, defender.evasion, landing, unresolved, dice)
+}
+
+/// Accuracy, damage and the target's reaction, in that order.
+fn strike(
+    attacker: &Attacker,
+    evasion: u32,
+    mut landing: Landing,
+    mut outcome: AttackOutcome,
+    dice: &mut dyn Dice,
+) -> Result<AttackOutcome, DamageError> {
+    landing.reduced = match roll_accuracy(attacker.attack_rating, evasion, dice) {
         Accuracy::Miss => return Ok(outcome),
         Accuracy::Full => false,
         Accuracy::Reduced => true,
-    };
-    let landing = Landing {
-        spell,
-        defense: defender.defense,
-        reduced,
     };
     (outcome.hit, outcome.base_damaged, outcome.life_left) = attacker.land(landing, dice)?;
     outcome.provokes = matches!(outcome.hit, Hit::Damaged { amount, .. } if amount >= PROVOKING_DAMAGE)
         && dice.roll(PROVOCATION_SIDES) == 0;
     Ok(outcome)
+}
+
+impl AttackOutcome {
+    fn missed(attacker: &Attacker) -> Self {
+        Self {
+            pace: Pace::default(),
+            hit: Hit::Missed,
+            base_damaged: false,
+            spell: None,
+            ailment: None,
+            life_left: attacker.life,
+            provokes: false,
+        }
+    }
 }
