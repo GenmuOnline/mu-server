@@ -48,6 +48,10 @@ pub(super) struct QueuedArea {
 }
 
 impl QueuedArea {
+    pub(super) fn is_list(&self) -> bool {
+        matches!(self.order, AreaOrder::Hits { .. })
+    }
+
     pub(super) fn admit(world: &World, request: AreaRequest) -> Self {
         let listed = match &request.order {
             AreaOrder::Announce { .. } => Vec::new(),

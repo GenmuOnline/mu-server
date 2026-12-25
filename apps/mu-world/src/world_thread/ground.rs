@@ -350,13 +350,13 @@ impl Simulation {
 
     pub(super) fn stop_reserved_walk(&mut self, player: PlayerId) {
         let jumps = self.waiting_jumps(player);
-        // A shot whose ammunition is already spent still takes effect.
+        // What was already paid for still takes effect; the world judges each list when it plays.
         let (paid, dropped): (VecDeque<_>, VecDeque<_>) = self
             .pending
             .remove(&player)
             .unwrap_or_default()
             .into_iter()
-            .partition(|movement| matches!(movement, super::Movement::Loose { .. }));
+            .partition(super::Movement::is_paid);
         let had_pending = dropped
             .iter()
             .any(|movement| matches!(movement, super::Movement::Walk(_)));

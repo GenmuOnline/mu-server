@@ -32,6 +32,17 @@ pub(super) enum Movement {
     },
 }
 
+impl Movement {
+    /// A spent shot, or a list of hits, which only an already paid announcement admits.
+    pub(super) fn is_paid(&self) -> bool {
+        match self {
+            Self::Loose { .. } => true,
+            Self::Area(queued) => queued.is_list(),
+            _ => false,
+        }
+    }
+}
+
 /// A movement request occupies a slot until the world takes it for a turn.
 #[derive(Default)]
 pub(super) struct MovementSlots(Mutex<BTreeMap<PlayerId, Available>>);
