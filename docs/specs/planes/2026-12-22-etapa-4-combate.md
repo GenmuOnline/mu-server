@@ -692,14 +692,14 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 ### 16. Repartir puntos
 
-**Archivos.** `crates/game/src/attributes.rs`. `protocols/custom-1.02.09/game/{add-stat-point.toml,add-stat-point-result.toml}`. `crates/storage/src/characters/progress.rs` y `.sqlx/`.
+**Archivos.** `crates/game/src/world/stats.rs` y `apps/mu-world/src/{world_thread,presence}/stats.rs`. `protocols/custom-1.02.09/game/{add-stat-point.toml,add-stat-point-result.toml}`. `crates/storage/src/sessions/position.rs` y `.sqlx/`.
 
-**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. `Database::save_stat_point` guarda el hito en el momento. Los atributos de combate se recalculan en el mismo paso. Los puntos libres salen de la tabla de progresión de la [tarea 15](#15-entregar-xp-y-subir-de-nivel). Un tipo desconocido se rechaza sin gastar: es una diferencia con el 1.02i ([F54](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)) y se registra con su prueba en [differences.md](../../differences.md). El tipo 4 suma mando al Dark Lord, por decisión del dueño del 24 de diciembre. A las demás clases se les rechaza sin gastar.
+**Interfaz.** `World::add_stat_point(player, stat) -> Result<StatAdded, StatRefusal>`. Cada gasto pide un guardado inmediato con `Database::save_character`. El campo `CharacterSave.stat_points` reúne nivel, atributos y puntos libres. Si el nivel subió, se guarda con su XP. Si el cobro de Zen retiene la XP, el nivel y sus puntos también esperan. Los atributos de combate se recalculan en el mismo paso. Los puntos libres salen de la tabla de progresión de la [tarea 15](#15-entregar-xp-y-subir-de-nivel). Un tipo desconocido se rechaza sin gastar: es una diferencia con el 1.02i ([F54](../evidencia/etapa-4.md#experiencia-nivel-y-puntos)) y se registra con su prueba en [differences.md](../../differences.md). El tipo 4 suma mando al Dark Lord, por decisión del dueño del 24 de diciembre. A las demás clases se les rechaza sin gastar.
 
-- [ ] Con 5 puntos libres, sumar uno a fuerza deja 4 y sube el daño según la tarea 7. Sumar a vitalidad o a energía sube la vida o el maná máximos con el coeficiente de la clase.
-- [ ] Sin puntos libres, con un atributo desconocido o al pasar el tope de la generación, se rechaza sin cambios y sin gastar.
-- [ ] Un Dark Lord que pide el tipo 4 (mando) lo sube en uno y gasta el punto. Otra clase recibe un rechazo y no lo gasta.
-- [ ] Tras un reinicio del mundo, los puntos repartidos y los libres son los del último hito confirmado.
+- [x] Con 5 puntos libres, sumar uno a fuerza deja 4 y sube el daño según la tarea 7. Sumar a vitalidad o a energía sube la vida o el maná máximos con el coeficiente de la clase.
+- [x] Sin puntos libres, con un atributo desconocido o al pasar el tope de la generación, se rechaza sin cambios y sin gastar.
+- [x] Un Dark Lord que pide el tipo 4 (mando) lo sube en uno y gasta el punto. Otra clase recibe un rechazo y no lo gasta.
+- [x] Tras un reinicio del mundo, los puntos repartidos y los libres son los del último hito confirmado.
 
 ## E. Botín
 
