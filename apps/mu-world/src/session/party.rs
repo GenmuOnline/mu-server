@@ -22,6 +22,13 @@ impl GameSession {
         let (State::LoggedIn(_, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
             return Flow::Ignore;
         };
+        let commits = matches!(
+            action,
+            PartyAction::Invite(_) | PartyAction::Answer { accept: true, .. }
+        );
+        if commits && self.exit.deadline().is_some() {
+            return Flow::Ignore;
+        }
         let world = &self.services.game.playing.world;
         // It only fails once the world has stopped, which closes the connection anyway.
         let _ = world.party(playing.player, slot.index(), self.outbox.clone(), action);
