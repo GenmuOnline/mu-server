@@ -145,6 +145,37 @@ impl Presence {
         self.write_wear(played, token, &save, checkpoint).await
     }
 
+    /// The revision the pending gear write left, if its receipt says it committed; writes nothing.
+    pub(super) async fn committed_gear_revision(
+        &self,
+        checkpoint: &Checkpoint,
+    ) -> Result<Option<SaveVersion>, StorageError> {
+        let limit = self.0.limits.database_timeout;
+        match &checkpoint.gear {
+            None => Ok(None),
+            Some(GearAttempt::Wear(save)) => {
+                let recovery = database_deadline(limit, "recover_wear", self.0.database.recover_wear(save)).await?;
+                Ok(match recovery {
+                    WearRecovery::Committed(version) => Some(version),
+                    WearRecovery::NotCommitted | WearRecovery::IdConflict => None,
+                })
+            }
+            Some(GearAttempt::Repair(pending)) => {
+                let query = self.0.database.reconcile_repair(&pending.command);
+                Ok(match database_deadline(limit, "reconcile_repair", query).await? {
+                    RepairReconciliation::Resolved {
+                        outcome: storage::InventoryOutcome::Applied { .. },
+                        ..
+                    } => pending.charged.next(),
+                    RepairReconciliation::Resolved { .. }
+                    | RepairReconciliation::NotCommitted
+                    | RepairReconciliation::IdConflict
+                    | RepairReconciliation::CharacterGone => None,
+                })
+            }
+        }
+    }
+
     async fn settle_gear(
         &self,
         played: &Played,

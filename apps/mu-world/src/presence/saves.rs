@@ -305,9 +305,11 @@ impl IdlePosition {
     }
 }
 
-/// A moved revision only counts after a write found a loss; otherwise the next save settles it.
-fn may_return(doubted: bool, found: Recovery, sent: bool) -> bool {
-    proves_selection(found, sent) || (!doubted && found != Recovery::NotPlaying)
+/// What the store says about the selection a return would keep.
+enum Standing {
+    Proven,
+    NotPlaying,
+    Lost,
 }
 
 /// Says why the doubt stays and refuses the return.
@@ -528,17 +530,17 @@ impl Presence {
             return true;
         }
         match self.probe_selection(&checkpoint, played, token).await {
-            Ok((found, sent)) if may_return(doubted, found, sent) => {
+            Ok(Standing::Proven) => {
                 played.progress.selection_doubted.store(false, Ordering::Release);
                 played.progress.selection_verified();
                 true
             }
             // Another connection may have taken the character over while this one was asking.
-            Ok((Recovery::NotPlaying, _)) => {
+            Ok(Standing::NotPlaying) => {
                 self.discard_if_disowned(played, token).await;
                 false
             }
-            Ok((Recovery::NotCommitted | Recovery::Stale | Recovery::Committed(_), _)) => {
+            Ok(Standing::Lost) => {
                 discard_lost_selection(played);
                 false
             }
@@ -546,13 +548,13 @@ impl Presence {
         }
     }
 
-    /// What the store says about the last thing memory knows, and whether that was ever sent.
+    /// Whether the store is where the last thing memory knows left it. Only reads.
     async fn probe_selection(
         &self,
         checkpoint: &Checkpoint,
         played: &Played,
         token: SessionToken,
-    ) -> Result<(Recovery, bool), StorageError> {
+    ) -> Result<Standing, StorageError> {
         let unchanged = CharacterSave {
             position: PositionSave {
                 character: played.character.id,
@@ -564,7 +566,32 @@ impl Presence {
         };
         let attempt = checkpoint.uncertain;
         let found = self.read_position(token, attempt.unwrap_or(unchanged)).await?;
-        Ok((found, attempt.is_some()))
+        if proves_selection(found, attempt.is_some()) {
+            return Ok(Standing::Proven);
+        }
+        if found == Recovery::NotPlaying {
+            return Ok(Standing::NotPlaying);
+        }
+        self.probe_past_own_gear(checkpoint, token, unchanged).await
+    }
+
+    /// A moved revision is ours only if a pending gear write has a receipt and nothing came after it.
+    async fn probe_past_own_gear(
+        &self,
+        checkpoint: &Checkpoint,
+        token: SessionToken,
+        mut unchanged: CharacterSave,
+    ) -> Result<Standing, StorageError> {
+        // The receipt is read after the revision moved, so that a late commit cannot be missed.
+        let Some(left) = self.committed_gear_revision(checkpoint).await? else {
+            return Ok(Standing::Lost);
+        };
+        unchanged.position.expected = left;
+        Ok(match self.read_position(token, unchanged).await? {
+            Recovery::NotCommitted => Standing::Proven,
+            Recovery::NotPlaying => Standing::NotPlaying,
+            Recovery::Committed(_) | Recovery::Stale => Standing::Lost,
+        })
     }
 
     async fn capture_position<'a>(
