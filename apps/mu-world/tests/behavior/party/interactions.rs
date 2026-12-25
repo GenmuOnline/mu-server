@@ -166,3 +166,20 @@ async fn accepting_after_the_inviter_walked_out_of_view_forms_no_party(pool: PgP
     is_free_to_be_invited(&mut witness, &mut walker).await;
     is_free_to_be_invited(&mut witness, &mut stayer).await;
 }
+
+#[sqlx::test]
+async fn a_world_that_declares_no_party_rules_denies_invitations(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO]).await;
+    let rules = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\n";
+    let (_generation, running) = run_edited(&pool, "party-undeclared", "", |generation| {
+        edit_profile(generation, rules, "");
+    })
+    .await;
+    let [mut anna, mut bruno] = gather(&running, [ANNA, BRUNO]).await;
+
+    invite(&mut anna, bruno.key).await;
+
+    assert_eq!(told(&mut anna).await.as_bytes(), result(1));
+    expect_party(&mut anna, &[]).await;
+    expect_party(&mut bruno, &[]).await;
+}
