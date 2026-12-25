@@ -681,6 +681,7 @@ fn simulation(
         trade_reservations: BTreeMap::new(),
         trade_invitations: BTreeMap::new(),
         parties: features.party.map(Parties::new),
+        party_epoch: Instant::now(),
         next_ground_hold: 0,
         next_death: 0,
         pending: BTreeMap::new(),
@@ -1019,6 +1020,8 @@ struct Simulation {
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
     trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     parties: Option<Parties>,
+    /// Where the time of the parties starts, read from the clock as each request is handled.
+    party_epoch: Instant,
     next_ground_hold: u64,
     next_death: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
@@ -1221,7 +1224,7 @@ impl Simulation {
                 index,
                 outbox,
                 action,
-            } => self.handle_party(player, index, &outbox, action),
+            } => self.handle_party((player, index, &outbox), action, Instant::now()),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
             ToWorld::Shop(ShopCommand::Reserve {
                 player,
@@ -1917,7 +1920,7 @@ impl Simulation {
                 self.trade_result(players, 3);
             }
         }
-        self.expire_party_invitations();
+        self.expire_party_invitations(started);
         // Before anything that levels up, fights or recovers, so that an ended support counts no more.
         self.expire_aid(self.now);
         self.settle_experience();

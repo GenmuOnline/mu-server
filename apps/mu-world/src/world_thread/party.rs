@@ -1,5 +1,7 @@
 //! Parties on the world thread: who may ask whom, and who is told what changed.
 
+use std::time::{Duration, Instant};
+
 use game::PlayerId;
 use game::party::{Answer, Answered, Departure, Invitation, PartyRefusal, PartySlots, Reach};
 use runtime::Outbox;
@@ -41,26 +43,38 @@ impl WorldHandle {
 }
 
 impl Simulation {
-    pub(super) fn handle_party(&mut self, player: PlayerId, index: u16, outbox: &Outbox, action: PartyAction) {
-        self.expire_party_invitations();
+    pub(super) fn handle_party(
+        &mut self,
+        (player, index, outbox): (PlayerId, u16, &Outbox),
+        action: PartyAction,
+        at: Instant,
+    ) {
+        self.expire_party_invitations(at);
         if !self.trade_connection_matches(player, index, outbox) {
             return;
         }
+        let now = self.party_time(at);
         match action {
-            PartyAction::Invite(target) => self.invite_to_party(player, target),
-            PartyAction::Answer { inviter, accept } => self.answer_party(player, inviter, accept),
+            PartyAction::Invite(target) => self.invite_to_party(player, target, now),
+            PartyAction::Answer { inviter, accept } => self.answer_party(player, inviter, accept, now),
             PartyAction::List => self.party_list(player, self.party_slots(player)),
             PartyAction::Leave(place) => self.leave_party_place(player, place),
         }
     }
 
-    pub(super) fn expire_party_invitations(&mut self) {
+    pub(super) fn expire_party_invitations(&mut self, at: Instant) {
+        let now = self.party_time(at);
         let Some(parties) = &mut self.parties else {
             return;
         };
-        for invitation in parties.expire(self.now) {
+        for invitation in parties.expire(now) {
             self.party_result(invitation.inviter, BUSY);
         }
+    }
+
+    // The world clock only moves on each turn, too coarse to time an invitation asked between two.
+    fn party_time(&self, at: Instant) -> Duration {
+        at.saturating_duration_since(self.party_epoch)
     }
 
     /// Drops the invitation of a player who lost the connection, and tells the other one.
@@ -135,7 +149,7 @@ impl Simulation {
         self.trade_busy(player) || selecting.is_some_and(|connection| connection.vault_selecting)
     }
 
-    fn invite_to_party(&mut self, inviter: PlayerId, target: u16) {
+    fn invite_to_party(&mut self, inviter: PlayerId, target: u16, now: Duration) {
         let Some(invitee) = self.invitee_in_view(inviter, target) else {
             let code = if self.parties.is_some() { UNAVAILABLE } else { DENIED };
             return self.party_result(inviter, code);
@@ -146,7 +160,7 @@ impl Simulation {
         let Some(mut parties) = self.parties.take() else {
             return self.party_result(inviter, DENIED);
         };
-        let invited = parties.invite(invitation, reach, |player| self.party_level(player), self.now);
+        let invited = parties.invite(invitation, reach, |player| self.party_level(player), now);
         if let Err(refusal) = invited {
             if let Some(code) = refusal_code(refusal) {
                 self.party_result(inviter, code);
@@ -158,7 +172,7 @@ impl Simulation {
         self.parties = Some(parties);
     }
 
-    fn answer_party(&mut self, invitee: PlayerId, number: u16, accept: bool) {
+    fn answer_party(&mut self, invitee: PlayerId, number: u16, accept: bool, now: Duration) {
         let Some(mut parties) = self.parties.take() else {
             return;
         };
@@ -169,7 +183,7 @@ impl Simulation {
         });
         if let Some(invitation) = pending {
             let answer = self.party_answer(invitation, accept);
-            let answered = parties.answer(invitation, answer, |player| self.party_level(player), self.now);
+            let answered = parties.answer(invitation, answer, |player| self.party_level(player), now);
             self.tell_answer(invitation, answered, parties.slots_of(invitation.inviter));
         }
         self.parties = Some(parties);
