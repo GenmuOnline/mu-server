@@ -1,4 +1,4 @@
-//! The world's rule for the attribute points of each level, turned into a table before the start.
+//! The world's rule for the attribute points of each level, turned into a table at startup and on reload.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU16;

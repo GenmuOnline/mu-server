@@ -152,11 +152,13 @@ end)
 
 `max_points` también limita lo que la regla devuelve sin cambiar: tiene que cubrir el mayor valor del TOML que se conserve.
 
-El arranque evalúa cada clase activa en cada nivel alcanzado, de 2 a `maximum_level`, con una máquina nueva por fila. Con cinco clases y tope 400 son 1995 evaluaciones. La tabla se reemplaza solo si todas responden bien. La subida de nivel consulta esa tabla y no ejecuta Luau. Con `maximum_level = 1` no hay filas y queda la del TOML.
+El arranque y cada recarga admitida evalúan cada clase activa en cada nivel alcanzado, de 2 a `maximum_level`, con una máquina nueva por fila. Con cinco clases y tope 400 son 1995 evaluaciones. La tabla se reemplaza solo si todas responden bien. La subida de nivel consulta esa tabla y no ejecuta Luau. Con `maximum_level = 1` no hay filas y queda la del TOML.
 
 El mundo no abre si falta `[progression]`, la fuente no se puede usar, una evaluación falla o se agota un límite. El error nombra el mundo, la línea y la clave `stat_points_module.path` de su archivo, y la fuente. Según el fallo agrega la fase, la clase, el nivel, y el límite con su valor.
 
-Un cambio en la sección o en el script pide reiniciar. La [recarga 15b](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) queda fuera de esta entrega.
+Con `[stat_points_module]` presente al arrancar, la [orden `reload`](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) publica la tabla nueva junto con las tasas y las demás reglas al comenzar una vuelta. Si falla una sola fila, se conserva toda la revisión anterior. Cada baja conserva la tabla con la que se confirmó, aunque su XP llegue después.
+
+Retirar el módulo con `reload` recupera la tabla del TOML del arranque. Se puede volver a activarlo con los mismos límites. Cambiar esos límites o editar `[progression]` pide reiniciar. Si el mundo arrancó sin `[stat_points_module]`, agregar la sección retiene **toda** la recarga hasta reiniciar, incluidas las tasas. La consola indica `stat_points_module`.
 
 ### Cómo leer los nombres del juego
 
@@ -321,9 +323,9 @@ El autor debe usar listas ordenadas para decidir el orden de los regalos. El rec
 
 ### La misma construcción para TOML y Luau
 
-Hoy [`Generation::reload_items`](../../crates/content/src/generation.rs) comprueba el catálogo y reconstruye los kits en memoria. [`CharacterService`](../../apps/mu-world/src/characters.rs) toma sus propias copias al arrancar. Cambiar la primera estructura por sí sola dejaría al servicio de altas con los kits anteriores. La recarga de MUna tiene que publicar donde se leen las altas.
+[`CharacterService`](../../apps/mu-world/src/characters.rs) toma la revisión vigente al iniciar el alta y conserva sus kits hasta responder. La siguiente alta ya puede usar otra revisión.
 
-1. `content::load_for_world(folder, game_profile, settings, vip_profile)` lee los ajustes una sola vez y devuelve `ServerContent` con la generación, sus reglas resueltas y los ajustes opcionales de MUna como datos tipados. El perfil de juego sigue siendo obligatorio. `mu-world` valida la versión y prepara las reglas antes de anunciar el mundo. Un error de arranque identifica el problema e impide abrir con premios incompletos.
+1. `content::load_for_database(folder, game_profile, settings, vip_profile)` lee los ajustes una sola vez y devuelve `ServerContent` con la generación, sus reglas resueltas y los ajustes opcionales de MUna como datos tipados. El perfil de juego sigue siendo obligatorio. `mu-world` valida la versión y prepara las reglas antes de anunciar el mundo. Un error de arranque identifica el problema e impide abrir con premios incompletos.
 2. El adaptador convierte cada llamada aceptada en `StarterAddition` con su clase, definición, mejora, durabilidad opcional, opciones, cantidad, posición opcional y origen. `Generation::starter_classes` recibe la lista en memoria y recompone todas las clases desde las fuentes de base. Conserva la diferencia entre una durabilidad indicada y una calculada. El TOML temporal del prototipo queda fuera de esta integración.
 3. Se valida la lista original de la generación. Si el mundo omite `starter_items`, la hereda. Una lista presente la reemplaza, incluso `[]`. Luego se concatenan los bloques `[[starter_grant]]` activos de la clase en orden de archivo y los aportes de los módulos en orden de lista y de llamada. Nunca se parte del kit producido por la revisión anterior. Reaplicar una regla determinista produce el mismo kit sin acumular entregas.
 4. El [constructor común](../../crates/content/src/classes/items.rs) reserva **todas** las posiciones explícitas antes de ubicar los objetos automáticos, incluidas las posiciones que pide el último módulo. Busca el primer rectángulo libre de izquierda a derecha y de arriba abajo en la mochila. Un conflicto entre dos posiciones fijas se informa con ambos orígenes. No se descarta un regalo para hacer lugar a otro.
@@ -335,7 +337,7 @@ Por ejemplo, si el primer módulo pide dos anillos sin lugar fijo y el último r
 
 La vista previa de kits de S3 cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y la selección del perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
 
-La [preparación del arranque](planes/2026-12-22-etapa-4-combate.md#15a-preparar-y-validar-las-reglas-del-mundo) reutiliza S2. La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) valida juntas las tres tasas, la fórmula de XP y las reglas de kits, traslado y comisión del baúl. Solo el hilo del mundo publica al empezar una vuelta, tanto para `reload` como para `muna apply`. Cada operación conserva la revisión que tomó antes de esperar.
+La [preparación del arranque](planes/2026-12-22-etapa-4-combate.md#15a-preparar-y-validar-las-reglas-del-mundo) reutiliza S2. La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) valida juntas las tres tasas, la fórmula de XP y las reglas de kits, traslado, comisión del baúl y puntos por nivel. Solo el hilo del mundo publica al empezar una vuelta. S3 sumará `muna check` y `muna apply`. Cada operación conserva la revisión que tomó antes de esperar.
 
 | Orden propuesta | Resultado |
 |---|---|
