@@ -909,6 +909,8 @@ struct Connection {
     changed_map_at: u64,
     /// When that move happened, against the arrival of what waits to be cast.
     left_map: Option<Instant>,
+    /// When its character became what others can name: on connecting, standing up or changing map.
+    renewed: Instant,
     interaction: Option<NpcInteraction>,
     vault_selecting: bool,
     trade_link: Option<TradeLink>,
@@ -922,6 +924,7 @@ impl Connection {
             relocation: Arc::default(),
             changed_map_at: 0,
             left_map: None,
+            renewed: Instant::now(),
             interaction: None,
             vault_selecting: false,
             trade_link: None,
@@ -1593,7 +1596,12 @@ impl Simulation {
         if self.asked_on_a_left_map(player, index, request.received) {
             return;
         }
-        let queued = QueuedCast::admit(&self.world, request).armed(arming);
+        let mut queued = QueuedCast::admit(&self.world, request).armed(arming);
+        // A support meant the receiver as they were when it was asked, however late it is admitted.
+        let received = queued.received;
+        queued.receiver = queued
+            .receiver
+            .filter(|named| !self.renewed_since(named.player, received));
         self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
@@ -1604,6 +1612,11 @@ impl Simulation {
         }
         let queued = QueuedArea::admit(&self.world, request);
         self.queue_movement(player, Movement::Area(queued), Some(index));
+    }
+
+    fn renewed_since(&self, player: PlayerId, received: Instant) -> bool {
+        let connection = self.clients.get(&player).and_then(Client::connection);
+        connection.is_some_and(|connection| received < connection.renewed)
     }
 
     /// A skill received before the player changed map meant that map; its place in the queue is freed.

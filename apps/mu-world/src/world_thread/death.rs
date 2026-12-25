@@ -1,6 +1,6 @@
 //! Kills and brings back characters. Monster and player attacks reach it through `damage_player`.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::{Cell, Location, MapNumber, PlayerId};
 use protocol::Packet;
@@ -226,6 +226,9 @@ impl Simulation {
         if let Some(client) = self.clients.get_mut(&player) {
             client.combat = Some(combat);
             client.fallen = None;
+            if let Attachment::Online(connection) = &mut client.attachment {
+                connection.renewed = Instant::now();
+            }
         }
         death.inbox.revived();
         self.send_facts(facts, None);
