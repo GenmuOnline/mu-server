@@ -216,23 +216,37 @@ async fn the_leader_going_back_to_the_selection_dissolves_the_party(pool: PgPool
     assert_eq!(told(&mut carla).await.as_bytes(), invitation_from(bruno.key));
 }
 
-/// Anna leads Bruno and has invited Carla when one of the two leaves.
-async fn an_invitation_of_a_party_that_dissolves(pool: &PgPool, label: &str, leaving: u8) {
+/// Anna leads Bruno and has invited Carla.
+async fn a_party_with_a_pending_invitation(pool: &PgPool, label: &str) -> (Running, [Player; 3]) {
     seed_all(pool, &[ANNA, BRUNO, CARLA]).await;
     let running = run(pool, label).await;
     let [mut anna, mut bruno, mut carla] = gather(&running, [ANNA, BRUNO, CARLA]).await;
     join(&mut anna, &mut bruno, &mut [], &THREE[..2]).await;
     invite(&mut anna, carla.key).await;
     assert_eq!(told(&mut carla).await.as_bytes(), invitation_from(anna.key));
+    (running, [anna, bruno, carla])
+}
+
+async fn expect_ended_for_both(anna: &mut Player, bruno: &mut Player) {
+    assert_eq!(told_after_results(anna).await.as_bytes(), ENDED);
+    assert_eq!(told_after_results(bruno).await.as_bytes(), ENDED);
+}
+
+async fn expect_the_invitation_void(carla: &mut Player, inviter: [u8; 2]) {
+    assert_eq!(told(carla).await.as_bytes(), result(0));
+    accept(carla, inviter).await;
+    expect_party_after_results(carla, &[]).await;
+}
+
+/// The invitation of Carla is pending when the member in the given place leaves.
+async fn an_invitation_of_a_party_that_dissolves(pool: &PgPool, label: &str, leaving: u8) {
+    let (_running, [mut anna, mut bruno, mut carla]) = a_party_with_a_pending_invitation(pool, label).await;
 
     let leaver = if leaving == 0 { &mut anna } else { &mut bruno };
     remove(leaver, leaving).await;
 
-    assert_eq!(told_after_results(&mut anna).await.as_bytes(), ENDED);
-    assert_eq!(told_after_results(&mut bruno).await.as_bytes(), ENDED);
-    assert_eq!(told(&mut carla).await.as_bytes(), result(0));
-    accept(&mut carla, anna.key).await;
-    expect_party_after_results(&mut carla, &[]).await;
+    expect_ended_for_both(&mut anna, &mut bruno).await;
+    expect_the_invitation_void(&mut carla, anna.key).await;
     expect_party_after_results(&mut anna, &[]).await;
     expect_party_after_results(&mut bruno, &[]).await;
 }
