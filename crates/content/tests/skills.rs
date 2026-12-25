@@ -14,7 +14,7 @@ fn season_one() -> PathBuf {
 }
 
 fn season() -> Result<Generation, ContentError> {
-    load_for_database(&season_one(), "repack-1.02i", None, None)
+    load_for_database(&season_one(), "repack-1.02i", None, None).map(|server| server.generation)
 }
 
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
@@ -206,7 +206,9 @@ fn a_class_can_start_with_a_skill_an_item_also_gives() {
     })
     .unwrap();
 
-    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+    let season = load_for_database(directory.path(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
 
     let elf = season.classes.iter().find(|class| class.key.0 == "fairy_elf").unwrap();
     assert_eq!(elf.starting_skills, [SkillKey("triple_shot".to_owned())]);
@@ -448,7 +450,7 @@ fn an_item_cannot_give_a_missing_skill() {
 
 fn loaded_after(change: impl FnOnce(String) -> String) -> io::Result<Result<Generation, ContentError>> {
     let directory = changed("skills.toml", change)?;
-    Ok(load_for_database(directory.path(), "repack-1.02i", None, None))
+    Ok(load_for_database(directory.path(), "repack-1.02i", None, None).map(|server| server.generation))
 }
 
 #[test]
@@ -605,7 +607,9 @@ fn error_with_percent(percent: &str) -> io::Result<String> {
 fn a_loose_number_is_the_base_of_a_percentage() {
     let directory = changed("skills.toml", |text| text.replace(WEAPON_PERCENT, "percent = 180")).unwrap();
 
-    let season = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+    let season = load_for_database(directory.path(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
 
     assert_eq!(weapon_skill(&season, "lunge").1, [180, 180]);
 }

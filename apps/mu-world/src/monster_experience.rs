@@ -9,7 +9,7 @@ use muna::{ExperienceDivision, ListenerError, Module, MonsterExperience, Monster
 use thiserror::Error;
 
 use crate::config::MonsterExperienceLimits;
-use crate::luau_module::{limits, read_source};
+use crate::luau_module::{Scripts, limits};
 
 mod request;
 #[cfg(test)]
@@ -19,8 +19,8 @@ mod worker;
 pub(crate) use request::{ExperienceRequest, Participant, RequestError};
 pub(crate) use worker::{Job, Reply, Ticket, spawn as spawn_worker};
 
-/// Where every generation keeps the rule, which each world must have.
-const SOURCE: &str = "scripts/monster_experience.luau";
+/// The module of `scripts/` that holds the rule, which each world must have.
+const MODULE: &str = "monster_experience";
 /// The raw draws of the rule run from 0 to 32,767.
 const DRAW_SIDES: NonZeroU32 = NonZeroU32::MIN.saturating_add(32_767);
 
@@ -63,12 +63,15 @@ impl MonsterExperienceRule {
         budget: &MonsterExperienceLimits,
         classes: Vec<String>,
     ) -> Result<Self, LoadError> {
-        let path = generation.join(SOURCE);
+        let scripts = Scripts::of(generation);
+        let path = scripts.module(MODULE);
         let name = content::diagnostic_path(&path);
-        let source = read_source(&path, budget.source_bytes).map_err(|reason| LoadError::Source {
-            name: name.clone(),
-            reason,
-        })?;
+        let source = scripts
+            .read(&path, budget.source_bytes.get())
+            .map_err(|error| LoadError::Source {
+                name: name.clone(),
+                reason: error.to_string(),
+            })?;
         let loading =
             limits(budget.memory_bytes, duration(budget)).ok_or_else(|| LoadError::Deadline { name: name.clone() })?;
         let module = Module::compile(&name, &source, loading.deadline)?;

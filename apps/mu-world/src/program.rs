@@ -1,6 +1,6 @@
 //! Starts the game after registration and retires it after the last connection.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -170,6 +170,16 @@ impl StopReason {
             _ => Ok(()),
         }
     }
+}
+
+/// The editor declarations of the configured generation, without opening or running anything.
+pub fn muna_types(config_path: &Path) -> Result<String, StartError> {
+    let config = config::load(config_path)?;
+    let content = config.read_content()?;
+    if let Some(settings) = &content.muna {
+        crate::muna::check_api(settings).map_err(|error| config.muna_closed(error))?;
+    }
+    Ok(crate::muna::declarations(&content.generation))
 }
 
 /// Runs until it is asked to stop, another `mu-world` takes its number or the database refuses the world.

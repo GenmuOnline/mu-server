@@ -21,7 +21,7 @@ fn load(profile: &str, settings: Option<&str>) -> Result<ProgressionRules, conte
         path
     });
     let generation = content::load_for_database(&season_one(), profile, path.as_deref(), None)?;
-    let rules = generation.game_rules().progression.clone();
+    let rules = generation.generation.game_rules().progression.clone();
     Ok(rules.unwrap_or_else(|| panic!("missing progression rules")))
 }
 
@@ -152,7 +152,7 @@ fn loaded(
         path
     });
     let generation = content::load_for_database(season.path(), profile, path.as_deref(), None)?;
-    Ok(generation.game_rules().progression.clone())
+    Ok(generation.generation.game_rules().progression.clone())
 }
 
 fn rejection(season: &TestDirectory, profile: &str, settings: Option<&str>) -> String {

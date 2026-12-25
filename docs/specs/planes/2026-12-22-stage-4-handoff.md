@@ -4,7 +4,7 @@
 
 ## Por dónde seguir
 
-La primera tarea pendiente es la [14, fórmula de XP y medición](2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla). Cada baja ya tiene una identidad y conserva sus contribuciones y tasas. Quedan pendientes el cálculo y la entrega de XP, la subida de nivel, el reparto de puntos y el botín de los monstruos. La pérdida de XP al morir el personaje y la posible caída de un ítem de su mochila ya funcionan.
+Después de ese corte se integraron la [14, fórmula de XP y medición](2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla), con [#197](https://github.com/GenmuOnline/mu-server/pull/197), y la [15, entrega de XP y subida de nivel](2026-12-22-etapa-4-combate.md#15-entregar-xp-y-subir-de-nivel), con [#198](https://github.com/GenmuOnline/mu-server/pull/198). Quedan pendientes 15a, 15b, el reparto de puntos, el botín de los monstruos y los [defectos conocidos de la entrega de XP](#defectos-conocidos-de-la-entrega-de-xp). La pérdida de XP al morir el personaje y la posible caída de un ítem de su mochila ya funcionan.
 
 - **Para verificar el mundo actual**, comprobar la publicación de especies y zonas en PostgreSQL, la orientación al nacer y el intervalo entre golpes del Bull Fighter. Las [pruebas del mundo](../../../apps/mu-world/tests/behavior/monsters.rs) cubren el catálogo, la vista inicial y la reconexión. Faltan las [mediciones con el cliente original](../evidencia/etapa-4.md#preguntas-para-la-guía-de-windows).
 - **Para actualizar una instalación personalizada**, conservar las modificaciones antes de la migración 0010 e [importarlas en el editor](../../../tools/spot-editor/README.md). El mundo carga la publicación al arrancar. Los TXT del repack se usan para la conversión. Las tareas 6 a 13 no agregaron migraciones.
@@ -116,6 +116,23 @@ Los [bloques A a C](2026-12-22-etapa-4-combate.md#orden-y-alcance) cubren la ref
 - **15b.** A qué cambios se refiere [«retener todo»][reinicio] ya está resuelto, y hay tres resultados que no se confunden. Cuando el archivo trae un cambio recargable junto con otro que pide reinicio, como subir `limits.connections_per_address` junto con la tasa de XP, se publica entera la parte recargable, tasas y reglas de MUna como una sola unidad, y el límite anterior sigue en uso hasta reiniciar. Cuando cambia una modalidad, como un modo de `/move`, o la selección de perfil, generación o ruta de ajustes, el conjunto entero queda para el reinicio aunque las tasas sean válidas. Un alias que choca con `vault` o `wh` es un rechazo, con su origen, y no cambia nada. En los [ejemplos del plan][recargas], cambiar el límite de conexiones por dirección permite aplicar la nueva tasa de XP y deja el límite para el reinicio. Si cambia un modo de `/move`, tanto el modo como la tasa de XP esperan al reinicio. Distinguir ambos casos del rechazo por un alias en conflicto con el baúl. Comprobar en cada caso la tasa y la fórmula vigentes y el aviso que recibe el operador.
 - **17 y 18.** La [validación de ítems](../../../crates/game/src/items.rs#L331-L338) distingue grupo, número y nivel. [Tres anillos](../../../generations/season-1/content/items.toml#L116-L138) comparten el par (13,20). La unicidad pasa a la [unidad E4](2026-12-24-catalogo-de-datos.md#e4-el-formato-de-los-ítems), que tiene que conservar esa regla. En 18 separar el umbral de referencia 70 del [umbral de ensayo 40](stage-4-monster-rewards.md#recarga-de-tasas) y corregir la prueba de opciones comunes según [F80][opciones]. Primero se sortea habilidad (`< 6`) y después suerte (`< 4`).
 - **Tarea 19.** Conservar el retiro exacto en un paso y respetar una recogida ya reservada. El equipo tiene 30 s de prioridad y 60 s de vida. Los plazos propios del Zen, 0 y 30 s, se agregan en esa tarea.
+
+## Seguimiento de la carga de MUna por mundo
+
+Puntos que dejaron las revisiones de [S2 de MUna](2026-12-18-muna.md#s2--cargar-muna-en-el-mundo-que-lo-elija). Ninguno impide publicarla.
+
+| A cargo de | Qué queda |
+|---|---|
+| 15a | Nombrar en los errores de `/move` y de la comisión el archivo, la clave y la línea con `Config::module_declaration`, que ya los conserva. |
+| 15a | Pasar la pérdida de Zen por el lector acotado a `scripts/`, que la fórmula de XP ya usa. Hoy la pérdida de Zen usa `read_source` y lee de cualquier ruta. |
+| 15a | Nombrar el mundo en el error de una pieza que no entra en el inventario o en la vista de creación. Ya da clase, ajustes y línea del módulo. |
+| 15a | Dar a la prueba del bucle sin fin una guarda de tiempo externa y vencer el plazo sin dormir un segundo en `the_host_checks_count_against_the_preparation_deadline`. La prueba del cuervo usa los 500 ms del ejemplo y puede agotarlos en una máquina cargada. |
+| MUna | Entregar una causa tipada para tiempo, memoria y copias. El mundo las reconoce por texto, así que un `error("time limit exceeded", 0)` de un módulo se atribuye al límite. |
+| MUna | Comprobar con `prepare_kit` que un argumento con metatabla y poca memoria devuelve un error controlado. La revisión `a3d01c7` ya está fijada y tiene el mismo árbol que `2e9fcc9`, donde está la corrección posterior a `121305ca`. |
+| S3 | Partir siempre de la base del arranque. `modules = []` copia las clases recibidas y conservaría premios ya preparados. |
+| S3 | Probar una generación sin clases, que hoy no ejecutaría ningún módulo ni exigiría que registre su función. |
+| S3 · medición en Windows | El lector exige `/proc` en Linux. En otros sistemas queda la ventana entre comprobar la ruta y abrirla, y fuera de Unix no se detectan los enlaces duros. |
+| Próximo cambio de pruebas de kits | Fijar en `muna_uses_the_generation_types` la tabla literal de las otras cuatro clases, en lugar de compararlas con otra carga. |
 
 ## Controles y fallos intermitentes
 

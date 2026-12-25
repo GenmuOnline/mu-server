@@ -6,7 +6,7 @@ use game::{Cell, Direction, MapNumber, NpcKind};
 #[test]
 fn the_bar_sells_the_potion_girls_stock_and_both_arrows() -> Result<(), Box<dyn Error>> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let generation = content::load_for_database(&folder, "repack-1.02i", None, None)?;
+    let generation = content::load_for_database(&folder, "repack-1.02i", None, None).map(|server| server.generation)?;
     let stock = |shop: &str| -> Vec<_> {
         let entries = generation.shops.get(shop).into_iter().flat_map(|shop| &shop.entries);
         entries

@@ -352,7 +352,9 @@ fn a_kill_by_a_skill_is_offered_to_the_rule_too() {
 
 fn season_skills() -> Arc<SkillCatalog> {
     let season = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
-    let generation = content::load_for_database(Path::new(season), "repack-1.02i", None, None).expect("season 1");
+    let generation = content::load_for_database(Path::new(season), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("season 1");
     Arc::new(generation.skills().clone())
 }
 

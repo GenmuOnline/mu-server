@@ -52,7 +52,11 @@ fn loading_for_the_database_never_reads_the_monster_files() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write("content/monsters.toml", "not toml [")?;
     fs::create_dir(fixture.path().join("content/spawns.toml"))?;
-    assert!(load_for_world(fixture.path(), "fixture", None, None).is_err());
+    assert!(
+        load_for_world(fixture.path(), "fixture", None, None)
+            .map(|server| server.generation)
+            .is_err()
+    );
     let generation = fixture.load().expect("monster files are not read");
     assert!(generation.monsters.is_empty());
     assert!(generation.spawns.is_empty());
@@ -239,6 +243,6 @@ impl Fixture {
     }
 
     fn load(&self) -> Result<Generation, ContentError> {
-        load_for_database(self.path(), "fixture", None, None)
+        load_for_database(self.path(), "fixture", None, None).map(|server| server.generation)
     }
 }

@@ -98,7 +98,9 @@ fn bow_in_hand(character: &StoredCharacter) -> StoredInventory {
 async fn elf_about_to_wear_a_bow(arena: &mut Arena, pool: &PgPool) -> (Hero, EquipmentChange, SharedInventory) {
     let character = stored_elf(pool).await;
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
-    let generation = content::load_for_world(&folder, "repack-1.02i", None, None).expect("season 1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .expect("season 1");
     let elf = ClassKey("fairy_elf".into());
     let data = generation.classes.iter().find(|data| data.key == elf).expect("elves");
     let class = data.class_combat().expect("combat rules");

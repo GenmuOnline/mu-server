@@ -4,6 +4,7 @@ use crate::characters::{CharacterSession, ListedLevels};
 use crate::config::Config;
 use crate::death_zen::DeathZen;
 use crate::login::{LoginAttempts, LoginRefusal, LoginService};
+use crate::luau_module::Scripts;
 use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
@@ -71,9 +72,10 @@ impl SessionRules {
 
 impl GameServices {
     pub(super) fn prepare_rules(config: &Config, generation: &content::Generation) -> Result<SessionRules, String> {
+        let scripts = Scripts::of(&config.world.generation);
         Ok(SessionRules {
-            moves: Self::prepare_moves(config, generation).map_err(|error| format!("/move: {error}"))?,
-            vault_fees: VaultFees::prepare(&config.vaults)
+            moves: Self::prepare_moves(config, &scripts, generation).map_err(|error| format!("/move: {error}"))?,
+            vault_fees: VaultFees::prepare(&config.vaults, &scripts)
                 .map_err(|error| format!("vault withdrawal fees: {error}"))?,
             death_zen: DeathZen::prepare(
                 config.death_zen_module.as_ref(),
@@ -94,12 +96,16 @@ impl GameServices {
         MonsterExperienceRule::load(&config.world.generation, &config.limits.monster_experience, classes).map(Arc::new)
     }
 
-    fn prepare_moves(config: &Config, generation: &content::Generation) -> Result<Option<MoveService>, String> {
+    fn prepare_moves(
+        config: &Config,
+        scripts: &Scripts,
+        generation: &content::Generation,
+    ) -> Result<Option<MoveService>, String> {
         let Some(rules) = config.commands.movement.as_ref() else {
             return Ok(None);
         };
         let world_id = u16::try_from(config.world.id).map_err(|_| "commands.move requires a nonnegative world id")?;
-        MoveService::prepare(rules, generation, world_id)
+        MoveService::prepare(rules, scripts, generation, world_id)
     }
 
     pub(super) fn new(

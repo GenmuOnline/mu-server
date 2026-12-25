@@ -22,6 +22,7 @@ mod luau_module;
 pub mod measurement;
 mod monster_experience;
 mod move_command;
+mod muna;
 mod name_pattern;
 mod playing;
 mod presence;
