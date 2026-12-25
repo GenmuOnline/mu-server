@@ -199,12 +199,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         startup,
     } = PreparedWorld::of(&config)?;
     let (console, log) = open_console_and_log(&config)?;
-    let database = open_database(&config).await?;
-    load_population(&database, &mut generation, &config.world.generation).await?;
-    // Before registering, so that a refused start leaves the database as it was.
-    catalog::check_saved_skills(&database, (generation.skills(), generation.skill_places())).await?;
-    catalog::warn_unobtainable_skills(&generation);
-    catalog::register(&database, generation.items()).await?;
+    let database = database_for(&config, &mut generation).await?;
     let (simulation, watch) = start_world(&config, &mut generation, &rules)?;
     let game = Arc::new(GameServices::new(
         &config,
@@ -306,6 +301,17 @@ async fn open_database(config: &Config) -> Result<Database, StartError> {
     })?;
     let database = Database::connect(&url, PoolLimits::from(&config.database)).await?;
     ::config::bring_up_to_date(&database, config.database.schema_updates, ::config::When::AtStart).await?;
+    Ok(database)
+}
+
+/// The database with its population in `generation` and the catalog of this world registered.
+async fn database_for(config: &Config, generation: &mut Generation) -> Result<Database, StartError> {
+    let database = open_database(config).await?;
+    load_population(&database, generation, &config.world.generation).await?;
+    // Before registering, so that a refused start leaves the database as it was.
+    catalog::check_saved_skills(&database, (generation.skills(), generation.skill_places())).await?;
+    catalog::warn_unobtainable_skills(generation);
+    catalog::register(&database, generation.items()).await?;
     Ok(database)
 }
 
