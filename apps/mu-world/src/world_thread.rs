@@ -905,6 +905,8 @@ struct Connection {
     relocation: Arc<Mutex<()>>,
     /// Ground revision of the last move to another map, zero without one.
     changed_map_at: u64,
+    /// When that move happened, against the arrival of what waits to be cast.
+    left_map: Option<Instant>,
     interaction: Option<NpcInteraction>,
     vault_selecting: bool,
     trade_link: Option<TradeLink>,
@@ -917,6 +919,7 @@ impl Connection {
             outbox,
             relocation: Arc::default(),
             changed_map_at: 0,
+            left_map: None,
             interaction: None,
             vault_selecting: false,
             trade_link: None,
@@ -1571,14 +1574,35 @@ impl Simulation {
     /// Like an attack, the target is bound on arrival.
     fn queue_cast(&mut self, request: CastRequest, arming: Arming) {
         let (player, index) = (request.player, request.player_index);
+        if self.asked_on_a_left_map(player, index, request.received) {
+            return;
+        }
         let queued = QueuedCast::admit(&self.world, request).armed(arming);
         self.queue_movement(player, Movement::Cast(queued), Some(index));
     }
 
     fn queue_area(&mut self, request: AreaRequest) {
         let (player, index) = (request.player, request.player_index);
+        if self.asked_on_a_left_map(player, index, request.received) {
+            return;
+        }
         let queued = QueuedArea::admit(&self.world, request);
         self.queue_movement(player, Movement::Area(queued), Some(index));
+    }
+
+    /// A skill received before the player changed map meant that map; its place in the queue is freed.
+    fn asked_on_a_left_map(&self, player: PlayerId, index: u16, received: Instant) -> bool {
+        let stale = self
+            .clients
+            .get(&player)
+            .and_then(Client::connection)
+            .is_some_and(|connection| {
+                connection.index == index && connection.left_map.is_some_and(|left| received < left)
+            });
+        if stale {
+            self.movements.release(player, 1);
+        }
+        stale
     }
 
     fn queue_loose(&mut self, request: LooseRequest) {
