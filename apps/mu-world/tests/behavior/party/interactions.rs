@@ -4,8 +4,8 @@ use protocol::Packet;
 use sqlx::PgPool;
 
 use super::table::{
-    ANNA, BRUNO, CARLA, Who, edit_profile, expect_party, gather, invitation_from, invite, refuse, run_edited, seed_all,
-    told,
+    ANNA, BRUNO, CARLA, Who, accept, edit_profile, expect_party, gather, invitation_from, invite, refuse, result,
+    run_edited, seed_all, told,
 };
 use crate::characters::Generation;
 use crate::program::Running;
@@ -111,4 +111,58 @@ async fn neither_side_of_a_pending_invitation_can_open_a_shop(pool: PgPool) {
         next_of(free, NPC_ANSWER).await;
         close_shop(free).await;
     }
+}
+
+// With a view of two cells, everyone sees everyone until the inviter walks two cells east.
+const WALKER: Who = ANNA;
+const STAYER: Who = BRUNO.at([177, 117]);
+const WITNESS: Who = CARLA.at([179, 116]);
+
+fn narrow_the_view(generation: &Generation) {
+    let maps = include_str!("../../../../../generations/season-1/content/maps.toml");
+    assert!(maps.contains("view_cells = 15"), "the maps no longer declare that view");
+    generation.write("content/maps.toml", &maps.replace("view_cells = 15", "view_cells = 2"));
+}
+
+async fn sees_leaving(player: &mut Player, [high, low]: [u8; 2]) {
+    loop {
+        let packet = next_of(player, 0x14).await;
+        if packet.as_bytes()[3..].chunks_exact(2).any(|key| key == [high, low]) {
+            return;
+        }
+    }
+}
+
+/// Both are free when another invitation reaches them instead of being answered as busy.
+async fn is_free_to_be_invited(by: &mut Player, guest: &mut Player) {
+    invite(by, guest.key).await;
+    assert_eq!(told(guest).await.as_bytes(), invitation_from(by.key));
+    refuse(guest, by.key).await;
+    assert_eq!(told(by).await.as_bytes(), result(1));
+}
+
+#[sqlx::test]
+async fn accepting_after_the_inviter_walked_out_of_view_forms_no_party(pool: PgPool) {
+    seed_all(&pool, &[WALKER, STAYER, WITNESS]).await;
+    let (_generation, running) = run_edited(&pool, "party-walked-away", "", |generation| {
+        narrow_the_view(generation);
+        edit_profile(generation, "invitation_seconds = 5", "invitation_seconds = 3600");
+    })
+    .await;
+    let [mut walker, mut stayer, mut witness] = gather(&running, [WALKER, STAYER, WITNESS]).await;
+    invite(&mut walker, stayer.key).await;
+    assert_eq!(told(&mut stayer).await.as_bytes(), invitation_from(walker.key));
+    let [x, y] = WALKER.cell;
+    let two_east = Packet::short(0xd3, &[x, y, 0x72, 0x33]).unwrap();
+    walker.client.send(two_east).await;
+    sees_leaving(&mut stayer, walker.key).await;
+
+    accept(&mut stayer, walker.key).await;
+
+    assert_eq!(told(&mut stayer).await.as_bytes(), result(3));
+    assert_eq!(told(&mut walker).await.as_bytes(), result(0));
+    expect_party(&mut walker, &[]).await;
+    expect_party(&mut stayer, &[]).await;
+    is_free_to_be_invited(&mut witness, &mut walker).await;
+    is_free_to_be_invited(&mut witness, &mut stayer).await;
 }
