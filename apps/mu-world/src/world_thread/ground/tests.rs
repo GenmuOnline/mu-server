@@ -1,0 +1,195 @@
+//! What a pickup still waiting in the inbox may reserve. The test plays the thread: nothing is
+//! handled until it empties the inbox.
+
+use std::net::SocketAddr;
+use std::num::{NonZeroU32, NonZeroUsize};
+use std::sync::Arc;
+use std::time::Duration;
+
+use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, PlayerId, Terrain, World};
+use protocol::{Packet, Plain, TextEncoding};
+use runtime::{Flow, Limits, Outbox, Service, Session, Stats, Transport};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, oneshot};
+use tokio_util::sync::CancellationToken;
+
+use super::{GroundCommand, GroundPickupLease, LootDrop, LootGoods, PickupGoods};
+use crate::dice::SystemDice;
+use crate::world_thread::{
+    Features, JoiningOutput, Simulation, ToWorld, VisibleIndex, WorldHandle, WorldLimits, simulation,
+};
+
+const MAP: MapNumber = MapNumber(0);
+const HERO: Cell = Cell { x: 100, y: 100 };
+const INDEX: u16 = 1;
+const LIFE: Duration = Duration::from_secs(30);
+
+struct IdleSession;
+
+impl Session for IdleSession {
+    fn greeting(&mut self) -> Vec<Packet> {
+        Vec::new()
+    }
+
+    async fn handle(&mut self, _packet: Packet) -> Flow {
+        Flow::Ignore
+    }
+}
+
+/// One player standing where the piles fall.
+struct Floor {
+    sim: Simulation,
+    handle: WorldHandle,
+    inbox: mpsc::UnboundedReceiver<ToWorld>,
+    player: PlayerId,
+    _socket: TcpStream,
+    _shutdown: tokio_util::sync::DropGuard,
+}
+
+impl Floor {
+    async fn new(capacity: u16) -> Self {
+        let map = MapRules {
+            terrain: Terrain::new(Box::new([0; 65_536])),
+            view_cells: 15,
+            step: Duration::from_millis(300),
+            start_tolerance_cells: 1,
+            longest_path_steps: 14,
+        };
+        let limits = WorldLimits {
+            pending_messages_per_player: NonZeroUsize::MIN,
+            messages_per_player_per_turn: NonZeroUsize::MIN,
+            text_encoding: TextEncoding::Windows1252,
+            trade_invite_duration: Duration::from_secs(30),
+        };
+        let mut world = World::new([(MAP, map)].into());
+        assert!(world.set_ground_capacity(capacity));
+        let dice = SystemDice::from_system().expect("dice");
+        let (handle, mut sim, inbox) = simulation(world, limits, dice, Features::default());
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let address: SocketAddr = listener.local_addr().expect("address");
+        let (send, mut outboxes) = mpsc::unbounded_channel();
+        let shutdown = CancellationToken::new();
+        tokio::spawn(runtime::serve(
+            listener,
+            service(),
+            move |_, outbox: Outbox| {
+                assert!(send.send(outbox).is_ok());
+                IdleSession
+            },
+            shutdown.clone(),
+        ));
+        let socket = TcpStream::connect(address).await.expect("connect");
+        let outbox = outboxes.recv().await.expect("outbox");
+
+        let output = JoiningOutput::new(VisibleIndex::Unmanaged(INDEX), outbox, [0xff; 17]);
+        let arrival = Arrival {
+            name: "Hero".into(),
+            class: ClassKey("dark_knight".into()),
+            map: MAP,
+            cell: HERO,
+            facing: Direction::South,
+        };
+        let (entered, mut player) = oneshot::channel();
+        sim.enter(arrival, output, entered, |_, _| true);
+        let player = player.try_recv().expect("reply").expect("entered");
+        Self {
+            sim,
+            handle,
+            inbox,
+            player,
+            _socket: socket,
+            _shutdown: shutdown.drop_guard(),
+        }
+    }
+
+    fn ask(&self, key: u16) -> oneshot::Receiver<GroundPickupLease> {
+        let (reply, lease) = oneshot::channel();
+        assert!(self.handle.queue_ground_pickup(self.player, INDEX, key, reply).is_ok());
+        lease
+    }
+
+    /// Queues a pile and returns without knowing its key.
+    fn queue_pile(&self, amount: u32) {
+        let (reply, _) = oneshot::channel();
+        let command = GroundCommand::PlaceLoot {
+            drop: pile(amount),
+            reply,
+        };
+        assert!(self.handle.send(ToWorld::Ground(command)).is_ok());
+    }
+
+    fn run_inbox(&mut self) {
+        while let Ok(message) = self.inbox.try_recv() {
+            self.sim.handle(message);
+        }
+    }
+}
+
+fn service() -> Service {
+    let wait = Duration::from_secs(30);
+    Service {
+        transport: Transport {
+            layer: Arc::new(Plain),
+            encrypted: false,
+        },
+        limits: Limits {
+            connections: 1,
+            connections_per_address: 1,
+            request_bytes: 8192,
+            requests_per_second: 50,
+            first_request: wait,
+            idle: wait,
+            write: wait,
+            outbox_bytes: 8192,
+        },
+        stats: Stats::default(),
+    }
+}
+
+fn pile(amount: u32) -> LootDrop {
+    LootDrop {
+        map: MAP,
+        cell: HERO,
+        owner: None,
+        priority: Duration::ZERO,
+        lifetime: LIFE,
+        goods: LootGoods::Zen(NonZeroU32::new(amount).expect("a pile holds something")),
+    }
+}
+
+fn zen(lease: &GroundPickupLease) -> Option<u32> {
+    match &lease.goods {
+        PickupGoods::Loot(LootGoods::Zen(amount)) => Some(amount.get()),
+        PickupGoods::Loot(LootGoods::Item { .. }) | PickupGoods::Stored { .. } => None,
+    }
+}
+
+#[tokio::test]
+async fn a_queued_pickup_never_reserves_a_pile_that_appeared_after_it() {
+    let mut floor = Floor::new(1).await;
+    let asked = floor.sim.place_loot(pile(10)).expect("room").key;
+
+    // The turn that ends the asked pile and leaves another under its key is still queued.
+    assert!(floor.handle.send(ToWorld::Time(LIFE)).is_ok());
+    floor.queue_pile(100);
+    let mut late = floor.ask(asked);
+    floor.run_inbox();
+
+    assert_eq!(late.try_recv().ok().as_ref().and_then(zen), None);
+    let mut next = floor.ask(asked);
+    floor.run_inbox();
+    assert_eq!(next.try_recv().ok().as_ref().and_then(zen), Some(100));
+}
+
+#[tokio::test]
+async fn a_pile_appearing_under_another_key_leaves_a_queued_pickup_valid() {
+    let mut floor = Floor::new(2).await;
+    let asked = floor.sim.place_loot(pile(10)).expect("room").key;
+
+    floor.queue_pile(100);
+    let mut lease = floor.ask(asked);
+    floor.run_inbox();
+
+    assert_eq!(lease.try_recv().ok().as_ref().and_then(zen), Some(10));
+}

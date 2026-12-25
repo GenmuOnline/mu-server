@@ -536,3 +536,6 @@ impl Simulation {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;
