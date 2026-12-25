@@ -25,11 +25,10 @@ const CURRENT: u8 = 0xff;
 /// Attributes of equipment and supports, and what the character has now: life, mana, AG and experience.
 #[derive(Debug, Clone)]
 pub struct PlayerCombat {
-    /// `gear` with the lasting supports added.
+    /// The equipment's values with the lasting supports added.
     attributes: CombatAttributes,
-    /// Attributes without supports, so that a support is never added twice.
-    gear: CombatAttributes,
-    aid: Buffs,
+    /// Boxed so that the message that carries a joining player stays small.
+    unaided: Box<Unaided>,
     /// Absent when nothing loaded it, so that a save never writes a made-up value.
     experience: Option<u64>,
     /// Counts the changes of `gear`, so that values kept aside can be told apart.
@@ -46,6 +45,13 @@ pub struct PlayerCombat {
     calling: Calling,
     /// Gives each skill the number its client knows it by.
     catalog: Arc<SkillCatalog>,
+}
+
+/// What `attributes` are calculated from, so that a support is never added twice.
+#[derive(Debug, Clone)]
+struct Unaided {
+    gear: CombatAttributes,
+    aid: Buffs,
 }
 
 /// What the class decides about casting.
@@ -83,8 +89,10 @@ impl PlayerCombat {
             catalog: Arc::default(),
             revision: 0,
             attributes,
-            gear: attributes,
-            aid: Buffs::default(),
+            unaided: Box::new(Unaided {
+                gear: attributes,
+                aid: Buffs::default(),
+            }),
             experience: None,
         }
     }
@@ -262,21 +270,21 @@ impl PlayerCombat {
 
     /// The values of the equipment worn now, without supports.
     pub(crate) fn gear(&self) -> CombatAttributes {
-        self.gear
+        self.unaided.gear
     }
 
     /// What equipment would be worth with the supports active now.
     pub(crate) fn under_aid(&self, gear: CombatAttributes) -> CombatAttributes {
-        self.aid.boost(gear)
+        self.unaided.aid.boost(gear)
     }
 
     /// Takes the attributes of new equipment and returns what the client has to be told.
     pub(crate) fn refit(&mut self, gear: CombatAttributes) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
-        if self.gear != gear {
+        if self.unaided.gear != gear {
             self.revision = self.revision.wrapping_add(1);
         }
-        self.gear = gear;
+        self.unaided.gear = gear;
         self.recalculate();
         Shown::of(self).changes_since(before)
     }
@@ -284,7 +292,7 @@ impl PlayerCombat {
     /// Takes the supports active now and returns what the client has to be told.
     pub(crate) fn take_aid(&mut self, aid: Buffs) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
-        self.aid = aid;
+        self.unaided.aid = aid;
         self.recalculate();
         Shown::of(self).aid_changes_since(before)
     }
@@ -316,7 +324,7 @@ impl PlayerCombat {
     }
 
     fn recalculate(&mut self) {
-        let attributes = self.aid.boost(self.gear);
+        let attributes = self.under_aid(self.unaided.gear);
         self.attributes = attributes;
         let mut vitals = self.vitals();
         vitals.life = vitals.life.min(Amount::from_single(attributes.max_health));
