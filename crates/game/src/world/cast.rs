@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::area::stroke_of;
 use super::combat::{Aim, Blow};
 use super::{AttackJudges, AttackRefusal, ClassKey, Map, MonsterTarget, PlayerId, SwingPace, World};
 use crate::ammunition::{NoAmmunition, Shot};
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
 use crate::skills::{AreaLimits, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
-use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
+use crate::{AttackOutcome, Attacker, Dice, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -90,10 +91,12 @@ pub enum CastRefusal {
 }
 
 /// A cast that passed every check and is paid for.
-struct Admitted {
-    aim: Aim,
-    force: SkillForce,
-    charge: Charge,
+pub(super) struct Admitted {
+    pub(super) aim: Aim,
+    pub(super) force: SkillForce,
+    pub(super) charge: Charge,
+    /// Set for a skill whose targets the client then lists.
+    radius: Option<u8>,
 }
 
 /// The attack turn a cast asks for.
@@ -137,13 +140,32 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
-        let Admitted { aim, force, charge } = self.admit_cast(cast, caster, judges.pace)?;
+        let admitted = self.admit_cast(cast, caster, judges.pace)?;
+        self.perform_cast(cast, admitted, caster.attacker, (judges.dice, facts))
+    }
+
+    /// Gives a paid cast its effect: the window of its lists, the blow and what is shown.
+    pub(super) fn perform_cast(
+        &mut self,
+        cast: Cast<'_>,
+        admitted: Admitted,
+        attacker: &Attacker,
+        (dice, facts): (&mut dyn Dice, &mut Vec<Fact>),
+    ) -> Result<CastOutcome, CastRefusal> {
+        let Admitted {
+            aim,
+            force,
+            charge,
+            radius,
+        } = admitted;
+        if let Some(radius) = radius {
+            let listed = (charge.projectile != Projectile::Missing).then_some(radius);
+            let (_, map) = self.map_of_player(cast.player)?;
+            map.open_on_target(cast.player, aim, (cast.skill, listed), cast.now);
+        }
         self.end_guard(cast.player);
         self.point_summon(cast.player, cast.target);
-        let stroke = match force {
-            SkillForce::Magic(..) => Stroke::Magical,
-            SkillForce::Hands { .. } => Stroke::Physical,
-        };
+        let stroke = stroke_of(force);
         let outcome = |attack| CastOutcome {
             attack,
             mana: charge.paid.mana,
@@ -154,13 +176,12 @@ impl World {
         if charge.projectile == Projectile::Missing {
             let attack = AttackOutcome {
                 pace: charge.pace,
-                ..AttackOutcome::missed(caster.attacker)
+                ..AttackOutcome::missed(attacker)
             };
             self.show_cast(cast, aim.index, &attack, facts);
             return Ok(outcome(attack));
         }
-        let mut attack =
-            resolve_skill_hit(caster.attacker, force, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
+        let mut attack = resolve_skill_hit(attacker, force, aim.defender, dice).map_err(AttackRefusal::from)?;
         attack.pace = charge.pace;
         // The original reports a missed blow before it echoes the skill.
         let missed = matches!(attack.hit, Hit::Missed);
@@ -169,12 +190,12 @@ impl World {
         }
         let blow = Blow {
             player: cast.player,
-            level: caster.attacker.level,
-            share: caster.attacker.share,
+            level: attacker.level,
+            share: attacker.share,
             target: cast.target,
             index: aim.index,
             now: cast.now,
-            zen_bonus_percent: caster.attacker.zen_bonus_percent,
+            zen_bonus_percent: attacker.zen_bonus_percent,
         };
         self.settle(blow, &attack, facts)?;
         if missed {
@@ -184,7 +205,7 @@ impl World {
     }
 
     /// Checks target, skill, speed and resources in the order of the original, without using the dice.
-    fn admit_cast(
+    pub(super) fn admit_cast(
         &mut self,
         cast: Cast<'_>,
         caster: &Caster<'_>,
@@ -211,11 +232,12 @@ impl World {
             pace,
         };
         let charge = map.charge(turn, skill, caster)?;
-        if let Some(radius) = radius {
-            let listed = (charge.projectile != Projectile::Missing).then_some(radius);
-            map.open_on_target(cast.player, aim, (&skill.key, listed), cast.now);
-        }
-        Ok(Admitted { aim, force, charge })
+        Ok(Admitted {
+            aim,
+            force,
+            charge,
+            radius,
+        })
     }
 
     /// Casting another skill drops the shield defense.

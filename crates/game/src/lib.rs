@@ -68,8 +68,8 @@ pub use world::{
     Aid, AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast,
     CastOutcome, CastRefusal, Caster, ClassKey, EnterError, ExperienceAnswer, ExperienceWaiting, Finisher,
     GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, LootRefusal, MapNumber,
-    MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot, PlayerId, RelocateError, Settlement,
-    ShareMode, SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow,
-    SummonOrder, SummonOutcome, SummonRefusal, SupportCast, SupportRefusal, SwingPace, TeleportOrder, TeleportRefusal,
-    Victim, World,
+    MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot, PlayerId, Released, RelocateError,
+    Settlement, ShareMode, SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal,
+    SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SupportCast, SupportRefusal, SwingPace, TeleportOrder,
+    TeleportRefusal, Victim, World,
 };

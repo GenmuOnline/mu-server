@@ -2,16 +2,18 @@
 
 use std::time::Instant;
 
+use game::ammunition::{NoAmmunition, Shot};
 use game::durability::Stroke;
 use game::recovery::Vitals;
 use game::skills::SkillKey;
-use game::{AttackJudges, Cast, CastOutcome, CastRefusal, Caster, Fact, MonsterTarget, PlayerId, World};
+use game::{AttackJudges, Attacker, Cast, CastOutcome, CastRefusal, Caster, Fact, MonsterTarget, PlayerId, World};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::Mana;
 
-use super::attack::{Actor, Struck, attacker, report, wearing_blow};
-use crate::combat::{ag_word, resource_word};
+use super::arming::{Arming, unless_held, wears_a_bow};
+use super::attack::{Actor, AttackRules, Struck, attacker, report, wearing_blow};
+use crate::combat::{PlayerCombat, ag_word, resource_word};
 
 // The `27` packet tells the current values apart from the maximums by this byte.
 const CURRENT: u8 = 0xff;
@@ -31,6 +33,7 @@ pub struct CastRequest {
 pub(super) struct QueuedCast {
     target: Option<MonsterTarget>,
     skill: Option<SkillKey>,
+    arming: Arming,
     pub(super) received: Instant,
 }
 
@@ -40,8 +43,14 @@ impl QueuedCast {
         Self {
             target: world.monster_at(request.player, request.target),
             skill: request.skill,
+            arming: Arming::bare(),
             received: request.received,
         }
+    }
+
+    pub(super) fn armed(mut self, arming: Arming) -> Self {
+        self.arming = arming;
+        self
     }
 }
 
@@ -60,21 +69,12 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     else {
         return;
     };
-    let (speed, reach, skills) = (rules.speed, rules.reach, rules.skills.clone());
+    let rules = rules.clone();
+    let speed = rules.speed;
     let attributes = *combat.attributes();
-    let limits = rules.area_skills;
-    let attacker = attacker(combat.life(), &attributes, reach);
-    let caster = Caster {
-        attacker: &attacker,
-        wizardry: combat.wizardry(),
-        energy: attributes.energy,
-        vitals: actor.purse.unwrap_or_else(|| combat.vitals()),
-        book: combat.skills(),
-        skills: &skills,
-        limits,
-        // Ammunition is not wired yet, so this refuses every skill that shoots, even Ice Arrow on its single target.
-        shot: Ok(None),
-    };
+    let attacker = attacker(combat.life(), &attributes, rules.reach);
+    let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
+    let caster = caster((combat, vitals), &attacker, &rules, queued.arming.shot);
     let cast = Cast {
         player: actor.player,
         skill,
@@ -89,7 +89,11 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         dice: actor.dice,
         pace: &mut paced,
     };
-    let Some(outcome) = judged(world.cast(cast, &caster, judges, facts)) else {
+    let outcome = match queued.arming.held {
+        Some(held) => unless_held(held, world.hold_cast(cast, &caster, judges, facts)),
+        None => world.cast(cast, &caster, judges, facts).inspect_err(report_cast).ok(),
+    };
+    let Some(outcome) = outcome else {
         return;
     };
     *actor.paid = Some(Vitals {
@@ -97,16 +101,33 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         ag: outcome.ag,
         ..caster.vitals
     });
-    *actor.struck = struck(&outcome, defenses);
+    actor.struck.extend(struck(&outcome, defenses));
 }
 
-fn judged(result: Result<CastOutcome, CastRefusal>) -> Option<CastOutcome> {
-    result
-        .inspect_err(|refusal| match refusal {
-            CastRefusal::Attack(refusal) => report(refusal),
-            refusal => tracing::debug!(%refusal, "skill refused"),
-        })
-        .ok()
+pub(super) fn report_cast(refusal: &CastRefusal) {
+    match refusal {
+        CastRefusal::Attack(refusal) => report(refusal),
+        refusal => tracing::debug!(%refusal, "skill refused"),
+    }
+}
+
+/// Who casts, as the world judges a skill.
+pub(super) fn caster<'a>(
+    (combat, vitals): (&'a PlayerCombat, Vitals),
+    attacker: &'a Attacker,
+    rules: &'a AttackRules,
+    shot: Result<Option<Shot>, NoAmmunition>,
+) -> Caster<'a> {
+    Caster {
+        attacker,
+        wizardry: combat.wizardry(),
+        energy: combat.attributes().energy,
+        vitals,
+        book: combat.skills(),
+        skills: &rules.skills,
+        limits: rules.area_skills,
+        shot: if wears_a_bow(combat) { shot } else { Ok(None) },
+    }
 }
 
 /// A staff wears against the magic defense, a weapon against the physical one.

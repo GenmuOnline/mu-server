@@ -220,6 +220,7 @@ impl Simulation {
         }) = self.clients.get_mut(&player)
         {
             connection.changed_map_at = revision;
+            connection.left_map = Some(Instant::now());
         }
     }
 }

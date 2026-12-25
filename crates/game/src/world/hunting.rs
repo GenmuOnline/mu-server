@@ -116,6 +116,7 @@ impl World {
             player.fallen = fallen;
             if fallen {
                 player.area = None;
+                player.held = None;
                 player.buffs = Buffs::default();
             }
         }

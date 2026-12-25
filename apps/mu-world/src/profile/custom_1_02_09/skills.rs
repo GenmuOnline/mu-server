@@ -3,7 +3,7 @@ use game::{Fact, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::ListedSkill;
-use protocol::profiles::custom_1_02_09::game::{SkillList, SkillShown};
+use protocol::profiles::custom_1_02_09::game::{AreaSkillShown, SkillList, SkillShown};
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SkillPacketError {
@@ -83,6 +83,40 @@ pub(super) fn skill_shown(
                 skill,
                 source,
                 target: target | success,
+            }
+            .write()
+        })
+        .into_iter()
+        .collect()
+}
+
+/// The announcement of an area skill, for its caster and for those who see them.
+pub(super) fn area_skill_shown(
+    fact: &Fact,
+    catalog: &SkillCatalog,
+    appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
+) -> Vec<Result<Packet, WriteError>> {
+    let Fact::AreaSkillCast {
+        who,
+        skill,
+        cell,
+        heading,
+        ..
+    } = fact
+    else {
+        return Vec::new();
+    };
+    let Some(skill) = shown_number(catalog, skill) else {
+        return Vec::new();
+    };
+    appearance(*who)
+        .map(|(source, _)| {
+            AreaSkillShown {
+                skill,
+                source,
+                x: cell.x,
+                y: cell.y,
+                heading: *heading,
             }
             .write()
         })

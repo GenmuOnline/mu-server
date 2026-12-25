@@ -5,6 +5,8 @@ mod admission;
 #[cfg(test)]
 mod ammunition;
 #[cfg(test)]
+mod area_skills;
+#[cfg(test)]
 mod attack;
 #[cfg(test)]
 mod casting;

@@ -9,6 +9,7 @@ mod area;
 mod cast;
 mod combat;
 mod experience;
+mod held;
 mod hunting;
 mod kills;
 mod monsters;
@@ -29,6 +30,7 @@ pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
 pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
+pub use held::Released;
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
@@ -320,6 +322,7 @@ impl World {
                 game_master: false,
                 last_swing: None,
                 area: None,
+                held: None,
                 buffs: Buffs::default(),
                 progress: None,
                 stats: None,
@@ -355,6 +358,7 @@ impl World {
         character.facing = destination.facing;
         character.walk = Walk::default();
         character.area = None;
+        character.held = None;
         let Some(map) = self.maps.get_mut(&destination.map) else {
             unreachable!("validated destination map must still exist");
         };
@@ -638,6 +642,8 @@ struct Player {
     game_master: bool,
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,
+    /// A skill accepted and waiting for its ammunition.
+    held: Option<held::Held>,
     buffs: Buffs,
     progress: Option<crate::experience::Progress>,
     stats: Option<Stats>,

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::num::NonZeroU32;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -349,14 +350,19 @@ impl Simulation {
 
     pub(super) fn stop_reserved_walk(&mut self, player: PlayerId) {
         let jumps = self.waiting_jumps(player);
-        let pending = self.pending.remove(&player);
-        let had_pending = pending.as_ref().is_some_and(|queue| {
-            queue
-                .iter()
-                .any(|movement| matches!(movement, super::Movement::Walk(_)))
-        });
-        if let Some(pending) = pending {
-            self.movements.release(player, pending.len());
+        // What was already paid for still takes effect; the world judges each list when it plays.
+        let (paid, dropped): (VecDeque<_>, VecDeque<_>) = self
+            .pending
+            .remove(&player)
+            .unwrap_or_default()
+            .into_iter()
+            .partition(super::Movement::is_paid);
+        let had_pending = dropped
+            .iter()
+            .any(|movement| matches!(movement, super::Movement::Walk(_)));
+        self.movements.release(player, dropped.len());
+        if !paid.is_empty() {
+            self.pending.insert(player, paid);
         }
         let was_walking = self.world.is_walking(player);
         let mut facts = Vec::new();

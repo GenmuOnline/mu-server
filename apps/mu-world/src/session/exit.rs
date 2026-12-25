@@ -38,6 +38,8 @@ impl Exit {
                 ClientMessage::ActionRequest(_)
                     | ClientMessage::Attack(_)
                     | ClientMessage::SkillAttack(_)
+                    | ClientMessage::AreaSkill(_)
+                    | ClientMessage::AreaSkillHits(_)
                     | ClientMessage::MoveItem(_)
                     | ClientMessage::UseItem(_)
                     | ClientMessage::DropItem(_)

@@ -19,6 +19,8 @@ use crate::world_thread::{
     WorldHandle, WorldLimits, simulation,
 };
 
+mod shots;
+
 const MAP: MapNumber = MapNumber(0);
 const ELSEWHERE: MapNumber = MapNumber(1);
 const HERO: Cell = Cell { x: 100, y: 100 };
@@ -49,6 +51,10 @@ struct Floor {
 
 impl Floor {
     async fn new(capacity: u16) -> Self {
+        Self::prepared(capacity, |_, _| {}).await
+    }
+
+    async fn prepared(capacity: u16, setup: fn(&mut World, &mut SystemDice)) -> Self {
         let limits = WorldLimits {
             pending_messages_per_player: NonZeroUsize::MIN,
             messages_per_player_per_turn: NonZeroUsize::MIN,
@@ -57,7 +63,8 @@ impl Floor {
         };
         let mut world = World::new([(MAP, open_map()), (ELSEWHERE, open_map())].into());
         assert!(world.set_ground_capacity(capacity));
-        let dice = SystemDice::from_system().expect("dice");
+        let mut dice = SystemDice::from_system().expect("dice");
+        setup(&mut world, &mut dice);
         let (handle, mut sim, inbox) = simulation(world, limits, dice, Features::default());
 
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

@@ -16,8 +16,8 @@ use game::skills::{
 use game::{
     AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Boost, Cast,
     CastRefusal, Caster, Cell, ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Hit, Location, MapNumber,
-    MapRules, MonsterKind, MonsterRules, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike,
-    Substitutions, SummonOrder, SummonRules, SwingPace, TeleportOrder, Terrain, World,
+    MapRules, MonsterKind, MonsterRules, Pace, Path, PhysicalDamage, PlayerId, Released, ShareMode, Spawn, SpawnFacing,
+    Strike, Substitutions, SummonOrder, SummonRules, SwingPace, TeleportOrder, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -137,7 +137,7 @@ fn catalog() -> SkillCatalog {
         },
         SkillKind {
             action: SkillAction::Damage(bow()),
-            ..kind(ICE_ARROW, 51, 6, SkillTarget::EnemyThenListed { radius: 8 })
+            ..kind(ICE_ARROW, 51, 8, SkillTarget::EnemyThenListed { radius: 8 })
         },
     ];
     let summon = SkillKind {
@@ -1314,4 +1314,177 @@ fn a_player_in_view_sees_the_announcement() {
         })
         .collect();
     assert_eq!(told, [field.player, watcher]);
+}
+
+/// Announces Triple Shot with an arrow to spend, and keeps it waiting.
+fn hold_triple_shot(field: &mut Field, facts: &mut Vec<Fact>) {
+    let (book, skills) = (book(), catalog());
+    let caster = Caster {
+        attacker: &field.attacker,
+        wizardry: None,
+        energy: field.energy,
+        vitals: field.vitals,
+        book: &book,
+        skills: &skills,
+        limits: field.limits,
+        shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
+    };
+    let skill = key(TRIPLE_SHOT);
+    let cast = AreaCast {
+        player: field.player,
+        skill: &skill,
+        cell: cell(100, 100),
+        heading: 0x43,
+        now: Duration::ZERO,
+    };
+    let mut verdict = Verdict(Pace::OnTime);
+    let judges = AttackJudges {
+        dice: &mut no_dice(),
+        pace: &mut verdict,
+    };
+    let outcome = field.world.hold_area(cast, &caster, judges, facts).expect("accepted");
+    assert_eq!(outcome, None, "it waits for the arrow");
+}
+
+fn release(field: &mut Field, facts: &mut Vec<Fact>) -> Option<Released> {
+    let order = (field.vitals, Duration::from_millis(100));
+    field
+        .world
+        .release(field.player, order, &mut no_dice(), facts)
+        .expect("released")
+}
+
+#[test]
+fn a_held_area_skill_shows_and_charges_only_once_it_is_released() {
+    let mut field = Field::with(&[cell(101, 100)]);
+    let mut facts = Vec::new();
+    hold_triple_shot(&mut field, &mut facts);
+    assert!(facts.is_empty(), "{facts:?}");
+
+    let released = release(&mut field, &mut facts).expect("held");
+
+    assert_eq!(
+        (released.mana, released.ag),
+        (Amount::from_units(55), Amount::from_units(60))
+    );
+    assert!(matches!(facts.as_slice(), [Fact::AreaSkillCast { .. }]), "{facts:?}");
+    assert_eq!(release(&mut field, &mut facts), None);
+}
+
+#[test]
+fn dying_while_the_arrow_is_spent_drops_the_held_skill() {
+    let mut field = Field::with(&[cell(101, 100)]);
+    let index = field.index(cell(101, 100));
+    let mut facts = Vec::new();
+    hold_triple_shot(&mut field, &mut facts);
+    field.world.set_fallen(field.player, true);
+    field.world.set_fallen(field.player, false);
+
+    assert_eq!(release(&mut field, &mut facts), None);
+    assert_eq!(field.list_with(TRIPLE_SHOT, 100, &[index], &mut no_dice()), []);
+}
+
+/// Announces or casts while the arrow is still to be spent.
+fn hold_shot(field: &mut Field, skill: &str, target: Option<u16>) {
+    let (book, skills) = (book(), catalog());
+    let caster = Caster {
+        attacker: &field.attacker,
+        wizardry: None,
+        energy: field.energy,
+        vitals: field.vitals,
+        book: &book,
+        skills: &skills,
+        limits: field.limits,
+        shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
+    };
+    let skill = key(skill);
+    let (mut dice, mut verdict) = (no_dice(), Verdict(Pace::OnTime));
+    let judges = AttackJudges {
+        dice: &mut dice,
+        pace: &mut verdict,
+    };
+    let held = match target {
+        Some(index) => {
+            let cast = Cast {
+                player: field.player,
+                skill: &skill,
+                target: field.world.monster_at(field.player, index).expect("monster"),
+                now: Duration::ZERO,
+            };
+            let outcome = field.world.hold_cast(cast, &caster, judges, &mut Vec::new());
+            outcome.expect("accepted").is_none()
+        }
+        None => {
+            let cast = AreaCast {
+                player: field.player,
+                skill: &skill,
+                cell: cell(106, 100),
+                heading: 0x43,
+                now: Duration::ZERO,
+            };
+            let outcome = field.world.hold_area(cast, &caster, judges, &mut Vec::new());
+            outcome.expect("accepted").is_none()
+        }
+    };
+    assert!(held, "it waits for the arrow");
+}
+
+/// The knight at (100, 100) finishes a step one cell west.
+fn step_west(field: &mut Field) {
+    let path = Path {
+        from: cell(100, 100),
+        steps: vec![Direction::West],
+        facing: Direction::West,
+    };
+    field.world.walk(field.player, path, Duration::ZERO, &mut Vec::new());
+    field
+        .world
+        .advance(Duration::from_millis(10), &mut Min, &mut Vec::new());
+    assert_eq!(field.world.where_is(field.player), Some((MAP, cell(99, 100))));
+}
+
+/// The release is refused, shows and hits nothing and leaves no window for a list.
+fn assert_dropped(field: &mut Field, skill: &str, index: u16, why: AttackRefusal) {
+    let mut facts = Vec::new();
+    let order = (field.vitals, Duration::from_millis(100));
+
+    let released = field.world.release(field.player, order, &mut no_dice(), &mut facts);
+
+    assert_eq!(released, Err(CastRefusal::Attack(why)));
+    assert!(facts.is_empty(), "{facts:?}");
+    field.shot = Ok(Some(Shot { slot: 0, remaining: 3 }));
+    assert_eq!(field.list_with(skill, 200, &[index], &mut no_dice()), []);
+}
+
+#[test]
+fn a_held_ice_arrow_is_dropped_when_a_step_leaves_the_target_out_of_range() {
+    let mut field = Field::with(&[cell(108, 100)]);
+    let index = field.index(cell(108, 100));
+    hold_shot(&mut field, ICE_ARROW, Some(index));
+
+    step_west(&mut field);
+
+    assert_dropped(&mut field, ICE_ARROW, index, AttackRefusal::OutOfRange);
+}
+
+#[test]
+fn a_held_ice_arrow_is_dropped_when_a_step_enters_a_safe_zone() {
+    let mut field = Field::viewing(15, &[cell(102, 100)], &[cell(99, 100)]);
+    let index = field.index(cell(102, 100));
+    hold_shot(&mut field, ICE_ARROW, Some(index));
+
+    step_west(&mut field);
+
+    assert_dropped(&mut field, ICE_ARROW, index, AttackRefusal::SafeZone);
+}
+
+#[test]
+fn a_held_announcement_is_dropped_when_a_step_leaves_its_cell_out_of_range() {
+    let mut field = Field::with(&[cell(106, 100)]);
+    let index = field.index(cell(106, 100));
+    hold_shot(&mut field, TRIPLE_SHOT, None);
+
+    step_west(&mut field);
+
+    assert_dropped(&mut field, TRIPLE_SHOT, index, AttackRefusal::OutOfRange);
 }

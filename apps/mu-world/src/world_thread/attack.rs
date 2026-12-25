@@ -61,6 +61,15 @@ struct Loaded {
     revision: u64,
 }
 
+impl Loaded {
+    fn or_worn(loaded: Option<Self>, combat: &PlayerCombat) -> CombatAttributes {
+        match loaded {
+            Some(loaded) if loaded.revision == combat.revision() => loaded.attributes,
+            _ => *combat.attributes(),
+        }
+    }
+}
+
 impl Swing {
     /// Keeps the values that paid for this swing after `revision` emptied the hand.
     pub(super) fn keep(&mut self, attributes: CombatAttributes, revision: u64) {
@@ -68,10 +77,7 @@ impl Swing {
     }
 
     fn attributes(&self, combat: &PlayerCombat) -> CombatAttributes {
-        match self.loaded {
-            Some(loaded) if loaded.revision == combat.revision() => loaded.attributes,
-            _ => *combat.attributes(),
-        }
+        Loaded::or_worn(self.loaded, combat)
     }
 
     /// Binds the object number now, so that a monster born while this waits is never hit.
@@ -144,6 +150,8 @@ pub(super) struct Attacks {
     /// Zero of the clock the swings are timed on.
     epoch: Instant,
     paces: BTreeMap<PlayerId, AttackPace>,
+    /// What each emptied quiver was worth, for the lists it already paid.
+    quivers: BTreeMap<PlayerId, Loaded>,
 }
 
 impl Attacks {
@@ -152,6 +160,7 @@ impl Attacks {
             rules,
             epoch: Instant::now(),
             paces: BTreeMap::new(),
+            quivers: BTreeMap::new(),
         }
     }
 
@@ -179,6 +188,16 @@ impl Attacks {
             tracing::info!(?player, excess, "attacks faster than the weapon, in total");
         }
         self.paces.remove(&player);
+        self.quivers.remove(&player);
+    }
+
+    pub(super) fn keep_loaded(&mut self, player: PlayerId, attributes: CombatAttributes, revision: u64) {
+        self.quivers.insert(player, Loaded { attributes, revision });
+    }
+
+    /// The values from before the quiver emptied, until the equipment changes again.
+    pub(super) fn loaded(&self, player: PlayerId, combat: &PlayerCombat) -> CombatAttributes {
+        Loaded::or_worn(self.quivers.get(&player).copied(), combat)
     }
 
     fn excess(&self, player: PlayerId) -> u64 {
@@ -250,7 +269,7 @@ pub(super) struct Actor<'a> {
     pub dice: &'a mut dyn Dice,
     pub attacks: &'a mut Attacks,
     /// Filled when a blow beat the target's defense, which wears the weapon.
-    pub struck: &'a mut Option<Struck>,
+    pub struck: &'a mut Vec<Struck>,
     /// What earlier casts of this turn left, not yet kept.
     pub purse: Option<Vitals>,
     /// Filled with what is left when a skill is paid.
@@ -282,10 +301,10 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     let defense = world.monster_defense(target);
     let attacker = attacker(combat.life(), &attributes, reach);
     let result = world.attack(order, &attacker, judges, facts);
-    *actor.struck = judged(result).and(defense).map(|defense| Struck {
+    actor.struck.extend(judged(result).and(defense).map(|defense| Struck {
         defense,
         stroke: Stroke::Physical,
-    });
+    }));
 }
 
 /// Logs a refusal and keeps only the swings that wear the weapon.
