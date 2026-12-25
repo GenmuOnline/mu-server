@@ -2,7 +2,7 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 4 is in progress. Tasks 1–14 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
+**Stage 4 is in progress. Tasks 1–15 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
 
 Monster kills award XP and raise levels, but do not yet generate loot. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
 
@@ -48,10 +48,11 @@ cargo test --locked -p game -p content --all-targets
 
 `game` runs movement, visibility and combat in memory. The caller passes elapsed time and a source of random rolls to `World::advance`. Each map has its own terrain, players and view grid. The tests run without a database or client.
 
-For file-based tests and imports, use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). Each call returns a fresh generation with the resolved rates and loot rules in `generation.game_rules()`. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist. At startup, `mu-world` uses `content::load_for_database` and loads the [published monster catalog](#edit-monsters-and-spawn-areas) from PostgreSQL.
+For file-based tests and imports, use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). The result is a `ServerContent`. Its `generation` field holds a fresh generation with the resolved rates and loot rules in `generation.game_rules()`. Its `muna` field holds the optional MUna settings. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist. At startup, `mu-world` uses `content::load_for_database` and loads the [published monster catalog](#edit-monsters-and-spawn-areas) from PostgreSQL.
 
 ```rust
-let generation = content::load_for_world(folder, "repack-1.02i", Some(settings), None)?;
+let server = content::load_for_world(folder, "repack-1.02i", Some(settings), None)?;
+let generation = server.generation;
 let world = game::World::with_visibility(generation.maps, generation.visibility_update);
 ```
 
@@ -201,7 +202,7 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 - Set `world.generation` to a generation directory. Under `[world]`, select the required gameplay profile with `game_profile`. Its name selects `profiles/<name>.toml` in that generation. Omit the `.toml` extension. Start with an ASCII letter or digit. Subsequent characters may also be `.`, `_` or `-`. The bundled season 1 example uses `game_profile = "repack-1.02i"`. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
 - A world can prepare starting kits with [MUna modules](docs/specs/muna.md#cómo-se-configura): append [muna.example.toml](config/muna.example.toml) to its content settings and list the names of `scripts/<name>.luau` files of the generation in `muna.modules`. Without `[muna]`, or with an empty list, only the TOML kits apply. Changes take effect on restart.
 - To get editor completion for kit modules, run `cargo run -q -p mu-world -- --config <world config> --muna-types > muna.d.luau` and load `muna.d.luau` as a definitions file of your Luau language server. It lists the class and item names of the configured generation, without opening the database or running any module. Regenerate it after changing the catalog.
-- Luau modules of `/move`, vault fees and kits must be inside the generation's `scripts/` directory.
+- Every world needs the generation's `scripts/monster_experience.luau`, even without `[muna]`. Keep the `/move`, vault fee and kit modules in the same `scripts/` directory. On Linux, `mu-world` needs `/proc/self/fd` to resolve each open module, including the XP rule.
 - Use `custom-1.02.09` for the reference repack. `mu-world` also accepts `webzen-1.02i` as a startup alias. Upgrade every `mu-world` instance that reads a shared manifest before switching it to the canonical ID. Restore `webzen-1.02i` in that manifest before rolling back to a binary that requires it.
 - Define the VIP catalog in the generation manifest, in the VIP profile selected by `world.vip_profile`, or in the world content settings. An optional `world.required_vip` restricts access to the named package. See the [VIP configuration and operation guide](docs/specs/entrada-y-vip.md#configurar-y-operar-el-catálogo).
 - The `custom-1.02.09` profile supports five characters per account and ten bytes per name. Anchor the entire name, for example `^[A-Za-z0-9]{3,10}$`. Startup checks every alternative and repetition against the byte limit and rejects unbounded matches or characters the server cannot encode. The same name can take more bytes in UTF-8 than in Windows-1252.
