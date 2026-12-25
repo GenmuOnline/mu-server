@@ -632,7 +632,7 @@ Se eligió preparar todos los contratos por etapas. El administrador registra un
 | M2 | `on_command` | Jugador y pedido por nombre o alias. Una función por comando. |
 | M2 | `on_reset` | Jugador y cambios propuestos. Una sola política por mundo para el comando y el NPC. |
 | Etapa 3 de `mu-server` | `on_vault_withdrawal_fee` | Vista de solo lectura de un retiro de ítem o Zen y [cotización de la comisión](comision-de-baul.md) en Zen. Una regla por mundo. |
-| Etapa 4 de `mu-server` | `on_stat_points` | Clase, nivel alcanzado y puntos del TOML. Devuelve los [puntos por nivel](#puntos-por-nivel) al preparar el arranque. |
+| Etapa 4 de `mu-server` | `on_stat_points` | Clase, nivel alcanzado y puntos del TOML. Devuelve los [puntos por nivel](#puntos-por-nivel) al preparar el arranque y en cada recarga admitida. |
 | Siguiente | `on_chat`, `on_post_price` | Presentación por canal y cálculo del precio en módulos separados. |
 | Posterior | `on_win`, `on_box_open` | Ganador confirmado o apertura concreta, con los grupos del mundo. |
 | Al definir cada sistema | `on_login`, `on_logout`, `on_level_up`, `on_death`, `on_kill`, `on_item_use` | Acordar el momento, los datos prestados, si admite rechazo y cómo se prueba antes de exponerlo al editor. |
