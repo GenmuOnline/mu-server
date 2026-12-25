@@ -418,3 +418,34 @@ fn a_fault_of_the_whole_death_is_told_once_as_such() {
         assert!(warnings[0].contains(value), "missing {value:?} in {}", warnings[0]);
     }
 }
+
+#[test]
+fn without_a_worker_unpaid_zen_is_counted_without_a_warning_for_each_death() {
+    let (warnings, _guard) = capture("mu_world::world_thread::loot");
+    let (mut arena, _worker) = held(paying("none", 24), 1);
+    drop_loot(&mut arena, false);
+    arena.sim.experience = None;
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_050);
+
+    assert_eq!(arena.handle.experience().without_experience, 2);
+    assert_eq!(losses(&arena), (2, 0));
+    let warnings = warnings.lock().expect("warnings");
+    assert!(warnings.is_empty(), "{warnings:?}");
+}
+
+#[test]
+fn zen_lost_with_a_worker_at_work_is_still_warned() {
+    let (warnings, _guard) = capture("mu_world::world_thread::loot");
+    let (mut arena, _worker) = held(paying("full", 24), 1);
+    drop_loot(&mut arena, false);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_050);
+
+    assert_eq!(losses(&arena), (1, 0));
+    let warnings = warnings.lock().expect("warnings");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("KillId(2)"), "{warnings:?}");
+}
