@@ -1,6 +1,6 @@
 # MUna · Reglas en Luau para MU Server
 
-**Estado al 25 de diciembre de 2026.** El motor Luau y sus contratos en Rust viven en [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna/tree/a3d01c7ff29da3d8289fa50a56463576033913e9). `mu-world` exige en cada mundo la [fórmula de experiencia por baja](planes/2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla) en Luau. Además admite, según lo que active cada mundo, reglas para [viajes](https://github.com/GenmuOnline/mu-server/pull/123), [comisiones de retiro](comision-de-baul.md), [pérdida de Zen por muerte](perdida-de-zen.md) y [kits](#cómo-se-configura), que se preparan al arrancar. Los contratos de [kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato), [comandos y reset](#listeners-por-ámbito) tienen pruebas en la biblioteca. La conexión de reset al servidor y la recarga siguen pendientes.
+**Estado al 25 de diciembre de 2026.** El motor Luau y sus contratos en Rust viven en [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna/tree/17d5128eaf8303051735faf5cca20b0cc322f78b). `mu-world` exige en cada mundo la [fórmula de experiencia por baja](planes/2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla) en Luau. Además admite, según lo que active cada mundo, reglas para [viajes](https://github.com/GenmuOnline/mu-server/pull/123), [comisiones de retiro](comision-de-baul.md), [pérdida de Zen por muerte](perdida-de-zen.md), [puntos por nivel](#puntos-por-nivel) y [kits](#cómo-se-configura), que se preparan al arrancar. Los contratos de [kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato), [comandos y reset](#listeners-por-ámbito) tienen pruebas en la biblioteca. La conexión de reset al servidor y la recarga siguen pendientes.
 
 El diseño de kits permite que el administrador elija el equipo de los personajes nuevos según clase y mundo. El mundo calcula los kits al arrancar y los usa en cada alta. La vista previa de cada mochila antes de activar un cambio sigue pendiente, junto con la recarga.
 
@@ -113,6 +113,50 @@ end)
 ```
 
 El Dark Knight conserva su hacha y recibe la Kris en la mochila. El requisito de fuerza se aplica al equiparla. Si una generación cambia la fórmula y deja de cumplirse la expectativa, la aserción detiene la publicación. Omití esa comprobación si el regalo debe adaptarse a la fórmula de cada generación.
+
+### Puntos por nivel
+
+Sin configuración, los puntos libres de cada subida salen de `[progression]` en el TOML resuelto (generación, perfil y ajustes del mundo). Un mundo puede sumar una regla opcional en su archivo de `mu-world`, no en los ajustes de contenido. El repositorio no incluye un script y ningún mundo la activa por defecto.
+
+```toml
+[stat_points_module]
+path = "../generations/season-1/scripts/stat_points.luau"
+source_bytes = 65536
+memory_bytes = 4194304
+execution_milliseconds = 2000
+preparation_milliseconds = 60000
+max_points = 100
+```
+
+Con la sección presente, las seis claves son obligatorias y una clave desconocida se rechaza. Los números son de ensayo y falta medirlos.
+
+| Clave | Qué fija |
+|---|---|
+| `path` | Archivo Luau. Una ruta relativa parte de la carpeta del archivo del mundo. El destino real tiene que estar dentro de `scripts/` de `world.generation` |
+| `source_bytes` | Tamaño máximo de la fuente, mayor que cero. Se lee una sola vez |
+| `memory_bytes` | Memoria de cada máquina virtual, mayor que cero |
+| `execution_milliseconds` | Plazo, mayor que cero, para compilar y registrar. Cada evaluación recibe otro igual |
+| `preparation_milliseconds` | Plazo total, mayor que cero, desde la lectura hasta la última fila. Recorta los plazos anteriores |
+| `max_points` | Mayor resultado admitido, de 0 a 65535 |
+
+La regla recibe `level_up` (`class`, `level` alcanzado y `default_points`, el valor del TOML) y `classes`. Devuelve exactamente un entero entre 0 y `max_points`. Este ejemplo suma un punto al Dark Knight desde el nivel 221.
+
+```lua
+MUna.on_stat_points(function(level_up, classes)
+    if level_up.class == classes.dark_knight and level_up.level >= 221 then
+        return level_up.default_points + 1
+    end
+    return level_up.default_points
+end)
+```
+
+`max_points` también limita lo que la regla devuelve sin cambiar: tiene que cubrir el mayor valor del TOML que se conserve.
+
+El arranque evalúa cada clase activa en cada nivel alcanzado, de 2 a `maximum_level`, con una máquina nueva por fila. Con cinco clases y tope 400 son 1995 evaluaciones. La tabla se reemplaza solo si todas responden bien. La subida de nivel consulta esa tabla y no ejecuta Luau. Con `maximum_level = 1` no hay filas y queda la del TOML.
+
+El mundo no abre si falta `[progression]`, la fuente no se puede usar, una evaluación falla o se agota un límite. El error nombra el mundo, la línea y la clave `stat_points_module.path` de su archivo, y la fuente. Según el fallo agrega la fase, la clase, el nivel, y el límite con su valor.
+
+Un cambio en la sección o en el script pide reiniciar. La [recarga 15b](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) queda fuera de esta entrega.
 
 ### Cómo leer los nombres del juego
 
@@ -244,7 +288,7 @@ La biblioteca recibe el código fuente y una función Rust del adaptador que con
 
 La entrada original de M1 reexporta `muna::mlua`. El adaptador puede usar la entrada tipada de M2, `Module::prepare_kit`, implementando `muna::ItemDefinition` sobre una vista local. La biblioteca devuelve `StarterGrant` con la línea de cada solicitud. Esto permite reutilizar las comprobaciones de la interfaz y conservar el origen de cada diagnóstico. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
 
-El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan `a3d01c7ff29da3d8289fa50a56463576033913e9`, la revisión integrada del [PR #20 de MUna](https://github.com/GenmuOnline/MUna/pull/20) que agrega el contrato de experiencia por monstruo. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
+El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. La carga de reglas del [PR #202](https://github.com/GenmuOnline/mu-server/pull/202) usó `a3d01c7ff29da3d8289fa50a56463576033913e9`, del [PR #20 de MUna](https://github.com/GenmuOnline/MUna/pull/20), que agregó el contrato de experiencia por monstruo. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan ahora `17d5128eaf8303051735faf5cca20b0cc322f78b`, del [PR #21 de MUna](https://github.com/GenmuOnline/MUna/pull/21), que agrega el contrato de puntos por nivel. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
 
 ### Qué ve el autor de una regla
 
@@ -586,6 +630,7 @@ Se eligió preparar todos los contratos por etapas. El administrador registra un
 | M2 | `on_command` | Jugador y pedido por nombre o alias. Una función por comando. |
 | M2 | `on_reset` | Jugador y cambios propuestos. Una sola política por mundo para el comando y el NPC. |
 | Etapa 3 de `mu-server` | `on_vault_withdrawal_fee` | Vista de solo lectura de un retiro de ítem o Zen y [cotización de la comisión](comision-de-baul.md) en Zen. Una regla por mundo. |
+| Etapa 4 de `mu-server` | `on_stat_points` | Clase, nivel alcanzado y puntos del TOML. Devuelve los [puntos por nivel](#puntos-por-nivel) al preparar el arranque. |
 | Siguiente | `on_chat`, `on_post_price` | Presentación por canal y cálculo del precio en módulos separados. |
 | Posterior | `on_win`, `on_box_open` | Ganador confirmado o apertura concreta, con los grupos del mundo. |
 | Al definir cada sistema | `on_login`, `on_logout`, `on_level_up`, `on_death`, `on_kill`, `on_item_use` | Acordar el momento, los datos prestados, si admite rechazo y cómo se prueba antes de exponerlo al editor. |
