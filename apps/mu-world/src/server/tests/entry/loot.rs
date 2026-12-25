@@ -410,6 +410,25 @@ async fn a_confirmed_credit_is_answered_though_its_receipt_is_gone(pool: PgPool)
     Ok(())
 }
 
+#[sqlx::test]
+async fn a_pickup_by_a_deleted_character_leaves_the_pile_for_others(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut other = world.second_player(&pool, 0).await?;
+    let pile = world.zen(10, 0, 30).await?;
+    sqlx::query("UPDATE characters SET deleted_at = now(), slot = NULL WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+
+    send(&mut world.knight, request(pile)?).await;
+    answered_or_closed(&mut world.knight).await?;
+
+    assert_eq!(pick_up(&mut other, pile).await?[3], 0xfe);
+    assert_eq!(zen(&pool, "Squire").await?, 10);
+    drop(other);
+    world.stop().await;
+    Ok(())
+}
+
 /// The pickup commits once advisory lock 7 is free, with its receipt already gone.
 async fn purge_the_zen_receipt_at_commit(pool: &PgPool) -> Result<(), sqlx::Error> {
     sqlx::raw_sql(

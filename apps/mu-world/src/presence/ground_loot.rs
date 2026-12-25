@@ -9,7 +9,7 @@ use protocol::profiles::custom_1_02_09::game::PickUpResult;
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryResult, OperationId, StoredInventory, ZenChange,
+    InventoryResult, OperationId, StorageError, StoredInventory, ZenChange,
 };
 use tokio::time::Instant;
 use tracing::warn;
@@ -34,12 +34,23 @@ enum Reply {
 
 /// What became of the write of a pickup, once nothing can still change it.
 enum Write {
-    Credited(StoredInventory),
-    NotCredited(StoredInventory),
+    /// Without an inventory there is nothing to install: the character is gone or cannot be read.
+    Credited(Option<StoredInventory>),
+    NotCredited(Option<StoredInventory>),
     /// Another command holds the id, so this one credited nothing.
     IdConflict,
     /// It may have been credited, so the drop must not be handed out again.
     InDoubt,
+}
+
+impl Write {
+    fn known(applied: bool, stored: Option<StoredInventory>) -> Self {
+        if applied {
+            Self::Credited(stored)
+        } else {
+            Self::NotCredited(stored)
+        }
+    }
 }
 
 fn pick_up_result(result: u8, item: [u8; 7]) -> Flow {
@@ -80,6 +91,10 @@ impl Presence {
         let Some(write) = self.loot_write(played, &operation, answer, started).await else {
             return Flow::Close(CloseReason::Shutdown);
         };
+        if matches!(write, Write::InDoubt | Write::Credited(None)) {
+            let (character, goods) = (played.character.id, &lease.goods);
+            warn!(id = ?operation.id, ?character, ?goods, "retiring a drop that may have been credited");
+        }
         self.settle_loot(played, &lease, reply, write).await
     }
 
@@ -134,12 +149,7 @@ impl Presence {
             Some(InventoryResult::IdConflict) => return Some(Write::IdConflict),
             None => return self.recorded_write(played, operation, started).await,
         };
-        let stored = self.wait_loot_inventory(played).await?;
-        Some(if applied {
-            Write::Credited(stored)
-        } else {
-            Write::NotCredited(stored)
-        })
+        Some(Write::known(applied, self.wait_loot_inventory(played).await?))
     }
 
     async fn recorded_write(&self, played: &Played, operation: &InventoryOperation, started: Instant) -> Option<Write> {
@@ -148,11 +158,7 @@ impl Presence {
                 let own = inventories
                     .into_iter()
                     .find(|inventory| inventory.character == played.character.id);
-                Some(match own {
-                    Some(stored) if matches!(outcome, InventoryOutcome::Applied { .. }) => Write::Credited(stored),
-                    Some(stored) => Write::NotCredited(stored),
-                    None => Write::InDoubt,
-                })
+                Some(Write::known(matches!(outcome, InventoryOutcome::Applied { .. }), own))
             }
             InventoryReconciliation::IdConflict => Some(Write::IdConflict),
             InventoryReconciliation::NotCommitted => self.unrecorded_write(played, started).await,
@@ -161,10 +167,12 @@ impl Presence {
 
     // A purged receipt reads like a write that never happened, so the stored state has to agree.
     async fn unrecorded_write(&self, played: &Played, started: Instant) -> Option<Write> {
-        let stored = self.wait_loot_inventory(played).await?;
+        let Some(stored) = self.wait_loot_inventory(played).await? else {
+            return Some(Write::InDoubt);
+        };
         let unchanged = played.inventory.state.lock().is_ok_and(|state| state.matches(&stored));
         Some(if nothing_was_credited(unchanged, started.elapsed()) {
-            Write::NotCredited(stored)
+            Write::NotCredited(Some(stored))
         } else {
             Write::InDoubt
         })
@@ -172,13 +180,17 @@ impl Presence {
 
     async fn settle_loot(&self, played: &Played, lease: &GroundPickupLease, reply: Reply, write: Write) -> Flow {
         match write {
-            Write::Credited(stored) => self.credited_loot(played, lease, reply, stored).await,
-            Write::NotCredited(stored) => self.returned_loot(played, lease, stored).await,
+            Write::Credited(Some(stored)) => self.credited_loot(played, lease, reply, stored).await,
+            Write::NotCredited(Some(stored)) => self.returned_loot(played, lease, stored).await,
+            Write::NotCredited(None) => {
+                let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
+                distrusted(played)
+            }
             Write::IdConflict => {
                 let _ = self.0.world.finish_ground_pickup(lease.reservation, false).await;
                 Flow::Close(CloseReason::Refused)
             }
-            Write::InDoubt => self.retired_loot(played, lease).await,
+            Write::Credited(None) | Write::InDoubt => self.retired_loot(played, lease).await,
         }
     }
 
@@ -223,16 +235,27 @@ impl Presence {
 
     /// Losing a drop is recoverable by an operator; paying it twice is not.
     async fn retired_loot(&self, played: &Played, lease: &GroundPickupLease) -> Flow {
-        let (character, goods) = (&played.character.name, &lease.goods);
-        warn!(%character, ?goods, "retiring a drop that may have been credited");
         let _ = self.0.world.finish_ground_pickup(lease.reservation, true).await;
         distrusted(played)
     }
 
-    async fn wait_loot_inventory(&self, played: &Played) -> Option<StoredInventory> {
+    /// Retries only a silent database; `None` when the server shuts down meanwhile.
+    async fn wait_loot_inventory(&self, played: &Played) -> Option<Option<StoredInventory>> {
+        let character = played.character.id;
         loop {
-            if let Some(stored) = self.stored_inventory(played).await {
-                return Some(stored);
+            let query = self.0.database.load_inventory(character);
+            let read = database_deadline(self.0.limits.database_timeout, "reload inventory", query)
+                .await
+                .inspect_err(|error| warn!(%error, ?character, "cannot reload inventory"));
+            match read {
+                Ok(Some(stored)) => return Some(Some(stored)),
+                Ok(None) => {
+                    warn!(?character, "the character of a loot pickup is gone");
+                    return Some(None);
+                }
+                Err(StorageError::Unavailable(_)) => {}
+                // Asking again would be refused the same way.
+                Err(StorageError::Failed(_)) => return Some(None),
             }
             if !self.ground_retry_wait().await {
                 return None;
