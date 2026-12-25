@@ -1914,9 +1914,8 @@ impl Simulation {
     }
 
     /// Each player's share of the turn; a jump ends it, so that what follows sees the new cell.
-    fn play_movements(&mut self, mut moved: Moved, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
-        let (encoding, skills) = (self.limits.text_encoding, self.skills());
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
+    fn take_shares(&mut self, jumps: &mut Vec<(PlayerId, Jump)>) -> Vec<(PlayerId, Movement)> {
+        let mut shares = Vec::new();
         for (player, mut movements) in std::mem::take(&mut self.pending) {
             let limit = movements.len().min(self.limits.messages_per_player_per_turn.get());
             let jump = movements
@@ -1925,48 +1924,57 @@ impl Simulation {
                 .position(|movement| matches!(movement, Movement::Teleport(_)));
             let ahead = jump.unwrap_or(limit);
             self.movements.release(player, ahead + usize::from(jump.is_some()));
-            // What the casts of this turn have left, until it is kept.
-            let mut purse = None;
-            for movement in movements.drain(..ahead) {
-                if let Movement::Cast(queued) = &movement
-                    && self.is_aid(queued)
-                {
-                    // A support tells and changes values at once, after what is queued and paid so far.
-                    drop(deliveries);
-                    moved.paid.extend(purse.take().map(|left| (player, left)));
-                    self.keep_payments(std::mem::take(&mut moved.paid));
-                    let (facts, paid) = self.cast_aid(player, queued);
-                    deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
-                    tell(&mut deliveries, &self.world, facts, (player, paid, false));
-                    continue;
-                }
-                let mut facts = Vec::new();
-                let (mut struck, mut paid) = (Vec::new(), None);
-                // An area skill tells what it cost before it is shown.
-                let cost_first = matches!(movement, Movement::Area(_) | Movement::Loose { announced: true });
-                let actor = Actor {
-                    player,
-                    now: self.now,
-                    combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
-                    dice: &mut self.dice,
-                    attacks: &mut self.attacks,
-                    struck: &mut struck,
-                    purse,
-                    paid: &mut paid,
-                };
-                moved
-                    .closed_interactions
-                    .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
-                moved.struck.extend(struck.into_iter().map(|struck| (player, struck)));
-                moved.kills.extend(experience::kills_in(&facts));
-                moved.expired.extend(experience::expired_in(&facts));
-                collect_npc_losses(&facts, lost_npcs);
-                tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
-                purse = paid.or(purse);
-            }
-            moved.paid.extend(purse.map(|left| (player, left)));
-            keep_rest(&mut self.pending, &mut moved.jumps, (player, movements), jump.is_some());
+            shares.extend(movements.drain(..ahead).map(|movement| (player, movement)));
+            keep_rest(&mut self.pending, jumps, (player, movements), jump.is_some());
         }
+        shares
+    }
+
+    fn play_movements(&mut self, mut moved: Moved, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
+        let shares = self.take_shares(&mut moved.jumps);
+        let (encoding, skills) = (self.limits.text_encoding, self.skills());
+        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
+        // What the casts of a player's share have left, until it is kept.
+        let mut purse: Option<(PlayerId, Vitals)> = None;
+        for (player, movement) in shares {
+            moved.paid.extend(purse.take_if(|(owner, _)| *owner != player));
+            if let Movement::Cast(queued) = &movement
+                && self.is_aid(queued)
+            {
+                // A support tells and changes values at once, after what is queued and paid so far.
+                drop(deliveries);
+                moved.paid.extend(purse.take());
+                self.keep_payments(std::mem::take(&mut moved.paid));
+                let (facts, paid) = self.cast_aid(player, queued);
+                deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
+                tell(&mut deliveries, &self.world, facts, (player, paid, false));
+                continue;
+            }
+            let mut facts = Vec::new();
+            let (mut struck, mut paid) = (Vec::new(), None);
+            // An area skill tells what it cost before it is shown.
+            let cost_first = matches!(movement, Movement::Area(_) | Movement::Loose { announced: true });
+            let actor = Actor {
+                player,
+                now: self.now,
+                combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
+                dice: &mut self.dice,
+                attacks: &mut self.attacks,
+                struck: &mut struck,
+                purse: purse.map(|(_, left)| left),
+                paid: &mut paid,
+            };
+            moved
+                .closed_interactions
+                .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
+            moved.struck.extend(struck.into_iter().map(|struck| (player, struck)));
+            moved.kills.extend(experience::kills_in(&facts));
+            moved.expired.extend(experience::expired_in(&facts));
+            collect_npc_losses(&facts, lost_npcs);
+            tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
+            purse = paid.map(|left| (player, left)).or(purse);
+        }
+        moved.paid.extend(purse);
         moved
     }
 

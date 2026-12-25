@@ -41,6 +41,15 @@ pub struct GroundSighting {
     pub item: GroundIdentity,
 }
 
+/// Target of a shown skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CastTarget {
+    /// A monster, whose object number is the same for everyone.
+    Monster(u16),
+    /// A player, whom each recipient may know by a different object number.
+    Player(PlayerId),
+}
+
 /// A movement or visibility change addressed to a player.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Fact {
@@ -78,7 +87,7 @@ pub enum Fact {
         /// Animation the client asked for.
         action: u8,
     },
-    /// A player in view used a skill on a monster; also told to the caster.
+    /// A player in view used a skill on a monster or a player; also told to the caster.
     SkillCast {
         /// Recipient of the change.
         to: PlayerId,
@@ -86,8 +95,8 @@ pub enum Fact {
         who: PlayerId,
         /// The skill shown, which an equipment's spell may have put in place of the one asked for.
         skill: SkillKey,
-        /// Object number of the target.
-        target: u16,
+        /// Who the skill was used on.
+        target: CastTarget,
         /// Off only when a resistance or a running state stopped its effect; a miss leaves it on.
         succeeded: bool,
     },

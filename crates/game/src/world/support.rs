@@ -12,7 +12,7 @@ use crate::inventory::equipment::EquipmentItem;
 use crate::items::Requirements;
 use crate::recovery::Vitals;
 use crate::skills::{Quantity, SkillAction, SkillKey};
-use crate::{Buffs, ClassKey, Fact, Halving, Support};
+use crate::{Buffs, CastTarget, ClassKey, Fact, Halving, Support};
 
 /// One support cast, with what the caller knows about the caster.
 #[derive(Clone, Copy, Debug)]
@@ -151,7 +151,7 @@ impl World {
             left_hand: bearer.left_hand,
         };
         let gift = self.weigh(&cast, order.now)?;
-        let number = self.number_in_reach(order.player, receiver, skill.range)?;
+        self.check_reach(order.player, receiver, skill.range)?;
         let turn = Turn {
             player: order.player,
             now: order.now,
@@ -159,25 +159,29 @@ impl World {
         };
         let charge = self.map_of_player(order.player)?.1.charge(turn, skill, caster)?;
         let aid = self.give(&cast, gift);
-        self.show_support(order, number, facts);
+        self.show_support(order, receiver, facts);
         Ok(Aided { aid, paid: charge.paid })
     }
 
-    /// The player with this object number, when it is the observer or one in view who can be helped.
-    pub fn player_at(&self, observer: PlayerId, number: u16) -> Option<PlayerTarget> {
+    /// The player that number names to an observer whose connection has `own`, when they can be helped.
+    pub fn player_at(&self, observer: PlayerId, own: u16, number: u16) -> Option<PlayerTarget> {
         let map = self.maps.get(self.player_maps.get(observer)?)?;
         let view = &map.players.get(observer)?.view;
         let seen = view.entries().filter_map(|subject| match subject {
             Subject::Player(player) => Some(player),
             _ => None,
         });
-        std::iter::once(observer).chain(seen).find_map(|player| {
-            let named = map.players.get(player)?;
-            let there = named.index == number && named.connected && !named.fallen;
-            there.then_some(PlayerTarget {
-                player,
-                departures: named.departures,
-            })
+        // Others keep seeing the number the observer entered with, which no longer names them to themselves.
+        let player = if number == own {
+            observer
+        } else {
+            let mut others = seen;
+            others.find(|&player| map.players.get(player).is_some_and(|other| other.index == number))?
+        };
+        let named = map.players.get(player)?;
+        (named.connected && !named.fallen).then_some(PlayerTarget {
+            player,
+            departures: named.departures,
         })
     }
 
@@ -235,7 +239,7 @@ impl World {
     }
 
     /// The receiver's object number, when it stands within the reach of the skill.
-    fn number_in_reach(&self, caster: PlayerId, receiver: PlayerId, range: u8) -> Result<u16, CastRefusal> {
+    fn check_reach(&self, caster: PlayerId, receiver: PlayerId, range: u8) -> Result<(), CastRefusal> {
         let map = self.player_maps.get(caster).and_then(|number| self.maps.get(number));
         let players = map.map(|map| (map.players.get(caster), map.players.get(receiver)));
         let Some((Some(caster), Some(receiver))) = players else {
@@ -245,17 +249,17 @@ impl World {
         if !receiver.cell.within_tenths(caster.cell, reach) {
             return Err(AttackRefusal::OutOfRange.into());
         }
-        Ok(receiver.index)
+        Ok(())
     }
 
-    fn show_support(&self, order: SupportOrder<'_>, target: u16, facts: &mut Vec<Fact>) {
+    fn show_support(&self, order: SupportOrder<'_>, receiver: PlayerId, facts: &mut Vec<Fact>) {
         let observers = self.player_observers(order.player);
         for to in std::iter::once(order.player).chain(observers) {
             facts.push(Fact::SkillCast {
                 to,
                 who: order.player,
                 skill: order.skill.clone(),
-                target,
+                target: CastTarget::Player(receiver),
                 succeeded: true,
             });
         }

@@ -1,5 +1,5 @@
 use game::skills::{SkillCatalog, SkillChange, SkillKey, SkillPlace};
-use game::{Buffs, Fact, PlayerId};
+use game::{Buffs, CastTarget, Fact, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::ListedSkill;
@@ -120,8 +120,13 @@ pub(super) fn skill_shown(
     // Only its receiver gets the success bit, so that the animation plays once.
     let marked = succeeded && (skill != CRITICAL_INCREASE || *to == who);
     let success = if marked { 0x8000 } else { 0 };
+    let target = match target {
+        CastTarget::Monster(number) => Some(number),
+        CastTarget::Player(player) => appearance(player).map(|(number, _)| number),
+    };
     appearance(who)
-        .map(|(source, _)| {
+        .zip(target)
+        .map(|((source, _), target)| {
             SkillShown {
                 skill,
                 source,

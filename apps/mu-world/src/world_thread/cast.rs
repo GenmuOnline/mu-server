@@ -46,7 +46,7 @@ impl QueuedCast {
     pub(super) fn admit(world: &World, request: CastRequest) -> Self {
         Self {
             target: world.monster_at(request.player, request.target),
-            receiver: world.player_at(request.player, request.target),
+            receiver: world.player_at(request.player, request.player_index, request.target),
             skill: request.skill,
             arming: Arming::bare(),
             received: request.received,

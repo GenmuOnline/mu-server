@@ -27,8 +27,7 @@ impl Simulation {
         rules.and_then(|rules| support_of(rules, queued)).is_some()
     }
 
-    /// Resolves a support at once, so that what comes next in the turn already counts it.
-    /// Returns what is left to tell: the skill, and then what it cost.
+    /// Resolves a support at once, for the rest of the turn to count it, and returns what is left to tell.
     pub(super) fn cast_aid(&mut self, player: PlayerId, queued: &QueuedCast) -> (Vec<Fact>, Option<Vitals>) {
         let mut facts = Vec::new();
         let Some((receiver, aided)) = self.judge_aid(player, queued, &mut facts) else {

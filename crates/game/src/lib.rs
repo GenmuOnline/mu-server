@@ -62,7 +62,7 @@ pub use vault::{
     MAX_CARRIED_ZEN, MAX_VAULT_ZEN, VaultFee, VaultFeeSource, VaultPosition, VaultPositions, VaultTransfer,
     VaultTransferError,
 };
-pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
+pub use view::{CastTarget, Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
     Aid, Aided, AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Bearer,

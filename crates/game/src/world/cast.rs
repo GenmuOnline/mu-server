@@ -11,7 +11,9 @@ use crate::ammunition::{NoAmmunition, Shot};
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
 use crate::skills::{AreaLimits, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
-use crate::{AttackOutcome, Attacker, Dice, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
+use crate::{
+    AttackOutcome, Attacker, CastTarget, Dice, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit,
+};
 
 pub(super) const TENTHS_PER_CELL: u8 = 10;
 
@@ -260,7 +262,7 @@ impl World {
                 to,
                 who: cast.player,
                 skill: skill.clone(),
-                target,
+                target: CastTarget::Monster(target),
                 succeeded,
             });
         }
