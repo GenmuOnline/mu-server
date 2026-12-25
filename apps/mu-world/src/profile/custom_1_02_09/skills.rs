@@ -1,9 +1,13 @@
 use game::skills::{SkillCatalog, SkillChange, SkillKey, SkillPlace};
-use game::{Fact, PlayerId};
+use game::{Buffs, Fact, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::ListedSkill;
-use protocol::profiles::custom_1_02_09::game::{AreaSkillShown, SkillList, SkillShown};
+use protocol::profiles::custom_1_02_09::game::{AreaSkillShown, SkillCancelled, SkillList, SkillShown};
+
+// The client's numbers of the two skills it does not treat like the rest.
+const SHIELD_DEFENSE: u8 = 18;
+const CRITICAL_INCREASE: u8 = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SkillPacketError {
@@ -56,6 +60,42 @@ fn shown_number(catalog: &SkillCatalog, key: &SkillKey) -> Option<u8> {
     catalog.by_client_number(original).is_none().then_some(original)
 }
 
+/// The bit the client reads in an appearance for each skill that stays on a player.
+fn effect_mark(number: u8) -> u32 {
+    match number {
+        16 => 0x100,
+        27 => 0x8,
+        28 => 0x4,
+        48 => 0x10,
+        CRITICAL_INCREASE => 0x800,
+        _ => 0,
+    }
+}
+
+/// The marks of everything active on a player who comes into view.
+pub(super) fn effect_marks(catalog: &SkillCatalog, buffs: &Buffs) -> u32 {
+    buffs
+        .active()
+        .filter_map(|key| shown_number(catalog, key))
+        .fold(0, |marks, number| marks | effect_mark(number))
+}
+
+/// The notices that end these skills on the player the client knows by `key`.
+pub(crate) fn cancellations(catalog: &SkillCatalog, ended: &[SkillKey], key: u16) -> Vec<Result<Packet, WriteError>> {
+    ended
+        .iter()
+        .filter_map(|skill| shown_number(catalog, skill))
+        // The client ends the shield defense by itself.
+        .filter(|&skill| skill != SHIELD_DEFENSE)
+        .map(|skill| SkillCancelled { skill, key }.write())
+        .collect()
+}
+
+/// Whether the cast is a shield defense, which the client shows as an action and not as a skill.
+pub(super) fn raises_shield(catalog: &SkillCatalog, skill: &SkillKey) -> bool {
+    shown_number(catalog, skill) == Some(SHIELD_DEFENSE)
+}
+
 /// The echo of a cast; the high bit of the target says that the skill was not resisted.
 pub(super) fn skill_shown(
     fact: &Fact,
@@ -63,6 +103,7 @@ pub(super) fn skill_shown(
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
 ) -> Vec<Result<Packet, WriteError>> {
     let Fact::SkillCast {
+        to,
         who,
         skill,
         target,
@@ -76,7 +117,9 @@ pub(super) fn skill_shown(
     let Some(skill) = shown_number(catalog, skill) else {
         return Vec::new();
     };
-    let success = if succeeded { 0x8000 } else { 0 };
+    // Only its receiver gets the success bit, so that the animation plays once.
+    let marked = succeeded && (skill != CRITICAL_INCREASE || *to == who);
+    let success = if marked { 0x8000 } else { 0 };
     appearance(who)
         .map(|(source, _)| {
             SkillShown {

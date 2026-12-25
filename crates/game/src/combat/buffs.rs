@@ -140,6 +140,11 @@ impl Buffs {
         self.running.retain(|running| !matches!(running.buff, Buff::Halving(_)));
     }
 
+    /// The skills behind what is active.
+    pub fn active(&self) -> impl Iterator<Item = &SkillKey> {
+        self.running.iter().map(|running| &running.skill)
+    }
+
     /// Drops what is over at `now` and returns the skills that ended.
     pub(crate) fn expire(&mut self, now: Duration) -> Vec<SkillKey> {
         let ended = self.running.iter().filter(|running| running.until <= now);

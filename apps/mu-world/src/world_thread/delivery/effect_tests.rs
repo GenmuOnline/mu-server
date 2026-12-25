@@ -366,9 +366,9 @@ async fn the_shield_defense_is_an_action_with_the_real_facing_and_only_for_the_o
     observer.expects(&[0xc1, 7, 0x18, 0, 1, 5, 0x12]).await;
     holder.expects(&[0xc1, 6, 0x1b, 27, 0, 1]).await;
     assert!(!holder.has_seen(&[0xc1, 7, 0x18]));
-    assert!(!holder.has_seen(&[0x19, 18]));
+    assert!(!holder.has_seen(&[0xc3, 8, 0x19, 18]));
     observer.expects(&[0xc1, 6, 0x1b, 27, 0, 1]).await;
-    assert!(!observer.has_seen(&[0x19, 18]));
+    assert!(!observer.has_seen(&[0xc3, 8, 0x19, 18]));
 }
 
 #[tokio::test]
@@ -379,6 +379,6 @@ async fn the_critical_increase_succeeds_only_for_its_receiver_so_it_plays_once()
 
     stage.cast(holder.player, FURY, 1);
 
-    holder.expects(&[0x19, 64, 0, 1, 0x80, 1]).await;
-    observer.expects(&[0x19, 64, 0, 1, 0, 1]).await;
+    holder.expects(&[0xc3, 8, 0x19, 64, 0, 1, 0x80, 1]).await;
+    observer.expects(&[0xc3, 8, 0x19, 64, 0, 1, 0, 1]).await;
 }

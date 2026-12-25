@@ -73,7 +73,19 @@ impl<'a> Deliveries<'a> {
     }
 
     /// Tells a player and those who see them which lasting skills are over.
-    pub(super) fn aid_ended(&mut self, _world: &World, _player: PlayerId, _skills: &[SkillKey]) {}
+    pub(super) fn aid_ended(&mut self, world: &World, player: PlayerId, ended: &[SkillKey]) {
+        let clients = self.clients;
+        let Some(client) = clients.get(&player) else {
+            return;
+        };
+        let catalog = Arc::clone(&self.skills);
+        for to in std::iter::once(player).chain(world.player_observers(player)) {
+            if let Some(recipient) = self.recipient(to) {
+                let (key, _) = recipient.appearance(client, to == player);
+                recipient.queue(profile::skills::cancellations(&catalog, ended, key));
+            }
+        }
+    }
 
     pub(super) fn showing_teleport_of(&mut self, player: PlayerId) {
         self.teleported = Some(player);
