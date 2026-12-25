@@ -91,10 +91,7 @@ impl Presence {
         let Some(write) = self.loot_write(played, &operation, answer, started).await else {
             return Flow::Close(CloseReason::Shutdown);
         };
-        if matches!(write, Write::InDoubt | Write::Credited(None)) {
-            let (character, goods) = (played.character.id, &lease.goods);
-            warn!(id = ?operation.id, ?character, ?goods, "retiring a drop that may have been credited");
-        }
+        report_retirement(&write, operation.id, played, &lease);
         self.settle_loot(played, &lease, reply, write).await
     }
 
@@ -233,7 +230,7 @@ impl Presence {
         }
     }
 
-    /// Losing a drop is recoverable by an operator; paying it twice is not.
+    /// Remove the drop permanently to keep another player from claiming a possible credit.
     async fn retired_loot(&self, played: &Played, lease: &GroundPickupLease) -> Flow {
         let _ = self.0.world.finish_ground_pickup(lease.reservation, true).await;
         distrusted(played)
@@ -274,6 +271,14 @@ impl Presence {
                 return None;
             }
         }
+    }
+}
+
+/// Record enough detail to investigate a missing receipt or inventory.
+fn report_retirement(write: &Write, id: OperationId, played: &Played, lease: &GroundPickupLease) {
+    if matches!(write, Write::InDoubt | Write::Credited(None)) {
+        let (character, goods) = (played.character.id, &lease.goods);
+        warn!(?id, ?character, ?goods, "retiring a drop that may have been credited");
     }
 }
 
