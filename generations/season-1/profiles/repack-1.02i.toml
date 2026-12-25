@@ -64,6 +64,11 @@ window_milliseconds = 8000
 lists_per_cast = 5
 targets_per_list = 5
 
+[party]
+max_members = 5
+max_level_difference = 130
+invitation_seconds = 5
+
 
 [recovery]
 pulse_milliseconds = 1000

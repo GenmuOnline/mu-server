@@ -3,6 +3,7 @@ mod attack_speed;
 mod death;
 mod loot;
 mod monster_drops;
+mod party;
 mod progression;
 mod recovery;
 mod skills;
@@ -33,6 +34,8 @@ pub(super) use death::DeathLayer;
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
+use party::PartyDraft;
+pub(super) use party::PartyLayer;
 use progression::ProgressionDraft;
 pub(super) use progression::ProgressionLayer;
 use recovery::RecoveryDraft;
@@ -61,6 +64,8 @@ pub struct GameRules {
     pub attack_reach: Option<game::AttackReachRules>,
     /// What bounds the target lists of area skills; absent when no layer declares `[skills.area]`.
     pub area_skills: Option<game::skills::AreaLimits>,
+    /// Absent when no layer declares `[party]`.
+    pub party: Option<game::party::PartyRules>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
@@ -124,6 +129,7 @@ struct Profile {
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
+    party: Option<Table<PartyLayer>>,
     progression: Option<Table<ProgressionLayer>>,
 }
 
@@ -225,6 +231,7 @@ pub(super) struct GameRuleLayers {
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
+    party: PartyDraft,
     progression: ProgressionDraft,
 }
 
@@ -312,6 +319,7 @@ impl GameRuleLayers {
         self.apply_attack_speed(source, profile.attack_speed)?;
         self.apply_attack_reach(profile.attack_reach);
         self.apply_skills(profile.skills);
+        self.apply_party(source, profile.party)?;
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
@@ -403,6 +411,14 @@ impl GameRuleLayers {
         }
     }
 
+    pub(super) fn apply_party(
+        &mut self,
+        source: &Source,
+        layer: Option<Table<PartyLayer>>,
+    ) -> Result<(), ContentError> {
+        layer.map_or(Ok(()), |Table(layer)| self.party.apply(source, layer))
+    }
+
     pub(super) fn apply_death(
         &mut self,
         source: &Source,
@@ -464,6 +480,7 @@ impl GameRuleLayers {
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
             area_skills: self.area_skills.resolve(profile)?,
+            party: self.party.resolve(profile)?,
             recovery: self.recovery.resolve(profile)?,
             death: self.death.resolve(profile)?,
             progression: self.progression.resolve(profile, classes)?,
