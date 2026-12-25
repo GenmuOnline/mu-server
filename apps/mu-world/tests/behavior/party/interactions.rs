@@ -183,3 +183,43 @@ async fn a_world_that_declares_no_party_rules_denies_invitations(pool: PgPool) {
     expect_party(&mut anna, &[]).await;
     expect_party(&mut bruno, &[]).await;
 }
+
+// Long enough that the departure is still counting down when the test ends.
+const SLOW_EXIT: &str = "[presence]\nleave_seconds = 600";
+
+/// Asks to leave and waits for the first notice of the countdown.
+async fn start_leaving(player: &mut Player) {
+    let leave = Packet::encrypted_short(0xf1, &[2, 1]).unwrap();
+    player.client.send(leave).await;
+    next_of(player, 0x0d).await;
+}
+
+#[sqlx::test]
+async fn an_invitation_made_while_leaving_is_ignored(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO]).await;
+    let (_generation, running) = patient_world(&pool, "party-leaver-invites", SLOW_EXIT).await;
+    let [mut anna, mut bruno] = gather(&running, [ANNA, BRUNO]).await;
+    start_leaving(&mut anna).await;
+
+    invite(&mut anna, bruno.key).await;
+
+    expect_party(&mut anna, &[]).await;
+    expect_party(&mut bruno, &[]).await;
+}
+
+#[sqlx::test]
+async fn an_invitation_cannot_be_accepted_while_leaving_but_can_be_declined(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO]).await;
+    let (_generation, running) = patient_world(&pool, "party-leaver-answers", SLOW_EXIT).await;
+    let [mut anna, mut bruno] = gather(&running, [ANNA, BRUNO]).await;
+    invite(&mut anna, bruno.key).await;
+    assert_eq!(told(&mut bruno).await.as_bytes(), invitation_from(anna.key));
+    start_leaving(&mut bruno).await;
+
+    accept(&mut bruno, anna.key).await;
+    refuse(&mut bruno, anna.key).await;
+
+    // Had the acceptance counted, the leader would hear of the party before any refusal.
+    assert_eq!(told(&mut anna).await.as_bytes(), result(1));
+    expect_party(&mut anna, &[]).await;
+}
