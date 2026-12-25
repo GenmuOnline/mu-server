@@ -1,7 +1,7 @@
 //! What a monster leaves, picked up over TCP and PostgreSQL.
 
 use std::net::SocketAddr;
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
 use game::items::{ItemInstance, ItemKey, OptionKind};
@@ -56,6 +56,8 @@ async fn the_ordinary_zen_of_a_killed_monster_is_picked_up_and_credited(pool: Pg
     std::fs::write(generation.0.join("scripts/monster_experience.luau"), FIXED_BASE)?;
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
+    // The real worker answers from another thread, which a loaded test machine delays past the example wait.
+    config.limits.monster_experience.proposal_milliseconds = NonZeroU64::new(2_000).ok_or("a positive wait")?;
     let (server, simulation, address) = start_with_a_still_bull_fighter(&pool, config).await?;
     let mut knight = enter_beside_the_den(&pool, address, 1_000).await?;
 

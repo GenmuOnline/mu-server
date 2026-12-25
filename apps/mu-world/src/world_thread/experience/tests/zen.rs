@@ -151,14 +151,34 @@ fn a_world_that_grants_no_experience_loses_the_zen() {
     assert_eq!(losses(&arena), (1, 0));
 }
 
+fn stop_leveling_at(arena: &mut Arena, level: u16) {
+    let points = LevelPoints::new(vec![PointTier {
+        from_level: 2,
+        points: 5,
+    }]);
+    let rules = ProgressionRules {
+        maximum_level: level,
+        maximum_stat_value: 64_000,
+        stat_points: [(ClassKey("dark_knight".into()), points.expect("covers the first level"))].into(),
+    };
+    let waiting = ExperienceWaiting {
+        capacity: NonZeroUsize::MIN,
+        wait: Duration::from_millis(200),
+    };
+    arena.sim.world.set_progression_rules(rules, waiting);
+}
+
 #[test]
 fn zen_follows_the_raw_share_even_when_the_experience_is_capped() {
     let (mut arena, mut worker) = dropping(100_000, false);
+    // At the last level no level up trims the balance, so only the cap of the share can.
+    stop_leveling_at(&mut arena, 7);
     arena.kill(1, 1_000);
 
     answer_at(&mut arena, &mut worker, 1_050);
 
     assert_eq!(piles(&arena), [100_007]);
+    assert_eq!(experience_of(&arena, arena.hero), Some(7_840));
 }
 
 #[test]
