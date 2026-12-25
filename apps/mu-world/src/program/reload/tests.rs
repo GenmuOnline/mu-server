@@ -167,8 +167,11 @@ const POINTS_SECTION: &str = "\n[stat_points_module]\npath = \"generation/script
     source_bytes = 65536\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
     preparation_milliseconds = 60000\nmax_points = 100\n";
 
-/// What a new reading would publish: a Dark Knight's points at level 2 and what waits for a restart.
-fn points_read(startup: &Startup) -> Result<(Option<u16>, Vec<&'static str>), Box<dyn Error>> {
+/// A Dark Knight's points at level 2 and the names of what waits for a restart.
+type PointsRead = (Option<u16>, Vec<&'static str>);
+
+/// What a new reading would publish.
+fn points_read(startup: &Startup) -> Result<PointsRead, Box<dyn Error>> {
     let Reading::Candidate(candidate, restart) = read::read(startup)? else {
         return Err("a candidate".into());
     };
@@ -178,11 +181,15 @@ fn points_read(startup: &Startup) -> Result<(Option<u16>, Vec<&'static str>), Bo
 }
 
 /// A world started with a points rule that gives three.
-fn started_with_points(folder: &Folder) -> Result<Startup, Box<dyn Error>> {
+fn prepared_with_points(folder: &Folder) -> Result<PreparedWorld, Box<dyn Error>> {
     let world = folder.read("world.toml")?;
     folder.write("world.toml", &(world + POINTS_SECTION))?;
     folder.write(POINTS_RULE, "MUna.on_stat_points(function() return 3 end)")?;
-    Ok(PreparedWorld::of(&folder.config()?)?.startup)
+    Ok(PreparedWorld::of(&folder.config()?)?)
+}
+
+fn started_with_points(folder: &Folder) -> Result<Startup, Box<dyn Error>> {
+    Ok(prepared_with_points(folder)?.startup)
 }
 
 #[test]
@@ -251,11 +258,12 @@ fn a_changed_points_budget_waits_for_a_restart_and_the_running_one_applies() -> 
 #[tokio::test]
 async fn reloading_unedited_files_with_a_points_rule_changes_nothing() -> TestResult {
     let folder = Folder::new("mu-reload-unedited")?;
-    let startup = started_with_points(&folder)?;
-    let config = folder.config()?;
     let PreparedWorld {
-        mut generation, rules, ..
-    } = PreparedWorld::of(&config)?;
+        mut generation,
+        rules,
+        startup,
+    } = prepared_with_points(&folder)?;
+    let config = folder.config()?;
     let simulation = Simulation::start(&config, &mut generation, rules.experience_rule())?;
     // Only the services of a start build its first revision; nothing here reaches a database.
     let database = Database::connect_lazy("postgres://nobody@127.0.0.1:1/mu", (&config.database).into())?;
@@ -263,7 +271,8 @@ async fn reloading_unedited_files_with_a_points_rule_changes_nothing() -> TestRe
     let mut reloads = Reloads::new(startup, game.published(), simulation.handle.clone());
 
     assert_eq!(reloads.request(), None);
-    assert_eq!(reloads.answer().await, report::UNCHANGED);
+    let answer = timeout(Duration::from_secs(30), reloads.answer()).await?;
+    assert_eq!(answer, report::UNCHANGED);
     Ok(())
 }
 
