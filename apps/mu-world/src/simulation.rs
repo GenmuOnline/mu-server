@@ -180,6 +180,7 @@ async fn tick(world: WorldHandle, every: Duration) {
 mod tests {
     use super::*;
     use crate::config;
+    use crate::luau_module::captured_warnings::capture;
 
     /// Every monster looks for a destination three cells south east.
     struct FarthestRoll;
@@ -214,6 +215,35 @@ mod tests {
                 .any(|fact| matches!(fact, game::Fact::MonsterWalking { .. }))
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_world_that_cannot_pay_the_zen_of_its_monsters_says_so_once_at_start() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+        let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+            .expect("season 1")
+            .generation;
+        let loot = &generation.game_rules().loot;
+        let (drops, zen, vip) = (loot.for_monsters(), loot.for_zen(), &generation.vip);
+        let told = |drops, pays_experience| {
+            let (warnings, _guard) = capture("mu_world::simulation");
+            let built = monster_loot(drops, zen, vip, pays_experience).is_some();
+            let warnings = warnings.lock().expect("warnings").clone();
+            (built, warnings)
+        };
+
+        assert_eq!(told(drops, true), (true, Vec::new()));
+        let (built, warnings) = told(drops, false);
+        assert!(built, "the drops are still drawn and counted");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].contains("[progression]") && warnings[0].contains("Zen"),
+            "{warnings:?}"
+        );
+        let (built, warnings) = told(None, false);
+        assert!(!built);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("[loot.monsters]"), "{warnings:?}");
     }
 
     #[tokio::test]
