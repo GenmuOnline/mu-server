@@ -97,17 +97,15 @@ impl DeathZen {
         let rules = check_host(config, rules).map_err(|error| format!("{name}: {error}"))?;
         let loaded = scripts
             .read(&config.path, config.memory_bytes.get())
-            .map_err(|error| error.to_string())
+            .map_err(|error| {
+                let reason = error.to_string();
+                let limit = exhausted(&reason, config);
+                format!("{reason}{limit}")
+            })
             .and_then(|source| ScriptDeathZen::compile(&name, &source, config, rules, extra_count));
         let rule = match loaded {
             Ok(script) => Rule::Script(script),
-            Err(reason) => {
-                let duration = Duration::from_millis(config.execution_milliseconds.get());
-                // These causes are the fixed texts of this file, never a script's words.
-                let cause = reason.trim_start_matches("startup sample: ");
-                let limit = exhausted_budget(cause, "death_zen_module", config.memory_bytes, duration);
-                Rule::Unloaded(format!("{name}: {reason}{limit}"))
-            }
+            Err(reason) => Rule::Unloaded(format!("{name}: {reason}")),
         };
         Ok(Self { extra_count, rule })
     }
@@ -253,11 +251,11 @@ impl ScriptDeathZen {
             .map_err(|error| format!("does not compile{}", at_line(&error.message, name)))?;
         module
             .validate_death_zen_loss(loading)
-            .map_err(|error| located_cause(&error.message, name))?;
+            .map_err(|error| located_cause(&error.message, name, config))?;
         for (death, vaults) in startup_samples(rules, extra_count) {
             module
                 .death_zen_losses(death, &vaults, limit()?)
-                .map_err(|error| format!("startup sample: {}", located_cause(&error.message, name)))?;
+                .map_err(|error| format!("startup sample: {}", located_cause(&error.message, name, config)))?;
         }
         Ok(Self {
             name: name.to_owned(),
@@ -335,8 +333,17 @@ fn safe_cause(message: &str, module: &str) -> &'static str {
 }
 
 // Only while loading, when a rule has no account to quote.
-fn located_cause(message: &str, module: &str) -> String {
-    format!("{}{}", safe_cause(message, module), at_line(message, module))
+fn located_cause(message: &str, module: &str, config: &DeathZenModuleConfig) -> String {
+    let cause = safe_cause(message, module);
+    let line = at_line(message, module);
+    // Judged on MUna's own words: the safe cause also covers a script that quotes a budget.
+    let limit = exhausted(message, config);
+    format!("{cause}{line}{limit}")
+}
+
+fn exhausted(problem: &str, config: &DeathZenModuleConfig) -> String {
+    let duration = Duration::from_millis(config.execution_milliseconds.get());
+    exhausted_budget(problem, "death_zen_module", config.memory_bytes, duration)
 }
 
 fn at_line(message: &str, module: &str) -> String {

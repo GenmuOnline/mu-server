@@ -348,6 +348,112 @@ async fn the_capped_amount_recipe_of_the_guide_works_on_any_backpack() {
     }
 }
 
+/// Prepares a rule as a world does, from a file of its own `scripts/`, under an outer guard.
+fn refused_at_start(label: &str, source: &str, memory_bytes: usize, milliseconds: u64) -> String {
+    let root = std::env::temp_dir().join(format!("mu-world-zen-{}-{label}", std::process::id()));
+    std::fs::create_dir_all(root.join("scripts")).expect("create the folder");
+    let path = root.join("scripts/death_zen.luau");
+    std::fs::write(&path, source).expect("write the rule");
+    let mut settings = settings(path);
+    settings.memory_bytes = NonZeroUsize::new(memory_bytes).unwrap();
+    settings.execution_milliseconds = milliseconds.try_into().unwrap();
+    let (finished, result) = std::sync::mpsc::channel();
+    let folder = root.clone();
+    std::thread::spawn(move || {
+        let losses = DeathZen::prepare(Some(&settings), &Scripts::of(&folder), Some(&flat_rules(1)), 3).unwrap();
+        let (warnings, _subscriber) = capture(MODULE);
+        losses.report_unloaded();
+        let scripted = losses.is_scripted();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let charged = runtime.block_on(backpack(&losses, death(50)));
+        let warnings = warnings.lock().unwrap().clone();
+        finished.send((scripted, charged, warnings))
+    });
+    let outcome = result.recv_timeout(Duration::from_secs(30));
+    let _ = std::fs::remove_dir_all(&root);
+    let (scripted, charged, warnings) = outcome.expect("the preparation must finish within the outer timeout");
+    assert_eq!((scripted, charged), (false, 100), "the configured loss applies");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    warnings.into_iter().next().unwrap()
+}
+
+#[test]
+fn a_rule_out_of_time_while_loading_names_the_limit() {
+    let source = "local key = 'token-abc123'\nwhile true do end";
+
+    let warning = refused_at_start("load-time", source, 4_194_304, 100);
+
+    assert!(warning.contains("time limit exceeded"), "{warning}");
+    assert!(
+        warning.contains("(death_zen_module.execution_milliseconds = 100)"),
+        "{warning}"
+    );
+    assert!(!warning.contains("token-abc123"), "{warning}");
+}
+
+#[test]
+fn a_rule_out_of_time_in_a_startup_sample_names_the_limit() {
+    let source = "MUna.on_death_zen_loss(function() local key = 'token-abc123' while true do end end)";
+
+    let warning = refused_at_start("sample-time", source, 4_194_304, 100);
+
+    assert!(warning.contains("startup sample: time limit exceeded"), "{warning}");
+    assert!(
+        warning.contains("(death_zen_module.execution_milliseconds = 100)"),
+        "{warning}"
+    );
+    assert!(!warning.contains("token-abc123"), "{warning}");
+}
+
+#[test]
+fn a_rule_out_of_memory_at_start_names_the_limit() {
+    let grow = "local kept = { 'token-abc123' } while true do kept[#kept + 1] = { #kept } end";
+    for (label, source) in [
+        ("load-memory", grow.to_owned()),
+        (
+            "sample-memory",
+            format!("MUna.on_death_zen_loss(function() {grow} end)"),
+        ),
+    ] {
+        let warning = refused_at_start(label, &source, 1_048_576, 4_000);
+
+        assert!(warning.contains("memory budget exceeded"), "{label}: {warning}");
+        assert!(
+            warning.contains("(death_zen_module.memory_bytes = 1048576)"),
+            "{label}: {warning}"
+        );
+        assert!(!warning.contains("token-abc123"), "{label}: {warning}");
+    }
+}
+
+#[test]
+fn a_budget_failure_keeps_its_line_and_names_its_limit() {
+    let time = " (death_zen_module.execution_milliseconds = 2000)";
+    let memory = " (death_zen_module.memory_bytes = 4194304)";
+    for (message, expected) in [
+        (
+            "runtime error: death_zen.luau:2: token-abc123\ntime limit exceeded",
+            format!("time limit exceeded at line 2{time}"),
+        ),
+        (
+            "memory error: not enough memory\nstack traceback:\n\tdeath_zen.luau:3: in ?",
+            format!("memory budget exceeded at line 3{memory}"),
+        ),
+        // A script that only quotes a budget has exhausted none.
+        (
+            "runtime error: death_zen.luau:1: not enough memory",
+            "memory budget exceeded at line 1".to_owned(),
+        ),
+    ] {
+        let cause = located_cause(message, "death_zen.luau", &settings(PathBuf::new()));
+
+        assert_eq!(cause, expected, "{message}");
+    }
+}
+
 fn load_error(source: &str, rules: &DeathRules) -> String {
     ScriptDeathZen::compile("death_zen.luau", source, &settings(PathBuf::new()), rules, 3)
         .err()
