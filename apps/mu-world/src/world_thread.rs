@@ -1111,22 +1111,10 @@ impl Simulation {
             }
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             reattach @ ToWorld::Reattach { .. } => self.handle_reattach(reattach),
-            ToWorld::Walk { player, path } => self.queue_movement(player, Movement::Walk(path), None),
-            ToWorld::WalkFrom {
-                player,
-                player_index,
-                path,
-            } => self.queue_movement(player, Movement::Walk(path), Some(player_index)),
-            ToWorld::TurnFrom {
-                player,
-                player_index,
-                facing,
-            } => self.queue_movement(player, Movement::Turn(facing), Some(player_index)),
-            ToWorld::Teleport {
-                player,
-                player_index,
-                jump,
-            } => self.queue_movement(player, Movement::Teleport(jump), Some(player_index)),
+            message @ (ToWorld::Walk { .. }
+            | ToWorld::WalkFrom { .. }
+            | ToWorld::TurnFrom { .. }
+            | ToWorld::Teleport { .. }) => self.handle_movement_message(message),
             ToWorld::Attack(request) => self.queue_attack(request),
             ToWorld::Cast(request) => self.queue_cast(request),
             ToWorld::EquipmentChanged { player, change } => self.change_equipment(player, change),
@@ -1166,6 +1154,29 @@ impl Simulation {
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
+    }
+
+    fn handle_movement_message(&mut self, message: ToWorld) {
+        let (player, movement, index) = match message {
+            ToWorld::Walk { player, path } => (player, Movement::Walk(path), None),
+            ToWorld::WalkFrom {
+                player,
+                player_index,
+                path,
+            } => (player, Movement::Walk(path), Some(player_index)),
+            ToWorld::TurnFrom {
+                player,
+                player_index,
+                facing,
+            } => (player, Movement::Turn(facing), Some(player_index)),
+            ToWorld::Teleport {
+                player,
+                player_index,
+                jump,
+            } => (player, Movement::Teleport(jump), Some(player_index)),
+            _ => return,
+        };
+        self.queue_movement(player, movement, index);
     }
 
     fn handle_vault_message(&mut self, message: ToWorld) {
