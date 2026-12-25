@@ -491,9 +491,10 @@ impl Simulation {
     }
 
     fn reply_trade_busy(&self, player: PlayerId, peer: PlayerId, outbox: &Outbox) -> bool {
-        let result = if self.trade_busy(player) {
+        let busy = |player| self.trade_busy(player) || self.party_pending(player);
+        let result = if busy(player) {
             3
-        } else if self.trade_busy(peer) {
+        } else if busy(peer) {
             2
         } else {
             return false;
@@ -687,6 +688,8 @@ impl Simulation {
         if !self.available_for_trade(from, from_index)
             || !self.available_for_trade(to, to_index)
             || !self.nearby(from, to)
+            || self.party_pending(from)
+            || self.party_pending(to)
         {
             return false;
         }

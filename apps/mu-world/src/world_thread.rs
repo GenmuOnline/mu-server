@@ -1330,9 +1330,9 @@ impl Simulation {
         }
     }
 
-    /// A trading or fallen player opens nothing.
+    /// A trading, fallen or party-invited player opens nothing.
     fn occupied(&self, player: PlayerId) -> bool {
-        self.trades.participants(player).is_some() || self.is_dead(player)
+        self.trades.participants(player).is_some() || self.is_dead(player) || self.party_pending(player)
     }
 
     fn has_open_vault(&self, player: PlayerId) -> bool {
@@ -1869,6 +1869,8 @@ impl Simulation {
     }
 
     fn finish_exit(&mut self, player: PlayerId, response: Packet, ended: oneshot::Sender<bool>) {
+        // The client has to hear that its party ended before it hears that it left.
+        self.quit_party(player);
         let connection = self.clients.get_mut(&player).and_then(Client::take_connection);
         // The connection receives its exit result before observers see it leave.
         let sent = connection.is_some_and(|connection| connection.outbox.push(response).is_ok());

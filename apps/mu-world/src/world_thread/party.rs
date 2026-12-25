@@ -97,9 +97,14 @@ impl Simulation {
     /// Gives up the place of a player who leaves the world.
     pub(super) fn quit_party(&mut self, player: PlayerId) {
         self.cancel_party_invitation(player);
-        if let Some(Ok(departure)) = self.parties.as_mut().map(|parties| parties.leave(player)) {
-            self.announce_departure(player, departure);
-        }
+        self.remove_from_party(player, player);
+    }
+
+    /// Whether the player waits on an invitation, as either side of it.
+    pub(super) fn party_pending(&self, player: PlayerId) -> bool {
+        self.parties
+            .as_ref()
+            .is_some_and(|parties| parties.invitation_of(player).is_some())
     }
 
     /// A returning client has forgotten its party.
@@ -129,19 +134,22 @@ impl Simulation {
             })
     }
 
-    /// How a player already known to be in view stands.
     fn reach(&self, from: PlayerId, to: PlayerId) -> Reach {
         let online = matches!(
             self.clients.get(&to).map(|client| &client.attachment),
             Some(Attachment::Online(connection)) if !connection.outbox.is_closed()
         );
-        if !online {
+        if !online || !self.sees(from, to) || !self.sees(to, from) {
             Reach::Unavailable
         } else if [from, to].into_iter().any(|player| self.party_busy(player)) {
             Reach::Busy
         } else {
             Reach::Available
         }
+    }
+
+    fn sees(&self, viewer: PlayerId, other: PlayerId) -> bool {
+        self.world.sightings(viewer).iter().any(|seen| seen.player == other)
     }
 
     fn party_busy(&self, player: PlayerId) -> bool {
@@ -190,15 +198,11 @@ impl Simulation {
     }
 
     fn party_answer(&self, Invitation { inviter, invitee }: Invitation, accept: bool) -> Answer {
-        if !accept {
-            return Answer::Decline;
-        }
-        let seen = self.world.sightings(invitee).iter().any(|seen| seen.player == inviter);
-        Answer::Accept(if seen {
-            self.reach(invitee, inviter)
+        if accept {
+            Answer::Accept(self.reach(invitee, inviter))
         } else {
-            Reach::Unavailable
-        })
+            Answer::Decline
+        }
     }
 
     fn tell_answer(
@@ -220,6 +224,11 @@ impl Simulation {
                     self.list_to_members(slots);
                 }
             }
+            // The inviter only learns that its invitation is over.
+            Err(PartyRefusal::Unavailable) => {
+                self.party_result(invitation.inviter, BUSY);
+                self.party_result(invitation.invitee, UNAVAILABLE);
+            }
             Err(refusal) => {
                 if let Some(code) = refusal_code(refusal) {
                     self.party_result(invitation.invitee, code);
@@ -234,22 +243,38 @@ impl Simulation {
     }
 
     fn leave_party_place(&mut self, player: PlayerId, place: u8) {
+        let slots = self.party_slots(player);
+        if let Some(member) = slots.and_then(|slots| slots.get(usize::from(place)).copied().flatten()) {
+            self.remove_from_party(player, member);
+        }
+    }
+
+    /// Takes `member` out at the request of `actor`, who may be the same player.
+    fn remove_from_party(&mut self, actor: PlayerId, member: PlayerId) {
         let Some(parties) = &mut self.parties else {
             return;
         };
-        let slots = parties.slots_of(player);
-        let Some(member) = slots.and_then(|slots| slots.get(usize::from(place)).copied().flatten()) else {
+        let Some([Some(leader), ..]) = parties.slots_of(member) else {
             return;
         };
-        let departure = if member == player {
-            parties.leave(player)
+        // Read first, because disbanding the party withdraws it.
+        let invitation = parties.invitation_of(leader);
+        let departure = if actor == member {
+            parties.leave(member)
         } else {
-            parties.expel(player, member)
+            parties.expel(actor, member)
         };
         // Removing someone without being the leader is ignored: the client expects no result for it.
-        if let Ok(departure) = departure {
-            self.announce_departure(member, departure);
+        let Ok(departure) = departure else {
+            return;
+        };
+        if let (Departure::Disbanded { .. }, Some(invitation)) = (departure, invitation) {
+            self.party_result(invitation.invitee, BUSY);
+            if member != invitation.inviter {
+                self.party_result(invitation.inviter, BUSY);
+            }
         }
+        self.announce_departure(member, departure);
     }
 
     fn announce_departure(&self, departed: PlayerId, departure: Departure) {
