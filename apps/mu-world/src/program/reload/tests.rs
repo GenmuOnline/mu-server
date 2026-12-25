@@ -161,29 +161,62 @@ fn a_larger_experience_budget_waits_for_a_restart() -> TestResult {
     Ok(())
 }
 
+const POINTS_RULE: &str = "generation/scripts/points.luau";
+const POINTS_SECTION: &str = "\n[stat_points_module]\npath = \"generation/scripts/points.luau\"\n\
+    source_bytes = 65536\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
+    preparation_milliseconds = 60000\nmax_points = 100\n";
+
+/// What a new reading would publish: a Dark Knight's points at level 2 and what waits for a restart.
+fn points_read(startup: &Startup) -> Result<(Option<u16>, Vec<&'static str>), Box<dyn Error>> {
+    let Reading::Candidate(candidate, restart) = read::read(startup)? else {
+        return Err("a candidate".into());
+    };
+    let knight = game::ClassKey("dark_knight".to_owned());
+    let points = candidate.progression.and_then(|rules| rules.points_at(&knight, 2));
+    Ok((points, restart.names))
+}
+
+/// A world started with a points rule that gives three.
+fn started_with_points(folder: &Folder) -> Result<Startup, Box<dyn Error>> {
+    let world = folder.read("world.toml")?;
+    folder.write("world.toml", &(world + POINTS_SECTION))?;
+    folder.write(POINTS_RULE, "MUna.on_stat_points(function() return 3 end)")?;
+    Ok(PreparedWorld::of(&folder.config()?)?.startup)
+}
+
 #[test]
 fn a_reload_prepares_the_points_table_again() -> TestResult {
     let folder = Folder::new("mu-reload-points")?;
     let world = folder.read("world.toml")?;
-    let points = "\n[stat_points_module]\npath = \"generation/scripts/points.luau\"\nsource_bytes = 65536\n\
-                  memory_bytes = 4194304\nexecution_milliseconds = 2000\npreparation_milliseconds = 60000\n\
-                  max_points = 100\n";
-    folder.write("world.toml", &(world.clone() + points))?;
-    let rule = "generation/scripts/points.luau";
-    folder.write(rule, "MUna.on_stat_points(function() return 3 end)")?;
-    let PreparedWorld { startup, .. } = PreparedWorld::of(&folder.config()?)?;
-    let knight = game::ClassKey("dark_knight".to_owned());
-    let points_after_reading = || -> Result<Option<u16>, Box<dyn Error>> {
-        let Reading::Candidate(candidate, _) = read::read(&startup)? else {
-            return Err("a candidate".into());
-        };
-        Ok(candidate.progression.and_then(|rules| rules.points_at(&knight, 2)))
-    };
+    let startup = started_with_points(&folder)?;
 
-    folder.write(rule, "MUna.on_stat_points(function() return 4 end)")?;
-    assert_eq!(points_after_reading()?, Some(4));
+    folder.write(POINTS_RULE, "MUna.on_stat_points(function() return 4 end)")?;
+    assert_eq!(points_read(&startup)?, (Some(4), Vec::new()));
     folder.write("world.toml", &world)?;
-    assert_eq!(points_after_reading()?, Some(5));
+    assert_eq!(points_read(&startup)?, (Some(5), Vec::new()));
+    Ok(())
+}
+
+#[test]
+fn a_points_module_added_while_running_waits_for_a_restart_unrun() -> TestResult {
+    let folder = Folder::new("mu-reload-points-added")?;
+    let PreparedWorld { startup, .. } = PreparedWorld::of(&folder.config()?)?;
+    let world = folder.read("world.toml")?;
+    folder.write("world.toml", &(world + POINTS_SECTION))?;
+    folder.write(POINTS_RULE, "error('must not run')")?;
+
+    assert_eq!(points_read(&startup)?, (Some(5), vec!["stat_points_module"]));
+    Ok(())
+}
+
+#[test]
+fn a_broken_points_rule_refuses_the_whole_reading() -> TestResult {
+    let folder = Folder::new("mu-reload-points-broken")?;
+    let startup = started_with_points(&folder)?;
+    folder.write(POINTS_RULE, "error('broken points')")?;
+
+    let refused = read::read(&startup).err().ok_or("a refusal")?;
+    assert!(refused.contains("broken points"), "{refused}");
     Ok(())
 }
 
