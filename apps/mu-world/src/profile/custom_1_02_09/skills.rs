@@ -95,8 +95,8 @@ mod tests {
     use super::skill_shown;
     use game::items::ClassRequirement;
     use game::skills::{
-        ClientSkill, SkillCatalog, SkillChange, SkillDamage, SkillKey, SkillKind, SkillPlace, SkillRequirements,
-        SkillTarget,
+        ClientSkill, SkillAction, SkillCatalog, SkillChange, SkillDamage, SkillKey, SkillKind, SkillPlace,
+        SkillRequirements, SkillTarget,
     };
     use game::{ClassKey, Fact, PlayerId};
 
@@ -115,7 +115,7 @@ mod tests {
                     promoted: false,
                 }],
                 target: SkillTarget::Enemy,
-                damage: SkillDamage::Magic { base: 0, element: None },
+                action: SkillAction::Damage(SkillDamage::Magic { base: 0, element: None }),
             })
             .unwrap();
         catalog

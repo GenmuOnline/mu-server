@@ -1,12 +1,13 @@
 mod support;
 
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_database};
-use game::ClassKey;
 use game::items::{ItemSkill, Requirements};
-use game::skills::{Element, SkillDamage, SkillKey, SkillRequirements, SkillTarget};
+use game::skills::{Element, Quantity, SkillAction, SkillDamage, SkillKey, SkillRequirements, SkillTarget, Terms};
+use game::{Barrier, ClassKey, CriticalIncrease, Fortitude, Halving, Raise, Support};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -64,10 +65,10 @@ fn the_loaded_skills_have_their_published_values() {
             (skill.client.number, skill.mana, skill.ag, skill.range),
             classes,
             skill.requires,
-            (skill.target, skill.damage.clone()),
+            (skill.target, skill.action.clone()),
         )
     };
-    let magic = |base, element| SkillDamage::Magic { base, element };
+    let magic = |base, element| SkillAction::Damage(SkillDamage::Magic { base, element });
     assert_eq!(
         skill("energy_ball"),
         (
@@ -98,10 +99,10 @@ fn the_loaded_skills_have_their_published_values() {
             SkillRequirements::default(),
             (
                 SkillTarget::Listed { radius: 8 },
-                SkillDamage::Bow {
+                SkillAction::Damage(SkillDamage::Bow {
                     percent: 100,
                     element: None
-                }
+                })
             )
         )
     );
@@ -523,7 +524,7 @@ fn weapon_skill(season: &Generation, key: &str) -> ((u8, u16, u16, u8), [u32; 2]
     let Some(skill) = season.skills().get(key) else {
         panic!("missing skill {key}");
     };
-    let SkillDamage::Weapon { percent, .. } = &skill.damage else {
+    let SkillAction::Damage(SkillDamage::Weapon { percent, .. }) = &skill.action else {
         panic!("{key} does not hit with the weapon");
     };
     let at = |class: &str| percent.of(&ClassKey(class.to_owned()), 300);
@@ -566,11 +567,11 @@ fn death_stab_asks_for_its_level_and_multiplies_the_weapon() {
         }
     );
     assert!(matches!(
-        death_stab.damage,
-        SkillDamage::Weapon {
+        death_stab.action,
+        SkillAction::Damage(SkillDamage::Weapon {
             element: Some(Element::Wind),
             ..
-        }
+        })
     ));
 }
 
@@ -752,4 +753,352 @@ fn a_skill_can_reach_twenty_five_cells_and_no_farther() {
     assert_eq!(at("range = 25\n"), "the generation loaded");
     let error = at("range = 26\n");
     assert!(error.contains("skills.toml:") && error.contains("range"), "{error}");
+}
+
+/// Key, client number, level, energy and command to learn it, mana, AG and reach, and who holds it.
+type Row = (&'static str, u8, [u16; 3], [u16; 3], &'static [&'static str]);
+
+const SUPPORT_SKILLS: [Row; 7] = [
+    ("soul_barrier", 16, [0, 408, 0], [70, 22, 6], &["dark_wizard"]),
+    (
+        "defense",
+        18,
+        [0, 0, 0],
+        [30, 0, 0],
+        &["dark_knight", "magic_gladiator"],
+    ),
+    ("heal", 26, [0, 52, 0], [20, 0, 6], &["fairy_elf"]),
+    ("greater_defense", 27, [0, 72, 0], [30, 0, 6], &["fairy_elf"]),
+    ("greater_damage", 28, [0, 92, 0], [40, 0, 6], &["fairy_elf"]),
+    ("greater_fortitude", 48, [120, 0, 0], [22, 24, 0], &["dark_knight"]),
+    (
+        "increase_critical_damage",
+        64,
+        [0, 102, 300],
+        [50, 50, 0],
+        &["dark_lord"],
+    ),
+];
+
+#[test]
+fn every_support_skill_has_the_numbers_and_classes_of_the_table() {
+    let season = season().unwrap();
+    for (key, number, _, costs, holders) in SUPPORT_SKILLS {
+        let skill = season.skills().get(key).expect(key);
+        let allowed: Vec<&str> = season
+            .classes
+            .iter()
+            .filter(|class| skill.allows(&class.key))
+            .map(|class| class.key.0.as_str())
+            .collect();
+
+        assert_eq!(
+            (skill.client.number, [skill.mana, skill.ag, u16::from(skill.range)]),
+            (number, costs),
+            "{key}"
+        );
+        assert!(matches!(skill.action, SkillAction::Support(_)), "{key}");
+        assert_eq!(allowed, holders, "{key}");
+    }
+}
+
+#[test]
+fn the_support_skills_ask_for_their_nominal_requirements() {
+    let season = season().unwrap();
+    for (key, _, [level, energy, command], ..) in SUPPORT_SKILLS {
+        let expected = SkillRequirements {
+            level,
+            energy,
+            command,
+            ..SkillRequirements::default()
+        };
+        assert_eq!(season.skills().get(key).expect(key).requires, expected, "{key}");
+    }
+}
+
+fn divisor(value: u16) -> Option<NonZeroU16> {
+    NonZeroU16::new(value)
+}
+
+fn quantity(terms: Terms) -> Quantity {
+    Quantity {
+        terms,
+        by_class: Vec::new(),
+    }
+}
+
+fn flat(base: u16) -> Quantity {
+    quantity(Terms {
+        base: Some(base),
+        ..Terms::default()
+    })
+}
+
+fn by_energy(base: u16, energy_divisor: u16) -> Quantity {
+    quantity(Terms {
+        base: Some(base),
+        energy_divisor: divisor(energy_divisor),
+        ..Terms::default()
+    })
+}
+
+fn by_level(per_level: u16, energy_divisor: u16) -> Quantity {
+    quantity(Terms {
+        base: Some(per_level),
+        per_skill_level: Some(per_level),
+        energy_divisor: divisor(energy_divisor),
+        ..Terms::default()
+    })
+}
+
+#[test]
+fn the_support_skills_have_the_numbers_of_the_evidence() {
+    let season = season().unwrap();
+    let support = |key| match &season.skills().get(key).expect(key).action {
+        SkillAction::Support(support) => support.clone(),
+        other @ SkillAction::Damage(_) => panic!("{key}: {other:?}"),
+    };
+    let raise = |per_level, energy| Raise {
+        amount: by_level(per_level, energy),
+        seconds: flat(60),
+        class_percents: vec![
+            (ClassKey("dark_knight".to_owned()), 110),
+            (ClassKey("dark_wizard".to_owned()), 90),
+        ],
+    };
+
+    assert_eq!(support("heal"), Support::Heal(by_level(5, 5)));
+    assert_eq!(support("greater_defense"), Support::RaiseDefense(raise(2, 8)));
+    assert_eq!(support("greater_damage"), Support::RaiseDamage(raise(3, 7)));
+    assert_eq!(
+        support("greater_fortitude"),
+        Support::Fortitude(Fortitude {
+            percent: quantity(Terms {
+                base: Some(12),
+                vitality_divisor: divisor(100),
+                energy_divisor: divisor(60),
+                ..Terms::default()
+            }),
+            seconds: by_energy(60, 10),
+        })
+    );
+    assert_eq!(
+        support("soul_barrier"),
+        Support::Barrier(Barrier {
+            percent: quantity(Terms {
+                base: Some(5),
+                agility_divisor: divisor(2000),
+                energy_divisor: divisor(900),
+                ..Terms::default()
+            }),
+            mana_cost_percent: 2,
+            seconds: by_energy(5, 100),
+        })
+    );
+    assert_eq!(
+        support("defense"),
+        Support::Halving(Halving {
+            percent: flat(50),
+            seconds: flat(4),
+        })
+    );
+    assert_eq!(
+        support("increase_critical_damage"),
+        Support::CriticalIncrease(CriticalIncrease {
+            percent: flat(150),
+            seconds: flat(60),
+        })
+    );
+}
+
+/// The message of loading season 1 with one piece of the skill file written another way.
+fn error_with_skill_text(from: &str, to: &str) -> io::Result<String> {
+    error_after("skills.toml", |text| text.replacen(from, to, 1))
+}
+
+#[test]
+fn a_raise_for_an_unknown_class_is_rejected_with_its_line() {
+    let error = error_with_skill_text("dark_knight = 110", "summoner = 110").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("unknown class \"summoner\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_guard_that_adds_damage_is_rejected_with_its_line() {
+    let error = error_with_skill_text("percent = 50,", "percent = 101,").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("percent must not exceed 100"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_critical_increase_that_lowers_the_damage_is_rejected_with_its_line() {
+    let error = error_with_skill_text("percent = 150,", "percent = 99,").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("percent must be at least 100"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_support_that_would_practically_never_end_is_rejected() {
+    let error = error_with_skill_text("seconds = 60\n", "seconds = 65536\n").unwrap();
+    assert!(error.contains("skills.toml:") && error.contains("65536"), "{error}");
+}
+
+#[test]
+fn a_support_that_would_last_nothing_is_rejected_with_its_line() {
+    let error = error_with_skill_text("seconds = 60\n", "seconds = 0\n").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("seconds must not be zero"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_effect_has_to_fit_whom_the_skill_reaches() {
+    let error = error_with_skill_text("kind = \"ally\" }", "kind = \"self\" }").unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("target kind \"ally\""),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_skill_cannot_both_hit_and_help() {
+    let error = error_with_skill_text(
+        "target = { kind = \"ally\" }",
+        "target = { kind = \"ally\" }\ndamage = { school = \"magic\", base = 1 }",
+    )
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:") && error.contains("either damage or one effect"),
+        "{error}"
+    );
+}
+
+// The shields that give it arrive with the equipment data.
+#[test]
+fn no_item_of_the_season_gives_or_teaches_a_support_skill_yet() {
+    let season = season().unwrap();
+    for (key, ..) in SUPPORT_SKILLS {
+        let named = season.items().definitions().any(|item| {
+            item.granted_skill()
+                .or(item.taught_skill())
+                .is_some_and(|skill| skill.0 == key)
+        });
+        assert!(!named, "{key}");
+    }
+}
+
+const GUARD: &str = "percent = 50, seconds = 4";
+
+/// The message of loading season 1 with the numbers of the shield defense written another way.
+fn error_with_guard(numbers: &str) -> io::Result<String> {
+    error_after("skills.toml", |text| {
+        assert!(text.contains(GUARD), "the shield defense is written another way");
+        text.replacen(GUARD, numbers, 1)
+    })
+}
+
+#[test]
+fn a_duration_that_is_zero_at_every_skill_level_is_rejected() {
+    for seconds in [
+        "{ per_skill_level = 0 }",
+        "{ per_skill_level = 1, by_class = { magic_gladiator = { per_skill_level = 0 } } }",
+    ] {
+        let error = error_with_guard(&format!("percent = 50, seconds = {seconds}")).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("seconds must not be zero"),
+            "{seconds}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_guard_that_can_grow_past_the_whole_blow_is_rejected() {
+    for percent in [
+        "{ base = 91, energy_divisor = 1 }",
+        "{ base = 94, per_skill_level = 1 }",
+        "{ base = 50, by_class = { magic_gladiator = { base = 91, energy_divisor = 6553 } } }",
+    ] {
+        let error = error_with_guard(&format!("percent = {percent}, seconds = 4")).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains("percent must not exceed 100"),
+            "{percent}: {error}"
+        );
+    }
+}
+
+// Level 7 and 65,535 energy are the most a support reads.
+#[test]
+fn a_guard_that_grows_up_to_the_whole_blow_is_accepted() {
+    for numbers in [
+        "percent = { base = 93, per_skill_level = 1 }, seconds = { per_skill_level = 1 }",
+        "percent = { base = 91, energy_divisor = 7281 }, seconds = 4",
+    ] {
+        assert_eq!(error_with_guard(numbers).unwrap(), "the generation loaded", "{numbers}");
+    }
+}
+
+const GUARD_CLASSES: &str = "client = { number = 18 }\nclasses = [\"dark_knight\", \"magic_gladiator\"]";
+const CRITICAL_CLASSES: &str = "client = { number = 64 }\nclasses = [\"dark_lord\"]";
+
+/// The message of loading season 1 with no class left for a skill and one of its numbers rewritten.
+fn error_without_classes(classes: &str, (from, to): (&str, &str)) -> io::Result<String> {
+    let (client, _) = classes.split_once('\n').unwrap_or((classes, ""));
+    error_after("skills.toml", |text| {
+        let classless = text.replacen(classes, &format!("{client}\nclasses = []"), 1);
+        assert_ne!(classless, text, "{classes} is not in the file or does not change");
+        assert!(from.is_empty() || classless.contains(from), "{from} is not in the file");
+        classless.replacen(from, to, 1)
+    })
+}
+
+#[test]
+fn a_support_without_classes_still_has_its_common_numbers_checked() {
+    let cases = [
+        (
+            GUARD_CLASSES,
+            (GUARD, "percent = 101, seconds = 4"),
+            "percent must not exceed 100",
+        ),
+        (
+            GUARD_CLASSES,
+            (GUARD, "percent = 50, seconds = 0"),
+            "seconds must not be zero",
+        ),
+        (
+            CRITICAL_CLASSES,
+            ("percent = 150,", "percent = 99,"),
+            "percent must be at least 100",
+        ),
+    ];
+    for (classes, change, problem) in cases {
+        let error = error_without_classes(classes, change).unwrap();
+        assert!(
+            error.contains("skills.toml:") && error.contains(problem),
+            "{change:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_support_can_be_left_without_classes() {
+    for classes in [GUARD_CLASSES, CRITICAL_CLASSES] {
+        let outcome = error_without_classes(classes, ("", "")).unwrap();
+        assert_eq!(outcome, "the generation loaded", "{classes}");
+    }
+}
+
+#[test]
+fn a_common_number_that_every_class_replaces_is_not_checked() {
+    let percent = "{ base = 101, by_class = { dark_knight = { base = 50 }, magic_gladiator = { base = 50 } } }";
+
+    let outcome = error_with_guard(&format!("percent = {percent}, seconds = 4")).unwrap();
+
+    assert_eq!(outcome, "the generation loaded");
 }

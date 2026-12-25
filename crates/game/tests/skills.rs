@@ -4,8 +4,8 @@ use game::ClassKey;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, ItemDefinition, ItemInstance, ItemKey, ItemSkill, OptionKind};
 use game::skills::{
-    ClientSkill, Restored, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillDamage, SkillKey, SkillKind,
-    SkillPlace, SkillRequirements, SkillTarget, worn_skills,
+    ClientSkill, Restored, SkillAction, SkillBook, SkillCatalog, SkillCatalogError, SkillChange, SkillDamage, SkillKey,
+    SkillKind, SkillPlace, SkillRequirements, SkillTarget, worn_skills,
 };
 
 const ENERGY_BALL: &str = "energy_ball";
@@ -32,7 +32,7 @@ fn kind(key: &str, number: u8) -> SkillKind {
             promoted: false,
         }],
         target: SkillTarget::Enemy,
-        damage: SkillDamage::Magic { base: 3, element: None },
+        action: SkillAction::Damage(SkillDamage::Magic { base: 3, element: None }),
     }
 }
 

@@ -486,7 +486,21 @@ pub(crate) fn items_without_the_scroll() -> String {
 }
 
 // No item of season 1 gives these yet: the weapons and the orb of the client table are not in the catalog.
-const WAITING_FOR_THEIR_ITEM: [&str; 6] = ["cyclone", "death_stab", "falling_slash", "lunge", "slash", "uppercut"];
+const WAITING_FOR_THEIR_ITEM: [&str; 13] = [
+    "cyclone",
+    "death_stab",
+    "defense",
+    "falling_slash",
+    "greater_damage",
+    "greater_defense",
+    "greater_fortitude",
+    "heal",
+    "increase_critical_damage",
+    "lunge",
+    "slash",
+    "soul_barrier",
+    "uppercut",
+];
 
 /// The skills that are still waiting for their item, and these besides, in key order.
 fn waiting_and(others: &[&str]) -> Vec<String> {

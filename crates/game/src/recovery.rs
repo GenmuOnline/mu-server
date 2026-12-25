@@ -68,6 +68,10 @@ impl Amount {
         Self::saturated(u128::from(self.0) * u128::from(numerator) / u128::from(denominator))
     }
 
+    pub(crate) fn less(self, cost: Self) -> Self {
+        Self(self.0.saturating_sub(cost.0))
+    }
+
     fn whole(self) -> Self {
         Self::from_units(self.units())
     }
@@ -134,6 +138,13 @@ impl Vitals {
             life: Amount::from_units(life),
             mana: Amount::from_units(mana),
             ag: Amount::from_units(ag),
+        }
+    }
+
+    /// Gives back life up to the maximum; the dead stay dead.
+    pub fn heal(&mut self, amount: u32, life: Pool) {
+        if self.life > Amount::default() {
+            add(&mut self.life, Amount::from_units(amount), life);
         }
     }
 

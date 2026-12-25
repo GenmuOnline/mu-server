@@ -4,8 +4,8 @@ use game::ClassKey;
 use game::inventory::equipment::{EquipmentItem, Wearer};
 use game::items::{ClassRequirement, ClientItem, ItemDefinition, ItemInstance, ItemKey, ItemSkill, Requirements};
 use game::skills::{
-    ClientSkill, Element, LearningRefusal, Restored, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind,
-    SkillPlace, SkillRequirements, SkillTarget, plan_learning,
+    ClientSkill, Element, LearningRefusal, Restored, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey,
+    SkillKind, SkillPlace, SkillRequirements, SkillTarget, plan_learning,
 };
 
 const FIRE_BALL: &str = "fire_ball";
@@ -37,10 +37,10 @@ fn fire_ball() -> SkillKind {
         ag: 0,
         range: 6,
         target: SkillTarget::Enemy,
-        damage: SkillDamage::Magic {
+        action: SkillAction::Damage(SkillDamage::Magic {
             base: 8,
             element: Some(Element::Fire),
-        },
+        }),
     }
 }
 

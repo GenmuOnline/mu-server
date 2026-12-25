@@ -8,9 +8,9 @@ use std::num::NonZeroU16;
 
 use thiserror::Error;
 
-use crate::ClassKey;
 use crate::inventory::equipment::EquipmentItem;
-use crate::items::{ClassRequirement, OptionKind};
+use crate::items::{ClassRequirement, OptionKind, Requirements};
+use crate::{ClassKey, Support};
 
 /// The highest level a skill can have: F3 11 packs it in five bits.
 const HIGHEST_SKILL_LEVEL: u8 = 31;
@@ -39,6 +39,10 @@ pub struct ClientSkill {
 pub enum SkillTarget {
     /// The one enemy the client names.
     Enemy,
+    /// The one player the client names, who may be the caster.
+    Ally,
+    /// Whoever casts it; nobody is chosen.
+    Caster,
     /// The enemies the client lists.
     Listed {
         /// How far from the announced cell each one may be.
@@ -81,6 +85,15 @@ pub enum SkillDamage {
     },
 }
 
+/// What a skill does once cast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillAction {
+    /// Hits monsters.
+    Damage(SkillDamage),
+    /// Helps a player instead of hitting.
+    Support(Support),
+}
+
 /// Final values a character needs to learn a skill; an item's are coefficients instead.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SkillRequirements {
@@ -101,8 +114,45 @@ pub struct SkillRequirements {
 pub struct Terms {
     /// A fixed number.
     pub base: Option<u16>,
+    /// Added once for each level of the skill.
+    pub per_skill_level: Option<u16>,
+    /// Strength per extra point.
+    pub strength_divisor: Option<NonZeroU16>,
+    /// Agility per extra point.
+    pub agility_divisor: Option<NonZeroU16>,
+    /// Vitality per extra point.
+    pub vitality_divisor: Option<NonZeroU16>,
     /// Energy per extra point.
     pub energy_divisor: Option<NonZeroU16>,
+}
+
+impl Terms {
+    /// These terms, with the absent ones taken from `common`.
+    fn over(self, common: Self) -> Self {
+        Self {
+            base: self.base.or(common.base),
+            per_skill_level: self.per_skill_level.or(common.per_skill_level),
+            strength_divisor: self.strength_divisor.or(common.strength_divisor),
+            agility_divisor: self.agility_divisor.or(common.agility_divisor),
+            vitality_divisor: self.vitality_divisor.or(common.vitality_divisor),
+            energy_divisor: self.energy_divisor.or(common.energy_divisor),
+        }
+    }
+
+    pub(crate) fn value(self, stats: Requirements, skill_level: u8) -> u32 {
+        let shares = [
+            (stats.strength, self.strength_divisor),
+            (stats.agility, self.agility_divisor),
+            (stats.vitality, self.vitality_divisor),
+            (stats.energy, self.energy_divisor),
+        ];
+        let grown: u32 = shares
+            .into_iter()
+            .filter_map(|(stat, divisor)| divisor.map(|divisor| u32::from(stat / divisor)))
+            .sum();
+        let levels = u32::from(self.per_skill_level.unwrap_or_default()) * u32::from(skill_level);
+        u32::from(self.base.unwrap_or_default()) + levels + grown
+    }
 }
 
 /// A number that grows with the caster.
@@ -122,17 +172,21 @@ impl Quantity {
             .iter()
             .find(|(changed, _)| changed == class)
             .map_or_else(Terms::default, |&(_, terms)| terms);
-        Terms {
-            base: own.base.or(self.terms.base),
-            energy_divisor: own.energy_divisor.or(self.terms.energy_divisor),
-        }
+        own.over(self.terms)
     }
 
-    /// What a caster of this class and energy gets.
+    /// What a caster of this class gets; each share of a stat is truncated on its own.
+    pub fn value(&self, class: &ClassKey, stats: Requirements, skill_level: u8) -> u32 {
+        self.terms_for(class).value(stats, skill_level)
+    }
+
+    /// What a caster of this class and energy gets, for the terms that only ask for energy.
     pub fn of(&self, class: &ClassKey, energy: u16) -> u32 {
-        let Terms { base, energy_divisor } = self.terms_for(class);
-        let grown = energy_divisor.map_or(0, |divisor| energy / divisor);
-        u32::from(base.unwrap_or_default()) + u32::from(grown)
+        let stats = Requirements {
+            energy,
+            ..Requirements::default()
+        };
+        self.value(class, stats, 0)
     }
 }
 
@@ -155,8 +209,8 @@ pub struct SkillKind {
     pub range: u8,
     /// Whom it reaches.
     pub target: SkillTarget,
-    /// What it hits with.
-    pub damage: SkillDamage,
+    /// What it does.
+    pub action: SkillAction,
 }
 
 impl SkillKind {

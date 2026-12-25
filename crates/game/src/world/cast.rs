@@ -8,7 +8,7 @@ use super::combat::{Aim, Blow};
 use super::{AttackJudges, AttackRefusal, ClassKey, MonsterTarget, PlayerId, World};
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
-use crate::skills::{SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
+use crate::skills::{SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
 use crate::{AttackOutcome, Attacker, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit};
 
 const TENTHS_PER_CELL: u8 = 10;
@@ -93,6 +93,9 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
         let Admitted { aim, force, paid } = self.admit_cast(cast, caster, judges.pace)?;
+        if let Some(player) = self.player_mut(cast.player) {
+            player.buffs.end_guard();
+        }
         let mut attack =
             resolve_skill_hit(caster.attacker, force, aim.defender, judges.dice).map_err(AttackRefusal::from)?;
         attack.pace = aim.pace;
@@ -136,7 +139,7 @@ impl World {
             return Err(AttackRefusal::AttackerDead.into());
         }
         let (at, aim) = self.aim_at(cast.target)?;
-        let skill = caster.targeted(cast.skill)?;
+        let (skill, damage) = caster.targeted(cast.skill)?;
         let (number, map) = self.map_of_player(cast.player)?;
         let class = map
             .players
@@ -144,7 +147,7 @@ impl World {
             .map(|player| &player.class)
             .filter(|class| skill.allows(class))
             .ok_or(CastRefusal::WrongClass)?;
-        let force = caster.force(skill, class)?;
+        let force = caster.force(damage, class)?;
         caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
         let reach = skill.range.saturating_mul(TENTHS_PER_CELL);
         map.check_aim(number == at, cast.player, aim, reach)?;
@@ -179,8 +182,8 @@ impl World {
 
 impl<'a> Caster<'a> {
     /// A weapon skill hits with the hands whatever the class; a magic one uses the magic count if there is one.
-    fn force(&self, skill: &SkillKind, class: &ClassKey) -> Result<SkillForce, CastRefusal> {
-        Ok(match &skill.damage {
+    fn force(&self, damage: &SkillDamage, class: &ClassKey) -> Result<SkillForce, CastRefusal> {
+        Ok(match damage {
             SkillDamage::Weapon { percent, .. } => SkillForce::Hands {
                 percent: percent.of(class, self.energy),
             },
@@ -192,7 +195,7 @@ impl<'a> Caster<'a> {
         })
     }
 
-    fn targeted(&self, key: &SkillKey) -> Result<&'a SkillKind, CastRefusal> {
+    fn targeted(&self, key: &SkillKey) -> Result<(&'a SkillKind, &'a SkillDamage), CastRefusal> {
         let skill = self
             .book
             .listed()
@@ -201,9 +204,9 @@ impl<'a> Caster<'a> {
             .then(|| self.skills.get(&key.0))
             .flatten()
             .ok_or(CastRefusal::UnknownSkill)?;
-        match skill.target {
-            SkillTarget::Enemy => Ok(skill),
-            SkillTarget::Listed { .. } => Err(CastRefusal::NotTargeted),
+        match (skill.target, &skill.action) {
+            (SkillTarget::Enemy, SkillAction::Damage(damage)) => Ok((skill, damage)),
+            _ => Err(CastRefusal::NotTargeted),
         }
     }
 }

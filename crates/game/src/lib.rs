@@ -35,6 +35,7 @@ pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
 pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
+pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
     Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
@@ -64,8 +65,9 @@ pub use vault::{
 pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
-    Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast, CastOutcome, CastRefusal, Caster, ClassKey, EnterError,
-    ExperienceAnswer, ExperienceWaiting, Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId,
-    KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlayerId,
-    RelocateError, Settlement, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal, SwingPace, Victim, World,
+    Aid, Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast, CastOutcome, CastRefusal, Caster, ClassKey,
+    EnterError, ExperienceAnswer, ExperienceWaiting, Finisher, GroundDropReservation, GroundPickupReservation, Kill,
+    KillId, KillRates, Location, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth,
+    PlayerId, RelocateError, Settlement, ShareMode, SpawnError, Strike, StrikeOutcome, StrikeRefusal, SupportCast,
+    SupportRefusal, SwingPace, Victim, World,
 };

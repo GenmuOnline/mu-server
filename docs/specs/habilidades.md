@@ -12,7 +12,7 @@ En `e42459b` no hay habilidades. Un ejemplar puede traer la opción de habilidad
 
 | Pieza | Qué traen las ramas | A implementar |
 |---|---|---|
-| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. Las tres de la tarea 20 (E1, #190) y las seis de la tarea 22 ya están en el formato nuevo | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
+| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. Las tres de la tarea 20 (E1, #190), las seis de la tarea 22 y las [siete de soporte de la 24](#lo-que-trae-la-tarea-24) ya están en el formato nuevo | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
 | Las otras trece | Nada | [Cada una con la regla que necesita](#las-trece-que-todavía-no-tienen-rama) |
 | Habilidades aprendidas | La tabla `character_skills`, [por clave](#habilidades-aprendidas) (E1, #190) | La revisión publicada contra la que se comprueban las claves (P1, P2) |
 | Aprender con un pergamino o un orbe | Sí (tarea 21), con `teaches_skill` separado de `grants_skill` (E2) | Los pergaminos y orbes de las demás habilidades |
@@ -184,6 +184,7 @@ Una cantidad suma los términos que traiga. Un número suelto vale como `base`.
 - **El porcentaje de un arma tiene que pegar.** Cada clase de la habilidad tiene que sacar más de 0 con la energía con la que empieza. El requisito de energía no cuenta: [solo se mira al aprender](#los-requisitos-en-un-solo-lugar). Un `by_class` de otra clase también es un error.
 - **El redondeo es de cada efecto y está en Rust.** La defensa que suma la elfa corta la parte de la energía, y el daño conserva la fracción hasta el final. La rama de la tarea 24 ya lo hace así.
 - **No es un lenguaje de fórmulas.** Una cuenta que no entre en esta suma es una regla nueva, en Rust.
+- **Un porcentaje de arma solo admite `base` y `energy_divisor` por ahora,** porque un lanzamiento solo trae la energía. Los otros términos son un error al cargar. Los [efectos de soporte](#lo-que-trae-la-tarea-24) los admiten todos.
 
 Estos son los números de cada efecto. Salen de la evidencia y no del cliente, que no los trae en su tabla.
 
@@ -308,7 +309,7 @@ Según la tabla del cliente, por grupo y número. Es el dato de `grants_skill`.
 | `fire_breath` | Horn of Dinorant (13, 3) |
 | `earthshake` | Dark Horse (13, 4) |
 
-La rama de la tarea 24 reconoce el escudo por su número: grupo 6 desde el 4. El cliente se la da a los escudos 4 a 13 y no a los 14 a 16. Con `grants_skill = "defense"` en esos diez, la regla por número sobra.
+El escudo se reconoce por su `grants_skill = "defense"` y la opción de habilidad, sin mirar su número. El cliente se la da a los escudos 4 a 13 y no a los 14 a 16. Ninguno de esos diez está todavía en el catálogo, así que hoy nadie la recibe.
 
 ### El Dark Lord
 
@@ -321,6 +322,17 @@ La rama de la tarea 24 reconoce el escudo por su número: grupo 6 desde el 4. El
 En el juego, un Dark Lord puede llevar un escudo o un arma con habilidad. La pieza funciona, y su habilidad no aparece en la lista.
 
 **Fire Ball es el caso contrario.** MyDll le permite al Dark Lord tenerla y el cliente no lo marca. La rama de la tarea 20 lo incluye y se conserva, con ese motivo escrito. Hoy no cambia nada en el juego, porque el pergamino es de Dark Wizard y Magic Gladiator y nadie más puede aprenderla. La misma lectura de MyDll alcanza a la 2, 3, 5, 6 y 7, y ahí las ramas no lo suman. No hace falta: tampoco podría aprenderlas.
+
+### Lo que trae la tarea 24
+
+Son siete: `heal`, `greater_defense`, `greater_damage`, `greater_fortitude`, `soul_barrier`, `defense` e `increase_critical_damage`. Llegan los datos y las reglas del mundo: quién puede recibirlas, qué dan y cuánto duran (`World::support`).
+
+- **Ningún jugador puede lanzarlas todavía.** La sesión, los paquetes y el cobro de maná y AG no están. `World::support` no comprueba el alcance, ni que quien lanza tenga la habilidad.
+- **Ningún ítem las enseña ni las otorga,** así que el arranque avisa por las siete.
+- **Un efecto por habilidad, y sin daño a la vez.** `heal`, `raise_defense` y `raise_damage` piden `target = ally`. Los otros cuatro piden `self` hasta que haya grupos.
+- **Un nivel de habilidad de más de 7 cuenta como 0** (F101).
+- **Al cargar se mira lo máximo que pueden dar las duraciones y el porcentaje de `reduce_damage`,** por clase: nivel de habilidad 7 y cada atributo en 65.535. Una duración que aun así da 0 es un error. Si la habilidad no tiene clases, se miran los términos comunes.
+- **El porcentaje de `reduce_damage` no puede pasar de 100** con esos mismos máximos, aunque crezca con el nivel o un atributo.
 
 ### Las trece que todavía no tienen rama
 

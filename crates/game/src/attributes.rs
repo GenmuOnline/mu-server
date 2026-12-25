@@ -117,6 +117,8 @@ pub struct CombatAttributes {
     pub damage_reduction: u32,
     /// Percentage of received damage returned to the attacker.
     pub damage_reflect: u32,
+    /// Flat damage added after defense by the buffs that are active.
+    pub damage_bonus: u32,
     /// Ice, poison, lightning and fire resistance.
     pub resistances: [u8; 4],
     /// Worn items that replace a basic swing with a skill.
@@ -180,6 +182,7 @@ impl CombatAttributes {
             excellent_rate: excellent.rate,
             damage_reduction: armor.damage_reduction,
             damage_reflect: armor.damage_reflect,
+            damage_bonus: 0,
             resistances: resistances(&gear),
             substitutions: substitutions(&gear),
             max_health: max_health.min(f32::from(RESOURCE_LIMIT)),
@@ -196,8 +199,7 @@ impl CombatAttributes {
         Wizardry {
             damage: DamageRange { min, max },
             rise: self.magic_rise,
-            // No drink or effect grants it yet.
-            bonus: 0,
+            bonus: self.damage_bonus,
         }
     }
 }
@@ -235,7 +237,7 @@ impl ClassCombat {
 }
 
 /// Truncates a nonnegative number, saturating at `u32::MAX`.
-fn truncate_to_u32(value: f64) -> u32 {
+pub(crate) fn truncate_to_u32(value: f64) -> u32 {
     if value < 1.0 {
         return 0;
     }

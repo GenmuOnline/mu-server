@@ -6,8 +6,8 @@ use std::{fmt, io};
 use game::ClassKey;
 use game::items::ClassRequirement;
 use game::skills::{
-    ClientSkill, Element, Quantity, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillRequirements, SkillTarget,
-    Terms,
+    ClientSkill, Element, Quantity, SkillAction, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillRequirements,
+    SkillTarget, Terms,
 };
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{self, MapAccess, Unexpected, Visitor};
@@ -17,6 +17,10 @@ use toml::Spanned;
 use crate::requirements;
 use crate::vip::valid_key;
 use crate::{ClassData, ContentError, FileError, Source};
+
+mod effects;
+
+use effects::{EffectRecord, Reading};
 
 // 1.02i keeps 20 places (F86); the client counts 64 and the message could carry 83.
 const MOST_PLACES: u8 = 20;
@@ -52,7 +56,9 @@ struct SkillRecord {
     #[serde(default)]
     range: u8,
     target: TargetRecord,
-    damage: DamageRecord,
+    damage: Option<DamageRecord>,
+    #[serde(default)]
+    effects: Vec<EffectRecord>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -82,7 +88,12 @@ struct CostRecord {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum TargetRecord {
     Enemy {},
-    Listed { radius: u8 },
+    Ally {},
+    #[serde(rename = "self")]
+    Caster {},
+    Listed {
+        radius: u8,
+    },
 }
 
 #[derive(Deserialize)]
@@ -138,6 +149,10 @@ impl<'de> Visitor<'de> for QuantityVisitor {
 #[serde(deny_unknown_fields)]
 struct QuantityTerms {
     base: Option<u16>,
+    per_skill_level: Option<u16>,
+    strength_divisor: Option<NonZeroU16>,
+    agility_divisor: Option<NonZeroU16>,
+    vitality_divisor: Option<NonZeroU16>,
     energy_divisor: Option<NonZeroU16>,
     #[serde(default)]
     by_class: BTreeMap<String, TermsRecord>,
@@ -147,6 +162,10 @@ struct QuantityTerms {
 #[serde(deny_unknown_fields)]
 struct TermsRecord {
     base: Option<u16>,
+    per_skill_level: Option<u16>,
+    strength_divisor: Option<NonZeroU16>,
+    agility_divisor: Option<NonZeroU16>,
+    vitality_divisor: Option<NonZeroU16>,
     energy_divisor: Option<NonZeroU16>,
 }
 
@@ -196,7 +215,13 @@ pub(crate) fn load(content: &Path, classes: &[ClassData]) -> Result<Skills, Cont
 
 /// Why the server cannot use a skill that reads well.
 fn unsupported(skill: &SkillKind, classes: &[ClassData]) -> Option<String> {
-    match &skill.damage {
+    let SkillAction::Damage(damage) = &skill.action else {
+        return None;
+    };
+    if matches!(skill.target, SkillTarget::Ally | SkillTarget::Caster) {
+        return Some("damage cannot take a player as its target".to_owned());
+    }
+    match damage {
         SkillDamage::Bow { .. } if skill.target == SkillTarget::Enemy => {
             Some("a bow skill cannot take a single enemy target, because a cast spends no arrow yet".to_owned())
         }
@@ -207,42 +232,91 @@ fn unsupported(skill: &SkillKind, classes: &[ClassData]) -> Option<String> {
 
 /// Only the classes of the skill change the terms, and each one hits with the energy it starts with.
 fn unusable_percent(percent: &Quantity, admitted: &[ClassRequirement], classes: &[ClassData]) -> Option<String> {
-    let admits = |changed: &ClassKey| admitted.iter().any(|class| class.key == *changed);
-    if let Some((stranger, _)) = percent.by_class.iter().find(|(changed, _)| !admits(changed)) {
-        return Some(format!(
-            "percent changes for {:?}, which cannot use the skill",
-            stranger.0
-        ));
+    if let Some(problem) = unusable_terms("percent", percent, admitted) {
+        return Some(problem);
     }
-    if let Some((idle, _)) = percent.by_class.iter().find(|(_, terms)| *terms == Terms::default()) {
-        return Some(format!("percent changes no term for {:?}", idle.0));
+    // A cast of a weapon skill only brings the energy of the caster.
+    let energy_only = |terms: Terms| {
+        let Terms {
+            base, energy_divisor, ..
+        } = terms;
+        terms
+            == Terms {
+                base,
+                energy_divisor,
+                ..Terms::default()
+            }
+    };
+    let changed = percent.by_class.iter().map(|&(_, terms)| terms);
+    if !std::iter::once(percent.terms).chain(changed).all(energy_only) {
+        return Some("percent only takes base and energy_divisor".to_owned());
     }
     // A requirement is only checked on learning, so it guarantees no energy to whoever casts.
+    let admits = |class: &ClassKey| admitted.iter().any(|admitted| admitted.key == *class);
     let empty = classes
         .iter()
         .find(|class| admits(&class.key) && percent.of(&class.key, class.energy) == 0)?;
     Some(format!("percent adds nothing for {:?}", empty.key.0))
 }
 
+/// A change per class has to name a class of the skill and change something.
+fn unusable_terms(field: &str, quantity: &Quantity, admitted: &[ClassRequirement]) -> Option<String> {
+    let admits = |changed: &ClassKey| admitted.iter().any(|class| class.key == *changed);
+    if let Some((stranger, _)) = quantity.by_class.iter().find(|(changed, _)| !admits(changed)) {
+        return Some(format!(
+            "{field} changes for {:?}, which cannot use the skill",
+            stranger.0
+        ));
+    }
+    let (idle, _) = quantity.by_class.iter().find(|(_, terms)| *terms == Terms::default())?;
+    Some(format!("{field} changes no term for {:?}", idle.0))
+}
+
 impl SkillRecord {
     fn kind(&self, source: &Source, classes: &[ClassData], key: &str) -> Result<SkillKind, ContentError> {
+        let admitted = requirements::resolve_names(source, classes, &self.classes)?;
+        let action = self.action(source, classes, &admitted, key)?;
         Ok(SkillKind {
             key: SkillKey(key.to_owned()),
             client: ClientSkill {
                 number: self.client.get_ref().number,
             },
-            classes: requirements::resolve_names(source, classes, &self.classes)?,
+            classes: admitted,
             requires: self.requires.into(),
             mana: self.cost.mana,
             ag: self.cost.ag,
             range: self.range,
             target: self.target.into(),
-            damage: self.damage(source, classes)?,
+            action,
         })
     }
 
-    fn damage(&self, source: &Source, classes: &[ClassData]) -> Result<SkillDamage, ContentError> {
-        Ok(match &self.damage {
+    /// A skill either hits or has one effect.
+    fn action(
+        &self,
+        source: &Source,
+        classes: &[ClassData],
+        admitted: &[ClassRequirement],
+        key: &str,
+    ) -> Result<SkillAction, ContentError> {
+        let wrong = |problem: String| source.wrong(&self.client, format!("skill {key:?}: {problem}"));
+        match (&self.damage, self.effects.as_slice()) {
+            (Some(damage), []) => Ok(SkillAction::Damage(self.damage(damage, source, classes)?)),
+            (None, [effect]) => Reading { classes, admitted }
+                .support(effect, self.target.into())
+                .map(SkillAction::Support)
+                .map_err(wrong),
+            _ => Err(wrong("needs either damage or one effect".to_owned())),
+        }
+    }
+
+    fn damage(
+        &self,
+        damage: &DamageRecord,
+        source: &Source,
+        classes: &[ClassData],
+    ) -> Result<SkillDamage, ContentError> {
+        Ok(match damage {
             &DamageRecord::Magic { base, element } => SkillDamage::Magic {
                 base,
                 element: element.map(Element::from),
@@ -273,18 +347,36 @@ impl QuantityTerms {
                 Ok((class.key.clone(), Terms::from(*terms)))
             })
             .collect::<Result<Vec<(ClassKey, Terms)>, &str>>()?;
-        let terms = Terms {
+        let terms = Terms::from(TermsRecord {
             base: self.base,
+            per_skill_level: self.per_skill_level,
+            strength_divisor: self.strength_divisor,
+            agility_divisor: self.agility_divisor,
+            vitality_divisor: self.vitality_divisor,
             energy_divisor: self.energy_divisor,
-        };
+        });
         Ok(Quantity { terms, by_class })
     }
 }
 
 impl From<TermsRecord> for Terms {
     fn from(value: TermsRecord) -> Self {
-        let TermsRecord { base, energy_divisor } = value;
-        Self { base, energy_divisor }
+        let TermsRecord {
+            base,
+            per_skill_level,
+            strength_divisor,
+            agility_divisor,
+            vitality_divisor,
+            energy_divisor,
+        } = value;
+        Self {
+            base,
+            per_skill_level,
+            strength_divisor,
+            agility_divisor,
+            vitality_divisor,
+            energy_divisor,
+        }
     }
 }
 
@@ -311,6 +403,8 @@ impl From<TargetRecord> for SkillTarget {
     fn from(value: TargetRecord) -> Self {
         match value {
             TargetRecord::Enemy {} => Self::Enemy,
+            TargetRecord::Ally {} => Self::Ally,
+            TargetRecord::Caster {} => Self::Caster,
             TargetRecord::Listed { radius } => Self::Listed { radius },
         }
     }

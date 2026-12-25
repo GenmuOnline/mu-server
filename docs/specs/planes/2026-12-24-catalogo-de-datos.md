@@ -213,6 +213,8 @@ Un pull request por rama. Cada una escribe sus habilidades en el formato nuevo y
 
 La rama de la 22 ya escribe en el formato nuevo `falling_slash`, `lunge`, `uppercut`, `cyclone`, `slash` y `death_stab`, este sin daño base, con su porcentaje en la [forma común](../habilidades.md#cantidades). Ningún ítem del catálogo las da todavía, así que el arranque avisa por las seis. Como un lanzamiento todavía no gasta flechas, `bow` con `enemy` es un error al cargar. Eso no cierra la tarea 22: siguen pendientes las seis habilidades y los efectos de [más arriba](#las-ramas-en-curso), y las ramas 23 a 25.
 
+La rama de la 24 escribe en el formato nuevo sus [siete habilidades de soporte](../habilidades.md#lo-que-trae-la-tarea-24), con las correcciones de la tabla. Fire Ball ya venía de `main`. Trae los datos y las reglas del mundo, no la sesión ni la red, así que no cierra la tarea 24. Ningún ítem las da, y el arranque avisa por las siete además de las seis de la 22.
+
 - [ ] Las pruebas de daño, área, mejoras, invocación y traslado dan las mismas cuentas, salvo en los valores de esta tabla.
 - [ ] Con las cinco integradas, `skills.toml` tiene 41 habilidades y cada número coincide con [la tabla](../habilidades.md#la-tabla-de-habilidades).
 - [ ] `just spot-check` pasa con las 23 especies de la rama de invocaciones, que ya adaptó sus dos pruebas del editor. La integración continua no corre ese control.
