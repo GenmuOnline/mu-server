@@ -829,22 +829,24 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 **Archivos.** `crates/game/src/world/area.rs`, `crates/game/tests/area.rs` y `protocols/custom-1.02.09/game/{area-skill.toml,area-skill-shown.toml,area-skill-hits.toml}`.
 
-**Avance.** La rama incluye el catálogo, los mensajes y las reglas de `World`. La sesión todavía ignora los anuncios y las listas. El alcance limita la distancia del lanzador a la celda anunciada. Desde esa celda se mide el radio de daño. El último anuncio aceptado para ese jugador fija la habilidad y el inicio de la ventana. Una lista con hora anterior se descarta sin consumir cupo. Cada entrada válida cuenta incluso si repite el blanco. Cambiar de mapa o morir cierra la ventana. Un teletransporte en el mismo mapa la conserva.
+**En juego.** La sesión recibe los anuncios y las listas en la misma cola que los ataques. Al aceptar el anuncio, el lanzador recibe los recursos restantes (`27`) y tanto él como los observadores reciben la animación (`1E`). El alcance limita la distancia del lanzador a la celda anunciada. Desde esa celda se mide el radio de daño. El último anuncio aceptado para ese jugador fija la habilidad y el inicio de la ventana. Una lista con hora anterior se descarta sin consumir cupo. Cada entrada válida cuenta incluso si repite el blanco. Cambiar de mapa o morir cierra la ventana. Un teletransporte en el mismo mapa la conserva.
 
 **Pendiente.** Falta comprobar si la clave del anuncio (`magic_key`) y la tanda de la lista (`batch`) identifican el mismo lanzamiento. [F93](../evidencia/etapa-4.md#habilidades) solo documenta el uso del serial para la velocidad de Triple Shot. Por ahora una lista vieja que llega después de otro anuncio de la misma habilidad puede contar para el nuevo. El cliente arma la lista [P23](../evidencia/etapa-4.md#paquetes) con tres bytes por blanco. Falta confirmar el largo cifrado con una captura. La prueba de sesión cubre listas de cero a cinco blancos. Si el largo es inválido, la sesión [cierra la conexión](../../differences.md) como en los demás mensajes de combate.
 
 **Interfaz.** El cliente anuncia la habilidad. Hay dos mecánicas, como en el 1.02i ([F91](../evidencia/etapa-4.md#habilidades)):
 
 - **El servidor elige** en las habilidades 38 a 42, 56 y 65. Al recibir el anuncio toma los monstruos vivos, del mismo mapa y en la vista, con `dx² + dy² ≤ radio²` desde la celda anunciada, y da un golpe a cada uno en esa vuelta. El radio es 4 para 38, 39, 41, 42 y 65, 5 para 56 y 10 para 40. No hay tope de blancos. El cliente no manda lista y una lista para estas habilidades se ignora.
-- **El cliente lista** en las demás: después del anuncio manda la lista de blancos.
+- **El cliente lista** en las demás. Para `listed` manda primero el anuncio de área. Para `enemy_then_listed` empieza con un golpe dirigido a un monstruo. En ambos casos el servidor comprueba los blancos de las listas siguientes.
 
-`World::cast_area(player, skill, cell, now)` cobra una vez y, en las que lista el cliente, abre una ventana con su número de serie. `World::area_hits(hits: AreaHits, now, dice)` resuelve cada golpe de la lista. `AreaHits` reúne jugador, serie y blancos. Las dos mecánicas usan la cuenta de la tarea 22.
+[`World::cast_area`](../../../crates/game/src/world/area.rs) cobra una vez. Para las habilidades con lista, el mundo recuerda la habilidad, la celda y el instante del lanzamiento. `World::area_hits` comprueba cada entrada sin volver a cobrar. Las dos mecánicas usan la cuenta de la tarea 22.
 
-- [ ] Los bytes del anuncio salen de la captura, que trae tres `A6` cuyo primer dato es `0x29`. La tarea 1 confirma que ese byte es el número de la habilidad, la 41.
-- [ ] Con solo el anuncio de Twisting Slash (41) y dos monstruos dentro del radio 4, los dos reciben un golpe y el costo se cobra una vez. Un monstruo en (4,1) desde la celda anunciada queda fuera y uno en (4,0), dentro.
-- [ ] En las que lista el cliente, cada blanco tiene que estar en la vista, vivo y dentro del alcance desde la celda anunciada. Los que no cumplen no reciben daño y los demás sí.
-- [ ] Sin tope por blanco: cada entrada válida es un golpe, aunque el blanco se repita. Se conservan el anuncio y los límites de tiempo, listas y entradas del perfil. Es una diferencia deliberada que se registra en [differences.md](../../differences.md) con su prueba.
-- [ ] Una lista sin anuncio previo o con una serie vencida se ignora.
+Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/area_skills.rs) usan Twisting Slash y Evil Spirit ya aprendidas y Triple Shot otorgada por un arco. La incorporación de los orbes y pergaminos al catálogo corresponde a [E9](2026-12-24-catalogo-de-datos.md#e9-los-datos).
+
+- [x] Los bytes del anuncio salen de la captura, que trae tres `A6` cuyo primer dato es `0x29`. La tarea 1 confirma que ese byte es el número de la habilidad, la 41.
+- [x] Con solo el anuncio de Twisting Slash (41) y dos monstruos dentro del radio 4, los dos reciben un golpe y el costo se cobra una vez. Un monstruo en (4,1) desde la celda anunciada queda fuera y uno en (4,0), dentro.
+- [x] En las que lista el cliente, cada blanco tiene que estar en la vista, vivo y dentro del alcance desde la celda anunciada. Los que no cumplen no reciben daño y los demás sí.
+- [x] Sin tope por blanco: cada entrada válida es un golpe, aunque el blanco se repita. Se conservan el anuncio y los límites de tiempo, listas y entradas del perfil. Es una diferencia deliberada que se registra en [differences.md](../../differences.md) con su prueba.
+- [x] Una lista sin anuncio previo o con una serie vencida se ignora.
 
 ### 24. Aplicar mejoras y curación
 

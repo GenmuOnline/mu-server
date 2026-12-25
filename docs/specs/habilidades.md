@@ -413,7 +413,9 @@ Si hay dudas sobre la selección o quedan puntos sin confirmar, antes de recuper
 
 ### Usar
 
-La traen las tareas 22 a 25. Cambian de dónde leen los números, no lo que hacen: quién puede lanzarla, qué se cobra, cuándo y qué recibe cada blanco siguen siendo reglas de Rust. Sin maná o sin AG no hay efecto ni cobro. Un arma sin durabilidad conserva su habilidad y aporta 0 de daño, como en el original. Un arco sin flechas también sigue al original: el uso se cobra y no hace daño (`mu-server-repack-research-102i` `7253ea15`, `gameserver/ghidra/out/all/00456687.c:56–88`, `00457b30.c:13–32`). El modelo de combate de la tarea 23 cobra el uso con el carcaj vacío y rechaza sin costo el intento de disparar sin arco ni ballesta. Falta que la sesión le pase el estado del arma y la munición.
+La traen las tareas 22 a 25. Cambian de dónde leen los números, no lo que hacen: quién puede lanzarla, qué se cobra, cuándo y qué recibe cada blanco siguen siendo reglas de Rust. Sin maná o sin AG no hay efecto ni cobro. Un arma sin durabilidad conserva su habilidad y aporta 0 de daño, como en el original. Un arco sin flechas también sigue al original: el uso se cobra y no hace daño (`mu-server-repack-research-102i` `7253ea15`, `gameserver/ghidra/out/all/00456687.c:56–88`, `00457b30.c:13–32`). El modelo de combate de la tarea 23 cobra el uso con el carcaj vacío y rechaza sin costo el intento de disparar sin arco ni ballesta. La sesión comprueba el arma y la munición equipadas. Un disparo aceptado gasta una sola flecha o un solo virote aunque después lleguen varias listas. Las listas que se pagaron con la última unidad siguen siendo válidas si el personaje mantiene la habilidad y un arma compatible.
+
+El mundo espera a que el inventario confirme el gasto antes de aplicar el disparo. Si el blanco deja de ser válido o el lanzador entra en una zona segura mientras se guarda la flecha, la flecha ya se gastó. En ese caso no se cobra maná ni AG, no se aplica daño y no se abre otra ventana.
 
 ## En la base
 
