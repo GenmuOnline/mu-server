@@ -301,7 +301,7 @@ async fn a_kill_by_a_skill_raises_one_level_that_is_saved_and_keeps_the_skill(po
     assert!(gained.experience > 0 && gained.damage > 0, "{gained:?}");
     wizard
         .client
-        .expect_none_of(&[0x16, 0xf3], Duration::from_millis(300))
+        .expect_none_of(&[0x16, 0x19, 0x27, 0xf3], Duration::from_millis(400))
         .await;
     let saved = tokio::time::timeout(WAIT, async {
         while stored(&pool).await != (2, 100, 5) {
