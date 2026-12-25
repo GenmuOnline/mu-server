@@ -12,13 +12,14 @@ use protocol::profiles::custom_1_02_09::game::{
     DropItem, DropItemResult, EnterWorld, EquipmentShown, ExperienceGained, GroundItemsAppear, GroundItemsAppearItem,
     GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
     Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow,
-    NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PickUpItem, Ping, PingReply,
-    PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult, Respawn,
-    SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillCancelled, SkillShown,
-    SummonLife, SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult, TradeCancel,
-    TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen,
-    TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
-    VaultZenResult, Walk, read,
+    NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PartyAnswer, PartyEnded,
+    PartyInvitation, PartyLeave, PartyList, PartyListMember, PartyListRequest, PartyRequest, PartyResult, PickUpItem,
+    Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult,
+    Respawn, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillCancelled,
+    SkillShown, SummonLife, SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult,
+    TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove,
+    TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult,
+    VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -2002,6 +2003,269 @@ fn objects_disappear_example_1_writes_as_its_bytes() {
         objects: vec![ObjectsDisappearObject { key: 750 }],
     };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x14, 0x01, 0x02, 0xee]);
+}
+
+#[test]
+fn party_answer_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x06, 0x41, 0x01, 0x12, 0x34]).unwrap();
+    assert_eq!(
+        PartyAnswer::read(&packet),
+        Ok(Some(PartyAnswer {
+            answer: 1,
+            inviter: 4660
+        }))
+    );
+}
+
+#[test]
+fn party_answer_example_1_writes_as_its_bytes() {
+    let value = PartyAnswer {
+        answer: 1,
+        inviter: 4660,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x06, 0x41, 0x01, 0x12, 0x34]);
+}
+
+#[test]
+fn party_answer_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x06, 0x41, 0x01, 0x12, 0x34]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::PartyAnswer(PartyAnswer {
+            answer: 1,
+            inviter: 4660
+        })))
+    );
+}
+
+#[test]
+fn party_answer_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x06, 0x41, 0x00, 0x12, 0x34]).unwrap();
+    assert_eq!(
+        PartyAnswer::read(&packet),
+        Ok(Some(PartyAnswer {
+            answer: 0,
+            inviter: 4660
+        }))
+    );
+}
+
+#[test]
+fn party_answer_example_2_writes_as_its_bytes() {
+    let value = PartyAnswer {
+        answer: 0,
+        inviter: 4660,
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x06, 0x41, 0x00, 0x12, 0x34]);
+}
+
+#[test]
+fn party_answer_example_2_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x06, 0x41, 0x00, 0x12, 0x34]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::PartyAnswer(PartyAnswer {
+            answer: 0,
+            inviter: 4660
+        })))
+    );
+}
+
+#[test]
+fn party_ended_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x03, 0x43]).unwrap();
+    assert_eq!(PartyEnded::read(&packet), Ok(Some(PartyEnded)));
+}
+
+#[test]
+fn party_ended_example_1_writes_as_its_bytes() {
+    let value = PartyEnded;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x43]);
+}
+
+#[test]
+fn party_invitation_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x40, 0x12, 0x34]).unwrap();
+    assert_eq!(
+        PartyInvitation::read(&packet),
+        Ok(Some(PartyInvitation { inviter: 4660 }))
+    );
+}
+
+#[test]
+fn party_invitation_example_1_writes_as_its_bytes() {
+    let value = PartyInvitation { inviter: 4660 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x40, 0x12, 0x34]);
+}
+
+#[test]
+fn party_leave_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0x43, 0x03]).unwrap();
+    assert_eq!(PartyLeave::read(&packet), Ok(Some(PartyLeave { slot: 3 })));
+}
+
+#[test]
+fn party_leave_example_1_writes_as_its_bytes() {
+    let value = PartyLeave { slot: 3 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x43, 0x03]);
+}
+
+#[test]
+fn party_leave_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x04, 0x43, 0x03]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::PartyLeave(PartyLeave { slot: 3 })))
+    );
+}
+
+#[test]
+fn party_list_request_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x03, 0x42]).unwrap();
+    assert_eq!(PartyListRequest::read(&packet), Ok(Some(PartyListRequest)));
+}
+
+#[test]
+fn party_list_request_example_1_writes_as_its_bytes() {
+    let value = PartyListRequest;
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x03, 0x42]);
+}
+
+#[test]
+fn party_list_request_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc1, 0x03, 0x42]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::PartyListRequest(PartyListRequest)))
+    );
+}
+
+#[test]
+fn party_list_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x42, 0x00, 0x00]).unwrap();
+    assert_eq!(
+        PartyList::read(&packet, TextEncoding::Ascii),
+        Ok(Some(PartyList {
+            result: 0,
+            members: vec![]
+        }))
+    );
+}
+
+#[test]
+fn party_list_example_1_writes_as_its_bytes() {
+    let value = PartyList {
+        result: 0,
+        members: vec![],
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [0xc1, 0x05, 0x42, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn party_list_example_2_reads_as_its_value() {
+    let packet = packet_of(&[
+        0xc1, 0x35, 0x42, 0x01, 0x02, 0x41, 0x6c, 0x69, 0x63, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7d,
+        0x6e, 0x00, 0x00, 0x2c, 0x01, 0x00, 0x00, 0x90, 0x01, 0x00, 0x00, 0x42, 0x6f, 0x62, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x03, 0x02, 0x64, 0x65, 0x00, 0x00, 0xa0, 0x86, 0x01, 0x00, 0xa1, 0x86, 0x01, 0x00,
+    ])
+    .unwrap();
+    assert_eq!(
+        PartyList::read(&packet, TextEncoding::Ascii),
+        Ok(Some(PartyList {
+            result: 1,
+            members: vec![
+                PartyListMember {
+                    name: "Alice".to_owned(),
+                    slot: 0,
+                    map: 0,
+                    x: 125,
+                    y: 110,
+                    life: 300,
+                    maximum_life: 400
+                },
+                PartyListMember {
+                    name: "Bob".to_owned(),
+                    slot: 3,
+                    map: 2,
+                    x: 100,
+                    y: 101,
+                    life: 100000,
+                    maximum_life: 100001
+                }
+            ]
+        }))
+    );
+}
+
+#[test]
+fn party_list_example_2_writes_as_its_bytes() {
+    let value = PartyList {
+        result: 1,
+        members: vec![
+            PartyListMember {
+                name: "Alice".to_owned(),
+                slot: 0,
+                map: 0,
+                x: 125,
+                y: 110,
+                life: 300,
+                maximum_life: 400,
+            },
+            PartyListMember {
+                name: "Bob".to_owned(),
+                slot: 3,
+                map: 2,
+                x: 100,
+                y: 101,
+                life: 100000,
+                maximum_life: 100001,
+            },
+        ],
+    };
+    assert_eq!(
+        value.write(TextEncoding::Ascii).unwrap().as_bytes(),
+        [
+            0xc1, 0x35, 0x42, 0x01, 0x02, 0x41, 0x6c, 0x69, 0x63, 0x65, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7d,
+            0x6e, 0x00, 0x00, 0x2c, 0x01, 0x00, 0x00, 0x90, 0x01, 0x00, 0x00, 0x42, 0x6f, 0x62, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x03, 0x02, 0x64, 0x65, 0x00, 0x00, 0xa0, 0x86, 0x01, 0x00, 0xa1, 0x86, 0x01, 0x00
+        ]
+    );
+}
+
+#[test]
+fn party_request_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc3, 0x05, 0x40, 0x12, 0x34]).unwrap();
+    assert_eq!(PartyRequest::read(&packet), Ok(Some(PartyRequest { target: 4660 })));
+}
+
+#[test]
+fn party_request_example_1_writes_as_its_bytes() {
+    let value = PartyRequest { target: 4660 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc3, 0x05, 0x40, 0x12, 0x34]);
+}
+
+#[test]
+fn party_request_example_1_is_found_by_its_code() {
+    let packet = packet_of(&[0xc3, 0x05, 0x40, 0x12, 0x34]).unwrap();
+    assert_eq!(
+        read(&packet, TextEncoding::Ascii),
+        Ok(Some(ClientMessage::PartyRequest(PartyRequest { target: 4660 })))
+    );
+}
+
+#[test]
+fn party_result_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x04, 0x41, 0x05]).unwrap();
+    assert_eq!(PartyResult::read(&packet), Ok(Some(PartyResult { result: 5 })));
+}
+
+#[test]
+fn party_result_example_1_writes_as_its_bytes() {
+    let value = PartyResult { result: 5 };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x04, 0x41, 0x05]);
 }
 
 #[test]

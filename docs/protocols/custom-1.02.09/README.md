@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**101 mensajes descritos · 52 comprobados.**
+**109 mensajes descritos · 52 comprobados.**
 
 ## connect
 
@@ -74,6 +74,14 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C2 13` | [NpcsAppear](game/npcs-appear.md) | servidor a cliente | deducido |
 | `C1 17` | [ObjectDied](game/object-died.md) | servidor a cliente | comprobado |
 | `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
+| `C1 41` | [PartyAnswer](game/party-answer.md) | cliente a servidor | deducido |
+| `C1 43` | [PartyEnded](game/party-ended.md) | servidor a cliente | deducido |
+| `C1 40` | [PartyInvitation](game/party-invitation.md) | servidor a cliente | deducido |
+| `C1 43` | [PartyLeave](game/party-leave.md) | cliente a servidor | deducido |
+| `C1 42` | [PartyListRequest](game/party-list-request.md) | cliente a servidor | deducido |
+| `C1 42` | [PartyList](game/party-list.md) | servidor a cliente | deducido |
+| `C1 40` | [PartyRequest](game/party-request.md) | cliente a servidor | deducido |
+| `C1 41` | [PartyResult](game/party-result.md) | servidor a cliente | deducido |
 | `C1 22` | [PickUpItem](game/pick-up-item.md) | cliente a servidor | comprobado |
 | `C1 22` | [PickUpResult](game/pick-up-result.md) | servidor a cliente | comprobado |
 | `C1 71` | [PingReply](game/ping-reply.md) | cliente a servidor | deducido |
