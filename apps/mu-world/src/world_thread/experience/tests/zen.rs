@@ -383,8 +383,7 @@ fn warnings_of_a_death(experience: u32, zen_rate: f64) -> Vec<String> {
     arena.sim.world.set_kill_rates(rates);
     arena.kill(1, 1_000);
     answer_at(&mut arena, &mut worker, 1_050);
-    let told = warnings.lock().expect("warnings").clone();
-    told
+    warnings.lock().expect("warnings").clone()
 }
 
 #[test]

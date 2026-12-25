@@ -151,15 +151,21 @@ fn monster_loot(
     vip: &VipCatalog,
     pays_experience: bool,
 ) -> Option<MonsterLoot> {
-    let Some(rules) = drops else {
-        tracing::warn!("the game profile declares no [loot.monsters]: monsters leave nothing");
-        return None;
-    };
-    // Told here once, because the deaths only count it.
-    if !pays_experience {
-        tracing::warn!("the generation declares no [progression]: monster Zen cannot be paid and is only counted");
+    if let Some(warning) = loot_warning(drops.is_some(), pays_experience) {
+        tracing::warn!("{warning}");
     }
-    Some(MonsterLoot::new(rules, zen, vip.clone()))
+    Some(MonsterLoot::new(drops?, zen, vip.clone()))
+}
+
+// Told once at start, because the deaths only count the Zen they cannot pay.
+fn loot_warning(declares_drops: bool, pays_experience: bool) -> Option<&'static str> {
+    match (declares_drops, pays_experience) {
+        (false, _) => Some("the game profile declares no [loot.monsters]: monsters leave nothing"),
+        (true, false) => {
+            Some("the generation declares no [progression]: monster Zen cannot be paid and is only counted")
+        }
+        (true, true) => None,
+    }
 }
 
 /// Loading the generation already requires both tables of the game profile.
