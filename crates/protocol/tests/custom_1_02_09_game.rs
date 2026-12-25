@@ -79,6 +79,32 @@ fn action_shown_example_1_writes_as_its_bytes() {
 }
 
 #[test]
+fn action_shown_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x12]).unwrap();
+    assert_eq!(
+        ActionShown::read(&packet),
+        Ok(Some(ActionShown {
+            key: 4800,
+            facing: 3,
+            action: 18
+        }))
+    );
+}
+
+#[test]
+fn action_shown_example_2_writes_as_its_bytes() {
+    let value = ActionShown {
+        key: 4800,
+        facing: 3,
+        action: 18,
+    };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0x18, 0x12, 0xc0, 0x03, 0x12]
+    );
+}
+
+#[test]
 fn add_stat_point_result_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x0a, 0xf3, 0x06, 0x10, 0x00, 0x00, 0x00, 0x53, 0x45]).unwrap();
     assert_eq!(
