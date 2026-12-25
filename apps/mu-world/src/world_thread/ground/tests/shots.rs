@@ -12,8 +12,8 @@ use game::skills::{
     SkillTarget,
 };
 use game::{
-    AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, CombatAttributes, CountedHands, MonsterKind,
-    MonsterTarget, Spawn, SpawnFacing, WeaponReach,
+    AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, CombatAttributes, CountedHands, MonsterKind, Spawn,
+    SpawnFacing, WeaponReach,
 };
 
 use super::*;
@@ -116,7 +116,10 @@ fn turn(floor: &mut Floor, milliseconds: u64) {
 
 /// A floor whose hero holds a bow skill and twenty of mana.
 async fn armed_floor() -> Floor {
-    let mut floor = Floor::new(1).await;
+    arm(Floor::new(1).await)
+}
+
+fn arm(mut floor: Floor) -> Floor {
     let skills = catalog();
     let mut book = SkillBook::new(20, BTreeSet::from([bow_skill()]));
     assert!(book.learn(&bow_skill(), 0).is_some());
@@ -306,7 +309,7 @@ fn fragile() -> MonsterKind {
 }
 
 /// Puts one fragile monster beside the hero.
-fn spawn_beside(floor: &mut Floor) -> MonsterTarget {
+fn spawn_beside(world: &mut World, dice: &mut SystemDice) {
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -319,18 +322,14 @@ fn spawn_beside(floor: &mut Floor) -> MonsterTarget {
         life: None,
         respawn: None,
     };
-    let born = floor
-        .sim
-        .world
-        .set_monsters(&[fragile()], &[spawn], &mut floor.sim.dice);
-    assert!(born.is_ok());
-    floor.sim.world.monster_at(floor.player, 1).expect("the monster")
+    let omitted = world.set_monsters(&[fragile()], &[spawn], dice).expect("a valid spawn");
+    assert!(omitted.is_empty());
 }
 
 #[tokio::test]
 async fn a_list_of_a_paid_shot_that_arrives_during_a_reservation_still_hits() {
-    let mut floor = armed_floor().await;
-    let target = spawn_beside(&mut floor);
+    let mut floor = arm(Floor::prepared(1, spawn_beside).await);
+    let target = floor.sim.world.monster_at(floor.player, 1).expect("the monster");
     let mut paid = announcement(&floor, None);
     paid.order = AreaOrder::Announce {
         skill: Some(bow_skill()),
