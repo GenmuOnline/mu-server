@@ -18,6 +18,14 @@ use crate::world::{OPEN_CELL, Player, seed};
 const WELCOME: &str = include_str!("../../../../generations/season-1/scripts/welcome.luau");
 const MUNA: &str = include_str!("../../../../config/muna.example.toml");
 const UNCHANGED: &str = "the file is good; the reward rates did not change";
+// `Generation::apply` points the module at the world's own copy.
+const TRAVEL: &str = concat!(
+    "\n[commands.move]\nmodule='",
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../generations/season-1/scripts/move.luau'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n",
+    "[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nlorencia={x=133,y=127}\n"
+);
+const MOVE: &str = include_str!("../../../../generations/season-1/scripts/move.luau");
 const REPACK: &str = "previous_xp=1000.0 previous_common_chance=0.42857142857142855 previous_zen=2500.0";
 
 /// Every line `mu-world` answers from now on.
@@ -48,11 +56,12 @@ impl World {
     async fn amended(pool: &PgPool, label: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Self {
         let generation = Generation::copy(label);
         generation.add_module("welcome", WELCOME);
+        generation.add_module("move", MOVE);
         generation.write("world.toml", settings);
         let path = generation.path("world.toml");
         let line = format!("[world]\ncontent_settings = '{}'\n", path.display());
         let mut running = start(pool, label, "[log]\ndirectory = \"logs\"", |config| {
-            amend(generation.apply(config).replace("[world]\n", &line))
+            generation.apply(amend(config)).replace("[world]\n", &line)
         })
         .await;
         let answers = answers_of(&mut running);
@@ -378,6 +387,74 @@ async fn create_dark_lord(running: &Running, account: &str) {
         .await;
     let reply = client.receive().await;
     assert_eq!(&reply.as_bytes()[2..5], &[0xf3, 1, 1]);
+}
+
+#[sqlx::test]
+async fn an_arrival_on_an_unknown_map_refuses_the_new_rates_too(pool: PgPool) {
+    let mut world = World::amended(&pool, "reload-arrival", "", |config| config + TRAVEL).await;
+    world.set_experience("5.0");
+    world.edit_config(
+        "lorencia={x=133,y=127}\n",
+        "lorencia={x=133,y=127}\natlantis={x=1,y=1}\n",
+    );
+
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: /move: ") && refused.contains(r#"unknown map "atlantis""#),
+        "{refused}"
+    );
+}
+
+#[sqlx::test]
+async fn a_reserved_alias_is_refused_even_if_movement_waits_for_a_restart(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-added-alias", "").await;
+    world.set_experience("5.0");
+    let path = world.running.scratch.join("mu-world.toml");
+    let started = fs::read_to_string(&path).expect("read the configuration");
+
+    for enabled in [false, true] {
+        let section = format!(
+            "[commands.move]\nmodule='absent.luau'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n\
+             aliases=['WH']\n[commands.move.travel]\nenabled={enabled}\n\n[client]"
+        );
+        fs::write(&path, started.replacen("[client]", &section, 1)).expect("add movement");
+        let refused = world.reload();
+        assert!(
+            refused.starts_with("reload refused: /move: ") && refused.contains("reserved wh in world/move[1]"),
+            "{refused}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn removing_the_alias_list_checks_the_names_the_module_declares(pool: PgPool) {
+    let mut world = World::amended(&pool, "reload-module-alias", "", |config| {
+        let travel = TRAVEL.replace("[commands.move.travel]\n", "aliases=['fly']\n[commands.move.travel]\n");
+        config + &travel
+    })
+    .await;
+    world.generation.write(
+        "scripts/move.luau",
+        "MUna.on_command('move', {aliases = {'wh'}}, function(_, command) return command:allow() end)",
+    );
+    assert!(world.reload().starts_with("MUna rules applied "));
+
+    world.set_experience("5.0");
+    world.edit_config("aliases=['fly']\n", "");
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: /move: ") && refused.contains("reserved wh"),
+        "{refused}"
+    );
+}
+
+#[sqlx::test]
+async fn a_new_alias_list_only_asks_for_a_restart(pool: PgPool) {
+    let mut world = World::amended(&pool, "reload-new-alias", "", |config| config + TRAVEL).await;
+    world.edit_config("[commands.move.travel]\n", "aliases=['fly']\n[commands.move.travel]\n");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: commands");
 }
 
 const CLOSED: &str = "MUna.on_command('move', function(_, command) return command:deny('Closed.') end)";

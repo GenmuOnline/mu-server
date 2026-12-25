@@ -105,9 +105,16 @@ impl PreparedWorld {
         let mut generation = base.clone();
         config.apply_modules(&mut generation, muna.as_ref(), scripts)?;
         let rules = GameServices::prepare_rules_from(config, &generation, scripts).map_err(StartError::GameRules)?;
-        let snapshot = Snapshot::of(config.clone(), files, muna.is_some(), rules.death_script());
+        // Nothing is read again: a reload compares with exactly what is in use.
+        let snapshot = Snapshot {
+            config: config.clone(),
+            files,
+            roles: rules.staff_roles(),
+            death_script: rules.death_script(),
+            has_muna: muna.is_some(),
+        };
         let startup = Startup {
-            snapshot: snapshot.map_err(StartError::GameRules)?,
+            snapshot,
             generation: base,
             muna_limits: muna.map(|settings| settings.limits),
             path: config.file().map(PathBuf::from).unwrap_or_default(),

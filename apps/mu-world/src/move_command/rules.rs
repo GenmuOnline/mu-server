@@ -47,12 +47,8 @@ impl MoveRules {
         } else {
             None
         };
-        let budget = Budget {
-            memory_bytes: config.memory_bytes,
-            duration: Duration::from_millis(config.execution_milliseconds.get()),
-        };
-        let registry = prepare_registry(config, scripts, classes, &budget)
-            .map_err(|error| format!("{error}{}", budget.exhausted(&error)))?;
+        let budget = Budget::of(config);
+        let registry = prepare_registry(config, scripts, classes, &budget)?;
         Ok(Self {
             registry,
             routes,
@@ -61,9 +57,23 @@ impl MoveRules {
             budget,
         })
     }
+
+    /// Registers the module under the names `config` gives, without reading permissions or trying the filter.
+    pub(super) fn check_names(config: &MoveConfig, scripts: &Scripts, classes: &[ClassData]) -> Result<(), String> {
+        prepare_registry(config, scripts, classes, &Budget::of(config)).map(drop)
+    }
 }
 
 fn prepare_registry(
+    config: &MoveConfig,
+    scripts: &Scripts,
+    classes: &[ClassData],
+    budget: &Budget,
+) -> Result<CommandRegistry, String> {
+    register(config, scripts, classes, budget).map_err(|error| format!("{error}{}", budget.exhausted(&error)))
+}
+
+fn register(
     config: &MoveConfig,
     scripts: &Scripts,
     classes: &[ClassData],
@@ -96,6 +106,13 @@ fn prepare_registry(
 }
 
 impl Budget {
+    fn of(config: &MoveConfig) -> Self {
+        Self {
+            memory_bytes: config.memory_bytes,
+            duration: Duration::from_millis(config.execution_milliseconds.get()),
+        }
+    }
+
     /// Empty unless `problem` is one of these budgets running out.
     pub(super) fn exhausted(&self, problem: &str) -> String {
         exhausted_budget(problem, "commands.move", self.memory_bytes, self.duration)
@@ -113,7 +130,7 @@ impl Budget {
 }
 
 impl Destinations {
-    fn prepare(
+    pub(super) fn prepare(
         config: &TravelConfig,
         maps: &BTreeMap<MapNumber, MapRules>,
         map_keys: &BTreeMap<String, MapNumber>,
@@ -245,6 +262,18 @@ mod tests {
         assert!(rules.staff.unwrap().may_move(&[AccountRole::GameMaster]));
         assert_eq!(rules.budget.start().unwrap().memory_bytes, config.memory_bytes);
         assert!(rules.routes.resolve("0").is_some());
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn permissions_keep_the_bytes_they_were_built_from() {
+        let (directory, config) = fixture("roles-bytes");
+        let rules =
+            MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).expect("valid move rules");
+        fs::write(directory.join("roles.toml"), "[moderator]\nmay = ['player.move']").unwrap();
+
+        let roles = rules.staff.expect("staff permissions");
+        assert_eq!(roles.source(), "[game_master]\nmay = ['player.move']");
         fs::remove_dir_all(directory).unwrap();
     }
 

@@ -72,6 +72,12 @@ impl SessionRules {
         self.death_zen.source().map(str::to_owned)
     }
 
+    /// The bytes the staff permissions were built from, to compare a later reading with.
+    pub(super) fn staff_roles(&self) -> Option<Vec<u8>> {
+        let source = self.moves.as_ref().and_then(MoveService::staff_source);
+        source.map(|source| source.as_bytes().to_vec())
+    }
+
     /// The rule the simulation starts with; a `reload` publishes the ones after it.
     pub(super) fn experience_rule(&self) -> Arc<MonsterExperienceRule> {
         Arc::clone(&self.experience)

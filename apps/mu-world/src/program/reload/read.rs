@@ -6,6 +6,7 @@ use super::restart::{self, Restart};
 use crate::characters::classes::Classes;
 use crate::config::{self, Config, MoveConfig};
 use crate::luau_module::Scripts;
+use crate::move_command;
 use crate::preparation::{Snapshot, Startup, death_script, kill_rates};
 use crate::revision::GameRevision;
 use crate::session::GameServices;
@@ -26,6 +27,10 @@ pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
     }
     let death = death_script(&config);
     let read = Snapshot::of(config, content.files, content.muna.is_some(), death)?;
+    if let Some(moves) = &read.config.commands.movement {
+        move_command::check_declarations(moves, &content.generation)
+            .map_err(|error| refused_moves(&read.config, &error))?;
+    }
     let restart = restart::compare(&startup.snapshot, &read);
     if restart.keeps_everything {
         return Ok(Reading::Kept(restart));
@@ -41,11 +46,13 @@ pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
     let (moves, vault_fees) = GameServices::prepare_reloadable(&effective, &scripts, &generation)?;
     let experience = GameServices::prepare_experience(&effective, &scripts, &generation)
         .map_err(|error| format!("monster experience: {error}"))?;
-    check_declared_aliases(&effective, &read.config, &startup.generation)?;
+    // Taken before the alias check, which is not part of what gets published.
+    let sources = scripts.reads();
+    check_declared_aliases(&effective, &read.config, &scripts, &generation)?;
     let candidate = GameRevision {
         number: 0,
         rates,
-        sources: scripts.reads(),
+        sources,
         classes: Classes::from(&generation.classes[..]),
         moves,
         vault_fees,
@@ -100,23 +107,26 @@ fn classes(
         .map_err(|error| error.to_string())
 }
 
-// A list that waits for a restart must still be one the next start accepts.
-fn check_declared_aliases(effective: &Config, read: &Config, generation: &Generation) -> Result<(), String> {
-    let aliases = |config: &Config| {
-        config
-            .commands
-            .movement
-            .as_ref()
-            .and_then(|moves| moves.aliases.clone())
+// A list that waits for a restart must still be one the next start accepts, even an omitted one.
+fn check_declared_aliases(
+    effective: &Config,
+    read: &Config,
+    scripts: &Scripts,
+    generation: &Generation,
+) -> Result<(), String> {
+    let (Some(running), Some(new)) = (&effective.commands.movement, &read.commands.movement) else {
+        return Ok(());
     };
-    let declared = aliases(read);
-    if declared.is_none() || declared == aliases(effective) {
+    if new.aliases == running.aliases || !(running.travel.enabled || running.staff.enabled) {
         return Ok(());
     }
-    let mut declaring = effective.clone();
-    if let Some(MoveConfig { aliases, .. }) = &mut declaring.commands.movement {
-        *aliases = declared;
-    }
-    let scripts = Scripts::of(&declaring.world.generation);
-    GameServices::prepare_reloadable(&declaring, &scripts, generation).map(drop)
+    let declaring = MoveConfig {
+        aliases: new.aliases.clone(),
+        ..running.clone()
+    };
+    move_command::check_names(&declaring, scripts, generation).map_err(|error| refused_moves(read, &error))
+}
+
+fn refused_moves(read: &Config, problem: &str) -> String {
+    format!("/move: {}{problem}", read.move_origin(problem))
 }
