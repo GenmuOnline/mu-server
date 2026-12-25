@@ -106,18 +106,30 @@ fn the_loaded_skills_have_their_published_values() {
             )
         )
     );
-    // The reach is not a column of the table: 1.02i checks it apart (F97).
+}
+
+// The reach is not a column of the table: 1.02i checks it apart (F97).
+#[test]
+fn teleport_has_its_published_values() {
+    let season = season().unwrap();
+    let skill = season.skills().get("teleport").expect("teleport");
+    let classes: Vec<(&str, bool)> = skill
+        .classes
+        .iter()
+        .map(|class| (class.key.0.as_str(), class.promoted))
+        .collect();
+    assert_eq!((skill.client.number, skill.mana, skill.ag, skill.range), (6, 30, 0, 6));
+    assert_eq!(classes, [("dark_wizard", false)]);
     assert_eq!(
-        skill("teleport"),
-        (
-            (6, 30, 0, 6),
-            vec![("dark_wizard", false)],
-            SkillRequirements {
-                energy: 88,
-                ..SkillRequirements::default()
-            },
-            (SkillTarget::Cell, SkillAction::Teleport { reach: 8 })
-        )
+        skill.requires,
+        SkillRequirements {
+            energy: 88,
+            ..SkillRequirements::default()
+        }
+    );
+    assert_eq!(
+        (skill.target, &skill.action),
+        (SkillTarget::Cell, &SkillAction::Teleport { reach: 8 })
     );
     let (found, reach) = season.skills().teleport().expect("teleport");
     assert_eq!((found.client.number, reach), (6, 8));
@@ -550,6 +562,21 @@ fn a_second_teleport_skill_is_rejected_with_its_line() {
     );
 }
 
+// Only an effect can use the cell a client names; a hit has nobody to land on.
+#[test]
+fn a_damage_skill_that_takes_a_cell_is_rejected_with_its_line() {
+    let fire_ball = "target = { kind = \"enemy\" }\ndamage = { school = \"magic\", base = 8, element = \"fire\" }";
+    let error = error_after("skills.toml", |text| {
+        assert!(text.contains(fire_ball), "Fire Ball is written another way");
+        text.replacen(fire_ball, &fire_ball.replace("\"enemy\"", "\"cell\""), 1)
+    })
+    .unwrap();
+    assert!(
+        error.contains("skills.toml:5: skill \"fire_ball\": damage cannot take a cell as its target"),
+        "{error}"
+    );
+}
+
 /// Client number, mana, AG and range, then the percentage with 300 energy of a knight and a gladiator.
 fn weapon_skill(season: &Generation, key: &str) -> ((u8, u16, u16, u8), [u32; 2]) {
     let Some(skill) = season.skills().get(key) else {
@@ -676,7 +703,9 @@ fn a_generation_without_a_teleport_skill_loads() {
         )
     })
     .unwrap();
-    let loaded = load_for_database(directory.path(), "repack-1.02i", None, None).unwrap();
+    let loaded = load_for_database(directory.path(), "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
     assert!(loaded.skills().teleport().is_none());
 }
 
