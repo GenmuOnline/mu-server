@@ -151,10 +151,10 @@ pub fn load_for_database(
     vip_profile: Option<&Path>,
 ) -> Result<ServerContent, ContentError> {
     let mut files = Reader::default();
-    let (source, manifest, game_profile_source) = open_manifests(&mut files, folder, game_profile)?;
-    let vip = vip_catalog(&mut files, &source, manifest.vip, vip_profile)?;
-    let name = required_text(&source, manifest.name, "name")?;
-    let protocol = required_text(&source, manifest.protocol, "protocol")?;
+    let (source, mut manifest, game_profile_source) = open_manifests(&mut files, folder, game_profile)?;
+    let vip = vip_catalog(&mut files, &source, manifest.vip.take(), vip_profile)?;
+    let name = required_text(&source, manifest.name.clone(), "name")?;
+    let protocol = required_text(&source, manifest.protocol.clone(), "protocol")?;
     let content = folder.join("content");
     let MapContent {
         maps,
@@ -171,15 +171,7 @@ pub fn load_for_database(
     let items_file = content.join("items.toml");
     let items = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
     let shops = shops::load(&mut files, &content, &items, &npcs)?;
-    let mut rules = GameRuleLayers::default();
-    rules.apply(&source, manifest.rewards, manifest.loot, &items)?;
-    rules.apply_monsters(&source, manifest.monsters)?;
-    rules.apply_attack_speed(&source, manifest.attack_speed)?;
-    rules.apply_attack_reach(manifest.attack_reach);
-    rules.apply_skills(manifest.skills);
-    rules.apply_recovery(&source, manifest.recovery, &items)?;
-    rules.apply_death(&source, manifest.death)?;
-    rules.apply_progression(&source, manifest.progression, &classes)?;
+    let rules = generation_rules(&source, manifest, (&items, &classes))?;
     let catalogs = (&items, classes.as_slice());
     let (game_rules, settings) = resolve_rules(&mut files, rules, &game_profile_source, settings, catalogs)?;
     check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
@@ -226,6 +218,24 @@ fn open_manifests(
     files.record_without_reloadable(&source);
     let manifest = source.parse()?;
     Ok((source, manifest, profile::open(files, folder, game_profile)?))
+}
+
+/// The bottom layer of rules, under the profile and the world's settings.
+fn generation_rules(
+    source: &Source,
+    manifest: Manifest,
+    (items, classes): (&ItemCatalog, &[ClassData]),
+) -> Result<GameRuleLayers, ContentError> {
+    let mut rules = GameRuleLayers::default();
+    rules.apply(source, manifest.rewards, manifest.loot, items)?;
+    rules.apply_monsters(source, manifest.monsters)?;
+    rules.apply_attack_speed(source, manifest.attack_speed)?;
+    rules.apply_attack_reach(manifest.attack_reach);
+    rules.apply_skills(manifest.skills);
+    rules.apply_recovery(source, manifest.recovery, items)?;
+    rules.apply_death(source, manifest.death)?;
+    rules.apply_progression(source, manifest.progression, classes)?;
+    Ok(rules)
 }
 
 fn vip_catalog(
