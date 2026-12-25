@@ -55,6 +55,7 @@ Una caída que nace sin titular es de todos desde que aparece, cualquiera sea el
 ## Conductas conocidas
 
 - **Titular que sale del todo y vuelve.** Una reconexión dentro de la espera conserva la prioridad. Quien sale del mundo y vuelve a entrar es otro jugador para el piso: pierde la prioridad, no puede recoger la caída hasta que se hace pública y puede hacerlo desde entonces, como cualquiera.
+- **Pedido en cola.** Si el botín vence y otro ocupa su clave después de que el servidor encoló el pedido, se rechaza la recogida. El nuevo botín queda disponible para otro pedido. El cliente solo envía la clave, así que el mundo no puede distinguir un reemplazo ocurrido antes de encolar el pedido.
 - **Caída reservada con la base sin responder.** Sigue a la vista, aun pasada su vida, hasta conocer el resultado de la recogida. Nadie más puede pedirla.
 - **Personaje eliminado durante la recogida.** Si la base confirma que el personaje ya no existe, se cierra la sesión. Un rechazo confirmado deja el botín disponible hasta su vencimiento. Si la escritura se confirmó o queda en duda, el mundo retira el botín.
 - **Lugares del suelo.** Los 300 lugares de cada mapa se comparten con lo que tiran los jugadores: con el piso lleno de botín no entra una tirada, y al revés.

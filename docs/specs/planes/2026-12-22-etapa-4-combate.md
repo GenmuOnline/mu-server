@@ -750,10 +750,10 @@ Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida po
 - [ ] Cargar `money_rate = 0` como en la tarea 4. Sin ítem, con base 3, Zen ×1 y sin bono, el resto con divisor 1 siempre es 0 y caen 10 de Zen.
 - [x] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen y no se consume el dado de ninguna de las dos compuertas. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
 - [ ] Con ítem válido, parte o total 24, Zen ×1, dado del extra 1 y los pares `(0,0)`, `(0,1)`, `(1,2)`, `(2,2)` desde `(100,100)`, caen el ítem y cuatro montones de 24 en `(98,98)`, `(98,99)`, `(99,100)` y `(100,100)`.
-- [ ] Con los mismos datos, sin ítem y con el ordinario favorable, caen 31 y cuatro de 24: 127 en total. Con resto extra 0 o 2 queda solo el ordinario.
+- [x] Con los mismos datos, sin ítem y con el ordinario favorable, caen 31 y cuatro de 24: 127 en total. Con resto extra 0 o 2 queda solo el ordinario.
 - [ ] Forzar los extras con ítem, vencer la espera de XP y devolver dos respuestas: un ítem, ningún montón, una muerte sin XP, una pérdida de Zen y un descarte.
 - [x] Con A y B de la tarea 15b, umbral común 40 sobre 100 y candidato válido, 39 pasa y 40 falla para A. El mismo 50 falla para A y pasa para B. Para B pasa 59 y falla 60.
-- [ ] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
+- [x] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
 - [ ] Repetir con la tasa de Zen fija en 2500. Subir solo la tasa de XP de 1,5 a 5 con `reload`: la XP pasa de 4 a 15 y ambas muertes dejan 7.507 de Zen. Agregar solo un bono de XP también conserva los 7.507.
 - [x] Con partes base individuales de 3 y 5, tasa de Zen 1 y sin bono de dinero, el ordinario es de 15 aunque haya rematado quien aportó 3. Una base de 3 a tasa 2 deja 13. Con tasa 1,5 y bono de dinero del 40 % deja 12.
 - [x] Dos partes individuales de 1 a tasa de Zen 0,5, sin bono, dejan `trunc((1 + 1) × 0,5) + 7 = 8`. Truncar cada parte por separado perdería el montón.

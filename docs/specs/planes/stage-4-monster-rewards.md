@@ -39,6 +39,10 @@ Sin ajustes del mundo ni bonos, una base de 100 da 100.000 XP. Para el botín or
 
 El [perfil incluido](../../../generations/season-1/profiles/repack-1.02i.toml) ya lo activa. En un perfil propio, se puede tomar de allí la tabla `[loot.monsters]` completa. El mundo combina los campos de la generación, el perfil y los ajustes del mundo, en ese orden. Si falta la tabla en las tres capas, el mundo arranca con un aviso y los monstruos no dejan botín. Si la tabla existe pero falta un campo obligatorio, el arranque falla e indica el campo.
 
+Para pagar Zen también hace falta `[progression]`. Si hay reglas de botín pero falta esa tabla, el mundo lo advierte una vez al arrancar. Cuenta cada muerte sin XP y, cuando el sorteo daba Zen, una pérdida por muerte. Si la progresión está habilitada y falla la propuesta, el registro identifica la baja afectada.
+
+Cada número se hereda por separado. Por ejemplo, con el perfil incluido, un mundo puede cambiar solo `extra_zen.one_in` a 200 y conservar el resto ganador y los desplazamientos. La lista `additional` se reemplaza entera. Omitir `excellent_one_in` o `extra_zen` conserva lo que ya se declaró. Para desactivar una de esas opciones hay que omitirla en todas las capas.
+
 - `[loot.monsters]` define los sorteos. Si no salió un ítem, el montón ordinario requiere una tirada de `MoneyRate` menor que `zen_threshold` (10). El mundo suma `zen_extra` (7) después del bono del rematador. `extra_zen` sortea por separado los cuatro montones extra, todos juntos, con una probabilidad de 1 en 400. Los extras no reciben ese bono ni los 7 de Zen.
 - `[rewards.loot.monsters]` define los multiplicadores. Para cambiar el importe hay que ajustar `zen_amount_multiplier`. Con cero se omiten ambos sorteos de Zen. Las tasas se pueden recargar y cada muerte conserva las que tenía cuando ocurrió.
 - `[loot.zen]` fija la prioridad y la vida de cada montón. El perfil incluido permite que cualquiera lo levante desde que aparece y lo retira a los 30 segundos. Los cambios de plazos y de sorteos requieren reiniciar el mundo.
