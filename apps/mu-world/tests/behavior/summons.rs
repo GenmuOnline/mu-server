@@ -15,7 +15,7 @@ use crate::world::{OPEN_CELL, Player, seed};
 
 const WATCHER_CELL: [u8; 2] = [178, 117];
 const SUMMON_GOBLIN: u8 = 30;
-const GOBLIN_ONLY: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, SUMMON_GOBLIN, 0];
+const GOBLIN_ONLY: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, SUMMON_GOBLIN, 6];
 // One cell west and one south of the elf.
 const BIRTH_CELL: [u8; 2] = [177, 117];
 const OWNER: [u8; 10] = *b"Caster\0\0\0\0";
