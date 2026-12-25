@@ -12,7 +12,7 @@ use super::{
 use crate::attack::{arrivals, next, still_monster};
 use crate::characters::Generation;
 use crate::login::start;
-use crate::support::delay_resources;
+use crate::support::{Client, delay_resources};
 use crate::world::{OPEN_CELL, Player};
 
 const DEFENSE: u8 = 18;
@@ -122,8 +122,18 @@ async fn assert_knight_is_refused(scene: &mut Scene, skill: u8, target: [u8; 2])
     let [shown, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);
     assert_eq!(mana_of(&mana), 78);
-    let [shown] = first_of_each(&mut scene.receiver.client, [0x19]).await;
+    let shown = next_of(&mut scene.receiver.client, &[0x18, 0x19]).await;
     assert_eq!(shown.as_bytes(), echo);
+}
+
+/// The next packet with any of these codes.
+async fn next_of(client: &mut Client, codes: &[u8]) -> Packet {
+    loop {
+        let packet = client.receive().await;
+        if codes.contains(&packet.code()) {
+            return packet;
+        }
+    }
 }
 
 #[sqlx::test]
@@ -168,15 +178,22 @@ async fn a_shield_with_the_skill_option_gives_the_defense(pool: PgPool) {
          SELECT id, 'skill', 1 FROM items WHERE definition = 'small_shield'",
     ];
     let (_generation, mut scene) = shield_scene(&pool, "aid-shield", &setup).await;
-    let echo = echo_of(DEFENSE, scene.caster.key, scene.caster.key);
+    let [high, low] = scene.caster.key;
+    // Turned first, so that the direction the others are shown is known.
+    let turn = Packet::short(0x18, &[EAST, 0x7a]).unwrap();
+    scene.caster.client.send(turn).await;
 
     cast_on_self(&mut scene.caster, DEFENSE).await;
 
-    let [shown, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x27]).await;
-    assert_eq!(shown.as_bytes(), echo);
+    let mana = next_of(&mut scene.caster.client, &[0x18, 0x19, 0x27]).await;
     assert_eq!(mana_of(&mana), 70);
-    let [shown] = first_of_each(&mut scene.receiver.client, [0x19]).await;
-    assert_eq!(shown.as_bytes(), echo);
+    let turned = next_of(&mut scene.receiver.client, &[0x18, 0x19]).await;
+    assert_eq!(turned.as_bytes(), [0xc1, 7, 0x18, high, low, EAST, 0x7a]);
+    let guarding = next_of(&mut scene.receiver.client, &[0x18, 0x19]).await;
+    assert_eq!(guarding.as_bytes(), [0xc1, 7, 0x18, high, low, EAST, 0x12]);
+    let quiet = Duration::from_millis(300);
+    scene.caster.client.expect_none_of(&[0x18, 0x19], quiet).await;
+    scene.receiver.client.expect_none_of(&[0x18, 0x19], quiet).await;
 }
 
 #[sqlx::test]
