@@ -14,11 +14,12 @@ use game::skills::{
 };
 use game::{
     Aid, Aided, Arrival, AttackRefusal, Attacker, Bearer, CastRefusal, Caster, Cell, ClassKey, CountedHands,
-    DamageRange, Direction, Fact, MapNumber, MapRules, Pace, PhysicalDamage, PlayerId, ShareMode, Substitutions,
-    Support, SupportOrder, SupportRefusal, SwingPace, Terrain, World,
+    DamageRange, Direction, Fact, Location, MapNumber, MapRules, Pace, PhysicalDamage, PlayerId, PlayerTarget,
+    ShareMode, Substitutions, Support, SupportOrder, SupportRefusal, SwingPace, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
+const AWAY: MapNumber = MapNumber(1);
 const HEAL: &str = "heal";
 
 /// Attack turns that never come back.
@@ -86,14 +87,14 @@ struct Scene {
 
 impl Scene {
     fn new(friend: u8) -> Self {
-        let rules = MapRules {
+        let rules = || MapRules {
             terrain: Terrain::new(Box::new([0; 65_536])),
             view_cells: 8,
             step: Duration::from_millis(10),
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+        let mut world = World::new(BTreeMap::from([(MAP, rules()), (AWAY, rules())]));
         let elf = enter(&mut world, 1, 100);
         let friend = enter(&mut world, 2, friend);
         let heal = SkillKey(HEAL.to_owned());
@@ -116,7 +117,12 @@ impl Scene {
         }
     }
 
-    fn cast(&mut self, receiver: PlayerId, turns: &mut Turns) -> (Result<Aided, CastRefusal>, Vec<Fact>) {
+    /// The player that number names to the elf now.
+    fn aim(&self, number: u16) -> PlayerTarget {
+        self.world.player_at(self.elf, number).expect("in view")
+    }
+
+    fn cast(&mut self, receiver: PlayerTarget, turns: &mut Turns) -> (Result<Aided, CastRefusal>, Vec<Fact>) {
         let hand = DamageRange { min: 1, max: 2 };
         let attacker = Attacker {
             alive: true,
@@ -185,7 +191,7 @@ fn shown(to: PlayerId, who: PlayerId) -> Fact {
 fn a_heal_is_paid_and_shown_to_the_elf_and_those_who_see_her() {
     let mut scene = Scene::new(101);
 
-    let (outcome, facts) = scene.cast(scene.friend, &mut Turns(1));
+    let (outcome, facts) = scene.cast(scene.aim(2), &mut Turns(1));
 
     let aided = outcome.expect("accepted");
     assert_eq!((aided.aid, aided.paid.mana), (Aid::Heal(5), Amount::from_units(80)));
@@ -193,10 +199,10 @@ fn a_heal_is_paid_and_shown_to_the_elf_and_those_who_see_her() {
 }
 
 /// The refused cast shows nothing and leaves the only attack turn for the next one.
-fn assert_refused_without_cost(scene: &mut Scene, refusal: CastRefusal) {
+fn assert_refused_without_cost(scene: &mut Scene, target: PlayerTarget, refusal: CastRefusal) {
     let mut turns = Turns(1);
 
-    let (outcome, facts) = scene.cast(scene.friend, &mut turns);
+    let (outcome, facts) = scene.cast(target, &mut turns);
 
     assert_eq!(outcome.map(|aided| aided.aid), Err(refusal));
     assert_eq!(facts, []);
@@ -207,23 +213,70 @@ fn assert_refused_without_cost(scene: &mut Scene, refusal: CastRefusal) {
 fn a_skill_the_elf_does_not_hold_is_refused() {
     let mut scene = Scene::new(101);
     scene.book = SkillBook::new(20, BTreeSet::new());
+    let target = scene.aim(2);
 
-    assert_refused_without_cost(&mut scene, CastRefusal::UnknownSkill);
+    assert_refused_without_cost(&mut scene, target, CastRefusal::UnknownSkill);
 }
 
 #[test]
 fn a_friend_seven_cells_away_is_past_the_range_of_heal() {
     let mut scene = Scene::new(107);
+    let target = scene.aim(2);
 
-    assert_refused_without_cost(&mut scene, CastRefusal::Attack(AttackRefusal::OutOfRange));
+    assert_refused_without_cost(&mut scene, target, CastRefusal::Attack(AttackRefusal::OutOfRange));
+}
+
+/// The friend is named, something happens to them, and only then does the cast get its turn.
+fn assert_refused_after(happening: impl FnOnce(&mut World, PlayerId), refusal: SupportRefusal) {
+    let mut scene = Scene::new(101);
+    let target = scene.aim(2);
+    happening(&mut scene.world, scene.friend);
+
+    assert_refused_without_cost(&mut scene, target, CastRefusal::Support(refusal));
 }
 
 #[test]
 fn a_friend_without_a_connection_is_refused() {
-    let mut scene = Scene::new(101);
-    scene.world.set_connected(scene.friend, false);
+    assert_refused_after(
+        |world, friend| world.set_connected(friend, false),
+        SupportRefusal::ReceiverChanged,
+    );
+}
 
-    assert_refused_without_cost(&mut scene, CastRefusal::Support(SupportRefusal::ReceiverDisconnected));
+#[test]
+fn a_friend_who_died_and_stood_up_is_not_the_one_aimed_at() {
+    let happening = |world: &mut World, friend| {
+        world.set_fallen(friend, true);
+        world.set_fallen(friend, false);
+    };
+
+    assert_refused_after(happening, SupportRefusal::ReceiverChanged);
+}
+
+#[test]
+fn a_friend_who_came_back_on_another_connection_is_not_the_one_aimed_at() {
+    let happening = |world: &mut World, friend| {
+        world.set_connected(friend, false);
+        world.set_connected(friend, true);
+    };
+
+    assert_refused_after(happening, SupportRefusal::ReceiverChanged);
+}
+
+#[test]
+fn a_friend_who_left_the_map_and_returned_is_not_the_one_aimed_at() {
+    let happening = |world: &mut World, friend| {
+        for map in [AWAY, MAP] {
+            let to = Location {
+                map,
+                cell: Cell { x: 101, y: 100 },
+                facing: Direction::South,
+            };
+            world.relocate(friend, to, &mut Vec::new()).expect("open terrain");
+        }
+    };
+
+    assert_refused_after(happening, SupportRefusal::ReceiverChanged);
 }
 
 #[test]
@@ -232,7 +285,7 @@ fn a_shortage_of_mana_takes_the_turn_and_shows_nothing() {
     scene.mana = 19;
     let mut turns = Turns(1);
 
-    let (outcome, facts) = scene.cast(scene.friend, &mut turns);
+    let (outcome, facts) = scene.cast(scene.aim(2), &mut turns);
 
     assert_eq!(
         outcome.map(|aided| aided.aid),
@@ -245,7 +298,7 @@ fn a_shortage_of_mana_takes_the_turn_and_shows_nothing() {
 fn a_heal_that_comes_too_fast_is_refused() {
     let mut scene = Scene::new(101);
 
-    let (outcome, facts) = scene.cast(scene.friend, &mut Turns(0));
+    let (outcome, facts) = scene.cast(scene.aim(2), &mut Turns(0));
 
     assert_eq!(
         outcome.map(|aided| aided.aid),
@@ -258,7 +311,7 @@ fn a_heal_that_comes_too_fast_is_refused() {
 fn a_number_names_the_player_themselves_or_one_in_view() {
     let scene = Scene::new(101);
 
-    let named = [1, 2, 3].map(|number| scene.world.player_at(scene.elf, number));
+    let named = [1, 2, 3].map(|number| scene.world.player_at(scene.elf, number).map(|target| target.player));
 
     assert_eq!(named, [Some(scene.elf), Some(scene.friend), None]);
 }
