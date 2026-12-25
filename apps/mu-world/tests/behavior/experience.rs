@@ -169,9 +169,25 @@ const TWO_MORE_FOR_KNIGHTS: &str = "MUna.on_stat_points(function(level_up)
     return level_up.default_points
 end)";
 
+/// Ends the copied progression at level 3, so that startup prepares a few rows of the points table.
+fn end_progression_at_level_three(generation: &Generation) {
+    let profile = "profiles/repack-1.02i.toml";
+    let original = std::fs::read_to_string(generation.path(profile)).unwrap();
+    let mut rules = original.parse::<toml::Table>().unwrap();
+    let progression = rules["progression"].as_table_mut().unwrap();
+    progression.insert("maximum_level".into(), toml::Value::Integer(3));
+    // A tier above the last level stops the load.
+    for (_, class) in progression["stat_points"].as_table_mut().unwrap().iter_mut() {
+        let tiers = class["by_level"].as_array_mut().unwrap();
+        tiers.retain(|tier| tier["from_level"].as_integer().unwrap() <= 3);
+    }
+    generation.write(profile, &toml::to_string(&rules).unwrap());
+}
+
 /// The generation goes back too, since it is deleted when dropped.
 async fn start_with_points_rule(pool: &PgPool, label: &str, rule: &str) -> (Running, Generation) {
     let generation = Generation::copy(label);
+    end_progression_at_level_three(&generation);
     generation.write("scripts/points.luau", rule);
     let settings = format!(
         "[stat_points_module]\npath = '{}'\nsource_bytes = 65536\nmemory_bytes = 4194304\n\
