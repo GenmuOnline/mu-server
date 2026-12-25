@@ -6,8 +6,8 @@ use std::time::Instant;
 use game::recovery::Vitals;
 use game::skills::{SkillAction, SkillKey};
 use game::{
-    Fact, MonsterId, MonsterSighting, MonsterTarget, PlayerId, ShareMode, SummonBlow, SummonOrder, SummonOutcome,
-    SummonRefusal, World,
+    Caster, Fact, MonsterId, MonsterSighting, MonsterTarget, PlayerId, ShareMode, SummonBlow, SummonOrder,
+    SummonOutcome, World,
 };
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{SummonLife, SummonsAppear, SummonsAppearSummon};
@@ -15,7 +15,6 @@ use protocol::{Packet, TextEncoding};
 use tracing::warn;
 
 use super::attack::{Actor, attacker};
-use super::cast::{caster, report_cast};
 use super::{Client, Moved, Simulation, experience, monsters};
 use crate::profile::name_fits;
 
@@ -40,18 +39,26 @@ pub(super) fn resolve(
     let (Some(combat), Some(rules)) = (actor.combat, &actor.attacks.rules) else {
         return;
     };
-    let rules = rules.clone();
+    let (speed, reach, skills, limits) = (rules.speed, rules.reach, rules.skills.clone(), rules.area_skills);
     let attributes = *combat.attributes();
-    let attacker = attacker(combat.life(), &attributes, rules.reach);
-    let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
-    let caster = caster((combat, vitals), &attacker, &rules, Ok(None));
+    let attacker = attacker(combat.life(), &attributes, reach);
+    let caster = Caster {
+        attacker: &attacker,
+        wizardry: combat.wizardry(),
+        energy: attributes.energy,
+        vitals: actor.purse.unwrap_or_else(|| combat.vitals()),
+        book: combat.skills(),
+        skills: &skills,
+        limits,
+        shot: Ok(None),
+    };
     let order = SummonOrder {
         player: actor.player,
         skill,
         now: actor.now,
     };
     let worn = attributes.attack_interval_speed;
-    let mut paced = actor.attacks.paced(actor.player, rules.speed, worn, received);
+    let mut paced = actor.attacks.paced(actor.player, speed, worn, received);
     match world.summon(order, &caster, &mut paced, facts) {
         Ok(SummonOutcome::Arrived { mana, ag, .. }) => {
             *actor.paid = Some(Vitals {
@@ -61,7 +68,6 @@ pub(super) fn resolve(
             });
         }
         Ok(SummonOutcome::Dismissed) => {}
-        Err(SummonRefusal::Cast(refusal)) => report_cast(&refusal),
         Err(refusal) => tracing::debug!(%refusal, "summon refused"),
     }
 }
