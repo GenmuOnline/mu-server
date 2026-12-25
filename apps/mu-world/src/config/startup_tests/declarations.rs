@@ -1,4 +1,4 @@
-use super::{Scratch, load, with_vault_fee_module, without_obfuscation};
+use super::{Scratch, load, with_vault_fee_module, within_outer_timeout, without_obfuscation};
 use crate::config::RuleModule;
 
 #[test]
@@ -94,11 +94,13 @@ fn a_broken_vault_fee_module_points_to_its_declaration() {
 #[test]
 fn an_endless_vault_fee_module_names_the_time_limit() {
     let endless = "MUna.on_vault_withdrawal_fee(function() while true do end end)";
-    let (error, _) = startup_error("declared-fee-loop", [FILTER, endless], |world| {
-        with_vault_fee_module(world).replace(
-            "execution_milliseconds = 2000\nconcurrent",
-            "execution_milliseconds = 90\nconcurrent",
-        )
+    let (error, _) = within_outer_timeout(move || {
+        startup_error("declared-fee-loop", [FILTER, endless], |world| {
+            with_vault_fee_module(world).replace(
+                "execution_milliseconds = 2000\nconcurrent",
+                "execution_milliseconds = 90\nconcurrent",
+            )
+        })
     });
     assert!(
         error.contains("vaults.fee_module.execution_milliseconds = 90"),

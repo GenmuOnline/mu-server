@@ -6,12 +6,15 @@ use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken, StoredInventory,
+    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken, StoredCharacter,
+    StoredInventory,
 };
 use tracing::warn;
 
+use super::consume::teaches;
+use super::saves::Blocked;
 use super::{Played, Playing, Presence, PresenceSession, ToWorld, database_deadline};
-use crate::character_inventory::{CharacterInventory, awaits, claim, wearer};
+use crate::character_inventory::{CharacterInventory, awaits, claim, granted_skills, wearer};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes, shown_equipment};
 use crate::world_thread::EquipmentChange;
 
@@ -62,7 +65,11 @@ impl PresenceSession {
             let Some(_wear) = presence.flush_wear(played, token).await else {
                 return refused();
             };
-            let Some(plan) = prepare(played, &request, !open) else {
+            let wearer = match presence.wearer_of_move(played, token, &request).await {
+                Ok(wearer) => wearer,
+                Err(flow) => return flow,
+            };
+            let Some(plan) = prepare(played, &wearer, &request, !open) else {
                 return refused();
             };
             presence.commit_drop(played, token, plan).await
@@ -75,6 +82,29 @@ impl PresenceSession {
 }
 
 impl Presence {
+    /// Whom the requirements of a move are checked against: equipping counts only what is stored.
+    async fn wearer_of_move(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        request: &MoveItem,
+    ) -> Result<StoredCharacter, Flow> {
+        if !matches!(
+            CharacterSlot::from_index(request.target_slot),
+            Some(CharacterSlot::Equipment(_))
+        ) {
+            return Ok(played.character_now());
+        }
+        match self.save_and_confirm(played, token).await {
+            Ok(character) => Ok(character),
+            Err(Blocked::ForNow) => Err(refused()),
+            Err(Blocked::SelectionLost) => {
+                self.discard_if_disowned(played, token).await;
+                Err(Flow::Close(CloseReason::Refused))
+            }
+        }
+    }
+
     async fn commit_drop(&self, played: &Played, token: SessionToken, plan: DropPlan) -> Flow {
         let database = &self.0.database;
         let wait = self.0.limits.database_timeout;
@@ -169,6 +199,18 @@ impl Presence {
             return Flow::Close(CloseReason::CannotSend);
         }
         reply(plan.response)
+    }
+
+    /// A busy inventory is settled by whoever holds it; only a lesson in doubt keeps the player out meanwhile.
+    pub(super) async fn inventory_fits_return(&self, played: &Played) -> bool {
+        match played.inventory.try_hold() {
+            Some(_hold) => self.reconcile_inventory(played).await.is_some(),
+            None => played
+                .inventory
+                .state
+                .lock()
+                .is_ok_and(|state| !state.pending.as_ref().is_some_and(teaches)),
+        }
     }
 
     pub(super) async fn reconcile_inventory(&self, played: &Played) -> Option<Resolution> {
@@ -336,7 +378,10 @@ pub(super) fn equipment_refresh(
     }
     let attributes = combat_attributes(played, latest)?;
     // Rings, options and wear can change the values without changing the looks.
-    if changes.is_empty() && combat_attributes(played, previous)? == attributes {
+    if changes.is_empty()
+        && combat_attributes(played, previous)? == attributes
+        && granted_skills(before) == granted_skills(after)
+    {
         return Some(None);
     }
     equipment_change(&after, changes, attributes).map(Some)
@@ -351,6 +396,7 @@ pub(super) fn equipment_change(
         equipment: appearance_equipment(equipped).ok()?,
         changes,
         attributes,
+        skills: granted_skills(*equipped),
     })
 }
 
@@ -375,7 +421,7 @@ pub(super) enum Resolution {
     Reloaded,
 }
 
-fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan> {
+fn prepare(played: &Played, character: &StoredCharacter, request: &MoveItem, locked: bool) -> Option<DropPlan> {
     let state = played.inventory.state.lock().ok()?;
     let from = CharacterSlot::from_index(request.source_slot)?;
     let to = CharacterSlot::from_index(request.target_slot)?;
@@ -392,7 +438,6 @@ fn prepare(played: &Played, request: &MoveItem, locked: bool) -> Option<DropPlan
     {
         return None;
     }
-    let character = &played.character_now();
     let class = ClassKey(character.class.clone());
     let plan = plan_item_move(
         &state.backpack,

@@ -52,6 +52,7 @@ async fn expect_axe(player: &mut Player, slot: u8) {
     player.select("Knight").await;
     assert_eq!(player.client.receive().await.code(), 0xf3);
     let packet = player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     assert_eq!(&packet.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, slot]);
     assert_eq!(&packet.as_bytes()[7..], &AXE);
 }
@@ -155,6 +156,7 @@ async fn expect_kris(player: &mut Player, slot: u8) {
     player.select("Knight").await;
     assert_eq!(&player.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
     let packet = player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     assert_eq!(&packet.as_bytes()[..7], &[0xc4, 0, 14, 0xf3, 0x10, 1, slot]);
     assert_eq!(&packet.as_bytes()[7..], &KRIS);
 }
@@ -288,6 +290,7 @@ async fn an_occupied_destination_preserves_both_identical_axes(pool: PgPool) {
     player.select("Knight").await;
     assert_eq!(player.client.receive().await.code(), 0xf3);
     let packet = player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     assert_eq!(packet.as_bytes()[5], 2);
     for _ in 0..2 {
         request(&mut player.client, 0, 12, AXE).await;
@@ -351,6 +354,7 @@ async fn a_full_backpack_keeps_the_weapon_equipped(pool: PgPool) {
     player.select("Knight").await;
     assert_eq!(player.client.receive().await.code(), 0xf3);
     let packet = player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
     assert_eq!(packet.as_bytes()[5], 65);
     for slot in [12, 67, 75] {
         request(&mut player.client, 0, slot, AXE).await;
@@ -534,6 +538,7 @@ async fn only_players_who_see_the_wearer_receive_equipment_changes(pool: PgPool)
         &watcher.client.receive().await.as_bytes()[..7],
         &[0xc4, 0, 14, 0xf3, 0x10, 1, 0]
     );
+    watcher.client.expect_empty_skill_list().await;
     assert_eq!(watcher.client.receive().await.code(), 0x12);
     request(&mut watcher.client, 0, 12, AXE).await;
     moved(&mut watcher.client, 12).await;

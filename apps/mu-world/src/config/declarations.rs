@@ -11,6 +11,7 @@ pub enum RuleModule {
     Move,
     VaultFee,
     DeathZen,
+    StatPoints,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -19,6 +20,7 @@ pub(super) struct ModuleLines {
     move_aliases: Option<usize>,
     vault_fee: Option<usize>,
     death_zen: Option<usize>,
+    stat_points: Option<usize>,
 }
 
 #[derive(Default, Deserialize)]
@@ -27,6 +29,7 @@ struct Document {
     commands: Commands,
     vaults: Vaults,
     death_zen_module: Option<PathModule>,
+    stat_points_module: Option<PathModule>,
 }
 
 #[derive(Default, Deserialize)]
@@ -66,6 +69,7 @@ impl ModuleLines {
                 .map(|aliases| line(aliases.span().start)),
             vault_fee: document.vaults.fee_module.map(|fee| line(fee.path.span().start)),
             death_zen: document.death_zen_module.map(|rule| line(rule.path.span().start)),
+            stat_points: document.stat_points_module.map(|rule| line(rule.path.span().start)),
         }
     }
 }
@@ -78,6 +82,7 @@ impl Config {
             RuleModule::Move => (lines.movement, "commands.move.module"),
             RuleModule::VaultFee => (lines.vault_fee, "vaults.fee_module.path"),
             RuleModule::DeathZen => (lines.death_zen, "death_zen_module.path"),
+            RuleModule::StatPoints => (lines.stat_points, "stat_points_module.path"),
         };
         self.declared(line, key)
     }
@@ -94,10 +99,15 @@ impl Config {
 
     /// Adds the alias list's declaration when the registry blames the world's own list.
     pub(crate) fn move_origin(&self, problem: &str) -> String {
+        let aliases = || prefix(self.declared(self.module_lines.move_aliases, "commands.move.aliases"));
+        // A rejected list says nothing about the module, which may be switched off.
+        let movement = self.commands.movement.as_ref();
+        if movement.is_some_and(|movement| movement.check_aliases().is_err()) {
+            return aliases();
+        }
         let mut origin = self.module_origin(RuleModule::Move);
         if problem.contains(" world/move[") {
-            let aliases = self.declared(self.module_lines.move_aliases, "commands.move.aliases");
-            origin.push_str(&prefix(aliases));
+            origin.push_str(&aliases());
         }
         origin
     }

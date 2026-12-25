@@ -194,6 +194,7 @@ fn example_definition(group: u8, number: u8) -> ItemDefinition {
         ]
         .into(),
         resistance: [0; 4],
+        skill: None,
     }
 }
 

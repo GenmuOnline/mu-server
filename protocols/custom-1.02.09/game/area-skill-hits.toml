@@ -1,0 +1,56 @@
+message   = "AreaSkillHits"
+direction = "client-to-server"
+header    = "C1"
+code      = 0x10
+encrypted = true
+status    = "inferred"
+sent_when = "El efecto de una habilidad anunciada toca blancos. El cliente arma 10 y la capa lo manda como 1D. Puede mandar varias listas por anuncio, con hasta cinco blancos cada una."
+effect    = "El servidor golpea a cada blanco que cumple las reglas de la habilidad. La celda y la tanda no se usan."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P23", "main.exe 0x517a20"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "skill"
+
+[[field]]
+at   = 4
+type = "u8"
+name = "x"
+
+[[field]]
+at   = 5
+type = "u8"
+name = "y"
+
+[[field]]
+at   = 6
+type = "u8"
+name = "batch"
+
+[[field]]
+at   = 7
+type = "u8"
+name = "count"
+
+[[field]]
+at     = 8
+type   = "list"
+name   = "targets"
+count  = "count"
+stride = 3
+
+  [[field.each]]
+  at   = 0
+  type = "u16-be"
+  name = "key"
+
+  [[field.each]]
+  at   = 2
+  type = "u8"
+  name = "extra"
+
+[[example]]
+source = "Ejemplo lógico armado a mano, antes del cifrado. Sin captura."
+bytes  = "C1 0E 10 09 65 64 01 02 02 B4 00 02 B5 00"
+value  = { skill = 9, x = 101, y = 100, batch = 1, targets = [{ key = 0x02B4, extra = 0 }, { key = 0x02B5, extra = 0 }] }

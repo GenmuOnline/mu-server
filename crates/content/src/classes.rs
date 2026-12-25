@@ -2,11 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use game::items::{ItemCatalog, ItemInstance};
+use game::skills::{SkillCatalog, SkillKey};
 use game::{Cell, ClassCombat, ClassKey, CombatRules, MapNumber, MapRules};
 use serde::Deserialize;
 use toml::Spanned;
 
 use crate::Reader;
+use crate::vip::valid_key;
 use crate::{ContentError, Source};
 
 mod combat;
@@ -53,6 +55,10 @@ pub struct ClassData {
     pub start_cell: Cell,
     /// Minimum level of an existing character required to create this class.
     pub needs_a_character_of_level: Option<u16>,
+    /// Keys of the skills a new character knows.
+    pub starting_skills: Vec<SkillKey>,
+    /// Name of the class this one is promoted to, as skills refer to it.
+    pub(crate) evolution: Option<String>,
     /// Starting items keyed by absolute character slot, including the backpack.
     pub starter_items: BTreeMap<u8, ItemInstance>,
     starter_origins: BTreeMap<u8, (PathBuf, usize)>,
@@ -127,6 +133,9 @@ struct ClassRecord {
     start_cell: Spanned<CellRecord>,
     needs_a_character_of_level: Option<u16>,
     starter_items: Option<StarterRecords>,
+    #[serde(default)]
+    starting_skills: Vec<Spanned<String>>,
+    evolution: Option<Spanned<String>>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -166,7 +175,23 @@ impl ClassContent {
         Ok(Self { source, file })
     }
 
+    /// Resolves each class's starting skills once the skill catalog exists.
+    pub(crate) fn assign_starting_skills(
+        &self,
+        classes: &mut [ClassData],
+        (skills, places): (&SkillCatalog, u8),
+    ) -> Result<(), ContentError> {
+        for (record, class) in self.file.classes.iter().zip(classes) {
+            class.starting_skills = record.starting_skills(&self.source, &class.key, skills)?;
+            if class.starting_skills.len() > usize::from(places) {
+                return Err(self.source.wrong(&record.key, "more starting_skills than skill places"));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn data(&self, maps: &BTreeMap<MapNumber, MapRules>) -> Result<Vec<ClassData>, ContentError> {
+        self.check_evolutions()?;
         let mut seen = BTreeSet::new();
         self.file
             .classes
@@ -177,9 +202,48 @@ impl ClassContent {
             })
             .collect()
     }
+
+    // A skill names a class or an evolution, so each name can mean only one.
+    fn check_evolutions(&self) -> Result<(), ContentError> {
+        let classes = self.file.classes.iter();
+        let mut taken: BTreeSet<&str> = classes.map(|class| class.key.get_ref().as_str()).collect();
+        for name in self.file.classes.iter().filter_map(|class| class.evolution.as_ref()) {
+            if !valid_key(name.get_ref()) || !taken.insert(name.get_ref()) {
+                let reason = format!(
+                    "evolution {:?} must be a new name matching [a-z][a-z0-9_]*",
+                    name.get_ref()
+                );
+                return Err(self.source.wrong(name, reason));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl ClassRecord {
+    fn starting_skills(
+        &self,
+        source: &Source,
+        class: &ClassKey,
+        skills: &SkillCatalog,
+    ) -> Result<Vec<SkillKey>, ContentError> {
+        let mut keys = Vec::with_capacity(self.starting_skills.len());
+        for name in &self.starting_skills {
+            let key = name.get_ref();
+            let skill = skills
+                .get(key)
+                .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))?;
+            if !skill.allows(class) {
+                return Err(source.wrong(name, format!("class {} cannot start with {key:?}", class.0)));
+            }
+            if keys.contains(&skill.key) {
+                return Err(source.wrong(name, format!("starting skill {key:?} is repeated")));
+            }
+            keys.push(skill.key.clone());
+        }
+        Ok(keys)
+    }
+
     fn to_data(
         &self,
         source: &Source,
@@ -213,6 +277,8 @@ impl ClassRecord {
             start_map,
             start_cell,
             needs_a_character_of_level: self.needs_a_character_of_level.filter(|&level| level != 0),
+            starting_skills: Vec::new(),
+            evolution: self.evolution.as_ref().map(|name| name.get_ref().clone()),
             starter_items: BTreeMap::new(),
             starter_origins: BTreeMap::new(),
             starter_kit,

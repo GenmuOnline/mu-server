@@ -76,7 +76,7 @@ impl KillRates {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonsterTarget {
     pub(super) monster: MonsterId,
-    generation: u64,
+    pub(super) generation: u64,
 }
 
 /// What an applied hit did.
@@ -126,6 +126,19 @@ pub struct Finisher {
     pub player: PlayerId,
     /// Their level at the death.
     pub level: u16,
+    /// Whether the player's summon gave the blow.
+    pub summoned: bool,
+}
+
+impl Finisher {
+    /// Whoever gave this blow, by hand or through their summon.
+    fn of(strike: &Strike, summoned: bool) -> Self {
+        Self {
+            player: strike.attacker,
+            level: strike.level,
+            summoned,
+        }
+    }
 }
 
 /// Everything fixed at the instant a monster dies.
@@ -172,6 +185,9 @@ pub enum StrikeRefusal {
     /// The monster is already dead.
     #[error("the target is dead")]
     TargetDead,
+    /// The monster is somebody's summon.
+    #[error("a summon cannot be struck by a player")]
+    Protected,
     /// The attacker is not on the monster's map.
     #[error("the attacker is not on the monster's map")]
     AttackerNotOnMap,
@@ -189,7 +205,8 @@ impl World {
     /// The living monster with this number that the player has on screen, for costs paid before a swing.
     pub fn living_monster_in_view(&self, player: PlayerId, index: u16) -> Option<MonsterTarget> {
         let target = self.monster_at(player, index)?;
-        self.living(target)?;
+        self.living(target)
+            .filter(|_| self.summoner(target.monster).is_none())?;
         let map = self.maps.get(self.player_maps.get(player)?)?;
         let view = &map.players.get(player)?.view;
         view.contains(Subject::Monster(index)).then_some(target)
@@ -222,6 +239,19 @@ impl World {
         &mut self,
         aim: MonsterTarget,
         strike: Strike,
+        now: Duration,
+        facts: &mut Vec<Fact>,
+    ) -> Result<StrikeOutcome, StrikeRefusal> {
+        if self.summoner(aim.monster).is_some() {
+            return Err(StrikeRefusal::Protected);
+        }
+        self.strike_by(aim, (strike, false), now, facts)
+    }
+
+    pub(super) fn strike_by(
+        &mut self,
+        aim: MonsterTarget,
+        (strike, summoned): (Strike, bool),
         now: Duration,
         facts: &mut Vec<Fact>,
     ) -> Result<StrikeOutcome, StrikeRefusal> {
@@ -273,10 +303,7 @@ impl World {
             map: monster.map,
             cell: sighting.cell,
             at: now,
-            finisher: Finisher {
-                player: strike.attacker,
-                level: strike.level,
-            },
+            finisher: Finisher::of(&strike, summoned),
             finishing_damage: strike.damage,
             mode: strike.mode,
             top_damager: monster.contributions.top(),
@@ -350,7 +377,7 @@ impl World {
 
 impl Map {
     /// Shows the births of one pulse, marked as new in these appearances and nowhere else.
-    fn announce_births(&mut self, born: &[(u16, Cell)], facts: &mut Vec<Fact>) {
+    pub(super) fn announce_births(&mut self, born: &[(u16, Cell)], facts: &mut Vec<Fact>) {
         let first = facts.len();
         self.refresh_around(born.iter().map(|&(_, cell)| cell).collect(), facts);
         let born: BTreeSet<u16> = born.iter().map(|&(index, _)| index).collect();
@@ -363,8 +390,24 @@ impl Map {
         }
     }
 
+    /// Takes a monster off the map without a death.
+    pub(super) fn withdraw(&mut self, key: u16, facts: &mut Vec<Fact>) {
+        // Its watchers are found from its cell, which a number off the map does not have.
+        if !self.monsters.contains_key(&key) {
+            return;
+        }
+        let viewers = self.monster_watchers(key);
+        if let Some(gone) = self.monsters.remove(&key) {
+            self.walking.remove(&key);
+            self.monster_grid.remove(gone.cell, key);
+        }
+        for to in viewers {
+            self.refresh_view(to, None, facts);
+        }
+    }
+
     /// Tells every viewer of the death and then takes the monster out of their views.
-    fn kill_monster(&mut self, dead: MonsterSighting, facts: &mut Vec<Fact>) {
+    pub(super) fn kill_monster(&mut self, dead: MonsterSighting, facts: &mut Vec<Fact>) {
         let viewers = self.monster_watchers(dead.index);
         self.walking.remove(&dead.index);
         self.monsters.remove(&dead.index);

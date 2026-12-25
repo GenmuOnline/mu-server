@@ -93,6 +93,14 @@ impl World {
         });
     }
 
+    /// Replaces the rules of the deaths confirmed afterwards, waited for as long as before.
+    pub fn replace_progression_rules(&mut self, rules: ProgressionRules) {
+        if let Some(ledger) = &mut self.experience {
+            self.maximum_stat_value = Some(rules.maximum_stat_value);
+            ledger.rules = Arc::new(rules);
+        }
+    }
+
     /// Records what a character in the world has grown; `false` when it is absent.
     pub fn set_progress(&mut self, player: PlayerId, progress: Progress) -> bool {
         let map = self
@@ -142,7 +150,7 @@ impl World {
             return Err(ExperienceError::Expired(kill.id));
         }
         let priced = grant(kill, answer.party, answer.proposal, answer.recipients)?;
-        self.settle(&priced, &awaited.rules, facts)
+        self.settle_grant(&priced, &awaited.rules, facts)
     }
 
     /// Closes the deaths whose time is over, with one fact for each.
@@ -156,7 +164,7 @@ impl World {
         self.experience.as_mut()?.deaths.remove(&kill)
     }
 
-    fn settle(
+    fn settle_grant(
         &mut self,
         priced: &ExperienceGrant,
         rules: &ProgressionRules,

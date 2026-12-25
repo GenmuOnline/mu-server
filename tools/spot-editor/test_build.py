@@ -13,7 +13,7 @@ class Bundle(unittest.TestCase):
         document = render()
         payload = re.search(r'id="data" type="application/json">(.+?)</script>', document)[1]
         data = json.loads(payload)
-        self.assertEqual([len(data["monsters"]), len(data["rows"])], [18, 26])
+        self.assertEqual([len(data["monsters"]), len(data["rows"])], [23, 26])
         self.assertEqual([len(m["terrain"]) for m in data["maps"]], [65536, 65536])
         self.assertEqual(data["maps"][1]["terrain"][43*256 + 63], "2")
         self.assertNotIn("script src=", document)

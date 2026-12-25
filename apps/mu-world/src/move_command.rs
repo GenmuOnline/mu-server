@@ -25,6 +25,20 @@ pub(crate) fn checked_roles(path: &std::path::Path) -> Result<Vec<u8>, String> {
     roles::Roles::checked_file(path)
 }
 
+/// Everything a new list and its destinations must prove without running any module.
+pub(crate) fn check_declarations(config: &MoveConfig, generation: &Generation) -> Result<(), String> {
+    config.check_aliases()?;
+    if config.travel.enabled || config.staff.enabled {
+        rules::Destinations::prepare(&config.travel, &generation.maps, &generation.map_keys)?;
+    }
+    Ok(())
+}
+
+/// The module must accept the names of `config`, whether they come from it or from the module.
+pub(crate) fn check_names(config: &MoveConfig, scripts: &Scripts, generation: &Generation) -> Result<(), String> {
+    MoveRules::check_names(config, scripts, &generation.classes)
+}
+
 use execute::Outcome;
 use request::{MoveRequest, StaffRequest};
 use rules::MoveRules;
@@ -79,7 +93,9 @@ impl MoveService {
         scripts: &Scripts,
         generation: &Generation,
         world_id: u16,
+        encoding: TextEncoding,
     ) -> Result<Option<Self>, String> {
+        config.check_aliases()?;
         if !config.travel.enabled && !config.staff.enabled {
             return Ok(None);
         }
@@ -101,8 +117,13 @@ impl MoveService {
             world_id,
             command_classes,
         };
-        service.try_filter(generation)?;
+        service.try_filter(generation, &config.module, encoding)?;
         Ok(Some(service))
+    }
+
+    /// The text of the permissions file in use, when staff moves are enabled.
+    pub(crate) fn staff_source(&self) -> Option<&str> {
+        self.rules.staff.as_ref().map(roles::Roles::source)
     }
 
     /// Permissions only change with a restart, even when the filter is replaced.

@@ -1,3 +1,4 @@
+use crate::skills::SkillKey;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -76,6 +77,32 @@ pub enum Fact {
         facing: Direction,
         /// Animation the client asked for.
         action: u8,
+    },
+    /// A player in view used a skill on a monster; also told to the caster.
+    SkillCast {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Casting player.
+        who: PlayerId,
+        /// The skill shown, which an equipment's spell may have put in place of the one asked for.
+        skill: SkillKey,
+        /// Object number of the target.
+        target: u16,
+        /// Off only when a resistance or a running state stopped its effect; a miss leaves it on.
+        succeeded: bool,
+    },
+    /// A player in view announced an area skill on a cell; also told to the caster.
+    AreaSkillCast {
+        /// Recipient of the change.
+        to: PlayerId,
+        /// Casting player.
+        who: PlayerId,
+        /// Skill announced.
+        skill: SkillKey,
+        /// Announced cell.
+        cell: Cell,
+        /// Direction byte of the announcement, shown unchanged.
+        heading: u8,
     },
     /// The outcome of the recipient's own swing on a monster that survived it.
     AttackResult {
@@ -221,6 +248,20 @@ pub enum Fact {
         player: PlayerId,
         /// Their authoritative position.
         at: Cell,
+    },
+    /// Life left of the player's summon, in percent; zero means there is none any more.
+    SummonLife {
+        /// The owner.
+        to: PlayerId,
+        /// From 0 to 100.
+        percent: u8,
+    },
+    /// A summon ordered a blow, for the caller to land with what its owner is now.
+    SummonStrike {
+        /// The striking summon.
+        summon: crate::MonsterId,
+        /// The struck monster.
+        target: crate::MonsterTarget,
     },
 }
 

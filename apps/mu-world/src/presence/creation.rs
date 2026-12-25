@@ -1,3 +1,4 @@
+use game::skills::SkillKey;
 use storage::{CharacterCreationRecovery, Creation, NewCharacter, NewCharacterWithItems, NewItem, StorageError};
 use tokio::time::Instant;
 use tracing::warn;
@@ -14,7 +15,7 @@ impl PresenceSession {
         &self,
         character: NewCharacter,
         slots: u8,
-        items: Vec<NewItem>,
+        (items, skills): (Vec<NewItem>, Vec<SkillKey>),
     ) -> Result<Creation, CreationFailure> {
         let database = self.presence.0.database.clone();
         let recovery_timeout = self.presence.0.limits.database_timeout;
@@ -29,6 +30,7 @@ impl PresenceSession {
                 )
                 .await
                 .map_err(CreationFailure::NotCommitted)?;
+                let skills: Vec<&str> = skills.iter().map(|skill| skill.0.as_str()).collect();
                 let creation = database.create_character_with_items_in_session(
                     run,
                     token,
@@ -37,6 +39,7 @@ impl PresenceSession {
                         character: &character,
                         slots,
                         items: &items,
+                        skills: &skills,
                         receipt,
                     },
                 );

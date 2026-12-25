@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::{LifecycleRules, MonsterRules};
+use game::{LifecycleRules, MonsterRules, SummonRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -38,6 +38,12 @@ fn the_repack_profile_wanders_at_the_original_pace() {
     assert_eq!(
         generation.game_rules().monsters,
         MonsterRules {
+            summon: SummonRules {
+                leash_cells: NonZeroU8::MIN.saturating_add(13),
+                roam_cells: NonZeroU8::MIN.saturating_add(14),
+                step: Duration::from_millis(200),
+                follow_wait: Duration::from_millis(1000),
+            },
             decision: Duration::from_millis(500),
             path_step: Duration::from_millis(300),
             path_nodes: 14,
@@ -127,6 +133,12 @@ fn a_world_overrides_one_monster_rule_without_changing_the_others() -> io::Resul
     assert_eq!(
         generation.game_rules().monsters,
         MonsterRules {
+            summon: SummonRules {
+                leash_cells: NonZeroU8::MIN.saturating_add(13),
+                roam_cells: NonZeroU8::MIN.saturating_add(14),
+                step: Duration::from_millis(200),
+                follow_wait: Duration::from_millis(1000),
+            },
             decision: Duration::from_millis(750),
             path_step: Duration::from_millis(300),
             path_nodes: 14,
@@ -198,6 +210,10 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
         "blocked_milliseconds",
         "flee_milliseconds",
         "reaction_milliseconds",
+        "summon_leash_cells",
+        "summon_roam_cells",
+        "summon_step_milliseconds",
+        "summon_follow_milliseconds",
     ] {
         let error = rejection(&format!("[monsters]\n{field} = 0\n"))?;
 

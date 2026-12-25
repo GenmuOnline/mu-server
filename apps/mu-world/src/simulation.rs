@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
+use game::skills::AreaLimits;
 use game::{ExperienceWaiting, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
@@ -141,6 +142,13 @@ fn attack_rules(generation: &Generation) -> Option<AttackRules> {
     Some(AttackRules {
         speed: rules.attack_speed?,
         reach: rules.attack_reach?,
+        skills: Arc::new(generation.skills().clone()),
+        // Without configured limits no target list counts.
+        area_skills: rules.area_skills.unwrap_or(AreaLimits {
+            window: Duration::ZERO,
+            lists_per_cast: 0,
+            targets_per_list: 0,
+        }),
     })
 }
 

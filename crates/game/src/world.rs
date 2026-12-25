@@ -5,27 +5,37 @@ use std::time::Duration;
 use slotmap::{SlotMap, SparseSecondaryMap, new_key_type};
 use thiserror::Error;
 
+mod area;
+mod cast;
 mod combat;
 mod experience;
 mod hunting;
 mod kills;
 mod monsters;
 mod stats;
+mod summons;
+mod support;
+mod teleport;
 mod viewport;
 mod wandering;
 
 use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{
-    Cell, Dice, Direction, Fact, GroundClaim, GroundIdentity, GroundIndex, GroundSighting, Path, Sighting, Terrain,
-    VisibilityUpdate,
+    Buffs, Cell, Dice, Direction, Fact, GroundClaim, GroundIdentity, GroundIndex, GroundSighting, Path, Sighting,
+    Terrain, VisibilityUpdate,
 };
+pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
+pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
 pub use hunting::Victim;
 pub use kills::{Finisher, Kill, KillId, KillRates, MonsterTarget, ShareMode, Strike, StrikeOutcome, StrikeRefusal};
 pub use monsters::{MonsterId, MonsterSighting, OmittedBirth, SpawnError};
 pub use stats::{Stat, StatAdded, StatRefusal, Stats};
+pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
+pub use support::{Aid, SupportCast, SupportRefusal};
+pub use teleport::{TeleportOrder, TeleportRefusal};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -169,6 +179,7 @@ pub struct World {
     player_maps: SlotMap<PlayerId, MapNumber>,
     npcs: BTreeMap<u16, crate::Npc>,
     monsters: SlotMap<MonsterId, monsters::Monster>,
+    summoning: summons::Summoning,
     wandering: Option<wandering::Wandering>,
     /// Dead monsters by the instant their wait must exceed.
     respawns: BTreeSet<(Duration, MonsterId)>,
@@ -199,6 +210,7 @@ impl World {
             player_maps: SlotMap::with_key(),
             npcs: BTreeMap::new(),
             monsters: SlotMap::with_key(),
+            summoning: summons::Summoning::default(),
             wandering: None,
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
@@ -307,6 +319,8 @@ impl World {
                 fallen: false,
                 game_master: false,
                 last_swing: None,
+                area: None,
+                buffs: Buffs::default(),
                 progress: None,
                 stats: None,
             },
@@ -331,7 +345,6 @@ impl World {
             .get(&destination.map)
             .ok_or(EnterError::UnknownMap(destination.map))?;
         map.validate_arrival(destination.cell)?;
-
         let local = (*map_number == destination.map).then_some(destination.cell);
         let mut character = self
             .maps
@@ -341,11 +354,13 @@ impl World {
         character.cell = destination.cell;
         character.facing = destination.facing;
         character.walk = Walk::default();
+        character.area = None;
         let Some(map) = self.maps.get_mut(&destination.map) else {
             unreachable!("validated destination map must still exist");
         };
         map.enter(player, character, facts);
         *map_number = destination.map;
+        self.follow_owner(player, facts);
         Ok(())
     }
 
@@ -369,6 +384,7 @@ impl World {
 
     /// Advances due steps, brings back due monsters, lets those in view wander and reports what players see.
     pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+        self.retire_orphans(facts);
         let pulses = self.due_pulses(now);
         if let Some(beat) = pulses.step {
             self.advance_players(beat.saturating_sub(Duration::from_nanos(1)), facts);
@@ -396,6 +412,7 @@ impl World {
         {
             map.leave(player, None, facts);
         }
+        self.dismiss(player, facts);
     }
 
     /// Cancels a walk at the last completed step and tells nearby observers.
@@ -619,6 +636,9 @@ struct Player {
     last_swing: Option<Duration>,
     fallen: bool,
     game_master: bool,
+    /// The announcement whose lists of targets still count.
+    area: Option<area::AreaWindow>,
+    buffs: Buffs,
     progress: Option<crate::experience::Progress>,
     stats: Option<Stats>,
 }
@@ -634,6 +654,8 @@ struct Map {
     monsters: BTreeMap<u16, MonsterSighting>,
     /// Players who have each monster on screen; the inverse list is too short to tell.
     watched: BTreeMap<u16, usize>,
+    /// Who each summon on this map belongs to.
+    summons: BTreeMap<u16, PlayerId>,
     /// Monsters with steps left to take.
     walking: BTreeSet<u16>,
     observers: BTreeMap<Subject, Vec<Option<PlayerId>>>,
@@ -653,6 +675,7 @@ impl Map {
             npcs: BTreeMap::new(),
             monsters: BTreeMap::new(),
             watched: BTreeMap::new(),
+            summons: BTreeMap::new(),
             walking: BTreeSet::new(),
             observers: BTreeMap::new(),
             due: BTreeSet::new(),
@@ -689,7 +712,7 @@ impl Map {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;
             }
-            // A teleport resets the sprite, but an observer of both cells keeps the slot.
+            // A relocation resets the sprite, but an observer of both cells keeps the slot.
             if local.is_some_and(|at| self.players[observer].cell.within(at, self.rules.view_cells)) {
                 facts.push(Fact::Disappeared {
                     to: observer,

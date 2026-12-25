@@ -34,6 +34,41 @@ const MONSTER: &str = r#"{"key":"bull_fighter","number":0,"attribute":2,"level":
 const ROW: &str = r#"{"id":"east_field","monster":"bull_fighter","map":0,"distance":5,"start":[4,0],
 "end":[4,0],"facing":254,"count":15}"#;
 
+const MONSTER_FILE: &str = "
+[[monster]]
+key = 'bull_fighter'
+number = 0
+attribute = 2
+level = 6
+life = 120
+damage = [19, 26]
+defense = 6
+magic_defense = 0
+accuracy = 30
+evasion = 6
+move_range = 3
+attack_type = 0
+attack_range = 1
+view_range = 5
+move_milliseconds = 400
+attack_milliseconds = 1600
+respawn_seconds = 10
+item_rate = 130
+money_rate = 10
+max_item_level = 5
+skill = 0
+resistances = [0, 0, 0, 0]
+";
+
+const SUMMON: &str = "places = 20
+[skills.summon_goblin]
+client = { number = 30 }
+classes = ['magic_gladiator']
+cost = { mana = 40 }
+target = { kind = 'self' }
+summons = 'goblin'
+";
+
 fn list(objects: &[&str]) -> String {
     format!("[{}]", objects.join(","))
 }
@@ -97,6 +132,96 @@ fn a_rejected_population_leaves_the_previous_one() -> io::Result<()> {
     assert!(generation.apply_population(&list(&[&other]), &list(&[ROW])).is_err());
     assert_eq!(generation.monsters[0].key, "bull_fighter");
     assert_eq!(generation.spawns.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_population_without_a_summoned_monster_is_refused() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/skills.toml", SUMMON)?;
+    let mut generation = fixture.load().expect("monsters have not arrived yet");
+
+    let error = generation.apply_population(&list(&[MONSTER]), &list(&[ROW]));
+
+    let reason = error.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        reason.contains("summon_goblin") && reason.contains("\"goblin\""),
+        "{reason}"
+    );
+    assert!(generation.monsters.is_empty());
+    let goblin = MONSTER
+        .replace("bull_fighter", "goblin")
+        .replace("\"number\":0", "\"number\":26");
+    generation
+        .apply_population(&list(&[MONSTER, &goblin]), &list(&[ROW]))
+        .expect("the summoned monster is published");
+    Ok(())
+}
+
+#[test]
+fn a_summoned_monster_is_found_by_key_and_not_by_number() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/skills.toml", SUMMON)?;
+    let mut generation = fixture.load().expect("monsters have not arrived yet");
+    let namesake = MONSTER
+        .replace("bull_fighter", "another")
+        .replace("\"number\":0", "\"number\":26");
+    let goblin = MONSTER
+        .replace("bull_fighter", "goblin")
+        .replace("\"number\":0", "\"number\":77");
+
+    let refused = generation.apply_population(&list(&[MONSTER, &namesake]), &list(&[ROW]));
+
+    let reason = refused.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(reason.contains("\"goblin\""), "{reason}");
+    generation
+        .apply_population(&list(&[MONSTER, &goblin]), &list(&[ROW]))
+        .expect("the key is enough");
+    Ok(())
+}
+
+#[test]
+fn a_renamed_summoned_species_is_recovered_by_naming_its_key() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let skill = SUMMON.replace("goblin", "assassin");
+    fixture.write("content/skills.toml", &skill)?;
+    let renamed = MONSTER
+        .replace("bull_fighter", "my_assassin")
+        .replace("\"number\":0", "\"number\":21");
+    let monsters = list(&[MONSTER, &renamed]);
+
+    let mut generation = fixture.load().expect("monsters have not arrived yet");
+
+    let refused = generation.apply_population(&monsters, &list(&[ROW]));
+
+    let reason = refused.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        reason.contains("\"summon_assassin\"") && reason.contains("summons = \"assassin\""),
+        "{reason}"
+    );
+    assert!(reason.contains("the key under which it is published"), "{reason}");
+    fixture.write(
+        "content/skills.toml",
+        &skill.replace("summons = 'assassin'", "summons = 'my_assassin'"),
+    )?;
+    let mut generation = fixture.load().expect("valid generation");
+    generation
+        .apply_population(&monsters, &list(&[ROW]))
+        .expect("the skill names the key of the population");
+    Ok(())
+}
+
+#[test]
+fn monster_files_without_a_summoned_monster_are_refused() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write("content/skills.toml", SUMMON)?;
+    fixture.write("content/monsters.toml", MONSTER_FILE)?;
+    fixture.write("content/spawns.toml", "")?;
+
+    let error = load_for_world(fixture.path(), "fixture", None, None);
+
+    let reason = error.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(reason.contains("summon_goblin"), "{reason}");
     Ok(())
 }
 
@@ -208,7 +333,7 @@ impl Fixture {
             "[rewards.experience]\nmonster_multiplier = 1.0\n\
              [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
              [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60\n[loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30\n\
-             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14\npath_retreats = 9\nrest_milliseconds = 500\nstuck_milliseconds = 1000\ndestination_attempts = 10\ndiagonal_percent = 130\nstate_pulse_milliseconds = 1000\nrespawn_grace_milliseconds = 1000\ncontribution_lapse_milliseconds = 20000\ncontribution_slots = 40\ncontribution_reach_cells = 20\nchase_milliseconds = 400\nblocked_milliseconds = 400\nflee_milliseconds = 800\nreaction_milliseconds = 100",
+             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14\npath_retreats = 9\nrest_milliseconds = 500\nstuck_milliseconds = 1000\ndestination_attempts = 10\ndiagonal_percent = 130\nstate_pulse_milliseconds = 1000\nrespawn_grace_milliseconds = 1000\ncontribution_lapse_milliseconds = 20000\ncontribution_slots = 40\ncontribution_reach_cells = 20\nchase_milliseconds = 400\nblocked_milliseconds = 400\nflee_milliseconds = 800\nreaction_milliseconds = 100\nsummon_leash_cells = 14\nsummon_roam_cells = 15\nsummon_step_milliseconds = 200\nsummon_follow_milliseconds = 1000",
         )?;
         fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
         fixture.write(

@@ -154,7 +154,7 @@ impl Presence {
         Ok(true)
     }
 
-    async fn holds_session(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
+    pub(super) async fn holds_session(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
         let query = self.0.database.owns_session(played.account, self.0.run, token);
         database_deadline(self.0.limits.database_timeout, "owns_session", query).await
     }

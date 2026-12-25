@@ -5,6 +5,7 @@ use sqlx::PgPool;
 use storage::{Creation, NewCharacter};
 
 use crate::characters::Generation;
+use crate::experience::rule_that_in_play;
 use crate::login::{VERSION, greet, start};
 use crate::program::Running;
 use crate::support::{Client, PASSWORD, WAIT, account, database_of, wait_for_listed};
@@ -62,12 +63,18 @@ impl Player {
     }
 
     pub(super) async fn enter(&mut self, name: &str, cell: [u8; 2]) {
+        self.enter_listing(name, cell, &[0xc1, 5, 0xf3, 0x11, 0]).await;
+    }
+
+    /// For a character whose entry ends with skills.
+    pub(super) async fn enter_listing(&mut self, name: &str, cell: [u8; 2], skills: &[u8]) {
         self.select(name).await;
         let entry = self.client.receive().await;
         assert_eq!(&entry.as_bytes()[..4], &[0xc3, 0x34, 0xf3, 3]);
         assert_eq!(entry.as_bytes()[4..6], cell);
         assert_eq!(entry.as_bytes()[6], 0);
         assert_eq!(self.client.receive().await.as_bytes(), [0xc4, 0, 6, 0xf3, 0x10, 0]);
+        assert_eq!(self.client.receive().await.as_bytes(), skills);
     }
 
     pub(super) async fn expect_lumen(&mut self) {
@@ -160,6 +167,33 @@ async fn entering_gives_the_character_and_an_empty_inventory(pool: PgPool) {
     player.enter("Knight", OPEN_CELL).await;
     player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
     assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+}
+
+#[sqlx::test]
+async fn an_area_skill_that_cannot_be_cast_yet_leaves_the_connection_open(pool: PgPool) {
+    let (_running, mut player) = one_player(&pool, "area-skill-unwired", OPEN_CELL, false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let announcement = [41, 178, 117, 0, 0, 0, 0xff, 0xff, 0];
+    player
+        .client
+        .send(Packet::encrypted_short(0x1e, &announcement).unwrap())
+        .await;
+    let list = [9, 178, 117, 1, 0];
+    player.client.send(Packet::encrypted_short(0x10, &list).unwrap()).await;
+
+    player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
+
+    assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+    // Triple Shot lists, of as many targets as the client puts in one.
+    for targets in 1..=5 {
+        let mut list = vec![24, 178, 117, 1, targets];
+        list.extend((1..=targets).flat_map(|key| [0, key, 0]));
+        player.client.send(Packet::encrypted_short(0x10, &list).unwrap()).await;
+
+        player.client.send(Packet::encrypted_short(0xa0, &[]).unwrap()).await;
+
+        assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0xa0, 0]);
+    }
 }
 
 #[sqlx::test]
@@ -497,6 +531,10 @@ dual_wield_percent = 55
         "content/items.toml",
         "[durability]\nnormal_bonus = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]\nexcellent_bonus = 0\n",
     );
+    // The copied experience formula asks for classes this generation no longer declares.
+    generation.write("scripts/monster_experience.luau", &rule_that_in_play(""));
+    // The copied skills name classes this generation no longer declares.
+    generation.write("content/skills.toml", "places = 0\n");
     // An empty item catalog has no keys for the profile's potion rules.
     let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
     let mut rules = profile.parse::<toml::Table>().unwrap();

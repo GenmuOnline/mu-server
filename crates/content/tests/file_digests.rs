@@ -86,6 +86,19 @@ fn shops_and_terrain_are_digested_by_path() -> Outcome {
 }
 
 #[test]
+fn an_edited_skill_file_shows() -> Outcome {
+    let world = World::new(SETTINGS)?;
+    let before = world.files()?;
+    world.edit(
+        "content/skills.toml",
+        "[skills.fire_ball]",
+        "# tuned\n[skills.fire_ball]",
+    )?;
+    assert_eq!(world.changed(&before)?, ["content/skills.toml"]);
+    Ok(())
+}
+
+#[test]
 fn reward_rates_leave_no_trace_in_any_spelling() -> Outcome {
     let spellings = [
         "\n[rewards.experience]\nmonster_multiplier = 5.0\n",
