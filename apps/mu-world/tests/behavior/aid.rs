@@ -2,9 +2,11 @@
 
 mod expiry;
 mod lasting;
+mod reconnection;
 mod refusals;
 
-use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::PlayersAppear;
+use protocol::{Packet, TextEncoding};
 use sqlx::PgPool;
 
 use crate::login::start;
@@ -58,12 +60,17 @@ async fn scene(pool: &PgPool, label: &str) -> Scene {
 }
 
 async fn join(running: Running) -> Scene {
+    join_seeing(running, &["Receiver"]).await
+}
+
+/// Both in the world, once the caster has been told of everyone named here and the receiver of the caster.
+async fn join_seeing(running: Running, around_the_caster: &[&str]) -> Scene {
     let mut caster = Player::login(&running, "Player", false).await;
     let mut receiver = Player::login(&running, "Second", false).await;
     caster.select("Caster").await;
     receiver.select("Receiver").await;
-    sees_a_player(&mut caster.client).await;
-    sees_a_player(&mut receiver.client).await;
+    sees_players(&mut caster.client, around_the_caster).await;
+    sees_players(&mut receiver.client, &["Caster"]).await;
     Scene {
         _running: running,
         caster,
@@ -71,8 +78,22 @@ async fn join(running: Running) -> Scene {
     }
 }
 
-async fn sees_a_player(client: &mut Client) {
-    crate::attack::next(client, 0x12).await;
+fn player_in(appeared: &Packet, name: &str) -> Option<u32> {
+    let appeared = PlayersAppear::read(appeared, TextEncoding::Ascii).unwrap()?;
+    let seen = appeared
+        .players
+        .iter()
+        .find(|player| player.name.trim_end_matches('\0') == name);
+    seen.map(|player| player.effects)
+}
+
+/// Reads until every one of these players has appeared, however their records are grouped.
+async fn sees_players(client: &mut Client, names: &[&str]) {
+    let mut missing = names.to_vec();
+    while !missing.is_empty() {
+        let packet = client.receive().await;
+        missing.retain(|name| player_in(&packet, name).is_none());
+    }
 }
 
 /// A skill names its receiver by object number, the caster included.
@@ -161,8 +182,8 @@ async fn heal_gives_another_player_life_costs_mana_and_is_shown_to_those_around(
     let running = start(&pool, "aid-heal", "", delay_resources).await;
     let mut onlooker = Player::login(&running, "Third", false).await;
     onlooker.select("Onlooker").await;
-    let mut scene = join(running).await;
-    crate::attack::next(&mut scene.caster.client, 0x12).await;
+    let mut scene = join_seeing(running, &["Receiver", "Onlooker"]).await;
+    sees_players(&mut onlooker.client, &["Caster"]).await;
     let echo = echo_of(HEAL, scene.caster.key, scene.receiver.key);
 
     cast(&mut scene.caster, HEAL, scene.receiver.key).await;

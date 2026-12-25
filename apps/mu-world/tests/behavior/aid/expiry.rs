@@ -1,12 +1,11 @@
 //! What is told while a support runs and when it ends.
 
-use protocol::profiles::custom_1_02_09::game::PlayersAppear;
-use protocol::{Packet, TextEncoding};
+use protocol::Packet;
 use sqlx::PgPool;
 
 use super::{
     ELF, GREATER_DEFENSE, HEAL, ONLOOKER_CELL, RECEIVER_CELL, ag_of, cast, cast_on_self, echo_of, execute, in_order,
-    join, life_now, mana_of, maximum_life, seed_pair, until_each,
+    join, life_now, mana_of, maximum_life, player_in, seed_pair, until_each,
 };
 use crate::attack::next;
 use crate::characters::Generation;
@@ -143,13 +142,8 @@ async fn an_ending_fortitude_trims_the_life_before_it_is_told_over(pool: PgPool)
 async fn effects_of(newcomer: &mut Player, name: &str) -> u32 {
     loop {
         let packet = newcomer.client.receive().await;
-        if let Some(appeared) = PlayersAppear::read(&packet, TextEncoding::Ascii).unwrap()
-            && let Some(seen) = appeared
-                .players
-                .iter()
-                .find(|player| player.name.trim_end_matches('\0') == name)
-        {
-            return seen.effects;
+        if let Some(effects) = player_in(&packet, name) {
+            return effects;
         }
     }
 }
