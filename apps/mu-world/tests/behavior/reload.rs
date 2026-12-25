@@ -316,6 +316,23 @@ async fn an_edited_shop_or_catalog_only_asks_for_a_restart(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_edited_skill_only_asks_for_a_restart_until_it_is_reverted(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-skill", "").await;
+    let original = "[skills.energy_ball]\nclient = { number = 17 }\nclasses = [\"dark_wizard\", \"magic_gladiator\"]\ncost = { mana = 1 }\n";
+    let edited = original.replace("mana = 1", "mana = 2");
+    world.edit("content/skills.toml", original, &edited);
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: generation");
+
+    world.edit("content/skills.toml", &edited, original);
+    assert_eq!(world.reload(), UNCHANGED);
+    let (unread, log) = world.quit_and_read_log();
+    assert_eq!(unread, Vec::<String>::new());
+    assert_eq!(log.matches(r#""restart_to_apply":"generation""#).count(), 1, "{log}");
+}
+
+#[sqlx::test]
 async fn a_piped_reload_is_refused_while_another_is_pending(pool: PgPool) {
     let mut world = slow_world(&pool, "reload-piped").await;
     account(&pool, "Nora").await;
