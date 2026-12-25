@@ -1,0 +1,30 @@
+message   = "PartyAnswer"
+direction = "client-to-server"
+header    = "C1"
+code      = 0x41
+exact_length = true
+encrypted = true
+status    = "inferred"
+sent_when = "El invitado contesta la invitación."
+effect    = "Con `answer` 1 acepta y con 0 rechaza. `inviter` es la clave recibida en `PartyInvitation`."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P31", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h:19-94 y Party.cpp:28-133", "GameServer 1.02i reconstruido (7253ea15), gs_protocol.h:614 y protocol.cpp:4206-4284"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "answer"
+
+[[field]]
+at   = 4
+type = "u16-be"
+name = "inviter"
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 06 41 01 12 34"
+value  = { answer = 1, inviter = 0x1234 }
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 06 41 00 12 34"
+value  = { answer = 0, inviter = 0x1234 }

@@ -1,0 +1,14 @@
+message   = "PartyEnded"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x43
+exact_length = true
+status    = "inferred"
+sent_when = "El jugador deja de tener grupo: salió, lo expulsaron o el grupo se disolvió."
+effect    = "El cliente borra la lista del grupo."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P36", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h:19-94 y Party.cpp:28-133", "GameServer 1.02i reconstruido (7253ea15), protocol.cpp:4603-4610"]
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 03 43"
+value  = {}
