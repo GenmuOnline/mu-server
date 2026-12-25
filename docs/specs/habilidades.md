@@ -325,7 +325,7 @@ En el juego, un Dark Lord puede llevar un escudo o un arma con habilidad. La pie
 
 ### Lo que trae la tarea 24
 
-El jugador elige una habilidad de su lista y señala a un personaje con el [pedido `19`](../protocols/custom-1.02.09/game/skill-attack.md). Para usarla sobre sí mismo señala su propio número. La sesión conserva a quién correspondía el número al recibirlo y vuelve a comprobar el blanco en el turno. Ambos tienen que seguir vivos y conectados. El otro jugador tiene que estar a la vista, en el mismo mapa y dentro del alcance de la habilidad. Si el receptor muere, se desconecta o cambia de mapa, el pedido queda sin efecto aunque regrese antes del turno.
+El jugador elige una habilidad de su lista y señala a un personaje con el [pedido `19`](../protocols/custom-1.02.09/game/skill-attack.md). Para usarla sobre sí mismo señala su propio número. La sesión identifica al destinatario al poner el pedido en cola y vuelve a comprobarlo en el turno. Ambos tienen que seguir vivos y conectados. El otro jugador tiene que estar a la vista, en el mismo mapa y dentro del alcance de la habilidad. Si cualquiera de los dos muere, se desconecta o cambia de mapa, el pedido queda sin efecto aunque regrese antes del turno. Un pedido anterior a la confirmación del ingreso o la reaparición se descarta sin gastar maná ni AG.
 
 Al volver durante la gracia, el jugador usa el número de su nueva conexión para curarse. Los demás siguen usando el número que ven en el mundo. Cada uno recibe la [animación](../protocols/custom-1.02.09/game/skill-shown.md) con los números que conoce.
 
