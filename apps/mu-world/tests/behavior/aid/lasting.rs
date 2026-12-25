@@ -1,20 +1,16 @@
-//! Supports that stay on a player for a while.
+//! What each lasting support costs, shows and changes when it is cast.
 
 use sqlx::PgPool;
 
-use super::{
-    ELF, RECEIVER_CELL, Scene, ag_of, cast, cast_on_self, echo_of, first_of_each, join, mana_of, scene, seed_pair,
-};
+use super::{ELF, RECEIVER_CELL, Scene, ag_of, cast, cast_on_self, echo_of, first_of_each, mana_of, scene, seed_pair};
 use crate::attack::{arrivals, attack, next, still_monster};
 use crate::casting::soft_monster_with_life;
-use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
 use crate::support::delay_resources;
 use crate::world::{OPEN_CELL, Player};
 
 const GREATER_DAMAGE: u8 = 28;
-const GREATER_FORTITUDE: u8 = 48;
 const SOUL_BARRIER: u8 = 16;
 const INCREASE_CRITICAL_DAMAGE: u8 = 64;
 const EAST: u8 = 3;
@@ -69,55 +65,8 @@ async fn greater_damage_on_a_knight_adds_to_what_his_swing_takes(pool: PgPool) {
     assert!((38..=41).contains(&dealt), "{dealt}");
 }
 
-/// A knight with 100 energy and 100 mana who knows Greater Fortitude, and starts with 57 AG.
-const FORTIFIED_KNIGHT: [&str; 2] = [
-    "UPDATE characters SET energy = 100, current_mana = 100 WHERE name = 'Caster'",
-    "INSERT INTO character_skills (character_id, position, skill_key, level)
-     SELECT id, 0, 'greater_fortitude', 0 FROM characters WHERE name = 'Caster'",
-];
-
-fn maximum_life(life: u8) -> [u8; 7] {
-    [0xc1, 7, 0x26, 0xfe, 0, life, 0]
-}
-
-#[sqlx::test]
-async fn greater_fortitude_raises_the_maximum_life_until_it_ends_and_does_not_add_up(pool: PgPool) {
-    seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &FORTIFIED_KNIGHT).await;
-    let generation = Generation::copy("aid-fortitude");
-    let skills = include_str!("../../../../../generations/season-1/content/skills.toml");
-    let lasting = "seconds = { base = 60, energy_divisor = 10 }";
-    assert!(skills.contains(lasting));
-    generation.write("content/skills.toml", &skills.replace(lasting, "seconds = 2"));
-    let running = start(&pool, "aid-fortitude", "", |config| generation.apply(config)).await;
-    let mut scene = join(running).await;
-    let echo = echo_of(GREATER_FORTITUDE, scene.caster.key, scene.caster.key);
-
-    cast_on_self(&mut scene.caster, GREATER_FORTITUDE).await;
-    let [shown, maximum, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x26, 0x27]).await;
-    assert_eq!(shown.as_bytes(), echo);
-    // 13 percent of 110: 12, plus a sixtieth of 100 energy.
-    assert_eq!(maximum.as_bytes(), maximum_life(124));
-    assert_eq!((mana_of(&mana), ag_of(&mana)), (78, 33));
-    assert_eq!(next(&mut scene.receiver.client, 0x19).await.as_bytes(), echo);
-
-    cast_on_self(&mut scene.caster, GREATER_FORTITUDE).await;
-
-    // The next life told is the bare maximum, once it ends: the second cast added nothing.
-    let mut paid = None;
-    let ended = loop {
-        let packet = scene.caster.client.receive().await;
-        match packet.code() {
-            0x27 => paid = Some((mana_of(&packet), ag_of(&packet))),
-            0x26 => break packet,
-            _ => {}
-        }
-    };
-    assert_eq!(paid, Some((56, 9)));
-    assert_eq!(ended.as_bytes(), maximum_life(110));
-}
-
 /// Casts on oneself and checks the echo and what is left of 100 mana and of the starting AG.
-async fn assert_cast_on_self(pool: &PgPool, label: &str, skill: u8, left: (u16, u16)) {
+async fn assert_cast_on_self(pool: &PgPool, label: &str, skill: u8, left: (u16, u16), told: Echo) {
     let mut scene = scene(pool, label).await;
     let echo = echo_of(skill, scene.caster.key, scene.caster.key);
 
@@ -126,7 +75,18 @@ async fn assert_cast_on_self(pool: &PgPool, label: &str, skill: u8, left: (u16, 
     let [shown, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);
     assert_eq!((mana_of(&mana), ag_of(&mana)), left);
-    assert_eq!(next(&mut scene.receiver.client, 0x19).await.as_bytes(), echo);
+    let mut observed = echo;
+    if told == Echo::MarkedForTheReceiver {
+        observed[6] &= 0x7f;
+    }
+    assert_eq!(next(&mut scene.receiver.client, 0x19).await.as_bytes(), observed);
+}
+
+/// Who gets the target number with its high bit set.
+#[derive(Clone, Copy, PartialEq)]
+enum Echo {
+    MarkedForEveryone,
+    MarkedForTheReceiver,
 }
 
 #[sqlx::test]
@@ -138,17 +98,19 @@ async fn a_wizard_raises_his_soul_barrier_for_mana_and_ag(pool: PgPool) {
     ];
     seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &wizard).await;
 
-    assert_cast_on_self(&pool, "aid-barrier", SOUL_BARRIER, (30, 37)).await;
+    assert_cast_on_self(&pool, "aid-barrier", SOUL_BARRIER, (30, 37), Echo::MarkedForEveryone).await;
 }
 
 #[sqlx::test]
 async fn a_dark_lord_raises_his_critical_damage_for_mana_and_ag(pool: PgPool) {
     let lord = [
-        "UPDATE characters SET class = 'dark_lord', energy = 600, current_mana = 100 WHERE name = 'Caster'",
+        "UPDATE characters SET class = 'dark_lord', energy = 600, command = 300, current_mana = 100
+         WHERE name = 'Caster'",
         "INSERT INTO character_skills (character_id, position, skill_key, level)
          SELECT id, 0, 'increase_critical_damage', 0 FROM characters WHERE name = 'Caster'",
     ];
     seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &lord).await;
 
-    assert_cast_on_self(&pool, "aid-critical", INCREASE_CRITICAL_DAMAGE, (50, 2)).await;
+    let skill = INCREASE_CRITICAL_DAMAGE;
+    assert_cast_on_self(&pool, "aid-critical", skill, (50, 2), Echo::MarkedForTheReceiver).await;
 }

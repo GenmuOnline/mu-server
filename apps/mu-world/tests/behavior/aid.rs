@@ -1,5 +1,6 @@
 //! A support skill, from the client's packet to what the caster, the receiver and those around them get.
 
+mod expiry;
 mod lasting;
 mod refusals;
 
@@ -103,8 +104,43 @@ async fn first_of_each<const COUNT: usize>(client: &mut Client, codes: [u8; COUN
     found.map(Option::unwrap)
 }
 
-fn life_now(life: u8) -> [u8; 7] {
-    [0xc1, 7, 0x26, 0xff, 0, life, 0]
+/// Every packet with any of these codes, in arrival order, until each code has come once.
+async fn until_each<const COUNT: usize>(client: &mut Client, codes: [u8; COUNT]) -> Vec<Packet> {
+    let mut seen: Vec<Packet> = Vec::new();
+    while !codes
+        .iter()
+        .all(|&code| seen.iter().any(|packet| packet.code() == code))
+    {
+        let packet = client.receive().await;
+        if codes.contains(&packet.code()) {
+            seen.push(packet);
+        }
+    }
+    seen
+}
+
+/// The next packets with any of these codes, which have to come in exactly this order.
+async fn in_order<const COUNT: usize>(client: &mut Client, codes: [u8; COUNT]) -> [Packet; COUNT] {
+    let mut seen = Vec::new();
+    while seen.len() < COUNT {
+        let packet = client.receive().await;
+        if codes.contains(&packet.code()) {
+            seen.push(packet);
+        }
+    }
+    let told: Vec<_> = seen.iter().map(Packet::code).collect();
+    assert_eq!(told, codes, "{seen:?}");
+    seen.try_into().unwrap()
+}
+
+fn life_now(life: u16) -> [u8; 7] {
+    let [high, low] = life.to_be_bytes();
+    [0xc1, 7, 0x26, 0xff, high, low, 0]
+}
+
+fn maximum_life(life: u16) -> [u8; 7] {
+    let [high, low] = life.to_be_bytes();
+    [0xc1, 7, 0x26, 0xfe, high, low, 0]
 }
 
 fn mana_of(packet: &Packet) -> u16 {
@@ -131,10 +167,10 @@ async fn heal_gives_another_player_life_costs_mana_and_is_shown_to_those_around(
 
     cast(&mut scene.caster, HEAL, scene.receiver.key).await;
 
-    let [shown, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x27]).await;
+    let [shown, mana] = in_order(&mut scene.caster.client, [0x19, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);
     assert_eq!(mana_of(&mana), 80);
-    let [shown, life] = first_of_each(&mut scene.receiver.client, [0x19, 0x26]).await;
+    let [life, shown] = in_order(&mut scene.receiver.client, [0x26, 0x19]).await;
     assert_eq!(shown.as_bytes(), echo);
     // 40, plus 5 and a fifth of 200 energy.
     assert_eq!(life.as_bytes(), life_now(85));
@@ -150,7 +186,7 @@ async fn an_elf_heals_herself(pool: PgPool) {
 
     cast_on_self(&mut scene.caster, HEAL).await;
 
-    let [shown, life, mana] = first_of_each(&mut scene.caster.client, [0x19, 0x26, 0x27]).await;
+    let [life, shown, mana] = in_order(&mut scene.caster.client, [0x26, 0x19, 0x27]).await;
     assert_eq!(shown.as_bytes(), echo);
     assert_eq!(life.as_bytes(), life_now(75));
     assert_eq!(mana_of(&mana), 80);
@@ -170,8 +206,26 @@ async fn heal_does_not_pass_the_maximum_life(pool: PgPool) {
 
     cast(&mut scene.caster, HEAL, scene.receiver.key).await;
 
-    let [life] = first_of_each(&mut scene.receiver.client, [0x26]).await;
+    let [life, _] = in_order(&mut scene.receiver.client, [0x26, 0x19]).await;
     assert_eq!(life.as_bytes(), life_now(110));
+}
+
+#[sqlx::test]
+async fn heal_on_a_player_with_full_life_still_tells_the_life_and_charges(pool: PgPool) {
+    seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &ELF).await;
+    execute(
+        &pool,
+        &["UPDATE characters SET current_health = 110 WHERE name = 'Receiver'"],
+    )
+    .await;
+    let mut scene = scene(&pool, "aid-heal-full").await;
+
+    cast(&mut scene.caster, HEAL, scene.receiver.key).await;
+
+    let [life, _] = in_order(&mut scene.receiver.client, [0x26, 0x19]).await;
+    assert_eq!(life.as_bytes(), life_now(110));
+    let [_, mana] = in_order(&mut scene.caster.client, [0x19, 0x27]).await;
+    assert_eq!(mana_of(&mana), 80);
 }
 
 #[sqlx::test]
