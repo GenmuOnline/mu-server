@@ -141,6 +141,7 @@ fn crowded_world(heroes: usize) -> (World, Vec<PlayerId>) {
         life: None,
         respawn: None,
     };
+    super::tests::await_experience(&mut world);
     let mut dice = SystemDice::from_system().expect("dice");
     assert!(world.set_monsters(&[kind], &[spawn], &mut dice).is_ok(), "spawn");
     let players = (0..heroes)
@@ -214,6 +215,8 @@ impl Load {
             }
         }
         assert_eq!(slain, count, "not enough monsters alive");
+        // A death taken in outside the turn can be what finds an older one overdue.
+        self.sim.count_expired_experience(&facts);
         facts
             .into_iter()
             .filter_map(|fact| match fact {
@@ -335,6 +338,8 @@ fn name(step: Step) -> &'static str {
         Step::WorkerStopped => "worker_stopped",
         Step::Refused => "request_refused",
         Step::Failed => "rule_failed",
+        Step::Crowded => "too_many_awaiting",
+        Step::Unpaid => "grant_refused",
     }
 }
 

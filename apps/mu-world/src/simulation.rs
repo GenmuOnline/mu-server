@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::Generation;
-use game::{KillRates, World};
+use game::{ExperienceWaiting, KillRates, World};
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
 use crate::config::Config;
@@ -39,11 +39,18 @@ impl Simulation {
         let shops = shop_packets(generation)?;
         let attacks = attack_rules(generation);
         let experience_dice = Box::new(SystemDice::from_system()?);
-        let experience = Experience::start(rule, &config.limits.monster_experience, experience_dice)?;
+        // A world without progression rules grants nothing, so nothing is evaluated for it.
+        let experience = match generation.game_rules().progression {
+            Some(_) => Some(
+                Experience::start(rule, &config.limits.monster_experience, experience_dice)?
+                    .with_vip(generation.vip.clone()),
+            ),
+            None => None,
+        };
         let features = Features {
             shops,
             attacks,
-            experience: Some(experience),
+            experience,
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
@@ -103,6 +110,14 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     )
     .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid reward rates"))?;
     world.set_kill_rates(rates);
+    if let Some(rules) = generation.game_rules().progression.clone() {
+        let limits = &config.limits.monster_experience;
+        let waiting = ExperienceWaiting {
+            capacity: limits.pending_capacity,
+            wait: Duration::from_millis(limits.proposal_milliseconds.get()),
+        };
+        world.set_progression_rules(rules, waiting);
+    }
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;

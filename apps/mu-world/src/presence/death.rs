@@ -213,8 +213,8 @@ trait Wallet {
     fn resend_window(&self) -> Duration;
     /// Resolves what an earlier writer left unanswered; `own` is the command of this death, which stays.
     async fn settle_earlier_write(&self, own: Option<OperationId>);
-    /// Level and rank of the character.
-    fn standing(&self) -> (u16, Reputation);
+    /// The rank of the character.
+    fn reputation(&self) -> Reputation;
     /// The carried balance, or `None` while another operation holds the inventory.
     fn balance(&self) -> Option<u64>;
     async fn read_vaults(&self, positions: Vec<u16>) -> VaultRead;
@@ -369,7 +369,8 @@ async fn price<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command
     let Some(carried) = wallet.balance() else {
         return false;
     };
-    let (level, reputation) = wallet.standing();
+    let level = charge.facts.level;
+    let reputation = wallet.reputation();
     let rules = &session.handle.rules;
     let positions = session.zen_rule.vaults_to_read(rules.penalty(reputation), level);
     let vaults = match positions {
@@ -699,10 +700,9 @@ impl Wallet for SessionWallet<'_> {
         }
     }
 
-    fn standing(&self) -> (u16, Reputation) {
+    fn reputation(&self) -> Reputation {
         let rules = &self.session.handle.rules;
-        let reputation = rules.rank_on_load(reputation_of(&self.played.character.reputation));
-        (self.played.character.level, reputation)
+        rules.rank_on_load(reputation_of(&self.played.character.reputation))
     }
 
     fn balance(&self) -> Option<u64> {

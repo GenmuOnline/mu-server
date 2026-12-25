@@ -3,10 +3,12 @@
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use sqlx::PgPool;
 
 use crate::characters::Generation;
-use crate::login::start;
+use crate::experience::{enter as enter_hunt, hunt, seed_hunt, until_experience};
+use crate::login::{log_text, start};
 use crate::program::{Running, type_into, wait_for_exit};
 use crate::skills::items_without_the_scroll;
 use crate::support::WAIT;
@@ -153,6 +155,162 @@ async fn a_scroll_asks_for_the_energy_of_its_skill(pool: PgPool) {
     let (_running, mut player) = playing(&pool, "scroll-energy").await;
 
     assert_keeps_the_scroll(&pool, &mut player, &NOTHING_USED).await;
+}
+
+/// The failed level save is retried after this, so only the use can be what closes the connection.
+const NO_RETRY_WITHIN_THE_WAIT: &str =
+    "[registry]\nrenew_seconds = 60\ntakeover_seconds = 120\n[log]\ndirectory = \"logs\"\n";
+
+/// A level 1 wizard beside a monster, holding a scroll whose skill asks for level 2 and already refused it.
+async fn student_of_level_two(pool: &PgPool, label: &str, settings: &str) -> (Generation, Running, Player, [u8; 2]) {
+    seed_hunt(pool).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(pool)
+        .await
+        .unwrap();
+    put_scroll(pool, "Knight", 0).await;
+    // No packaged skill asks for a level, so this generation makes Fire Ball ask for the second.
+    let generation = Generation::copy(label);
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    let demanding = skills.replace("requires = { energy = 40 }", "requires = { level = 2, energy = 40 }");
+    generation.write("content/skills.toml", &demanding);
+    let running = start(pool, label, settings, |config| generation.apply(config)).await;
+    let (mut player, _, monster) = enter_hunt(&running).await;
+    use_item(&mut player, FIRST_CELL, 0).await;
+    assert_eq!(next_of_code(&mut player, 0x26).await[3], 0xfd);
+    (generation, running, player, monster)
+}
+
+/// The answer to a use, past the life and mana that a level or a monster change.
+async fn use_outcome(player: &mut Player) -> Vec<u8> {
+    loop {
+        let packet = player.client.receive().await;
+        let bytes = packet.as_bytes();
+        if packet.code() == 0x28
+            || (packet.code() == 0x26 && bytes[3] == 0xfd)
+            || bytes.get(2..4) == Some(&[0xf3, 0x11])
+        {
+            return bytes.to_vec();
+        }
+    }
+}
+
+async fn saved_level(pool: &PgPool) -> (i32, i64) {
+    sqlx::query_as("SELECT level, experience FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn wait_for_log(running: &Running, line: &str) {
+    tokio::time::timeout(WAIT, async {
+        while !log_text(running).contains(line) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the world must log it");
+}
+
+async fn refuse_levels(pool: &PgPool) {
+    // Each test has its own database, so the constraint cannot reach another one.
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_level CHECK (level = 1)")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn a_level_reached_in_play_lets_the_scroll_that_asks_for_it_teach(pool: PgPool) {
+    let (_generation, _running, mut player, monster) = student_of_level_two(&pool, "scroll-level", "").await;
+    hunt(&mut player, monster).await;
+    until_experience(&mut player).await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(saved_level(&pool).await, (2, 100));
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+#[sqlx::test]
+async fn a_scroll_is_not_spent_on_a_level_that_could_not_be_saved(pool: PgPool) {
+    let (_generation, _running, mut player, monster) = student_of_level_two(&pool, "scroll-unsaved-level", "").await;
+    refuse_levels(&pool).await;
+    hunt(&mut player, monster).await;
+    until_experience(&mut player).await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await[2..4], [0x26, 0xfd]);
+    // Read while the player is still inside: leaving would write the level and hide the gap.
+    assert_eq!((scrolls(&pool).await, saved_level(&pool).await), (1, (1, 0)));
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_level")
+        .execute(&pool)
+        .await
+        .unwrap();
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!((scrolls(&pool).await, saved_level(&pool).await), (0, (2, 100)));
+    assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+#[sqlx::test]
+async fn a_scroll_that_finds_the_selection_lost_while_saving_the_level_is_kept_and_closes(pool: PgPool) {
+    let (_generation, running, mut player, monster) =
+        student_of_level_two(&pool, "scroll-lost-level", NO_RETRY_WITHIN_THE_WAIT).await;
+    refuse_levels(&pool).await;
+    hunt(&mut player, monster).await;
+    until_experience(&mut player).await;
+    // The save the level asked for has failed, so the next one is far off.
+    wait_for_log(&running, "cannot save position, retrying").await;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    tokio::time::timeout(WAIT, async { while player.client.next().await.is_some() {} })
+        .await
+        .expect("the connection closes");
+    assert_eq!((scrolls(&pool).await, saved_level(&pool).await), (1, (1, 0)));
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+
+    // A return within the grace must not bring back the level that was never saved.
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_level")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut returned = Player::login(&running, "Player", false).await;
+    returned.select("Knight").await;
+    let entry = EnterWorld::read(&returned.client.receive().await).unwrap().unwrap();
+    assert_eq!(entry.experience, 0);
+    assert_eq!(saved_level(&pool).await, (1, 0));
+}
+
+#[sqlx::test]
+async fn a_skill_whose_level_is_already_saved_is_learned_while_a_newer_one_cannot_be(pool: PgPool) {
+    seed_hunt(&pool).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(&pool)
+        .await
+        .unwrap();
+    put_scroll(&pool, "Knight", 0).await;
+    let running = start(&pool, "scroll-original-unsaved-level", "", |config| config).await;
+    let (mut player, _, monster) = enter_hunt(&running).await;
+    refuse_levels(&pool).await;
+    hunt(&mut player, monster).await;
+    until_experience(&mut player).await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!((scrolls(&pool).await, saved_level(&pool).await), (0, (1, 0)));
+    assert_eq!(saved_skills(&pool).await, both_balls());
 }
 
 #[sqlx::test]
@@ -420,4 +578,71 @@ async fn a_learned_skill_stays_after_its_scroll_leaves_the_catalog(pool: PgPool)
 
     assert_eq!(list, BOTH_BALLS_LISTED);
     assert_eq!(saved_skills(&pool).await, both_balls());
+}
+
+/// A wizard with the scroll and a potion, who has just been paid experience too small to raise a level.
+async fn wizard_with_unsaved_experience(pool: &PgPool, label: &str) -> (Running, Player) {
+    seed_hunt(pool).await;
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 40")
+        .execute(pool)
+        .await
+        .unwrap();
+    put_scroll(pool, "Knight", 0).await;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 1, 'small_healing_potion', 0, 3 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let generation = Generation::copy(label);
+    let shipped = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml");
+    let modest = shipped.replacen("monster_multiplier = 1000.0", "monster_multiplier = 1.0", 1);
+    generation.write("profiles/repack-1.02i.toml", &modest);
+    let running = start(pool, label, "", |config| generation.apply(config)).await;
+    let (mut player, _, monster) = enter_hunt(&running).await;
+    hunt(&mut player, monster).await;
+    let (_, gained) = until_experience(&mut player).await;
+    assert!((1..100).contains(&gained.experience), "{gained:?}");
+    (running, player)
+}
+
+/// Loses the selection, uses the cell, and returns the experience that a new entry finds.
+async fn experience_after_spending_without_selection(
+    pool: &PgPool,
+    running: &Running,
+    mut player: Player,
+    cell: u8,
+) -> u32 {
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(pool)
+        .await
+        .unwrap();
+    use_item(&mut player, cell, 0).await;
+    tokio::time::timeout(WAIT, async { while player.client.next().await.is_some() {} })
+        .await
+        .expect("the connection closes");
+    let mut returned = Player::login(running, "Player", false).await;
+    returned.select("Knight").await;
+    let entry = EnterWorld::read(&returned.client.receive().await).unwrap().unwrap();
+    entry.experience
+}
+
+#[sqlx::test]
+async fn a_scroll_spent_without_a_selection_does_not_bring_back_unsaved_experience(pool: PgPool) {
+    let (running, player) = wizard_with_unsaved_experience(&pool, "scroll-spend-lost").await;
+
+    let kept = experience_after_spending_without_selection(&pool, &running, player, FIRST_CELL).await;
+
+    assert_eq!(kept, 0);
+    assert_eq!(saved_skills(&pool).await, saved(&[(0, "energy_ball")]));
+}
+
+#[sqlx::test]
+async fn a_potion_drunk_without_a_selection_does_not_bring_back_unsaved_experience(pool: PgPool) {
+    let (running, player) = wizard_with_unsaved_experience(&pool, "potion-spend-lost").await;
+
+    let kept = experience_after_spending_without_selection(&pool, &running, player, FIRST_CELL + 1).await;
+
+    assert_eq!(kept, 0);
 }

@@ -404,7 +404,7 @@ fn refuses_a_generation_for_a_different_protocol() {
     config.world.generation = scratch.0.clone();
     scratch.write(
         "generation.toml",
-        "name = \"season-1\"\nprotocol = \"different-profile\"\n",
+        &format!("name = \"season-1\"\nprotocol = \"different-profile\"\n{PROGRESSION}"),
     );
     let error = config
         .load_generation()
@@ -421,7 +421,10 @@ fn accepts_the_deployed_webzen_profile_as_a_generation_alias() {
     let mut config = example_config();
     scratch.copy_generation(&config.world.generation);
     config.world.generation = scratch.0.clone();
-    scratch.write("generation.toml", "name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n");
+    scratch.write(
+        "generation.toml",
+        &format!("name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n{PROGRESSION}"),
+    );
 
     let generation = config
         .load_generation()
@@ -597,6 +600,10 @@ fn example_config() -> Config {
         .join(&config.world.generation);
     config
 }
+
+// What the copied profile does not declare of the leveling rules.
+const PROGRESSION: &str = "[progression]\nmaximum_level = 400\nmaximum_stat_value = 64000\n\
+[progression.stat_points.magic_gladiator]\nby_level = [{ from_level = 2, points = 7 }]\n";
 
 const ATTACK_TABLES: &str = "attack_speed = { mode = 'observe', credits = 2, base_interval_milliseconds = 800, \
     milliseconds_per_speed = 5.33, minimum_interval_milliseconds = 200 }\n\

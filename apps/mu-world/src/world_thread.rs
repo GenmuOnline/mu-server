@@ -95,6 +95,8 @@ pub enum ToWorld {
         /// Absent when the world has no death rules.
         death: Option<DeathHandle>,
         game_master: bool,
+        /// Worn from the confirmed entry on, even when the session never hears of it.
+        gear: Box<wear::GearTracking>,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
@@ -195,11 +197,6 @@ pub enum ToWorld {
     Leave {
         player: PlayerId,
     },
-    /// Starts wearing the equipment of a player who entered with a character.
-    Wear {
-        player: PlayerId,
-        gear: Box<wear::GearTracking>,
-    },
     FinishExit {
         player: PlayerId,
         response: Packet,
@@ -239,7 +236,6 @@ impl ToWorld {
             Self::Snapshot { .. } => "save snapshot",
             Self::Relocation(_) => "relocation",
             Self::Leave { .. } => "leave",
-            Self::Wear { .. } => "wear tracking",
             Self::FinishExit { .. } => "finish exit",
             Self::Time(_) => "turn",
             Self::Stop => "stop",
@@ -601,6 +597,7 @@ fn simulation(
         attacks: Attacks::new(features.attacks),
         experience: features.experience,
         experience_stats,
+        exiting: Vec::new(),
         clients: BTreeMap::new(),
         ground_items: BTreeMap::new(),
         ground_instances: BTreeMap::new(),
@@ -657,6 +654,10 @@ enum Attachment {
 }
 
 impl Client {
+    fn combat_mut(&mut self) -> Option<&mut PlayerCombat> {
+        self.combat.as_mut()
+    }
+
     fn connection(&self) -> Option<&Connection> {
         match &self.attachment {
             Attachment::Online(connection) => Some(connection),
@@ -691,6 +692,7 @@ struct JoiningOutput {
     trade_link: Option<TradeLink>,
     death: Option<DeathHandle>,
     game_master: bool,
+    gear: Option<Box<wear::GearTracking>>,
 }
 
 impl JoiningOutput {
@@ -703,6 +705,7 @@ impl JoiningOutput {
             trade_link: None,
             death: None,
             game_master: false,
+            gear: None,
         }
     }
 }
@@ -901,6 +904,7 @@ struct Moved {
     struck: Vec<(PlayerId, Struck)>,
     closed_interactions: Vec<PlayerId>,
     kills: Vec<game::Kill>,
+    expired: Vec<Fact>,
     paid: Vec<(PlayerId, Vitals)>,
 }
 
@@ -915,6 +919,8 @@ struct Simulation {
     attacks: Attacks,
     experience: Option<Experience>,
     experience_stats: watch::Sender<ExperienceStats>,
+    /// Exits whose final state waits for experience already owed to the leaver.
+    exiting: Vec<(PlayerId, oneshot::Sender<snapshot::SaveSnapshot>)>,
     clients: BTreeMap<PlayerId, Client>,
     ground_items: BTreeMap<u128, [u8; 7]>,
     ground_instances: BTreeMap<u128, ground::GroundInstance>,
@@ -1024,6 +1030,7 @@ impl Simulation {
                 trade_link,
                 death,
                 game_master,
+                gear,
                 introduce,
                 entered,
             } => {
@@ -1035,11 +1042,10 @@ impl Simulation {
                 output.trade_link = Some(trade_link);
                 output.death = death;
                 output.game_master = game_master;
+                output.gear = Some(gear);
                 self.enter(arrival, output, entered, introduce);
             }
-            ToWorld::Snapshot { player, exiting, reply } => {
-                reply_if_present(reply, self.save_snapshot(player, exiting))
-            }
+            ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
             other => self.handle_remaining(other),
         }
     }
@@ -1111,7 +1117,6 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
-            ToWorld::Wear { player, gear } => self.track_gear(player, *gear),
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1459,6 +1464,7 @@ impl Simulation {
             trade_link,
             death,
             game_master,
+            gear,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
         introduce: impl FnOnce(PlayerId, &Outbox) -> bool,
@@ -1511,6 +1517,9 @@ impl Simulation {
             self.publish_presence();
             return;
         }
+        if let Some(gear) = gear {
+            self.track_gear(player, *gear);
+        }
         self.send_facts(facts, Some(player));
     }
 
@@ -1534,6 +1543,8 @@ impl Simulation {
         self.stand_up(player, None);
         let client = self.clients.get_mut(&player)?;
         client.attachment = Attachment::Leaving(client.take_connection());
+        // No death confirmed from here on counts the leaver, as with a lost connection.
+        self.world.set_connected(player, false);
         self.stop_walking(player);
         self.position(player)
     }
@@ -1686,7 +1697,9 @@ impl Simulation {
         for player in moved.closed_interactions {
             self.clear_npc_interaction(player);
         }
+        self.count_expired_experience(&moved.expired);
         self.request_experience(moved.kills);
+        self.release_exits();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
@@ -1726,6 +1739,7 @@ impl Simulation {
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 moved.struck.extend(struck.map(|struck| (player, struck)));
                 moved.kills.extend(experience::kills_in(&facts));
+                moved.expired.extend(experience::expired_in(&facts));
                 collect_npc_losses(&facts, lost_npcs);
                 deliveries.queue(&self.world, facts, None);
                 paid.inspect(|&left| deliveries.push(player, mana_left(left)));
