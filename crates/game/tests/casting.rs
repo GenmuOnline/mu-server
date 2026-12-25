@@ -18,9 +18,9 @@ use game::skills::{
 };
 use game::{
     Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Cast, CastOutcome, CastRefusal, Caster, Cell, ClassKey,
-    CountedHands, DamageRange, Dice, Direction, Fact, Halving, Hit, MapNumber, MapRules, MonsterKind, MonsterTarget,
-    Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions, Support, SupportCast,
-    SwingPace, Terrain, Wizardry, World,
+    CombatAttributes, CountedHands, DamageRange, Dice, Direction, Fact, Halving, Hit, MapNumber, MapRules, MonsterKind,
+    MonsterTarget, Pace, PhysicalDamage, PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Spellcasting, Substitutions,
+    Support, SupportCast, SwingPace, Terrain, WeaponReach, Wizardry, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -316,6 +316,94 @@ const ENERGY_30: Wizardry = Wizardry {
     rise: 0,
     bonus: 0,
 };
+
+/// The wizard of `ENERGY_30`, as the attributes that a buff is added to.
+fn wizard_attributes() -> CombatAttributes {
+    CombatAttributes {
+        level: 1,
+        right_hand: [4, 7],
+        left_hand: [4, 7],
+        counted_hands: CountedHands::Left,
+        reach: WeaponReach::Hand,
+        magic_damage: [3, 7],
+        magic_rise: 0,
+        energy: 30,
+        attack_rating: 42,
+        defense: 3,
+        dodge: 6,
+        attack_speed: 1,
+        magic_speed: 1,
+        attack_interval_speed: 1,
+        critical_rate: 0,
+        excellent_rate: 0,
+        damage_reduction: 0,
+        damage_reflect: 0,
+        damage_bonus: 0,
+        resistances: [0; 4],
+        substitutions: Substitutions::default(),
+        max_health: 60.0,
+        max_mana: 60.0,
+        max_ag: 20,
+    }
+}
+
+/// An elf of 98 energy gives the duelling wizard 15 damage for 60 seconds.
+fn greater_damage(duel: &mut Duel) {
+    let elf = enter_as(&mut duel.world, "fairy_elf", "Elf", cell(100, 99));
+    let support = Support::RaiseDamage(Raise {
+        amount: Quantity {
+            terms: Terms {
+                base: Some(3),
+                per_skill_level: Some(3),
+                energy_divisor: NonZeroU16::new(7),
+                ..Terms::default()
+            },
+            by_class: Vec::new(),
+        },
+        seconds: flat(60),
+        class_percents: vec![(ClassKey("dark_wizard".to_owned()), 90)],
+    });
+    let skill = SkillKey("greater_damage".to_owned());
+    let cast = SupportCast {
+        caster: elf,
+        receiver: duel.player,
+        skill: &skill,
+        support: &support,
+        stats: Requirements {
+            energy: 98,
+            ..Requirements::default()
+        },
+        skill_level: 0,
+        receiver_base_health: 60.0,
+        left_hand: None,
+    };
+    duel.world.support(cast, Duration::ZERO).expect("in view");
+}
+
+/// The highest Energy Ball of the duelling wizard with whatever buffs run at that moment.
+fn top_energy_ball(duel: &mut Duel, millis: u64) -> Hit {
+    let buffs = duel.world.buffs(duel.player).expect("in the world");
+    duel.wizardry = Some(buffs.boost(wizard_attributes()).wizardry());
+    let mut dice = Scripted::new([(42, 3), (1, 0), (6, 5), (26, 1)]);
+    let outcome = duel.cast_paced(
+        (ENERGY_BALL, millis),
+        &mut Verdict(Pace::OnTime),
+        &mut dice,
+        &mut Vec::new(),
+    );
+    outcome.expect("cast").attack.hit
+}
+
+#[test]
+fn greater_damage_adds_to_a_magic_skill_after_defense_until_it_expires() {
+    let mut duel = Duel::beside();
+    greater_damage(&mut duel);
+
+    // Eleven against six defense, then the fifteen of the buff.
+    assert_eq!(top_energy_ball(&mut duel, 1_000), hit_for(20));
+    duel.world.expire_buffs(duel.player, Duration::from_secs(60));
+    assert_eq!(top_energy_ball(&mut duel, 60_000), hit_for(5));
+}
 
 fn bull_fighter() -> MonsterKind {
     MonsterKind {
