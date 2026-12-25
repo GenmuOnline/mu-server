@@ -33,6 +33,8 @@ use crate::world_thread::{
     VisibleIndex, WorldHandle, WorldLimits, simulation, snapshot::SaveSnapshot,
 };
 
+mod zen;
+
 const MAP: MapNumber = MapNumber(0);
 const HERO: Cell = Cell { x: 100, y: 100 };
 

@@ -14,7 +14,9 @@ use crate::dice::SystemDice;
 use crate::monster_experience::MonsterExperienceRule;
 use crate::profile::items::{Item, inventory_bytes};
 use crate::world_thread::shop::ShopSnapshot;
-use crate::world_thread::{AttackRules, Experience, Features, ToWorld, WorldHandle, WorldLimits, spawn_world_with};
+use crate::world_thread::{
+    AttackRules, Experience, Features, MonsterLoot, ToWorld, WorldHandle, WorldLimits, spawn_world_with,
+};
 use protocol::profiles::custom_1_02_09::game::{ContainerItems, ContainerItemsItem};
 
 pub(super) struct Simulation {
@@ -52,6 +54,7 @@ impl Simulation {
             shops,
             attacks,
             experience,
+            monster_loot: monster_loot(generation),
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();
@@ -134,6 +137,15 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
         );
     }
     Ok(world)
+}
+
+fn monster_loot(generation: &Generation) -> Option<MonsterLoot> {
+    let loot = &generation.game_rules().loot;
+    let Some(rules) = loot.for_monsters() else {
+        tracing::warn!("the game profile declares no [loot.monsters]: monsters leave nothing");
+        return None;
+    };
+    Some(MonsterLoot::new(rules, loot.for_zen(), generation.vip.clone()))
 }
 
 /// Loading the generation already requires both tables of the game profile.

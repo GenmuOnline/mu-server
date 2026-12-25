@@ -120,7 +120,7 @@ pub enum GroundCommand {
         cell: Cell,
         reply: oneshot::Sender<GroundDropReservation>,
     },
-    /// Only tests send it: the death draw, which runs inside a turn, is not wired yet.
+    /// Only tests send it: a death drops its loot inside its own turn.
     PlaceLoot {
         drop: LootDrop,
         reply: oneshot::Sender<Result<PlacedLoot, LootRefusal>>,
@@ -190,7 +190,7 @@ impl WorldHandle {
         received.await.ok()
     }
 
-    /// Places a drop from outside a turn, `None` once stopped; only tests do until a death draws loot.
+    /// Places a drop from outside a turn, `None` once stopped; only tests do.
     pub async fn place_loot(&self, drop: LootDrop) -> Option<Result<PlacedLoot, LootRefusal>> {
         let (reply, received) = oneshot::channel();
         self.send(ToWorld::Ground(GroundCommand::PlaceLoot { drop, reply }))

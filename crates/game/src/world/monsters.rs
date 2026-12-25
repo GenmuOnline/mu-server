@@ -113,6 +113,11 @@ pub(super) struct Birth<'a> {
 }
 
 impl World {
+    /// The species of an installed monster, alive or dead.
+    pub fn monster_kind(&self, monster: MonsterId) -> Option<&MonsterKind> {
+        Some(self.monsters.get(monster)?.hunt.kind())
+    }
+
     /// Replaces the monsters of an empty world and returns omitted births, whose object numbers stay unused.
     pub fn set_monsters(
         &mut self,

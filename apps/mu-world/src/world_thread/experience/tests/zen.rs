@@ -1,0 +1,271 @@
+//! The Zen a death leaves on the floor once its experience is known.
+
+use std::num::{NonZeroU8, NonZeroU32};
+use std::path::Path;
+
+use game::loot::{AdditionalTier, ExtraZenRules, MonsterDropNumbers, MonsterDropRules, OptionOdds};
+use game::{ExactDecimal, KillRates};
+
+use super::*;
+use crate::world_thread::MonsterLoot;
+
+fn generation() -> content::Generation {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    content::load_for_world(&folder, "repack-1.02i", None, None)
+        .expect("season 1")
+        .generation
+}
+
+/// The numbers of the repack, with the extra piles certain or impossible.
+fn numbers(extra_piles: bool) -> MonsterDropNumbers {
+    let odds = |skill_below, luck_below| OptionOdds {
+        skill_below,
+        luck_below,
+    };
+    MonsterDropNumbers {
+        common_threshold: 70,
+        excellent_one_in: NonZeroU32::new(60),
+        zen_threshold: 10,
+        zen_extra: ExactDecimal::from(7),
+        extra_zen: extra_piles.then_some(ExtraZenRules {
+            one_in: NonZeroU32::MIN,
+            remainder: 0,
+            offset_from: -2,
+            offset_count: NonZeroU8::MIN,
+        }),
+        common_options: odds(6, 4),
+        excellent_options: odds(100, 1),
+        additional: [(4, 3), (8, 2), (12, 1)].map(|(below, grade)| AdditionalTier { below, grade }),
+    }
+}
+
+fn drop_loot(arena: &mut Arena, extra_piles: bool) {
+    let rules = MonsterDropRules::new(numbers(extra_piles)).expect("valid numbers");
+    let generation = generation();
+    let zen = generation.game_rules().loot.for_zen();
+    arena.sim.monster_loot = Some(MonsterLoot::new(rules, zen, generation.vip.clone()));
+    let rates = KillRates::new(1.0, 1.0, 1.0).expect("finite rates");
+    arena.sim.world.set_kill_rates(rates);
+}
+
+fn dropping(experience: u32, extra_piles: bool) -> (Arena, Worker) {
+    let (mut arena, worker) = held(paying("zen", experience), 2);
+    drop_loot(&mut arena, extra_piles);
+    (arena, worker)
+}
+
+/// The piles on the floor, in the order they appeared.
+fn piles(arena: &Arena) -> Vec<u32> {
+    let goods = arena.sim.loot.values();
+    goods
+        .filter_map(|goods| match goods {
+            LootGoods::Zen(amount) => Some(amount.get()),
+            LootGoods::Item { .. } => None,
+        })
+        .collect()
+}
+
+fn answer_at(arena: &mut Arena, worker: &mut Worker, milliseconds: u64) {
+    let reply = worker.evaluate_next();
+    worker.answer(reply);
+    arena.turn(milliseconds);
+}
+
+fn losses(arena: &Arena) -> (u64, u64) {
+    let stats = arena.handle.experience();
+    (stats.zen_unpaid, stats.drops_lost)
+}
+
+#[test]
+fn a_death_leaves_its_ordinary_and_extra_piles_once_its_experience_is_known() {
+    let (mut arena, mut worker) = dropping(24, true);
+
+    arena.kill(1, 1_000);
+    assert_eq!(piles(&arena), Vec::<u32>::new());
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), [31, 24, 24, 24, 24]);
+    assert_eq!(losses(&arena), (0, 0));
+}
+
+#[test]
+fn a_pile_lasts_its_configured_life_from_the_turn_it_appears() {
+    let (mut arena, mut worker) = dropping(24, false);
+    arena.kill(1, 1_000);
+    answer_at(&mut arena, &mut worker, 1_150);
+
+    arena.turn(31_149);
+    assert_eq!(piles(&arena), [31]);
+    arena.turn(31_150);
+
+    assert_eq!(piles(&arena), Vec::<u32>::new());
+}
+
+#[test]
+fn a_death_closed_without_a_proposal_loses_its_zen_once() {
+    let (mut arena, mut worker) = dropping(24, true);
+    arena.kill(1, 1_000);
+    let reply = worker.evaluate_next();
+    arena.turn(1_200);
+
+    worker.answer(reply);
+    arena.turn(1_250);
+
+    assert_eq!(piles(&arena), Vec::<u32>::new());
+    assert_eq!(losses(&arena), (1, 0));
+}
+
+#[test]
+fn a_death_the_queue_cannot_take_loses_its_zen_once() {
+    let (mut arena, _worker) = held(paying("full", 24), 1);
+    drop_loot(&mut arena, true);
+
+    arena.kill(1, 1_000);
+    arena.kill(2, 1_050);
+
+    assert_eq!(losses(&arena), (1, 0));
+}
+
+#[test]
+fn a_rejected_proposal_loses_the_zen() {
+    let rule = custom("nobody", "return { shares = {} }", &budget(1)).expect("registers");
+    let (mut arena, mut worker) = held(rule, 1);
+    drop_loot(&mut arena, false);
+    arena.kill(1, 1_000);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), Vec::<u32>::new());
+    assert_eq!(losses(&arena), (1, 0));
+}
+
+#[test]
+fn a_world_that_grants_no_experience_loses_the_zen() {
+    let (mut arena, _worker) = held(paying("none", 24), 1);
+    drop_loot(&mut arena, false);
+    arena.sim.experience = None;
+
+    arena.kill(1, 1_000);
+    arena.turn(1_050);
+
+    assert_eq!(losses(&arena), (1, 0));
+}
+
+#[test]
+fn zen_follows_the_raw_share_even_when_the_experience_is_capped() {
+    let (mut arena, mut worker) = dropping(100_000, false);
+    arena.kill(1, 1_000);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), [100_007]);
+}
+
+#[test]
+fn zen_uses_the_rate_in_force_at_the_death() {
+    let (mut arena, mut worker) = dropping(3, false);
+    arena.kill(1, 1_000);
+    let later = KillRates::new(1.0, 1.0, 2_500.0).expect("finite rates");
+    arena.sim.world.set_kill_rates(later);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), [10]);
+}
+
+#[test]
+fn a_zero_zen_rate_leaves_nothing_and_counts_no_loss() {
+    let (mut arena, mut worker) = dropping(24, true);
+    let none = KillRates::new(1.0, 1.0, 0.0).expect("finite rates");
+    arena.sim.world.set_kill_rates(none);
+    arena.kill(1, 1_000);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), Vec::<u32>::new());
+    assert_eq!(losses(&arena), (0, 0));
+}
+
+#[test]
+fn a_pile_above_what_a_character_carries_is_lost_alone() {
+    let (mut arena, mut worker) = dropping(1_999_999_994, true);
+    arena.kill(1, 1_000);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), [1_999_999_994; 4]);
+    assert_eq!(losses(&arena), (0, 1));
+}
+
+#[test]
+fn every_pile_the_floor_has_no_room_for_is_counted() {
+    let (mut arena, mut worker) = dropping(24, true);
+    assert!(arena.sim.world.set_ground_capacity(1));
+    arena.kill(1, 1_000);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), [31]);
+    assert_eq!(losses(&arena), (0, 4));
+}
+
+#[test]
+fn the_bundled_profile_declares_the_drop_numbers_of_the_repack() {
+    let rules = generation().game_rules().loot.for_monsters();
+
+    assert_eq!(
+        rules,
+        MonsterDropRules::new(MonsterDropNumbers {
+            extra_zen: Some(ExtraZenRules {
+                one_in: NonZeroU32::new(400).expect("positive"),
+                remainder: 1,
+                offset_from: -2,
+                offset_count: NonZeroU8::new(3).expect("positive"),
+            }),
+            ..numbers(false)
+        })
+        .ok()
+    );
+}
+
+#[test]
+fn an_unpayable_pile_is_reported_with_its_death_and_values() {
+    let (warnings, _guard) = capture("mu_world::world_thread::loot");
+    let (mut arena, mut worker) = dropping(1_999_999_994, false);
+    arena.kill(1, 1_000);
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    let warnings = warnings.lock().expect("warnings");
+    let told = warnings.join("\n");
+    for value in [
+        "KillId(1)",
+        "2000000001",
+        "shares [1999999994]",
+        "Zen rate 1",
+        "finisher percent 0",
+    ] {
+        assert!(told.contains(value), "missing {value:?} in {told}");
+    }
+}
+
+fn dress(arena: &mut Arena, attributes: CombatAttributes) {
+    let client = arena.sim.clients.get_mut(&arena.hero).expect("the hero's client");
+    client.combat = Some(PlayerCombat::entering(attributes, 110.0, 20.0).with_experience(0));
+}
+
+#[test]
+fn zen_adds_the_bonus_the_finisher_had_at_the_death() {
+    let (mut arena, mut worker) = dropping(24, false);
+    let worn = |percent| CombatAttributes {
+        zen_bonus_percent: percent,
+        ..knight()
+    };
+    dress(&mut arena, worn(40));
+    arena.kill(1, 1_000);
+    dress(&mut arena, worn(0));
+
+    answer_at(&mut arena, &mut worker, 1_050);
+
+    assert_eq!(piles(&arena), [40]);
+}

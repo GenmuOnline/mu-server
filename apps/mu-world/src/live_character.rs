@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use content::VipCatalog;
+use content::{VipBonuses, VipCatalog};
 use storage::{StatPoints, StoredCharacter, VipWindow};
 use tokio::sync::Notify;
 
@@ -85,17 +85,18 @@ impl AccountVip {
         Some(self.grants()).filter(|grants| grants.read >= since.0)
     }
 
-    fn experience_bonus_percent(&self, since: VipRead, catalog: &VipCatalog) -> u32 {
+    /// The bonuses of the packages active now, none if the grants were never read.
+    fn bonuses(&self, since: VipRead, catalog: &VipCatalog) -> VipBonuses {
         let now = Instant::now();
         let Some(grants) = self.read_since(since) else {
-            return 0;
+            return VipBonuses::default();
         };
         let active = grants
             .entitlements
             .iter()
             .filter(|grant| grant.active_at(now))
             .map(|grant| (grant.package.as_str(), grant.overlap));
-        catalog.bonuses(active).experience_bonus_percent
+        catalog.bonuses(active)
     }
 }
 
@@ -191,7 +192,17 @@ impl LiveCharacter {
     }
 
     pub(crate) fn experience_bonus_percent(&self, catalog: &VipCatalog) -> u32 {
-        self.vip.account.experience_bonus_percent(self.vip.since, catalog)
+        self.vip
+            .account
+            .bonuses(self.vip.since, catalog)
+            .experience_bonus_percent
+    }
+
+    pub(crate) fn item_drop_bonus_percent(&self, catalog: &VipCatalog) -> u32 {
+        self.vip
+            .account
+            .bonuses(self.vip.since, catalog)
+            .item_drop_bonus_percent
     }
 }
 

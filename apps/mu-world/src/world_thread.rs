@@ -23,6 +23,7 @@ mod death;
 mod delivery;
 mod experience;
 mod ground;
+mod loot;
 mod monster_strikes;
 mod monsters;
 mod movement;
@@ -54,6 +55,7 @@ pub use ground::{
     GroundCommand, GroundDropCompletion, GroundDropLease, GroundPickupLease, LootDrop, LootGoods, PickupGoods,
     PublishedGroundItem,
 };
+pub(crate) use loot::MonsterLoot;
 use movement::{Movement, MovementSlots};
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
@@ -572,6 +574,8 @@ pub(crate) struct Features {
     pub(crate) shops: BTreeMap<String, Arc<ShopSnapshot>>,
     pub(crate) attacks: Option<AttackRules>,
     pub(crate) experience: Option<Experience>,
+    /// Absent when the game profile declares no `[loot.monsters]`.
+    pub(crate) monster_loot: Option<MonsterLoot>,
 }
 
 pub(crate) fn spawn_world_with(
@@ -624,6 +628,7 @@ fn simulation(
         movements,
         attacks: Attacks::new(features.attacks),
         experience: features.experience,
+        monster_loot: features.monster_loot,
         experience_stats,
         exiting: Vec::new(),
         publication: None,
@@ -950,6 +955,7 @@ struct Simulation {
     publication: Option<reload::Publication>,
     attacks: Attacks,
     experience: Option<Experience>,
+    monster_loot: Option<MonsterLoot>,
     experience_stats: watch::Sender<ExperienceStats>,
     /// Exits whose final state waits for experience already owed to the leaver.
     exiting: Vec<(PlayerId, oneshot::Sender<snapshot::SaveSnapshot>)>,
@@ -1769,6 +1775,7 @@ impl Simulation {
         }
         self.count_expired_experience(&moved.expired);
         self.request_experience(moved.kills);
+        self.drop_zen();
         self.release_exits();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();

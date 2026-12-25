@@ -64,6 +64,13 @@ impl WorldPanel {
                         experience.without_experience, experience.left, experience.discarded
                     ),
                 ),
+                (
+                    "Lost loot",
+                    format!(
+                        "deaths without Zen {} · drops {}",
+                        experience.zen_unpaid, experience.drops_lost
+                    ),
+                ),
             ],
             details_title: "Closed connections",
             details: CloseReason::ALL

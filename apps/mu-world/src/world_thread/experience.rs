@@ -13,7 +13,8 @@ use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
 use tracing::{debug, warn};
 
-use super::{Client, Simulation};
+use super::loot::{SettledZen, ZenDraw};
+use super::{Client, MonsterLoot, Simulation};
 use crate::config::MonsterExperienceLimits;
 use crate::monster_experience::{
     EvaluationError, ExperienceRequest, Job, MonsterExperienceRule, Participant, Reply, RequestError, Ticket,
@@ -86,6 +87,10 @@ pub(crate) struct ExperienceStats {
     pub(crate) left: u64,
     /// Jobs whose reply came late or again.
     pub(crate) discarded: u64,
+    /// Deaths whose drawn Zen was lost for want of a proposal.
+    pub(crate) zen_unpaid: u64,
+    /// Drops that should have appeared and did not.
+    pub(crate) drops_lost: u64,
 }
 
 struct Pending {
@@ -95,6 +100,8 @@ struct Pending {
     rule: Arc<MonsterExperienceRule>,
     /// Level and bonus of each contributor as they were at the death.
     recipients: Vec<Recipient>,
+    /// Drawn at the death, priced with the proposal.
+    zen: Option<ZenDraw>,
 }
 
 pub(crate) struct Experience {
@@ -105,6 +112,8 @@ pub(crate) struct Experience {
     vip: VipCatalog,
     pending: BTreeMap<KillId, Pending>,
     stats: ExperienceStats,
+    /// Draws of the deaths closed since the world last took them.
+    settled_zen: Vec<SettledZen>,
     #[cfg(test)]
     trace: Vec<(KillId, std::time::Instant, Step)>,
     /// Deaths a load run adds to the ones of the next turn.
@@ -128,6 +137,7 @@ impl Experience {
             vip: VipCatalog::default(),
             pending: BTreeMap::new(),
             stats: ExperienceStats::default(),
+            settled_zen: Vec::new(),
             #[cfg(test)]
             trace: Vec::new(),
             #[cfg(test)]
@@ -171,7 +181,7 @@ impl Experience {
             if let Fact::ExperienceExpired(kill) = fact
                 && let Some(expired) = self.pending.remove(kill)
             {
-                self.close(&expired.kill, &Cause::Expired);
+                self.close(&expired.kill, expired.zen, &Cause::Expired);
             }
         }
     }
@@ -182,7 +192,7 @@ impl Experience {
         };
         let proposal = match reply.outcome {
             Ok(proposal) => proposal,
-            Err(error) => return self.give_up(world, &pending.kill, &error.into()),
+            Err(error) => return self.give_up(world, &pending.kill, pending.zen, &error.into()),
         };
         self.stats.proposals += 1;
         #[cfg(test)]
@@ -196,9 +206,14 @@ impl Experience {
             Ok(settlement) => {
                 self.stats.left += u64::try_from(settlement.left.len()).unwrap_or(u64::MAX);
                 debug!(kill = ?pending.kill.id, left = settlement.left.len(), "experience granted");
+                let paid = pending.zen.map(|draw| SettledZen {
+                    draw,
+                    proposal: Some(proposal),
+                });
+                self.settled_zen.extend(paid);
             }
-            Err(ExperienceError::Expired(_)) => self.close(&pending.kill, &Cause::Expired),
-            Err(error) => self.close(&pending.kill, &error.into()),
+            Err(ExperienceError::Expired(_)) => self.close(&pending.kill, pending.zen, &Cause::Expired),
+            Err(error) => self.close(&pending.kill, pending.zen, &error.into()),
         }
     }
 
@@ -228,20 +243,26 @@ impl Experience {
         }
     }
 
-    fn request(&mut self, world: &mut World, kill: Kill, (people, recipients): (Vec<Participant>, Vec<Recipient>)) {
+    fn request(
+        &mut self,
+        world: &mut World,
+        (kill, zen): (Kill, Option<ZenDraw>),
+        (people, recipients): (Vec<Participant>, Vec<Recipient>),
+    ) {
         if !world.awaits_experience(kill.id) {
-            return self.close(&kill, &Cause::Crowded);
+            return self.close(&kill, zen, &Cause::Crowded);
         }
         // No party exists yet, so none of its members is eligible.
         let request = match ExperienceRequest::new(&kill, &people, &[]) {
             Ok(request) => request,
-            Err(error) => return self.give_up(world, &kill, &error.into()),
+            Err(error) => return self.give_up(world, &kill, zen, &error.into()),
         };
         let pending = Pending {
             ticket: Ticket::new(kill.id),
             rule: Arc::clone(&self.rule),
             recipients,
             kill,
+            zen,
         };
         let job = Job::new(Arc::clone(&pending.ticket), Arc::clone(&pending.rule), request);
         #[cfg(test)]
@@ -252,15 +273,15 @@ impl Experience {
                 self.trace.push((pending.kill.id, sending, Step::Sent));
                 self.pending.insert(pending.kill.id, pending);
             }
-            Err(TrySendError::Full(_)) => self.give_up(world, &pending.kill, &Cause::QueueFull),
-            Err(TrySendError::Closed(_)) => self.give_up(world, &pending.kill, &Cause::WorkerStopped),
+            Err(TrySendError::Full(_)) => self.give_up(world, &pending.kill, pending.zen, &Cause::QueueFull),
+            Err(TrySendError::Closed(_)) => self.give_up(world, &pending.kill, pending.zen, &Cause::WorkerStopped),
         }
     }
 
     /// Closes a death the world still awaits.
-    fn give_up(&mut self, world: &mut World, kill: &Kill, reason: &Cause) {
+    fn give_up(&mut self, world: &mut World, kill: &Kill, zen: Option<ZenDraw>, reason: &Cause) {
         world.close_experience(kill.id);
-        self.close(kill, reason);
+        self.close(kill, zen, reason);
     }
 
     #[cfg(test)]
@@ -268,11 +289,17 @@ impl Experience {
         self.trace.push((kill, std::time::Instant::now(), step));
     }
 
-    fn close(&mut self, kill: &Kill, reason: &Cause) {
+    fn close(&mut self, kill: &Kill, zen: Option<ZenDraw>, reason: &Cause) {
+        self.settled_zen
+            .extend(zen.map(|draw| SettledZen { draw, proposal: None }));
         self.stats.without_experience += 1;
         #[cfg(test)]
         self.note(kill.id, reason.step());
         warn!(kill = ?kill.id, monster = kill.number, map = kill.map.0, %reason, "kill closed without experience");
+    }
+
+    pub(super) fn take_settled_zen(&mut self) -> Vec<SettledZen> {
+        std::mem::take(&mut self.settled_zen)
     }
 
     fn stats(&self) -> ExperienceStats {
@@ -365,8 +392,11 @@ impl Simulation {
                 .filter_map(|player| self.participant(player))
                 .collect();
             let recipients: Vec<_> = contributors.filter_map(|player| self.recipient(player)).collect();
-            if let Some(experience) = &mut self.experience {
-                experience.request(&mut self.world, kill, (people, recipients));
+            let zen = self.draw_zen(&kill);
+            match (&mut self.experience, zen) {
+                (Some(experience), zen) => experience.request(&mut self.world, (kill, zen), (people, recipients)),
+                (None, Some(draw)) => self.lose_zen(&draw),
+                (None, None) => {}
             }
         }
     }
@@ -380,9 +410,13 @@ impl Simulation {
     }
 
     pub(super) fn publish_experience(&self) {
-        if let Some(experience) = &self.experience {
-            self.experience_stats.send_replace(experience.stats());
-        }
+        let stats = self.experience.as_ref().map(Experience::stats).unwrap_or_default();
+        let (zen_unpaid, drops_lost) = self.monster_loot.as_ref().map(MonsterLoot::losses).unwrap_or_default();
+        self.experience_stats.send_replace(ExperienceStats {
+            zen_unpaid,
+            drops_lost,
+            ..stats
+        });
     }
 
     /// The level the character has, even while its attributes are still being recalculated.
