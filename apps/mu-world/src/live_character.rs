@@ -1,17 +1,39 @@
 //! What changes of a character while it is played, shared by the world and its session.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use content::VipCatalog;
 use storage::{StatPoints, StoredCharacter, VipWindow};
 use tokio::sync::Notify;
 
+/// The level, attributes and free points of a character, as they are stored.
+pub(crate) fn stat_points_of(character: &StoredCharacter) -> StatPoints {
+    StatPoints {
+        level: character.level,
+        strength: character.strength,
+        agility: character.agility,
+        vitality: character.vitality,
+        energy: character.energy,
+        command: character.command,
+        unspent_stat_points: character.unspent_stat_points,
+    }
+}
+
 /// Level, free points and VIP time of one character; only the world thread changes level and points.
 pub(crate) struct LiveCharacter {
     state: Mutex<State>,
     /// Woken by what is saved without waiting for the next periodic save.
     pub(crate) level_reached: Notify,
+    vip: EntryVip,
+}
+
+/// The grants of the account as one entry of a character may count them.
+pub(crate) struct EntryVip {
+    pub(crate) account: Arc<AccountVip>,
+    /// The read the entry asked for: what older ones found does not count if it failed.
+    pub(crate) since: VipRead,
 }
 
 struct State {
@@ -19,7 +41,62 @@ struct State {
     unspent_stat_points: u16,
     /// What changed since entering and is not yet confirmed as stored.
     unsaved: Option<StatPoints>,
-    vip: Vec<Entitlement>,
+}
+
+/// The VIP grants of one account, as the newest read of them left it.
+#[derive(Default)]
+pub(crate) struct AccountVip {
+    reads: AtomicU64,
+    grants: Mutex<Grants>,
+}
+
+#[derive(Default)]
+struct Grants {
+    read: u64,
+    entitlements: Vec<Entitlement>,
+}
+
+/// The place of one read among those of its account, taken before it asks.
+#[derive(Clone, Copy)]
+pub(crate) struct VipRead(u64);
+
+impl AccountVip {
+    pub(crate) fn start_read(&self) -> VipRead {
+        VipRead(self.reads.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+
+    /// Ignores a read that answers after a later one, which may have seen less.
+    pub(crate) fn apply(&self, read: VipRead, windows: Vec<VipWindow>) {
+        let mut grants = self.grants();
+        if read.0 > grants.read {
+            *grants = Grants {
+                read: read.0,
+                entitlements: entitlements(windows),
+            };
+        }
+    }
+
+    fn grants(&self) -> MutexGuard<'_, Grants> {
+        self.grants.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The grants found by `since` or by a later read.
+    fn read_since(&self, since: VipRead) -> Option<MutexGuard<'_, Grants>> {
+        Some(self.grants()).filter(|grants| grants.read >= since.0)
+    }
+
+    fn experience_bonus_percent(&self, since: VipRead, catalog: &VipCatalog) -> u32 {
+        let now = Instant::now();
+        let Some(grants) = self.read_since(since) else {
+            return 0;
+        };
+        let active = grants
+            .entitlements
+            .iter()
+            .filter(|grant| grant.active_at(now))
+            .map(|grant| (grant.package.as_str(), grant.overlap));
+        catalog.bonuses(active).experience_bonus_percent
+    }
 }
 
 struct Entitlement {
@@ -37,15 +114,24 @@ impl Entitlement {
 }
 
 impl LiveCharacter {
-    pub(crate) fn new(character: &StoredCharacter, vip: Vec<VipWindow>) -> Self {
+    /// With grants of its own, for a test that has no account.
+    #[cfg(test)]
+    pub(crate) fn new(character: &StoredCharacter, windows: Vec<VipWindow>) -> Self {
+        let account = Arc::<AccountVip>::default();
+        let since = account.start_read();
+        account.apply(since, windows);
+        Self::of_account(character, EntryVip { account, since })
+    }
+
+    pub(crate) fn of_account(character: &StoredCharacter, vip: EntryVip) -> Self {
         Self {
             state: Mutex::new(State {
                 level: character.level,
                 unspent_stat_points: character.unspent_stat_points,
                 unsaved: None,
-                vip: entitlements(vip),
             }),
             level_reached: Notify::new(),
+            vip,
         }
     }
 
@@ -100,20 +186,12 @@ impl LiveCharacter {
         }
     }
 
-    /// Replaces the grants with those read now, which include the ones given since entering.
-    pub(crate) fn set_vip(&self, vip: Vec<VipWindow>) {
-        self.state().vip = entitlements(vip);
+    pub(crate) fn vip(&self) -> &AccountVip {
+        &self.vip.account
     }
 
     pub(crate) fn experience_bonus_percent(&self, catalog: &VipCatalog) -> u32 {
-        let now = Instant::now();
-        let state = self.state();
-        let active = state
-            .vip
-            .iter()
-            .filter(|grant| grant.active_at(now))
-            .map(|grant| (grant.package.as_str(), grant.overlap));
-        catalog.bonuses(active).experience_bonus_percent
+        self.vip.account.experience_bonus_percent(self.vip.since, catalog)
     }
 }
 
@@ -149,14 +227,16 @@ mod tests {
 
     #[test]
     fn a_save_carries_the_level_only_until_it_is_confirmed() {
+        let account = Arc::<AccountVip>::default();
+        let since = account.start_read();
         let live = LiveCharacter {
             state: Mutex::new(State {
                 level: 1,
                 unspent_stat_points: 3,
                 unsaved: None,
-                vip: Vec::new(),
             }),
             level_reached: Notify::new(),
+            vip: EntryVip { account, since },
         };
         assert_eq!(live.unsaved(), None);
         let points = |level, unspent_stat_points| StatPoints {
@@ -177,6 +257,33 @@ mod tests {
         assert_eq!((live.level(), live.unsaved()), (2, Some(points(2, 7))));
         live.confirm(live.unsaved());
         assert_eq!(live.unsaved(), None);
+    }
+
+    #[test]
+    fn a_read_that_answers_late_does_not_undo_a_later_one() {
+        let vip = AccountVip::default();
+        let before_the_grant = vip.start_read();
+        let after_the_grant = vip.start_read();
+
+        vip.apply(after_the_grant, vec![window("gold", 0, 60)]);
+        vip.apply(before_the_grant, Vec::new());
+
+        assert_eq!(vip.grants().entitlements.len(), 1);
+    }
+
+    #[test]
+    fn an_entry_whose_read_failed_counts_only_what_is_read_from_then_on() {
+        let vip = AccountVip::default();
+        vip.apply(vip.start_read(), vec![window("gold", 0, 60)]);
+        let previous = vip.start_read();
+        vip.apply(previous, vec![window("gold", 0, 60)]);
+        let failed = vip.start_read();
+
+        assert!(vip.read_since(failed).is_none());
+        assert!(vip.read_since(previous).is_some());
+
+        vip.apply(vip.start_read(), vec![window("gold", 0, 60)]);
+        assert!(vip.read_since(failed).is_some());
     }
 
     #[test]

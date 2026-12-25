@@ -46,6 +46,7 @@ async fn enter(running: &Running) -> Player {
     player.select("Knight").await;
     assert_eq!(&player.client.receive().await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&player.client.receive().await.as_bytes()[3..5], &[0xf3, 0x10]);
+    player.client.expect_empty_skill_list().await;
     player
 }
 
@@ -197,6 +198,7 @@ async fn a_cut_in_the_middle_of_a_use_spends_one_unit_and_the_return_shows_it(po
     let entry = returned.client.receive().await;
     assert_eq!(&entry.as_bytes()[26..28], &[110, 0], "cured once before the return");
     let inventory = returned.client.receive().await;
+    returned.client.expect_empty_skill_list().await;
     // One entry: its slot and the seven item bytes, with the units in the third.
     assert_eq!(inventory.as_bytes()[5], 1);
     assert_eq!(inventory.as_bytes()[9], 2);
@@ -289,6 +291,7 @@ async fn a_full_stack_of_255_keeps_every_unit_across_a_restart(pool: PgPool) {
     player.select("Knight").await;
     player.client.receive().await;
     let inventory = player.client.receive().await;
+    player.client.expect_empty_skill_list().await;
 
     assert_eq!(inventory.as_bytes()[9], 254);
 }

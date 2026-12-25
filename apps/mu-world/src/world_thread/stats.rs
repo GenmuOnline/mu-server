@@ -11,6 +11,7 @@ use tracing::warn;
 
 use super::{Attachment, Simulation, ToWorld, WorldHandle};
 use crate::combat::{ag_word, resource_word};
+use crate::live_character::stat_points_of;
 
 /// What tells the client that nothing was spent.
 const REFUSED_STAT: AddStatPointResult = AddStatPointResult {
@@ -118,7 +119,7 @@ impl Simulation {
     // As the original: the new totals leave first, and the answer carries the maximum without equipment.
     fn apply_stat_point(&mut self, player: PlayerId, added: StatAdded, mut raised: Raised) -> StatPoints {
         raised.character.unspent_stat_points = added.unspent_stat_points;
-        let points = stored_points(&raised.character);
+        let points = stat_points_of(&raised.character);
         if let Some(gear) = self.gear.get_mut(&player) {
             gear.inventory.live.spend(points);
             gear.character = Arc::new(raised.character);
@@ -150,17 +151,5 @@ impl Simulation {
             Ok(packet) => drop(connection.outbox.push_all(vec![packet])),
             Err(error) => warn!(%error, "cannot answer a stat point request"),
         }
-    }
-}
-
-pub(super) fn stored_points(character: &StoredCharacter) -> StatPoints {
-    StatPoints {
-        level: character.level,
-        strength: character.strength,
-        agility: character.agility,
-        vitality: character.vitality,
-        energy: character.energy,
-        command: character.command,
-        unspent_stat_points: character.unspent_stat_points,
     }
 }

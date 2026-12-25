@@ -2,20 +2,22 @@
 
 use std::num::NonZeroU32;
 
-use super::{Candidate, Hunter, Mind, Mood, Surroundings, reaches, sight};
-use crate::{Attribute, Dice, PlayerId};
+use super::{Candidate, Hunter, Mind, Mood, Quarry, Surroundings, reaches, sight};
+use crate::monster::SUMMON;
+use crate::{Attribute, Dice};
 
 const HIT_TURNS: u8 = 10;
 const FLIGHT_TURNS: u8 = 2;
 const NEVER_REACTS: Attribute = Attribute(0);
 const NEVER_FLEES: Attribute = Attribute(2);
 const COIN: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
+const ONE_IN_THREE: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
 
 /// A hit the monster survived.
 #[derive(Clone, Copy, Debug)]
 pub struct Blow {
-    /// The player who landed it.
-    pub attacker: PlayerId,
+    /// Who landed it.
+    pub attacker: Quarry,
     /// Life left when the monster reacts.
     pub life: u32,
     /// Its full life.
@@ -38,8 +40,12 @@ impl Mind {
             // The original tosses its coin before looking at the route, which then rules out a change.
             dice.roll(COIN);
             self.lose_heart(hunter, blow);
+        } else if reaches(hunter, attacker.cell) {
+            if turns_on_neighbor(hunter, attacker.quarry, dice) {
+                self.target = Some(attacker.quarry);
+            }
         } else if self.target.is_none() && may_turn_on(hunter, around, attacker) {
-            self.target = Some(attacker.player);
+            self.target = Some(attacker.quarry);
         }
     }
 
@@ -50,9 +56,15 @@ impl Mind {
     }
 }
 
-/// An idle monster without a quarry only turns on someone out of reach, in the open and in clear sight.
+/// Within reach only a monster draws the attention: always a summon's, and one time in three a summon's own.
+fn turns_on_neighbor(hunter: &Hunter<'_>, attacker: Quarry, dice: &mut dyn Dice) -> bool {
+    match attacker {
+        Quarry::Player(_) => false,
+        Quarry::Monster(_) => hunter.kind.attribute != SUMMON || dice.roll(ONE_IN_THREE) == 0,
+    }
+}
+
+/// An idle monster without a quarry turns on someone out of reach only in the open and in clear sight.
 fn may_turn_on(hunter: &Hunter<'_>, around: &Surroundings<'_>, attacker: Candidate) -> bool {
-    !reaches(hunter, attacker.cell)
-        && !around.terrain.is_safe(attacker.cell)
-        && sight::no_obstacle(around.terrain, hunter.cell, attacker.cell)
+    !around.terrain.is_safe(attacker.cell) && sight::no_obstacle(around.terrain, hunter.cell, attacker.cell)
 }

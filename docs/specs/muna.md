@@ -1,8 +1,8 @@
 # MUna · Reglas en Luau para MU Server
 
-**Estado al 23 de diciembre de 2026.** El motor Luau y sus contratos en Rust viven en [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna/tree/121305ca168bb0795b242103dfe579a0f86e763b). `mu-world` ya admite reglas para [viajes](https://github.com/GenmuOnline/mu-server/pull/123), [comisiones de retiro](comision-de-baul.md) y [pérdida de Zen por muerte](perdida-de-zen.md). Los contratos de [kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato), [comandos y reset](#listeners-por-ámbito) tienen pruebas en la biblioteca. Los [kits](#cómo-se-configura) se preparan al arrancar el mundo que los elige. La conexión de reset al servidor y la recarga siguen pendientes.
+**Estado al 25 de diciembre de 2026.** El motor Luau y sus contratos en Rust viven en [GenmuOnline/MUna](https://github.com/GenmuOnline/MUna/tree/17d5128eaf8303051735faf5cca20b0cc322f78b). `mu-world` exige en cada mundo la [fórmula de experiencia por baja](planes/2026-12-22-etapa-4-combate.md#14-evaluar-la-fórmula-de-xp-en-muna-y-medirla) en Luau. Además admite, según lo que active cada mundo, reglas para [viajes](https://github.com/GenmuOnline/mu-server/pull/123), [comisiones de retiro](comision-de-baul.md), [pérdida de Zen por muerte](perdida-de-zen.md), [puntos por nivel](#puntos-por-nivel) y [kits](#cómo-se-configura), que se preparan al arrancar. Los contratos de [kits](planes/2026-12-18-muna.md#m1--ejecutar-un-módulo-con-un-único-contrato), [comandos y reset](#listeners-por-ámbito) tienen pruebas en la biblioteca. La conexión de reset al servidor y la recarga siguen pendientes.
 
-El diseño de kits prevé que el administrador elija el equipo de los personajes nuevos según clase y mundo. Podrá ver cómo queda cada mochila antes de activar el cambio. El mundo calculará los kits al cargar las reglas y volverá a usarlos en cada alta.
+El diseño de kits permite que el administrador elija el equipo de los personajes nuevos según clase y mundo. El mundo calcula los kits al arrancar y los usa en cada alta. La vista previa de cada mochila antes de activar un cambio sigue pendiente, junto con la recarga.
 
 [Decisiones y estado](#decisiones-y-estado) · [Uso y alcance](#cómo-se-configura) · [Modelo de objetos](#modelo-de-objetos-de-muna) · [Objetos disponibles](#qué-puede-hacer-el-script) · [Recarga](#cómo-se-publica-una-revisión) · [Propiedades y retiro](#cómo-crece-el-catálogo) · [Eventos y premios](#eventos-y-premios-en-muna) · [Cajas por servidor](#probabilidades-de-las-cajas-por-servidor) · [Listeners](#listeners-por-ámbito) · [Comandos](#comandos-de-jugador) · [Alias](#alias-por-comando) · [Chat](#colores-del-chat-por-generación) · [Precio de /post](#nivel-y-costo-de-post) · [Plan de implementación](planes/2026-12-18-muna.md)
 
@@ -113,6 +113,52 @@ end)
 ```
 
 El Dark Knight conserva su hacha y recibe la Kris en la mochila. El requisito de fuerza se aplica al equiparla. Si una generación cambia la fórmula y deja de cumplirse la expectativa, la aserción detiene la publicación. Omití esa comprobación si el regalo debe adaptarse a la fórmula de cada generación.
+
+### Puntos por nivel
+
+Sin configuración, los puntos libres de cada subida salen de `[progression]` en el TOML resuelto (generación, perfil y ajustes del mundo). Un mundo puede sumar una regla opcional en su archivo de `mu-world`, no en los ajustes de contenido. El repositorio no incluye un script y ningún mundo la activa por defecto.
+
+```toml
+[stat_points_module]
+path = "../generations/season-1/scripts/stat_points.luau"
+source_bytes = 65536
+memory_bytes = 4194304
+execution_milliseconds = 2000
+preparation_milliseconds = 60000
+max_points = 100
+```
+
+Con la sección presente, las seis claves son obligatorias y una clave desconocida se rechaza. Los números son de ensayo y falta medirlos.
+
+| Clave | Qué fija |
+|---|---|
+| `path` | Archivo Luau. Una ruta relativa parte de la carpeta del archivo del mundo. El destino real tiene que estar dentro de `scripts/` de `world.generation` |
+| `source_bytes` | Tamaño máximo de la fuente, mayor que cero. Se lee una sola vez |
+| `memory_bytes` | Memoria de cada máquina virtual, mayor que cero |
+| `execution_milliseconds` | Plazo, mayor que cero, para compilar y registrar. Cada evaluación recibe otro igual |
+| `preparation_milliseconds` | Plazo total, mayor que cero, desde la lectura hasta la última fila. Recorta los plazos anteriores |
+| `max_points` | Mayor resultado admitido, de 0 a 65535 |
+
+La regla recibe `level_up` (`class`, `level` alcanzado y `default_points`, el valor del TOML) y `classes`. Devuelve exactamente un entero entre 0 y `max_points`. Este ejemplo suma un punto al Dark Knight desde el nivel 221.
+
+```lua
+MUna.on_stat_points(function(level_up, classes)
+    if level_up.class == classes.dark_knight and level_up.level >= 221 then
+        return level_up.default_points + 1
+    end
+    return level_up.default_points
+end)
+```
+
+`max_points` también limita lo que la regla devuelve sin cambiar: tiene que cubrir el mayor valor del TOML que se conserve.
+
+El arranque y cada recarga admitida evalúan cada clase activa en cada nivel alcanzado, de 2 a `maximum_level`, con una máquina nueva por fila. Con cinco clases y tope 400 son 1995 evaluaciones. La tabla se reemplaza solo si todas responden bien. La subida de nivel consulta esa tabla y no ejecuta Luau. Con `maximum_level = 1` no hay filas y queda la del TOML.
+
+El mundo no abre si falta `[progression]`, la fuente no se puede usar, una evaluación falla o se agota un límite. El error nombra el mundo, la línea y la clave `stat_points_module.path` de su archivo, y la fuente. Según el fallo agrega la fase, la clase, el nivel, y el límite con su valor.
+
+Con `[stat_points_module]` presente al arrancar, la [orden `reload`](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) publica la tabla nueva junto con las tasas y las demás reglas al comenzar una vuelta. Si falla una sola fila, se conserva toda la revisión anterior. Cada baja conserva la tabla con la que se confirmó, aunque su XP llegue después.
+
+Retirar el módulo con `reload` recupera la tabla del TOML del arranque. Se puede volver a activarlo con los mismos límites. Cambiar esos límites o editar `[progression]` pide reiniciar. Si el mundo arrancó sin `[stat_points_module]`, agregar la sección retiene **toda** la recarga hasta reiniciar, incluidas las tasas. La consola indica `stat_points_module`.
 
 ### Cómo leer los nombres del juego
 
@@ -244,7 +290,7 @@ La biblioteca recibe el código fuente y una función Rust del adaptador que con
 
 La entrada original de M1 reexporta `muna::mlua`. El adaptador puede usar la entrada tipada de M2, `Module::prepare_kit`, implementando `muna::ItemDefinition` sobre una vista local. La biblioteca devuelve `StarterGrant` con la línea de cada solicitud. Esto permite reutilizar las comprobaciones de la interfaz y conservar el origen de cada diagnóstico. MUna carece de dependencias de `mu-server`. Una segunda copia de `game` obtenida por Git tendría tipos distintos de los del espacio de trabajo y complicaría esos préstamos.
 
-El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan `2e9fcc919e8c495f0317d990a087e3218ee56b9f`, la revisión del [PR #20 de MUna](https://github.com/GenmuOnline/MUna/pull/20) que agrega el contrato de experiencia por monstruo. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
+El [PR #123](https://github.com/GenmuOnline/mu-server/pull/123) fijó por primera vez la dependencia requerida en `96b933ed1610122e363e809c71df53e67ebdd1f0`. La [comisión de retiro del baúl](planes/2026-12-21-comision-de-baul.md#resultado-local) se integró con `2df7c16`. La carga de reglas del [PR #202](https://github.com/GenmuOnline/mu-server/pull/202) usó `a3d01c7ff29da3d8289fa50a56463576033913e9`, del [PR #20 de MUna](https://github.com/GenmuOnline/MUna/pull/20), que agregó el contrato de experiencia por monstruo. [El manifiesto](../../apps/mu-world/Cargo.toml) y [Cargo.lock](../../Cargo.lock) fijan ahora `17d5128eaf8303051735faf5cca20b0cc322f78b`, del [PR #21 de MUna](https://github.com/GenmuOnline/MUna/pull/21), que agrega el contrato de puntos por nivel. `--no-default-features` desactiva la ofuscación y conserva MUna. Cada mundo elige qué módulos activa. El plan de kits mantiene la comprobación del origen Git, las licencias y la resolución desde una copia limpia. La versión del contrato de scripts, `api = 1`, es independiente de la revisión de la biblioteca y del protocolo de la generación.
 
 ### Qué ve el autor de una regla
 
@@ -277,9 +323,9 @@ El autor debe usar listas ordenadas para decidir el orden de los regalos. El rec
 
 ### La misma construcción para TOML y Luau
 
-Hoy [`Generation::reload_items`](../../crates/content/src/generation.rs) comprueba el catálogo y reconstruye los kits en memoria. [`CharacterService`](../../apps/mu-world/src/characters.rs) toma sus propias copias al arrancar. Cambiar la primera estructura por sí sola dejaría al servicio de altas con los kits anteriores. La recarga de MUna tiene que publicar donde se leen las altas.
+[`CharacterService`](../../apps/mu-world/src/characters.rs) toma la revisión vigente al iniciar el alta y conserva sus kits hasta responder. La siguiente alta ya puede usar otra revisión.
 
-1. `content::load_for_world(folder, game_profile, settings, vip_profile)` lee los ajustes una sola vez y devuelve `ServerContent` con la generación, sus reglas resueltas y los ajustes opcionales de MUna como datos tipados. El perfil de juego sigue siendo obligatorio. `mu-world` valida la versión y prepara las reglas antes de anunciar el mundo. Un error de arranque identifica el problema e impide abrir con premios incompletos.
+1. `content::load_for_database(folder, game_profile, settings, vip_profile)` lee los ajustes una sola vez y devuelve `ServerContent` con la generación, sus reglas resueltas y los ajustes opcionales de MUna como datos tipados. El perfil de juego sigue siendo obligatorio. `mu-world` valida la versión y prepara las reglas antes de anunciar el mundo. Un error de arranque identifica el problema e impide abrir con premios incompletos.
 2. El adaptador convierte cada llamada aceptada en `StarterAddition` con su clase, definición, mejora, durabilidad opcional, opciones, cantidad, posición opcional y origen. `Generation::starter_classes` recibe la lista en memoria y recompone todas las clases desde las fuentes de base. Conserva la diferencia entre una durabilidad indicada y una calculada. El TOML temporal del prototipo queda fuera de esta integración.
 3. Se valida la lista original de la generación. Si el mundo omite `starter_items`, la hereda. Una lista presente la reemplaza, incluso `[]`. Luego se concatenan los bloques `[[starter_grant]]` activos de la clase en orden de archivo y los aportes de los módulos en orden de lista y de llamada. Nunca se parte del kit producido por la revisión anterior. Reaplicar una regla determinista produce el mismo kit sin acumular entregas.
 4. El [constructor común](../../crates/content/src/classes/items.rs) reserva **todas** las posiciones explícitas antes de ubicar los objetos automáticos, incluidas las posiciones que pide el último módulo. Busca el primer rectángulo libre de izquierda a derecha y de arriba abajo en la mochila. Un conflicto entre dos posiciones fijas se informa con ambos orígenes. No se descarta un regalo para hacer lugar a otro.
@@ -291,7 +337,7 @@ Por ejemplo, si el primer módulo pide dos anillos sin lugar fijo y el último r
 
 La vista previa de kits de S3 cubre **la selección de módulos y su código**. El catálogo, las clases, los kits TOML, los límites y la selección del perfil permanecen fijados al arranque. Esta decisión acota el cambio a los kits de altas futuras. Para extender la recarga al catálogo habrá que coordinar también las vistas del inventario, el ingreso y los jugadores conectados.
 
-La [preparación del arranque](planes/2026-12-22-etapa-4-combate.md#15a-preparar-y-validar-las-reglas-del-mundo) reutiliza S2. La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) valida juntas las tres tasas, la fórmula de XP y las reglas de kits, traslado y comisión del baúl. Solo el hilo del mundo publica al empezar una vuelta, tanto para `reload` como para `muna apply`. Cada operación conserva la revisión que tomó antes de esperar.
+La [preparación del arranque](planes/2026-12-22-etapa-4-combate.md#15a-preparar-y-validar-las-reglas-del-mundo) reutiliza S2. La [recarga de la etapa 4](planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) valida juntas las tres tasas, la fórmula de XP y las reglas de kits, traslado, comisión del baúl y puntos por nivel. Solo el hilo del mundo publica al empezar una vuelta. S3 sumará `muna check` y `muna apply`. Cada operación conserva la revisión que tomó antes de esperar.
 
 | Orden propuesta | Resultado |
 |---|---|
@@ -349,7 +395,7 @@ La consola muestra una posible corrección. El administrador decide qué objeto 
 
 Un reintento interno conserva el resultado preparado y el comprobante de la operación. La recarga jamás vuelve a ejecutar un premio a raíz de una confirmación incierta. Si se retira una campaña, todavía puede terminar un alta que ya había tomado la revisión anterior.
 
-Para volver atrás, restaurá las fuentes y la lista deseadas y repetí `muna check` y `muna apply`. Se vuelven a validar sobre la base vigente. Las entregas confirmadas quedan firmes. Los identificadores de revisión son locales al arranque y el primer alcance no requiere un historial persistente de scripts.
+Para volver atrás, restaurá las fuentes y la lista deseadas y repetí `muna check` y `muna apply`. Se vuelven a validar sobre la base vigente. Las entregas confirmadas quedan firmes. Los identificadores de la revisión de reglas son locales al arranque y el primer alcance no requiere un historial persistente de scripts.
 
 ## Cómo crece el catálogo
 
@@ -359,7 +405,7 @@ El [contrato de ítems del PR #114](https://github.com/GenmuOnline/mu-server/blo
 |---|---|---|
 | Una Kris +3 con suerte para los nuevos | `kit:add(items.kris, { level = 3, options = { luck = 1 } })` | Disponible en la API propuesta. La pieza sigue siendo una Kris con los valores guardados |
 | Reutilizar la misma variante en varias reglas | Una plantilla con clave propia como `welcome_kris` | Extensión del contrato anterior. Se resuelve al cargar y se valida como cualquier pedido. Retirarla deja los ejemplares entregados |
-| Una espada distinta | Una entrada `[[item]]` con clave estable y representación propia en el TOML de la generación | El catálogo ya acepta definiciones del modelo conocido. Después de validarla y desplegarla se podrá usar desde `items` y completar su nombre en el editor |
+| Una espada distinta | Una entrada `[[item]]` con clave estable y representación propia en el TOML de la generación. Con el [catálogo de datos](planes/2026-12-24-catalogo-de-datos.md), una revisión publicada desde el panel | El catálogo ya acepta definiciones del modelo conocido. Después de validarla y desplegarla se podrá usar desde `items` y completar su nombre en el editor |
 | Cambiar una restricción para todas las Kris de un mundo | Declarar una propiedad como `min_trade_level` y el permiso que la consume | Extensión futura por mundo e ítem. Se aplica también a las Kris existentes cuando se evalúa el permiso en ese mundo |
 | Ligar una pieza a una cuenta | Rasgo persistente del ejemplar | Exige guardar el vínculo y comprobar todos los caminos de transferencia, incluidos mundos compartidos y restauración |
 | Dar un efecto nuevo a una espada | Definir el significado del efecto en Rust y los valores configurables en datos | Requiere un consumidor y compatibilidad con el cliente. Los atributos calculados se obtienen de la definición y el ejemplar |
@@ -586,6 +632,7 @@ Se eligió preparar todos los contratos por etapas. El administrador registra un
 | M2 | `on_command` | Jugador y pedido por nombre o alias. Una función por comando. |
 | M2 | `on_reset` | Jugador y cambios propuestos. Una sola política por mundo para el comando y el NPC. |
 | Etapa 3 de `mu-server` | `on_vault_withdrawal_fee` | Vista de solo lectura de un retiro de ítem o Zen y [cotización de la comisión](comision-de-baul.md) en Zen. Una regla por mundo. |
+| Etapa 4 de `mu-server` | `on_stat_points` | Clase, nivel alcanzado y puntos del TOML. Devuelve los [puntos por nivel](#puntos-por-nivel) al preparar el arranque y en cada recarga admitida. |
 | Siguiente | `on_chat`, `on_post_price` | Presentación por canal y cálculo del precio en módulos separados. |
 | Posterior | `on_win`, `on_box_open` | Ganador confirmado o apertura concreta, con los grupos del mundo. |
 | Al definir cada sistema | `on_login`, `on_logout`, `on_level_up`, `on_death`, `on_kill`, `on_item_use` | Acordar el momento, los datos prestados, si admite rechazo y cómo se prueba antes de exponerlo al editor. |

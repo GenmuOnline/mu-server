@@ -542,6 +542,7 @@ async fn invalid_starter_slot_rolls_back_character_creation(pool: PgPool) {
                 character: &crate::characters::tests::starter("Anna"),
                 slots: 5,
                 items: &[kris(ItemSlot::Equipment(11)), kris(ItemSlot::Inventory(64))],
+                skills: &[],
             },
         )
         .await;
@@ -615,6 +616,7 @@ async fn grant_starter_item(
                 character: &crate::characters::tests::starter("Anna"),
                 slots: 5,
                 items: &[kris(HAND)],
+                skills: &[],
             },
         )
         .await

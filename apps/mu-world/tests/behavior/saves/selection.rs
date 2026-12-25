@@ -16,7 +16,9 @@ async fn selecting_another_character_saves_the_one_held_for_reconnection(pool: P
     let mut returned = Player::login(&world, "Player", false).await;
     create_second(&mut returned).await;
     assert_eq!(position(&pool).await, FIRST_POSITION);
-    returned.enter("Second", [133, 127]).await;
+    // A new Dark Wizard knows Energy Ball.
+    let energy_ball = [0xc1, 8, 0xf3, 0x11, 1, 0, 17, 1];
+    returned.enter_listing("Second", [133, 127], &energy_ball).await;
     assert_eq!(position(&pool).await, WALKED_POSITION);
 
     leave(&mut returned, 1).await;

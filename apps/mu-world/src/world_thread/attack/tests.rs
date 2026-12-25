@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClientItem, DurabilityRules, ItemDefinition, ItemInstance, ItemKey, Requirements};
+use game::skills::{Quantity, SkillKey, Terms};
 use game::{
     Arrival, AttackReachRules, AttackSpeedMode, AttackSpeedRules, Attribute, Cell, ClassCombat, ClassKey,
     CombatAttributes, CombatRules, CountedHands, Dice, Direction, Fact, Hit, MapNumber, MapRules, MonsterKind,
-    PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Terrain, WeaponReach, World,
+    PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Strike, Support, SupportCast, Terrain, WeaponReach, World,
 };
 
-use super::{Actor, AttackRequest, AttackRules, Attacks, Swing, resolve};
+use super::{Actor, AttackRequest, AttackRules, Attacks, Struck, Swing, resolve};
 use crate::combat::PlayerCombat;
 
 const MAP: MapNumber = MapNumber(0);
@@ -44,6 +45,8 @@ fn knight() -> CombatAttributes {
         counted_hands: CountedHands::Left,
         reach: WeaponReach::Hand,
         magic_damage: [1, 2],
+        energy: 10,
+        magic_rise: 0,
         attack_rating: 42,
         defense: 3,
         dodge: 6,
@@ -54,6 +57,7 @@ fn knight() -> CombatAttributes {
         excellent_rate: 0,
         damage_reduction: 0,
         damage_reflect: 0,
+        damage_bonus: 0,
         resistances: [0; 4],
         substitutions: Default::default(),
         max_health: 110.0,
@@ -79,6 +83,12 @@ fn rules(mode: AttackSpeedMode) -> AttackRules {
             hand: tenths(18),
             spear: tenths(22),
             bow: tenths(60),
+        },
+        skills: Default::default(),
+        area_skills: game::skills::AreaLimits {
+            window: ms(8000),
+            lists_per_cast: 5,
+            targets_per_list: 5,
         },
     }
 }
@@ -265,10 +275,12 @@ impl Duel {
             dice: &mut dice,
             attacks: &mut self.attacks,
             struck: &mut struck,
+            purse: None,
+            paid: &mut None,
         };
         resolve(&mut self.world, actor, swing, &mut facts);
         assert!(dice.0.is_empty(), "rolls left over: {:?}", dice.0);
-        (facts, struck)
+        (facts, struck.map(|struck: Struck| struck.defense))
     }
 
     /// One swing at the monster, received that long after the world started.
@@ -314,6 +326,65 @@ fn the_swing_uses_the_damage_rating_and_level_of_the_character() {
 
     // Seven damage against six defense.
     assert_eq!(facts, [duel.swung(), duel.result(1, false)]);
+}
+
+/// Gives the attacker 18 damage for 60 seconds, as an elf of 98 energy gives a knight.
+fn greater_damage(duel: &mut Duel) {
+    let support = Support::RaiseDamage(Raise {
+        amount: Quantity {
+            terms: Terms {
+                base: Some(3),
+                per_skill_level: Some(3),
+                energy_divisor: NonZeroU16::new(7),
+                ..Terms::default()
+            },
+            by_class: Vec::new(),
+        },
+        seconds: Quantity {
+            terms: Terms {
+                base: Some(60),
+                ..Terms::default()
+            },
+            by_class: Vec::new(),
+        },
+        class_percents: vec![(ClassKey("dark_knight".to_owned()), 110)],
+    });
+    let skill = SkillKey("greater_damage".to_owned());
+    let cast = SupportCast {
+        caster: duel.observer,
+        receiver: duel.player,
+        skill: &skill,
+        support: &support,
+        stats: Requirements {
+            energy: 98,
+            ..Requirements::default()
+        },
+        skill_level: 0,
+        receiver_base_health: 110.0,
+        left_hand: None,
+    };
+    duel.world.support(cast, Duration::ZERO).expect("in view");
+}
+
+fn buffed_knight(duel: &Duel) -> CombatAttributes {
+    duel.world.buffs(duel.player).expect("in the world").boost(knight())
+}
+
+#[test]
+fn greater_damage_reaches_the_swing_until_it_expires() {
+    let mut duel = duel();
+    greater_damage(&mut duel);
+    let dice = Scripted::new([(42, 3), (4, 3), (4, 3), (26, 1)]);
+
+    let attributes = buffed_knight(&duel);
+    let facts = duel.strike(0, attributes, dice);
+
+    // Seven damage against six defense, then the eighteen of the buff.
+    assert_eq!(facts, [duel.swung(), duel.result(19, false)]);
+    duel.world.expire_buffs(duel.player, Duration::from_secs(60));
+    let attributes = buffed_knight(&duel);
+    let facts = duel.strike(60_000, attributes, one_point());
+    assert_eq!(facts, duel.landed());
 }
 
 #[test]
@@ -769,6 +840,7 @@ fn test_item((group, number): (u8, u8), level: u8) -> (ItemDefinition, ItemInsta
         max_level: 15,
         options: Default::default(),
         resistance: [0; 4],
+        skill: None,
     };
     let instance = ItemInstance {
         definition: key,

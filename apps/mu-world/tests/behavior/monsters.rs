@@ -10,14 +10,14 @@ use crate::world::{Player, seed};
 // Keep unrelated packet tests deterministic, with one fixed spawn away from their characters.
 pub(super) async fn quiet_population(database: &Database) {
     let catalog = database.population("season-1", None).await.unwrap().unwrap();
-    if catalog.revision == 1 {
+    if catalog.revision == 2 {
         let rows = r#"[{"id":"noria","monster":"stone_golem","map":3,"distance":5,"start":[207,133],"end":[207,133],"facing":254,"count":1}]"#;
         assert_eq!(
             database
-                .publish_population("season-1", 1, &catalog.monsters, rows)
+                .publish_population("season-1", 2, &catalog.monsters, rows)
                 .await
                 .unwrap(),
-            Some(2)
+            Some(3)
         );
     }
 }
@@ -98,7 +98,7 @@ async fn repack(pool: &PgPool) -> content::Generation {
         .unwrap();
     let catalog = database_of(pool)
         .await
-        .population("season-1", Some(1))
+        .population("season-1", None)
         .await
         .unwrap()
         .unwrap();

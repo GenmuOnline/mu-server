@@ -10,11 +10,14 @@ pub(crate) mod behavior;
 pub mod path;
 
 pub(crate) use behavior::within_leash;
-pub use behavior::{Emotion, MonsterRules, accepts_destination};
+pub use behavior::{Emotion, MonsterRules, SummonRules, accepts_destination};
 pub use contributions::Contribution;
 pub(crate) use contributions::{Contributions, Moment};
 pub(crate) use life::Life;
 pub use life::LifecycleRules;
+
+/// The attribute a summoned monster takes, whatever its species has.
+pub(crate) const SUMMON: Attribute = Attribute(100);
 
 const ROLLED_FACING: u8 = 0xFF;
 const DIRECTIONS: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);

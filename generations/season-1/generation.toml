@@ -31,6 +31,10 @@ chase_milliseconds = 400 # Wait after setting off towards a quarry.
 blocked_milliseconds = 400 # Wait when the way to a quarry is blocked.
 flee_milliseconds = 800 # Wait after running from an attacker.
 reaction_milliseconds = 100 # Delay between a hit and the answer to it.
+summon_leash_cells = 14 # A summon farther than this from its owner is brought back.
+summon_roam_cells = 15 # Roaming range of a summon, whatever its species.
+summon_step_milliseconds = 200 # One step of a summon, whatever its species.
+summon_follow_milliseconds = 1000 # Wait between an idle summon's steps after its owner.
 
 [progression]
 maximum_level = 400

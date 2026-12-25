@@ -2,11 +2,14 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::path::PathBuf;
 
+use game::MonsterKind;
+use game::skills::SkillAction;
+
 use serde::de::value::MapAccessDeserializer;
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::{ContentError, FileError, Generation, Source, escape_controls, spawns};
+use crate::{ContentError, Generation, Source, escape_controls, spawns};
 
 // NPCs and monsters share the client's actor indices.
 const ACTOR_CAPACITY: usize = 4799;
@@ -99,9 +102,37 @@ impl Generation {
             let reason = format!("{actors} NPCs and monsters exceed the capacity of {ACTOR_CAPACITY}");
             return Err(unlocated(areas.path, reason));
         }
+        self.check_summonable(species.path, &monsters)?;
         self.monsters = monsters;
         self.spawns = spawns;
         Ok(())
+    }
+}
+
+impl Generation {
+    /// Every skill that summons needs its monster among these, or no elf could ever call it.
+    pub(crate) fn check_summonable(&self, path: PathBuf, monsters: &[MonsterKind]) -> Result<(), ContentError> {
+        // A world with no monster at all is judged by whoever requires some.
+        if monsters.is_empty() {
+            return Ok(());
+        }
+        let missing = self.skills().kinds().find_map(|skill| match &skill.action {
+            SkillAction::Summon { monster } if monsters.iter().all(|kind| kind.key != *monster) => {
+                Some((&skill.key.0, monster))
+            }
+            SkillAction::Summon { .. }
+            | SkillAction::Damage(_)
+            | SkillAction::Support(_)
+            | SkillAction::Teleport { .. } => None,
+        });
+        let Some((key, monster)) = missing else {
+            return Ok(());
+        };
+        let reason = format!(
+            "skill {key:?}: summons = {monster:?} names no published monster; \
+             set summons to the key under which it is published"
+        );
+        Err(unlocated(path, reason))
     }
 }
 
@@ -121,5 +152,5 @@ fn source<T: DeserializeOwned, D: Serialize>(
 }
 
 fn unlocated(path: PathBuf, reason: String) -> ContentError {
-    ContentError(FileError::Unlocated { path, reason })
+    ContentError::unlocated(&path, reason)
 }

@@ -18,6 +18,14 @@ use crate::world::{OPEN_CELL, Player, seed};
 const WELCOME: &str = include_str!("../../../../generations/season-1/scripts/welcome.luau");
 const MUNA: &str = include_str!("../../../../config/muna.example.toml");
 const UNCHANGED: &str = "the file is good; the reward rates did not change";
+// `Generation::apply` points the module at the world's own copy.
+const TRAVEL: &str = concat!(
+    "\n[commands.move]\nmodule='",
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../generations/season-1/scripts/move.luau'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n",
+    "[commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nlorencia={x=133,y=127}\n"
+);
+const MOVE: &str = include_str!("../../../../generations/season-1/scripts/move.luau");
 const REPACK: &str = "previous_xp=1000.0 previous_common_chance=0.42857142857142855 previous_zen=2500.0";
 
 /// Every line `mu-world` answers from now on.
@@ -48,11 +56,12 @@ impl World {
     async fn amended(pool: &PgPool, label: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Self {
         let generation = Generation::copy(label);
         generation.add_module("welcome", WELCOME);
+        generation.add_module("move", MOVE);
         generation.write("world.toml", settings);
-        let path = generation.path().join("world.toml");
+        let path = generation.path("world.toml");
         let line = format!("[world]\ncontent_settings = '{}'\n", path.display());
         let mut running = start(pool, label, "[log]\ndirectory = \"logs\"", |config| {
-            amend(generation.apply(config).replace("[world]\n", &line))
+            generation.apply(amend(config)).replace("[world]\n", &line)
         })
         .await;
         let answers = answers_of(&mut running);
@@ -78,7 +87,7 @@ impl World {
     }
 
     fn edit(&self, file: &str, from: &str, to: &str) {
-        let path = self.generation.path().join(file);
+        let path = self.generation.path(file);
         let text = fs::read_to_string(&path).expect("read a file of the world");
         assert!(text.contains(from), "{file} lacks {from:?}");
         fs::write(path, text.replacen(from, to, 1)).expect("edit a file of the world");
@@ -230,7 +239,7 @@ async fn an_edited_module_applies_the_rules_and_keeps_the_rates(pool: PgPool) {
 async fn an_edited_experience_rule_applies_and_a_broken_one_is_refused(pool: PgPool) {
     let mut world = World::start(&pool, "reload-experience", "").await;
     let file = "scripts/monster_experience.luau";
-    let rule = fs::read_to_string(world.generation.path().join(file)).expect("the experience rule");
+    let rule = fs::read_to_string(world.generation.path(file)).expect("the experience rule");
     world.generation.write(file, "this is not Luau");
     let refused = world.reload();
     assert!(
@@ -267,7 +276,7 @@ async fn a_new_module_list_grants_its_kit_to_later_characters(pool: PgPool) {
 #[sqlx::test]
 async fn another_game_profile_waits_for_a_restart_with_everything_else(pool: PgPool) {
     let mut world = World::start(&pool, "reload-profile", "").await;
-    let profiles = world.generation.path().join("profiles");
+    let profiles = world.generation.path("profiles");
     fs::copy(profiles.join("repack-1.02i.toml"), profiles.join("other.toml")).expect("a second profile");
     world.edit(
         "profiles/other.toml",
@@ -304,6 +313,23 @@ async fn an_edited_shop_or_catalog_only_asks_for_a_restart(pool: PgPool) {
 
     assert_eq!(world.reload(), UNCHANGED);
     assert_eq!(world.answer(), "restart to apply: generation");
+}
+
+#[sqlx::test]
+async fn an_edited_skill_only_asks_for_a_restart_until_it_is_reverted(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-skill", "").await;
+    let original = "[skills.energy_ball]\nclient = { number = 17 }\nclasses = [\"dark_wizard\", \"magic_gladiator\"]\ncost = { mana = 1 }\n";
+    let edited = original.replace("mana = 1", "mana = 2");
+    world.edit("content/skills.toml", original, &edited);
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: generation");
+
+    world.edit("content/skills.toml", &edited, original);
+    assert_eq!(world.reload(), UNCHANGED);
+    let (unread, log) = world.quit_and_read_log();
+    assert_eq!(unread, Vec::<String>::new());
+    assert_eq!(log.matches(r#""restart_to_apply":"generation""#).count(), 1, "{log}");
 }
 
 #[sqlx::test]
@@ -380,6 +406,74 @@ async fn create_dark_lord(running: &Running, account: &str) {
     assert_eq!(&reply.as_bytes()[2..5], &[0xf3, 1, 1]);
 }
 
+#[sqlx::test]
+async fn an_arrival_on_an_unknown_map_refuses_the_new_rates_too(pool: PgPool) {
+    let mut world = World::amended(&pool, "reload-arrival", "", |config| config + TRAVEL).await;
+    world.set_experience("5.0");
+    world.edit_config(
+        "lorencia={x=133,y=127}\n",
+        "lorencia={x=133,y=127}\natlantis={x=1,y=1}\n",
+    );
+
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: /move: ") && refused.contains(r#"unknown map "atlantis""#),
+        "{refused}"
+    );
+}
+
+#[sqlx::test]
+async fn a_reserved_alias_is_refused_even_if_movement_waits_for_a_restart(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-added-alias", "").await;
+    world.set_experience("5.0");
+    let path = world.running.scratch.join("mu-world.toml");
+    let started = fs::read_to_string(&path).expect("read the configuration");
+
+    for enabled in [false, true] {
+        let section = format!(
+            "[commands.move]\nmodule='absent.luau'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n\
+             aliases=['WH']\n[commands.move.travel]\nenabled={enabled}\n\n[client]"
+        );
+        fs::write(&path, started.replacen("[client]", &section, 1)).expect("add movement");
+        let refused = world.reload();
+        assert!(
+            refused.starts_with("reload refused: /move: ") && refused.contains("reserved wh in world/move[1]"),
+            "{refused}"
+        );
+    }
+}
+
+#[sqlx::test]
+async fn removing_the_alias_list_checks_the_names_the_module_declares(pool: PgPool) {
+    let mut world = World::amended(&pool, "reload-module-alias", "", |config| {
+        let travel = TRAVEL.replace("[commands.move.travel]\n", "aliases=['fly']\n[commands.move.travel]\n");
+        config + &travel
+    })
+    .await;
+    world.generation.write(
+        "scripts/move.luau",
+        "MUna.on_command('move', {aliases = {'wh'}}, function(_, command) return command:allow() end)",
+    );
+    assert!(world.reload().starts_with("MUna rules applied "));
+
+    world.set_experience("5.0");
+    world.edit_config("aliases=['fly']\n", "");
+    let refused = world.reload();
+    assert!(
+        refused.starts_with("reload refused: /move: ") && refused.contains("reserved wh"),
+        "{refused}"
+    );
+}
+
+#[sqlx::test]
+async fn a_new_alias_list_only_asks_for_a_restart(pool: PgPool) {
+    let mut world = World::amended(&pool, "reload-new-alias", "", |config| config + TRAVEL).await;
+    world.edit_config("[commands.move.travel]\n", "aliases=['fly']\n[commands.move.travel]\n");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: commands");
+}
+
 const CLOSED: &str = "MUna.on_command('move', function(_, command) return command:deny('Closed.') end)";
 
 async fn wait_for_place(pool: &PgPool, map: i16, zen: i64) {
@@ -416,7 +510,7 @@ async fn a_new_move_filter_rules_the_next_travel_of_the_same_session(pool: PgPoo
         "move",
         include_str!("../../../../generations/season-1/scripts/move.luau"),
     );
-    let script = generation.path().join("scripts/move.luau");
+    let script = generation.path("scripts/move.luau");
     let settings = format!(
         "[log]\ndirectory='logs'\n[commands.move]\nmodule='{}'\nmemory_bytes=1048576\nexecution_milliseconds=1000\n\
          [commands.move.travel]\nenabled=true\n[commands.move.travel.arrivals]\nnoria={{x=175,y=112}}\n\

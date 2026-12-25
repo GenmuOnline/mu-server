@@ -23,6 +23,7 @@ mod npc;
 mod progression;
 pub mod recovery;
 pub mod shop;
+pub mod skills;
 mod terrain;
 pub mod trade;
 mod vault;
@@ -34,11 +35,12 @@ pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
 pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
-pub(crate) use combat::resolve_monster_hit;
+pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
-    Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, resolve_hit, roll_accuracy,
+    Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
 };
+pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
     DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,
     Reputation, RespawnArea,
@@ -50,7 +52,7 @@ pub use experience_proposal::{ExperienceProposal, ExperienceShare};
 pub use ground::GroundIndex;
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
-    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing,
+    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing, SummonRules,
     accepts_destination, path,
 };
 pub use npc::{Npc, NpcKind};
@@ -63,8 +65,10 @@ pub use vault::{
 pub use view::{Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
-    Arrival, AttackJudges, AttackOrder, AttackRefusal, ClassKey, EnterError, ExperienceAnswer, ExperienceWaiting,
-    Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules,
-    MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError, Settlement, ShareMode,
-    SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SwingPace, Victim, World,
+    Aid, AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Cast,
+    CastOutcome, CastRefusal, Caster, ClassKey, EnterError, ExperienceAnswer, ExperienceWaiting, Finisher,
+    GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, MapNumber, MapRules, MonsterId,
+    MonsterSighting, MonsterTarget, OmittedBirth, PlayerId, RelocateError, Settlement, ShareMode, SpawnError, Stat,
+    StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder, SummonOutcome,
+    SummonRefusal, SupportCast, SupportRefusal, SwingPace, TeleportOrder, TeleportRefusal, Victim, World,
 };

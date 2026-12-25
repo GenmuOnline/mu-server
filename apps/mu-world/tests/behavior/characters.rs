@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use protocol::Packet;
@@ -56,7 +56,7 @@ async fn creation_result(client: &mut Client, result: u8) -> Packet {
     reply
 }
 
-async fn create(client: &mut Client, name: &[u8], class: u8, result: u8) {
+pub(super) async fn create(client: &mut Client, name: &[u8], class: u8, result: u8) {
     create_character(client, name, class).await;
     let reply = creation_result(client, result).await;
     if result == 1 {
@@ -238,6 +238,7 @@ async fn a_server_kit_can_start_a_knight_with_the_axe_in_the_backpack(pool: PgPo
         knight.client.receive().await.as_bytes(),
         [0xc4, 0, 14, 0xf3, 0x10, 1, 24, 0, 0, 18, 0, 0, 0x10, 0]
     );
+    knight.client.expect_empty_skill_list().await;
 }
 
 #[sqlx::test]
@@ -275,6 +276,7 @@ async fn enter_with_rings(knight: &mut Player) {
     knight.select("Tester").await;
     assert_eq!(&knight.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
     let packet = knight.client.receive().await;
+    knight.client.expect_empty_skill_list().await;
     let inventory = packet.as_bytes();
     assert_eq!(inventory[..6], [0xc4, 0, 30, 0xf3, 0x10, 3]);
     assert_eq!(inventory[6..14], [0, 0, 0, 18, 0, 0, 0x10, 0]);
@@ -314,7 +316,9 @@ async fn create_dark_lord(running: &Running, account_name: &str) -> (Player, Vec
 async fn enter_as(player: &mut Player, character: &str) -> Vec<u8> {
     player.select(character).await;
     assert_eq!(&player.client.receive().await.as_bytes()[..4], &[0xc3, 52, 0xf3, 3]);
-    player.client.receive().await.as_bytes().to_vec()
+    let inventory = player.client.receive().await.as_bytes().to_vec();
+    player.client.expect_empty_skill_list().await;
+    inventory
 }
 
 /// Everything persisted for one item but its identity and owner.
@@ -409,6 +413,7 @@ async fn enter_with_axe(knight: &mut Player) {
         knight.client.receive().await.as_bytes(),
         [0xc4, 0, 14, 0xf3, 0x10, 1, 0, 0, 0, 18, 0, 0, 0x10, 0]
     );
+    knight.client.expect_empty_skill_list().await;
 }
 
 #[sqlx::test]
@@ -510,6 +515,7 @@ async fn other_players_see_the_knights_equipped_axe(pool: PgPool) {
     knight.select("Tester").await;
     assert_eq!(&knight.client.receive().await.as_bytes()[2..4], &[0xf3, 3]);
     assert_eq!(&knight.client.receive().await.as_bytes()[3..6], &[0xf3, 0x10, 1]);
+    knight.client.expect_empty_skill_list().await;
 
     let appears = watcher.client.receive().await;
     let bytes = appears.as_bytes();
@@ -702,6 +708,7 @@ impl Generation {
             "content/classes.toml",
             "content/items.toml",
             "content/maps.toml",
+            "content/skills.toml",
             "content/wear.toml",
             "content/maps/lorencia.cells",
             "content/maps/noria.cells",
@@ -726,8 +733,8 @@ impl Generation {
         self.write(&format!("scripts/{name}.luau"), source);
     }
 
-    pub(super) fn path(&self) -> &Path {
-        &self.0
+    pub(super) fn path(&self, file: &str) -> PathBuf {
+        self.0.join(file)
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {

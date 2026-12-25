@@ -2,9 +2,9 @@
 
 A MU Online server in Rust, for the 1.02i client.
 
-**Stage 4 is in progress. Tasks 1–13 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
+**Stage 4 is in progress. Tasks 1–15 are on `main`.** `mu-login` serves the world list. `mu-world` handles characters, movement, equipment, ground items, shops, vaults and trade. In Lorencia and Noria, monsters roam, pursue players, attack and respawn. Players can use basic attacks, consume potions and ammunition, die, return to safety and repair worn equipment.
 
-Monster kills do not yet award XP or generate loot. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
+Monster kills award XP and raise levels, but do not yet generate loot. The [stage 4 plan](docs/specs/planes/2026-12-22-etapa-4-combate.md) and [handoff](docs/specs/planes/2026-12-22-stage-4-handoff.md) track the remaining work. Stage 3 closeout and verification with two original Windows clients are still pending.
 
 - [Documents](docs/specs/README.md) (in Spanish): design, decisions, plan and evidence.
 - [AGENTS.md](AGENTS.md): rules and commands, for people and agents.
@@ -48,10 +48,11 @@ cargo test --locked -p game -p content --all-targets
 
 `game` runs movement, visibility and combat in memory. The caller passes elapsed time and a source of random rolls to `World::advance`. Each map has its own terrain, players and view grid. The tests run without a database or client.
 
-For file-based tests and imports, use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). Each call returns a fresh generation with the resolved rates and loot rules in `generation.game_rules()`. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist. At startup, `mu-world` uses `content::load_for_database` and loads the [published monster catalog](#edit-monsters-and-spawn-areas) from PostgreSQL.
+For file-based tests and imports, use `content::load_for_world` to load [season-1](generations/season-1/) with a named game profile. Worlds can share terrain and choose separate [settings files](config/content.example.toml). The result is a `ServerContent`. Its `generation` field holds a fresh generation with the resolved rates and loot rules in `generation.game_rules()`. Its `muna` field holds the optional MUna settings. The two optional paths select world settings and a VIP profile, respectively. Any supplied path must exist. At startup, `mu-world` uses `content::load_for_database` and loads the [published monster catalog](#edit-monsters-and-spawn-areas) from PostgreSQL.
 
 ```rust
-let generation = content::load_for_world(folder, "repack-1.02i", Some(settings), None)?;
+let server = content::load_for_world(folder, "repack-1.02i", Some(settings), None)?;
+let generation = server.generation;
 let world = game::World::with_visibility(generation.maps, generation.visibility_update);
 ```
 
@@ -74,7 +75,7 @@ let world = game::World::with_visibility(generation.maps, generation.visibility_
 | `[attack_reach]` | Generation, profile, server | How far a basic attack reaches, a straight line in tenths of a cell: `hand_tenths`, `spear_tenths` and `bow_tenths` (bows and crossbows). Each value can be overridden alone and a partial table is rejected. `mu-world` does not start without this table and `[attack_speed]` |
 | `[recovery]` | Generation, profile, server | Recovery timers, mana and AG gains, rest and potion effects. Each potion key must exist in the item catalog |
 | `[death]` | Generation, profile, server | Respawn delay and areas, XP loss, Zen tiers and item loss by reputation. The bundled profile protects vaults by default |
-| `[progression]` | Generation, profile, server | Leveling limits (`maximum_level`, `maximum_stat_value`) and, per class under `[progression.stat_points.<class>]`, the points earned by the level reached (`by_level`). Each limit and each class can be overridden alone. A generation may omit it all; declaring any of it requires both limits. A rate of zero turns experience off, and a VIP bonus is added to the rate. Kills do not pay experience yet: the world thread is not connected |
+| `[progression]` | Generation, profile, server | Leveling limits (`maximum_level`, `maximum_stat_value`) and, per class under `[progression.stat_points.<class>]`, the points earned by the level reached (`by_level`). Each limit and each class can be overridden alone. A generation may omit it all; declaring any of it requires both limits. A rate of zero turns experience off, and a VIP bonus is added to the rate. Monster kills pay experience and raise levels through the generation's experience rule |
 | `[wear]` and `[repair]` | Generation | Equipment wear, repair prices and NPC classes that can repair equipment. See [wear.toml](generations/season-1/content/wear.toml) |
 
 Two players walking in parallel just outside each other's view keep their distance. With `simultaneous` they stay out of view. With `sequential` they can briefly see each other if the trailing player moves first. Both modes process different step times separately.
@@ -94,6 +95,10 @@ The [visual editor](tools/spot-editor/README.md) works with the Season 1 catalog
 Each world reads the latest published revision of its generation at startup. Existing worlds keep their loaded revision. A missing Season 1 publication or an invalid revision stops startup. Other generations without a publication start without monsters. Monsters appear at startup, and idle ones wander while a connected player has them on screen. The world reports any omitted birth with its zone, species, map, row and ordinal. Respawning comes later in stage 4.
 
 **Upgrading a customized installation?** The migration seeds the bundled data. The world ignores local `monsters.toml` and `spawns.toml`. Save your customizations first, import your areas and check species settings in the editor before publishing. Other generation files still supply terrain, NPCs and game settings.
+
+Before upgrading, check the species keys used by `summons` in [skills.toml](generations/season-1/content/skills.toml). Season 1 needs `goblin` and `stone_golem` from the original population. Migration 0012 adds `dark_knight`, `elite_yeti`, `assassin`, `bali` and `soldier` only where both the key and the species number are free. It preserves custom species and spawn areas.
+
+If the published population calls species 21 `my_assassin`, set `summons = "my_assassin"` under `[skills.summon_assassin]` before starting the world. Alternatively, publish the expected key in the editor and update any areas that use the previous key. An unresolved reference stops startup and identifies the revision, skill and missing key. The editor also checks these references before publishing.
 
 To reproduce the original conversion, supply both inputs outside the repository and an empty output directory on a filesystem that supports hard links.
 
@@ -199,9 +204,10 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 ### Configure a world
 
 - Set `world.generation` to a generation directory. Under `[world]`, select the required gameplay profile with `game_profile`. Its name selects `profiles/<name>.toml` in that generation. Omit the `.toml` extension. Start with an ASCII letter or digit. Subsequent characters may also be `.`, `_` or `-`. The bundled season 1 example uses `game_profile = "repack-1.02i"`. To override settings on one server, copy [content.example.toml](config/content.example.toml) and set `world.content_settings` to the copy. Both paths resolve relative to the world configuration file. A missing override file stops startup.
-- A world can prepare starting kits with [MUna modules](docs/specs/muna.md#cómo-se-configura): append [muna.example.toml](config/muna.example.toml) to its content settings and list the names of `scripts/<name>.luau` files of the generation in `muna.modules`. Without `[muna]`, or with an empty list, only the TOML kits apply. Changes take effect on restart.
+- To prepare starting kits with [MUna modules](docs/specs/muna.md#cómo-se-configura), append [muna.example.toml](config/muna.example.toml) to the world's content settings. List the names of the generation's `scripts/<name>.luau` files in `muna.modules`. Start with `modules = []` to keep the TOML kits and enable modules later with `reload`. Adding or removing the entire `[muna]` section requires a restart.
+- A world can change the attribute points of each level with an optional MUna rule under `[stat_points_module]` in its world file ([keys, limits and example](docs/specs/muna.md#puntos-por-nivel), in Spanish). Without it, `[progression]` applies. The world builds a table for every class and level at startup and on `reload`. A failure prevents startup or rejects the entire reload. If the world started with the module, you can edit its script or remove it with `reload`. Removing it restores the startup table. Adding the section for the first time requires a restart. No script is bundled.
 - To get editor completion for kit modules, run `cargo run -q -p mu-world -- --config <world config> --muna-types > muna.d.luau` and load `muna.d.luau` as a definitions file of your Luau language server. It lists the class and item names of the configured generation, without opening the database or running any module. Regenerate it after changing the catalog.
-- Luau modules of `/move`, vault fees and kits must be inside the generation's `scripts/` directory.
+- Every world needs the generation's `scripts/monster_experience.luau`, even without `[muna]`. Keep the `/move`, vault fee and kit modules in the same `scripts/` directory. On Linux, `mu-world` needs `/proc/self/fd` to resolve each open module, including the XP rule.
 - Use `custom-1.02.09` for the reference repack. `mu-world` also accepts `webzen-1.02i` as a startup alias. Upgrade every `mu-world` instance that reads a shared manifest before switching it to the canonical ID. Restore `webzen-1.02i` in that manifest before rolling back to a binary that requires it.
 - Define the VIP catalog in the generation manifest, in the VIP profile selected by `world.vip_profile`, or in the world content settings. An optional `world.required_vip` restricts access to the named package. See the [VIP configuration and operation guide](docs/specs/entrada-y-vip.md#configurar-y-operar-el-catálogo).
 - The `custom-1.02.09` profile supports five characters per account and ten bytes per name. Anchor the entire name, for example `^[A-Za-z0-9]{3,10}$`. Startup checks every alternative and repetition against the byte limit and rejects unbounded matches or characters the server cannot encode. The same name can take more bytes in UTF-8 than in Windows-1252.
@@ -213,7 +219,16 @@ An abrupt process kill skips cleanup. On restart the new owner waits for the pre
 
 Check each class for `[class.combat]` and supply `[attack_speed]` and `[attack_reach]` in the generation or gameplay profile. Use the [Season 1 profile](generations/season-1/profiles/repack-1.02i.toml) as a reference for recovery and death rules. Adapt potion keys and respawn maps to your catalog.
 
-The world also requires all monster rules, even in a generation with no monsters. The bundled `generation.toml` uses these values.
+The Season 1 profile sets three limits for skills that accept target lists. Each world can override individual limits. Supply all three positive values across the configuration layers or omit all three to disable lists. A repeated monster uses one entry for each hit attempt. These limits apply in the combat model. Live sessions currently ignore area announcements and target lists.
+
+```toml
+[skills.area]
+window_milliseconds = 8000
+lists_per_cast = 5
+targets_per_list = 5
+```
+
+The world also requires all monster rules, even in a generation with no monsters. The bundled [game profile](generations/season-1/profiles/repack-1.02i.toml) uses these values.
 
 ```toml
 [monsters]
@@ -234,6 +249,10 @@ chase_milliseconds = 400
 blocked_milliseconds = 400
 flee_milliseconds = 800
 reaction_milliseconds = 100
+summon_leash_cells = 14
+summon_roam_cells = 15
+summon_step_milliseconds = 200
+summon_follow_milliseconds = 1000
 ```
 
 A game profile and the world's content settings may override any of these keys. The bundled generation and profile already include them. The values are read at startup, so restart the world after changing them.
@@ -245,11 +264,16 @@ A game profile and the world's content settings may override any of these keys. 
 | `status` | Show the registration, player count and any countdown. |
 | `panel` | Open the live world dashboard in an interactive terminal. |
 | `players` | List the active characters in alphabetical order. |
+| `reload` | Read the configuration and MUna modules again. Apply reward rates and rules together at the start of a turn. |
 | `vip status Nora` | Show active and scheduled packages for the account in this world and the bonuses resolved from its catalog. |
 | `vip grant Nora gold 30` | Grant or renew `gold` for 30 days in this world. |
 | `shutdown 30` | Close the listening socket immediately, mark the world closed and notify connected clients of the time left. |
 | `shutdown` or `quit` | Shut down immediately. Ctrl+C at the prompt and SIGTERM do the same. |
 | `help` | List commands and arguments. |
+
+Use `reload` in the world console after editing the XP, common drop or Zen multipliers, the monster XP formula, kit modules, `/move` filter, vault fee rule or level point rule. A kill keeps the rates and points table it had when confirmed, even if XP arrives later. A rejected reload leaves all active settings in place.
+
+Check the `restart to apply` line. Profiles, generation paths, movement modes and fee modes must stay the same for a live update. Changing one of them, adding or removing `[muna]` or adding the first points module holds the entire update until restart. Other changes such as editing shop data or permissions can wait for a restart while the new rates take effect. [Full restart rules](docs/specs/planes/2026-12-22-etapa-4-combate.md#15b-publicar-las-tasas-y-las-reglas-en-caliente) are in Spanish.
 
 Before starting a shutdown from the interactive prompt, `mu-world` checks PostgreSQL access. If the check fails or registration reports a database error, the console warns that unsaved progress may be lost. Type `confirm` as the next line to proceed. Anything else cancels the request. The countdown starts only after confirmation. A later database outage cannot pause an accepted countdown. Piped commands and external signals never wait for confirmation.
 

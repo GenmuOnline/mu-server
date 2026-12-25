@@ -150,6 +150,13 @@ impl Lines {
         }
     }
 
+    /// Call it before the last answers of an ending program, so none of them brings the prompt back.
+    pub fn stop_prompting(&self) {
+        if let Some(editing) = &self.editing {
+            editing.stop_prompting();
+        }
+    }
+
     /// Sends an operator question to the terminal even when stdout is redirected.
     pub fn prompt(&self, question: String) {
         match &self.editing {

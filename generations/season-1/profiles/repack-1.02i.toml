@@ -28,6 +28,10 @@ chase_milliseconds = 400 # Wait after setting off towards a quarry.
 blocked_milliseconds = 400 # Wait when the way to a quarry is blocked.
 flee_milliseconds = 800 # Wait after running from an attacker.
 reaction_milliseconds = 100 # Delay between a hit and the answer to it.
+summon_leash_cells = 14 # A summon farther than this from its owner is brought back.
+summon_roam_cells = 15 # Roaming range of a summon, whatever its species.
+summon_step_milliseconds = 200 # One step of a summon, whatever its species.
+summon_follow_milliseconds = 1000 # Wait between an idle summon's steps after its owner.
 
 [attack_speed] # V speed values; a burst of two replaces its fault counters, and nothing is punished.
 mode = "observe"
@@ -40,6 +44,11 @@ minimum_interval_milliseconds = 200
 hand_tenths = 18
 spear_tenths = 22
 bow_tenths = 60
+
+[skills.area] # The bounds of the 1.02i on the target lists that follow an announcement.
+window_milliseconds = 8000
+lists_per_cast = 5
+targets_per_list = 5
 
 
 [recovery]

@@ -77,6 +77,10 @@ impl Presence {
             return;
         }
         let outcome = self.save_points(played, token, &mut checkpoint).await;
+        // Marked before the checkpoint is free, so that a return cannot miss it.
+        if matches!(outcome, Ok(Some(SaveResult::NotPlaying | SaveResult::Stale))) {
+            played.progress.disowned.store(true, Ordering::Release);
+        }
         drop(checkpoint);
         self.follow_milestone(played, &account, outcome).await;
     }
@@ -98,7 +102,6 @@ impl Presence {
     // A rotated token looks the same as a lost selection until the account is checked.
     async fn confirm_ownership(&self, played: &Played, account: &Weak<Account>) {
         let progress = &played.progress;
-        progress.disowned.store(true, Ordering::Release);
         while progress.disowned.load(Ordering::Acquire) {
             let Some(account) = account.upgrade() else { return };
             if let Err(error) = self.reconcile_account(&account).await {
@@ -138,7 +141,10 @@ impl Presence {
         let result = database_deadline(self.0.limits.database_timeout, "save_stat_point", write).await?;
         checkpoint.uncertain = None;
         match result {
-            SaveResult::Saved(version) => checkpoint.confirm(version, save),
+            SaveResult::Saved(version) => {
+                checkpoint.confirm(version, save);
+                played.progress.selection_verified();
+            }
             SaveResult::Stale => drop(played.stale_position()),
             SaveResult::NotPlaying => {}
         }

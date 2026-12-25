@@ -66,6 +66,7 @@ async fn reenter(player: &mut Player) {
     let entry = player.client.receive().await;
     assert_eq!(&entry.as_bytes()[..8], &[0xc3, 52, 0xf3, 3, 179, 116, 0, 7]);
     assert_eq!(player.client.receive().await.as_bytes(), [0xc4, 0, 6, 0xf3, 0x10, 0]);
+    player.client.expect_empty_skill_list().await;
 }
 
 async fn return_after_logout(world: &Running) {

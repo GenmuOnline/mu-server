@@ -66,7 +66,7 @@ pub(crate) fn load(source: &Source) -> Result<Vec<MonsterKind>, ContentError> {
         .collect()
 }
 
-fn is_key(key: &str) -> bool {
+pub(crate) fn is_key(key: &str) -> bool {
     !key.is_empty()
         && key
             .bytes()

@@ -84,6 +84,8 @@ pub enum StartError {
     Schema(#[from] ::config::SchemaUpdateError),
     #[error("the item catalog cannot be used with the shared database: {0}")]
     InventoryCatalog(#[from] storage::InventoryCatalogError),
+    #[error("the skill catalog cannot be used with the shared database: {0}")]
+    SavedSkill(#[from] catalog::SavedSkillError),
     #[error("the world cannot be announced: {0}")]
     Announcement(StorageError),
 }
@@ -106,6 +108,8 @@ struct Program<'a> {
     server: Option<Server>,
     connections: Stats,
     reloads: Reloads,
+    /// What the countdown closed and has not answered yet.
+    closed_reload: Option<String>,
     /// A piped line that has to wait for the VIP order ahead of it.
     held: Option<String>,
 }
@@ -195,9 +199,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         startup,
     } = PreparedWorld::of(&config)?;
     let (console, log) = open_console_and_log(&config)?;
-    let database = open_database(&config).await?;
-    load_population(&database, &mut generation, &config.world.generation).await?;
-    catalog::register(&database, generation.items()).await?;
+    let database = database_for(&config, &mut generation).await?;
     let (simulation, watch) = start_world(&config, &mut generation, &rules)?;
     let game = Arc::new(GameServices::new(
         &config,
@@ -217,6 +219,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
         vip_grant_pending: false,
         reloads: Reloads::new(startup, game.published(), simulation.handle.clone()),
         game,
+        closed_reload: None,
         held: None,
         simulation,
         server: None,
@@ -232,6 +235,7 @@ pub async fn run(config_path: PathBuf) -> Result<(), StartError> {
     let mut lines = console.start();
     let reason = program.wait_for_a_reason(&mut lines, &mut registry, watch).await;
     announce_stopping(&reason);
+    lines.stop_prompting();
     program.report_reload(&reason, &mut lines);
     let timeout = Duration::from_secs(match reason {
         StopReason::Crash(_) | StopReason::RegistryFailed => program.config.supervision.crash_drain_seconds.get(),
@@ -297,6 +301,17 @@ async fn open_database(config: &Config) -> Result<Database, StartError> {
     })?;
     let database = Database::connect(&url, PoolLimits::from(&config.database)).await?;
     ::config::bring_up_to_date(&database, config.database.schema_updates, ::config::When::AtStart).await?;
+    Ok(database)
+}
+
+/// The database with its population in `generation` and the catalog of this world registered.
+async fn database_for(config: &Config, generation: &mut Generation) -> Result<Database, StartError> {
+    let database = open_database(config).await?;
+    load_population(&database, generation, &config.world.generation).await?;
+    // Before registering, so that a refused start leaves the database as it was.
+    catalog::check_saved_skills(&database, (generation.skills(), generation.skill_places())).await?;
+    catalog::warn_unobtainable_skills(generation);
+    catalog::register(&database, generation.items()).await?;
     Ok(database)
 }
 
@@ -463,7 +478,8 @@ impl Program<'_> {
     /// What a pending `reload` still has to say when the program ends.
     fn report_reload(&mut self, reason: &StopReason, lines: &mut Lines) {
         let panicked = matches!(reason, StopReason::Crash(Failure::WorldPanicked));
-        if let Some(answer) = self.reloads.stop(panicked) {
+        let closed = self.closed_reload.take();
+        if let Some(answer) = closed.or_else(|| self.reloads.stop(panicked)) {
             lines.answer(Some(answer));
         }
     }
@@ -629,6 +645,8 @@ impl Program<'_> {
                 "{too_long} (shutdown.longest_countdown_seconds); `quit` stops at once"
             ));
         }
+        // Decided before any wait, and kept here in case a signal drops this future.
+        self.closed_reload = self.reloads.close();
         self.admission.stop();
         self.presence
             .send_modify(|current| current.is_accepting_players = false);
@@ -638,7 +656,7 @@ impl Program<'_> {
         }
         info!(seconds = after.as_secs(), "the world stops after the countdown");
         let stopping = format!("stopping in {} s", after.as_secs());
-        Reply::Answer(match self.reloads.close() {
+        Reply::Answer(match self.closed_reload.take() {
             Some(cancelled) => format!("{cancelled}\n{stopping}"),
             None => stopping,
         })

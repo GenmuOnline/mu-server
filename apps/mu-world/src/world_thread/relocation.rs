@@ -182,7 +182,9 @@ impl Simulation {
             cell,
             facing: snapshot.facing,
         };
-        let packets = transition_packets(destination, zen)?;
+        // A jump left behind is answered from the old cell, before the map changes.
+        let mut packets = self.jump_refusals(player, self.waiting_jumps(player));
+        packets.extend(transition_packets(destination, zen)?);
         if snapshot.is_cancelled() {
             return None;
         }

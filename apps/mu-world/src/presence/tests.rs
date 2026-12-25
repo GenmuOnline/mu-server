@@ -57,6 +57,65 @@ impl super::Presence {
         None
     }
 
+    /// Leaves the character owing the Zen of a death it did not have to die for.
+    pub(crate) async fn owe_zen_for_test(&self, name: &str) -> bool {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            let Some(death) = played.death.as_ref().filter(|_| played.character.name == name) else {
+                continue;
+            };
+            death.handle.inbox.push(crate::death::DeathFacts {
+                serial: u64::MAX,
+                cause: crate::death::DeathCause::Monster,
+                map: game::MapNumber(0),
+                cell: game::Cell { x: 178, y: 116 },
+                level: 10,
+            });
+            return true;
+        }
+        false
+    }
+
+    /// As after a charge nobody could confirm: the character plays on, and its losses stay unsaved.
+    pub(crate) async fn give_up_zen_for_test(&self, name: &str) {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(super::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if let Some(death) = played.death.as_ref().filter(|_| played.character.name == name) {
+                death.handle.inbox.abandon_zen();
+            }
+        }
+    }
+
+    /// Holds what every writer of the playing character waits for.
+    pub(crate) async fn hold_checkpoint_for_test(&self, held: oneshot::Sender<()>, release: oneshot::Receiver<()>) {
+        let link = self.only_online_link().await;
+        let played = link
+            .playing
+            .lock()
+            .await
+            .as_ref()
+            .expect("a character")
+            .played()
+            .clone();
+        let _checkpoint = played.progress.checkpoint.lock().await;
+        let _ = held.send(());
+        let _ = release.await;
+    }
+
     pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;
@@ -304,6 +363,45 @@ impl super::Presence {
         }
         let _ = disowned.send(());
         let _ = release.await;
+    }
+
+    /// Puts the given `(position, key)` pairs in the world's list of `player`, without waiting for the character.
+    pub(crate) async fn replace_skills_for_test(&self, player: game::PlayerId, saved: &[(u8, &str)]) -> bool {
+        let saved = saved
+            .iter()
+            .map(|&(position, key)| game::skills::SkillPlace {
+                position,
+                skill: game::skills::SkillKey(key.to_owned()),
+                level: 0,
+            })
+            .collect();
+        self.0.world.relist(player, saved, None).await == Some(true)
+    }
+
+    /// Everything that guards the inventory of `name`, to hold it as a background writer does.
+    pub(crate) async fn shared_inventory_for_test(
+        &self,
+        name: &str,
+    ) -> Option<crate::character_inventory::SharedInventory> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        (played.character.name == name).then(|| played.inventory.clone())
+    }
+
+    /// The inventory in memory of `name`, to hold while its player is busy with a request.
+    pub(crate) async fn inventory_for_test(
+        &self,
+        name: &str,
+    ) -> Option<std::sync::Arc<std::sync::Mutex<crate::character_inventory::CharacterInventory>>> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        (played.character.name == name).then(|| played.inventory.state.clone())
     }
 
     pub(crate) async fn last_message_for_test(&self) -> Option<u8> {

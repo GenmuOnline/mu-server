@@ -7,7 +7,6 @@ use std::time::Duration;
 use content::Generation;
 use game::inventory::{Grid, Inventory, Size};
 use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
-use game::recovery::RecoveryRules;
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use game::{VaultFee, VaultTransfer, VaultTransferError};
 use muna::VaultWithdrawalKind;
@@ -21,18 +20,20 @@ use storage::{
     Database, GuardedVaultPinCheck, GuardedVaultPinRequest, Selection, StorageError, StoredCharacter,
     VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation,
     VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult,
-    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection, VipWindow,
+    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tracing::{error, warn};
 
-use crate::character_inventory::{CharacterInventory, GroundRequestKind, InventoryLoadError, SharedInventory};
+use crate::character_inventory::{
+    CharacterInventory, GroundRequestKind, InventoryLoadError, SharedInventory, granted_skills,
+};
 use crate::combat::PlayerCombat;
 use crate::config::{Config, FEE_PLACEHOLDER, render_notice};
-use crate::live_character::LiveCharacter;
+use crate::live_character::{EntryVip, LiveCharacter};
 use crate::presence::VaultActionGuard;
-use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, settings_packet};
+use crate::presence::{PresenceSession, Resume, RetainedSelection, SaveSettings, UseRules, settings_packet};
 use crate::profile::items::{Item, appearance_equipment, inventory_bytes};
 use crate::profile::{direction, name_fits};
 use crate::vault_fee::VaultFees;
@@ -74,6 +75,7 @@ use self::intro::EntryPackets;
 mod attack;
 mod facing;
 mod intro;
+mod skills;
 #[cfg(test)]
 mod tests;
 
@@ -140,13 +142,13 @@ impl PlayingService {
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
-        name: &str,
+        (name, listed): (&str, Option<u16>),
     ) -> Result<Playing, Flow> {
         let intro = self.intro.clone();
         match presence
             .resume(name, move |character, position, inventory, combat| {
                 intro
-                    .write(character, position, inventory, combat)
+                    .write((character, listed), position, inventory, combat)
                     .inspect_err(log_write_failure)
                     .ok()
             })
@@ -180,7 +182,7 @@ impl PlayingService {
                 .map_err(|_| Flow::Close(CloseReason::Shutdown))?
                 .map_err(refuse_arrival)?;
         }
-        self.join(presence, slot, outbox, (character, arrival)).await
+        self.join(presence, slot, outbox, ((character, listed), arrival)).await
     }
 
     async fn join(
@@ -188,7 +190,7 @@ impl PlayingService {
         presence: &PresenceSession,
         slot: PlayerSlot,
         outbox: Outbox,
-        (character, arrival): (StoredCharacter, Arrival),
+        ((character, listed), arrival): ((StoredCharacter, Option<u16>), Arrival),
     ) -> Result<Playing, Flow> {
         let position = PlayerPosition {
             map: arrival.map,
@@ -196,15 +198,12 @@ impl PlayingService {
             facing: arrival.facing,
         };
         // Entering must not depend on a table the rest of the entry never reads.
-        let vip = presence.vip_windows().await.unwrap_or_else(|error| {
-            warn!(%error, "cannot read the VIP grants; entering without a bonus");
-            Vec::new()
-        });
+        let vip = presence.read_vip().await;
         let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
-            .write(&character, position, packet, &combat)
+            .write((&character, listed), position, packet, &combat)
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         let settings = self
@@ -230,10 +229,10 @@ impl PlayingService {
                 outbox,
                 equipment,
                 combat,
-                gear,
                 trade_link: presence.trade_link(),
                 death: death_handle,
                 game_master,
+                gear,
                 introduce,
                 entered,
             })
@@ -287,7 +286,7 @@ impl PlayingService {
     async fn load_inventory(
         &self,
         character: &StoredCharacter,
-        vip: Vec<VipWindow>,
+        vip: EntryVip,
     ) -> Result<(LoadedInventory, PlayerCombat), Flow> {
         let class = self
             .intro
@@ -297,6 +296,7 @@ impl PlayingService {
             .query(self.database.load_inventory(character.id))
             .await?
             .ok_or(Flow::Close(CloseReason::Refused))?;
+        let skills = self.load_skills(character).await?;
         let inventory = (|| {
             let state = CharacterInventory::load(self.catalog.clone(), stored)?;
             let equipped = state.restored_equipment(character)?;
@@ -305,7 +305,10 @@ impl PlayingService {
             let zen = state.zen;
             let attributes = state.combat_attributes(&class, character)?;
             let mut combat = PlayerCombat::entering(attributes, character.current_health, character.current_mana)
-                .with_experience(character.experience);
+                .with_experience(character.experience)
+                .with_skills(skills, self.intro.skills.catalog.clone())
+                .of_class(&character.class);
+            combat.wear_skills(&granted_skills(equipped))?;
             if let Some(rules) = self.intro.recovery() {
                 let base = state.bare_attributes(&class, character)?;
                 // Only the Knight gets AG back by a share of the total.
@@ -319,7 +322,7 @@ impl PlayingService {
                 takes_command: self.intro.takes_command(&character.class),
                 rules: self.intro.wear_rules(),
                 economy: Arc::default(),
-                live: Arc::new(LiveCharacter::new(character, vip)),
+                live: Arc::new(LiveCharacter::of_account(character, vip)),
             };
             Ok::<_, InventoryLoadError>(((inventory, (packet, zen), equipment), combat))
         })();
@@ -329,9 +332,12 @@ impl PlayingService {
         })
     }
 
-    /// The recovery numbers that decide what a potion gives.
-    pub(crate) fn recovery(&self) -> Option<Arc<RecoveryRules>> {
-        self.intro.recovery()
+    /// What decides the use of a potion, a scroll or an orb.
+    pub(crate) fn use_rules(&self) -> UseRules {
+        UseRules {
+            recovery: self.intro.recovery(),
+            skills: Arc::clone(&self.intro.skills.catalog),
+        }
     }
 
     pub(crate) async fn save_settings(
@@ -1120,7 +1126,7 @@ fn reply(packet: Result<Packet, WriteError>) -> Flow {
     }
 }
 
-fn log_write_failure(problem: &WriteError) {
+fn log_write_failure(problem: &impl std::fmt::Display) {
     error!(%problem, "cannot write playing packet");
 }
 
