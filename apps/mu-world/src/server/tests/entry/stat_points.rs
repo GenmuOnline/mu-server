@@ -5,11 +5,13 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::EnterWorld;
 use sqlx::PgPool;
 use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
-use super::reentry::{expect_lumen, select_knight};
+use super::reentry::{expect_lumen, reservation, select_knight};
+use super::scrolls::return_to_the_knight;
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start, start_with_config};
 use crate::world_thread::{DamageOutcome, DeathCause, ToWorld};
@@ -196,6 +198,115 @@ async fn a_point_requested_after_the_selection_was_lost_is_refused(pool: PgPool)
     .await??;
     wait_for_row(&pool, (28, 25, 2)).await?;
     stop(client, server, simulation).await
+}
+
+#[sqlx::test]
+async fn a_return_does_not_resume_a_point_spent_after_the_selection_was_lost(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    // Neither a retry nor a periodic save may settle the ownership before the return does.
+    config.registry.renew_seconds = 60.try_into()?;
+    config.presence.save_interval_seconds = NonZeroU32::MAX;
+    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = knight(&pool, address, 28).await?;
+    let (locked, is_locked) = oneshot::channel();
+    let (disowned, is_disowned) = oneshot::channel();
+    let (release, released) = oneshot::channel();
+    let presence = server.presence.clone();
+    let holding = tokio::spawn(async move { presence.hold_ownership_for_test((locked, disowned), released).await });
+    is_locked.await?;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await?;
+    let spent = spend(&mut client, STRENGTH).await?;
+    assert_eq!(spent.last().map(|packet| packet[4]), Some(0x10));
+    timeout(WAIT, is_disowned).await??;
+    let _ = release.send(());
+    holding.await?;
+    assert!(server.presence.spending_is_disowned_for_test().await);
+    drop(client);
+    reservation(&server, account).await;
+
+    let (returned, entry) = return_to_the_knight(address).await?;
+
+    let entry = EnterWorld::read(&entry)?.ok_or("expected an entry packet")?;
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    let stored: (i32, i32) =
+        sqlx::query_as("SELECT strength, unspent_stat_points FROM characters WHERE name = 'Knight'")
+            .fetch_one(&pool)
+            .await?;
+    // Strength and free points, as shown on return and as left in the store.
+    assert_eq!(((entry.strength, entry.points_to_assign), stored), ((28, 2), (28, 2)));
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_return_keeps_an_unsaved_point_and_goes_on_spending(pool: PgPool) -> TestResult {
+    let (server, simulation, address, client) = point_left_unsaved(&pool).await?;
+    drop(client);
+
+    let (mut returned, entry) = return_to_the_knight(address).await?;
+
+    let entry = EnterWorld::read(&entry)?.ok_or("expected an entry packet")?;
+    assert_eq!((entry.strength, entry.points_to_assign), (29, 1));
+    wait_for_row(&pool, (28, 25, 2)).await?;
+    sqlx::query("DROP TRIGGER refuse_point ON characters")
+        .execute(&pool)
+        .await?;
+    let answer = spend(&mut returned, STRENGTH).await?;
+    assert_eq!(answer.last().map(|packet| packet[4]), Some(0x10));
+    wait_for_row(&pool, (30, 25, 0)).await?;
+    stop(returned, server, simulation).await
+}
+
+#[sqlx::test]
+async fn a_return_drops_an_unsaved_point_when_no_write_saw_the_selection_go(pool: PgPool) -> TestResult {
+    let (server, simulation, address, client) = point_left_unsaved(&pool).await?;
+    sqlx::query("UPDATE account_sessions SET character_id = NULL")
+        .execute(&pool)
+        .await?;
+    // Every save writes this column, so the refusal would also stop the final one.
+    sqlx::query("DROP TRIGGER refuse_point ON characters")
+        .execute(&pool)
+        .await?;
+    drop(client);
+
+    let (returned, entry) = return_to_the_knight(address).await?;
+
+    let entry = EnterWorld::read(&entry)?.ok_or("expected an entry packet")?;
+    assert_eq!((entry.strength, entry.points_to_assign), (28, 2));
+    wait_for_row(&pool, (28, 25, 2)).await?;
+    stop(returned, server, simulation).await
+}
+
+/// A knight whose spent point the store refused, with nothing but a return left to write it.
+async fn point_left_unsaved(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr, Wire)> {
+    let mut config = example()?;
+    config.presence.save_interval_seconds = NonZeroU32::MAX;
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = knight(pool, address, 28).await?;
+    sqlx::raw_sql(
+        "CREATE SEQUENCE refused_point;
+         CREATE FUNCTION refuse_point() RETURNS trigger LANGUAGE plpgsql AS
+             $$ BEGIN PERFORM nextval('refused_point'); RAISE EXCEPTION 'refused'; END $$;
+         CREATE TRIGGER refuse_point BEFORE UPDATE OF strength ON characters
+             FOR EACH ROW EXECUTE FUNCTION refuse_point();",
+    )
+    .execute(pool)
+    .await?;
+    spend(&mut client, STRENGTH).await?;
+    timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>("SELECT is_called FROM refused_point")
+            .fetch_one(pool)
+            .await?
+        {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok((server, simulation, address, client))
 }
 
 #[sqlx::test]

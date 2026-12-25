@@ -17,7 +17,7 @@ use super::gear::GearAttempt;
 use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::SharedInventory;
-use crate::live_character::{AccountVip, LiveCharacter, VipRead};
+use crate::live_character::{AccountVip, LiveCharacter, VipRead, stat_points_of};
 use crate::profile::direction_byte;
 
 mod exit;
@@ -33,24 +33,17 @@ pub(super) enum Blocked {
     SelectionLost,
 }
 
-/// What a character has in the store of what a lesson asks for.
-#[derive(Clone, Copy)]
-struct Learner {
-    level: u16,
-    attributes: Attributes,
-}
-
-/// Strength, agility, vitality, energy and command.
-type Attributes = [u16; 5];
-
-fn attributes_of(character: &StoredCharacter) -> Attributes {
-    [
-        character.strength,
-        character.agility,
-        character.vitality,
-        character.energy,
-        character.command,
-    ]
+fn with_points(character: StoredCharacter, points: StatPoints) -> StoredCharacter {
+    StoredCharacter {
+        level: points.level,
+        strength: points.strength,
+        agility: points.agility,
+        vitality: points.vitality,
+        energy: points.energy,
+        command: points.command,
+        unspent_stat_points: points.unspent_stat_points,
+        ..character
+    }
 }
 
 // Shared across reconnects and copy-on-write updates of the walk and settings caches.
@@ -70,10 +63,16 @@ pub(super) struct Progress {
 
 impl Progress {
     pub(super) fn may_spend(&self) -> bool {
-        !self.stopped.is_cancelled()
-            && !self.stale.is_completed()
-            && !self.disowned.load(Ordering::Acquire)
-            && !self.selection_doubted.load(Ordering::Acquire)
+        !self.stopped.is_cancelled() && !self.stale.is_completed() && !self.selection_in_question()
+    }
+
+    fn selection_in_question(&self) -> bool {
+        self.disowned.load(Ordering::Acquire) || self.selection_doubted.load(Ordering::Acquire)
+    }
+
+    /// Only with the checkpoint held, so that an older answer cannot clear a newer loss.
+    pub(super) fn selection_verified(&self) {
+        self.disowned.store(false, Ordering::Release);
     }
 }
 
@@ -87,8 +86,8 @@ pub(super) struct Checkpoint {
     pub(super) version: SaveVersion,
     position: CharacterPosition,
     condition: Option<CharacterCondition>,
-    /// The level and attributes as stored.
-    learner: Learner,
+    /// The level and points as stored.
+    points: StatPoints,
     pub(super) uncertain: Option<CharacterSave>,
     pub(super) gear: Option<GearAttempt>,
     /// Told what each write stored, so that it stops offering it.
@@ -100,7 +99,7 @@ impl Checkpoint {
     /// A confirmed write of everything in `save`; what it left out stays as stored.
     pub(super) fn confirm(&mut self, version: SaveVersion, save: CharacterSave) {
         self.condition = save.condition.or(self.condition);
-        self.learner = save.stat_points.map_or(self.learner, Learner::from);
+        self.points = save.stat_points.unwrap_or(self.points);
         self.live.confirm(save.stat_points);
         self.moved(version, save.position.position);
     }
@@ -120,21 +119,6 @@ impl Checkpoint {
         self.position == save.position.position
             && save.stat_points.is_none()
             && save.condition.is_none_or(|condition| self.condition == Some(condition))
-    }
-}
-
-impl From<StatPoints> for Learner {
-    fn from(points: StatPoints) -> Self {
-        Self {
-            level: points.level,
-            attributes: [
-                points.strength,
-                points.agility,
-                points.vitality,
-                points.energy,
-                points.command,
-            ],
-        }
     }
 }
 
@@ -199,12 +183,12 @@ impl Played {
 
     /// The death whose debt may be keeping a reached level out of the store.
     async fn level_held(&self) -> Option<Arc<DeathSession>> {
-        let stored = self.stored_learner().await.level;
+        let stored = self.confirmed_points().await.level;
         self.death.clone().filter(|_| self.inventory.live.level() > stored)
     }
 
-    async fn stored_learner(&self) -> Learner {
-        self.progress.checkpoint.lock().await.learner
+    async fn confirmed_points(&self) -> StatPoints {
+        self.progress.checkpoint.lock().await.points
     }
 
     pub(super) fn stale_position(&self) -> SaveResult {
@@ -212,6 +196,15 @@ impl Played {
             warn!(character = %self.character.name, "discarding local position because the stored revision changed");
         });
         SaveResult::Stale
+    }
+
+    /// What the store just answered about this selection; called with the checkpoint held.
+    fn note_answer(&self, result: SaveResult) {
+        match result {
+            SaveResult::Saved(_) => self.progress.selection_verified(),
+            SaveResult::Stale => drop(self.stale_position()),
+            SaveResult::NotPlaying => {}
+        }
     }
 }
 
@@ -228,10 +221,7 @@ impl PresenceSession {
                 version: character.save_version,
                 position: stored_position(character),
                 condition: Some(stored_condition(character)),
-                learner: Learner {
-                    level: character.level,
-                    attributes: attributes_of(character),
-                },
+                points: stat_points_of(character),
                 uncertain: None,
                 gear: None,
                 live: Arc::clone(&inventory.live),
@@ -313,6 +303,11 @@ impl IdlePosition {
     fn after_check(resolved: bool) -> Self {
         if resolved { Self::Skip } else { Self::Verify }
     }
+}
+
+/// A moved revision only counts after a write found a loss; otherwise the next save settles it.
+fn may_return(doubted: bool, found: Recovery, sent: bool) -> bool {
+    proves_selection(found, sent) || (!doubted && found != Recovery::NotPlaying)
 }
 
 /// Says why the doubt stays and refuses the return.
@@ -469,27 +464,28 @@ impl Presence {
         Ok(played.position_saved(outcome))
     }
 
-    /// Saves what a lesson rests on and returns the stored level; unsaved attributes allow none.
-    pub(super) async fn save_before_learning(&self, played: &Played, token: SessionToken) -> Result<u16, Blocked> {
+    /// Saves newer points if it can; returns the character with the level and attributes known to be stored.
+    pub(super) async fn save_and_confirm(
+        &self,
+        played: &Played,
+        token: SessionToken,
+    ) -> Result<StoredCharacter, Blocked> {
         // Other writers of the character go first, and the client does not wait for them without limit.
         let limit = self.0.limits.database_timeout;
-        let mut stored = timeout(limit, played.stored_learner())
+        let mut confirmed = timeout(limit, played.confirmed_points())
             .await
             .map_err(|_| Blocked::ForNow)?;
-        let attributes = attributes_of(&played.character);
-        if stored.level < played.inventory.live.level() || stored.attributes != attributes {
+        let current = played.character_now();
+        if confirmed != stat_points_of(&current) {
             // A write too slow to answer stays as the uncertain attempt, and only what was confirmed counts.
-            if let Ok(saved) = timeout(limit, self.save_learner(played, token)).await {
-                stored = saved?;
+            if let Ok(saved) = timeout(limit, self.save_newer_points(played, token)).await {
+                confirmed = saved?;
             }
         }
-        // A level may stay behind what was reached, but the attributes are read as they are now.
-        (stored.attributes == attributes)
-            .then_some(stored.level)
-            .ok_or(Blocked::ForNow)
+        Ok(with_points(current, confirmed))
     }
 
-    async fn save_learner(&self, played: &Played, token: SessionToken) -> Result<Learner, Blocked> {
+    async fn save_newer_points(&self, played: &Played, token: SessionToken) -> Result<StatPoints, Blocked> {
         let timing = SaveTiming {
             idle: IdlePosition::Skip,
             deadline: None,
@@ -500,9 +496,9 @@ impl Presence {
         {
             Ok(Some(SaveResult::NotPlaying | SaveResult::Stale)) => return Err(Blocked::SelectionLost),
             Ok(_) => {}
-            Err(error) => warn!(character = ?played.character.id, %error, "cannot save progress before learning"),
+            Err(error) => warn!(character = ?played.character.id, %error, "cannot save progress before using it"),
         }
-        Ok(played.stored_learner().await)
+        Ok(played.confirmed_points().await)
     }
 
     /// Drops what is held of a character whose selection is gone, so that no return brings it back.
@@ -518,14 +514,23 @@ impl Presence {
         }
     }
 
-    /// `false` until the selection a write found lost is shown to stand under the returning token.
+    /// `false` unless a selection in question, or one that unsaved points rest on, stands under this token.
     pub(super) async fn settle_doubt(&self, played: &Played, token: SessionToken) -> bool {
-        if !played.progress.selection_doubted.load(Ordering::Acquire) {
+        // A write in flight marks what it lost before it frees the checkpoint.
+        let wait = self.0.limits.database_timeout;
+        let Ok(checkpoint) = timeout(wait, played.progress.checkpoint.lock()).await else {
+            let busy = StorageError::Unavailable("another writer holds the checkpoint".into());
+            return warned_unsettled(played, &busy);
+        };
+        // A write without an answer marks nothing, and selecting again would hide what it lost.
+        let doubted = played.progress.selection_in_question();
+        if !doubted && checkpoint.points == stat_points_of(&played.character_now()) {
             return true;
         }
-        match self.probe_selection(played, token).await {
-            Ok((found, sent)) if proves_selection(found, sent) => {
+        match self.probe_selection(&checkpoint, played, token).await {
+            Ok((found, sent)) if may_return(doubted, found, sent) => {
                 played.progress.selection_doubted.store(false, Ordering::Release);
+                played.progress.selection_verified();
                 true
             }
             // Another connection may have taken the character over while this one was asking.
@@ -542,11 +547,12 @@ impl Presence {
     }
 
     /// What the store says about the last thing memory knows, and whether that was ever sent.
-    async fn probe_selection(&self, played: &Played, token: SessionToken) -> Result<(Recovery, bool), StorageError> {
-        let limit = self.0.limits.database_timeout;
-        let checkpoint = timeout(limit, played.progress.checkpoint.lock())
-            .await
-            .map_err(|_| StorageError::Unavailable("another writer holds the checkpoint".into()))?;
+    async fn probe_selection(
+        &self,
+        checkpoint: &Checkpoint,
+        played: &Played,
+        token: SessionToken,
+    ) -> Result<(Recovery, bool), StorageError> {
         let unchanged = CharacterSave {
             position: PositionSave {
                 character: played.character.id,
@@ -653,7 +659,7 @@ impl Presence {
                 position: sample.position,
             },
             condition,
-            stat_points: writable_growth(sample.growth, checkpoint.learner.level, condition),
+            stat_points: writable_growth(sample.growth, checkpoint.points.level, condition),
         };
         let result = if periodic && checkpoint.holds(save) {
             if pending.is_some() || matches!(timing.idle, IdlePosition::Skip) {
@@ -667,9 +673,7 @@ impl Presence {
             };
             self.write_position(token, save, timing, &mut checkpoint).await?
         };
-        if result == SaveResult::Stale {
-            played.stale_position();
-        }
+        played.note_answer(result);
         Ok(Some(result))
     }
 
@@ -705,6 +709,7 @@ impl Presence {
             Recovery::Stale => return Ok(Some(played.stale_position())),
             Recovery::NotPlaying => return Ok(Some(SaveResult::NotPlaying)),
         }
+        played.progress.selection_verified();
         Ok(None)
     }
 
@@ -715,11 +720,11 @@ impl Presence {
         checkpoint: &Checkpoint,
     ) -> Option<(Option<CharacterCondition>, StatPoints)> {
         let sample = self.snapshot(played, true).await?;
-        let leveled = sample.growth?.level != checkpoint.learner.level;
+        let leveled = sample.growth?.level != checkpoint.points.level;
         let condition = played.storable(sample.condition, true).filter(|_| leveled);
         Some((
             condition,
-            writable_growth(sample.growth, checkpoint.learner.level, condition)?,
+            writable_growth(sample.growth, checkpoint.points.level, condition)?,
         ))
     }
 

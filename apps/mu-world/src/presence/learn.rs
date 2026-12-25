@@ -77,13 +77,9 @@ impl Presence {
             return refused(used.ready.life);
         }
         // A skill must not outlive a crash that forgets the level or the points that allowed it.
-        let level = match self.save_before_learning(played, token).await {
-            Ok(level) => level,
+        let student = match self.save_and_confirm(played, token).await {
+            Ok(student) => student,
             Err(blocked) => return self.blocked_use(played, token, blocked, used.ready.life).await,
-        };
-        let student = StoredCharacter {
-            level,
-            ..played.character_now()
         };
         let asked = self.0.world.skill_book(played.player);
         let Ok(Some(book)) = tokio::time::timeout(self.0.limits.database_timeout, asked).await else {

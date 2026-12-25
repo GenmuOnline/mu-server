@@ -1,4 +1,3 @@
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
 use storage::{AccountId, AfterSave, CharacterSave, Recovery, SaveResult, SessionToken, StorageError};
@@ -139,9 +138,6 @@ impl Presence {
             .save_checkpoint(&played, token, AfterSave::KeepPlaying, timing)
             .await?;
         let ownership = Ownership::from(outcome);
-        if matches!(ownership, Ownership::Current) {
-            played.progress.disowned.store(false, Ordering::Release);
-        }
         if matches!(ownership, Ownership::Current | Ownership::Unresolved) {
             return Ok(true);
         }
@@ -176,12 +172,7 @@ impl Presence {
             OwnerState::Detached(_) => return false,
         };
         match ownership {
-            Ownership::Current => {
-                if let Some(played) = &session.played {
-                    played.progress.disowned.store(false, Ordering::Release);
-                }
-                return true;
-            }
+            Ownership::Current => return true,
             Ownership::Unresolved => return false,
             Ownership::Lost => {}
         }

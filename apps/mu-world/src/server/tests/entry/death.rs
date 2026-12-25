@@ -267,7 +267,21 @@ async fn a_scroll_is_not_spent_on_a_level_held_back_by_a_debt(pool: PgPool) -> T
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
     config.presence.save_interval_seconds = 3600.try_into()?;
-    let (server, simulation, address, _) = start_beside_a_still_monster(&pool, config).await?;
+    let (server, simulation, mut wizard) = wizard_leveled_under_a_debt(&pool, config).await?;
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    assert_eq!(stored_level(&pool).await?, (1, 0, 0));
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
+
+    drop(wizard);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+/// A Dark Wizard with the energy and the scroll of Fire Ball, whose level 2 a Zen debt keeps unsaved.
+async fn wizard_leveled_under_a_debt(pool: &PgPool, config: Config) -> TestResult<(Server, Simulation, Wire)> {
+    let (server, simulation, address, _) = start_beside_a_still_monster(pool, config).await?;
     let mut wizard = login(address, "Player", 1).await;
     send(&mut wizard, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut wizard).await.as_bytes()[2..5], &[0xf3, 1, 1]);
@@ -276,13 +290,13 @@ async fn a_scroll_is_not_spent_on_a_level_held_back_by_a_debt(pool: PgPool) -> T
          strength = 2000, agility = 2000, zen = $1 WHERE name = 'Knight'",
     )
     .bind(CARRIED)
-    .execute(&pool)
+    .execute(pool)
     .await?;
     sqlx::query(
         "INSERT INTO items (character_id, location, slot, definition, level, durability)
          SELECT id, 'inventory', 0, 'scroll_of_fire_ball', 0, 1 FROM characters WHERE name = 'Knight'",
     )
-    .execute(&pool)
+    .execute(pool)
     .await?;
     // A wizard is listed with its starting skill, so the knight's selection helper does not fit.
     send(&mut wizard, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
@@ -295,9 +309,25 @@ async fn a_scroll_is_not_spent_on_a_level_held_back_by_a_debt(pool: PgPool) -> T
     }
     receive_matching_code(&mut wizard, 0x16).await?;
 
-    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0x26, 0xfd]);
+    Ok((server, simulation, wizard))
+}
+
+#[sqlx::test]
+async fn a_point_of_a_level_held_back_by_a_debt_does_not_stop_a_lesson_already_allowed(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    let (server, simulation, mut wizard) = wizard_leveled_under_a_debt(&pool, config).await?;
+    send(&mut wizard, Packet::short(0xf3, &[6, 2])?).await;
+    assert_eq!(receive_matching(&mut wizard, 0xf3, 0x06).await?.as_bytes()[4], 0x12);
+
+    assert_eq!(use_the_scroll(&mut wizard).await?[2..4], [0xf3, 0x11]);
+
+    assert_eq!(scrolls_and_fire_balls(&pool).await?, (0, 1));
     assert_eq!(stored_level(&pool).await?, (1, 0, 0));
-    assert_eq!(scrolls_and_fire_balls(&pool).await?, (1, 0));
+    let vitality: i32 = sqlx::query_scalar("SELECT vitality FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(vitality, 25);
 
     drop(wizard);
     server.stop(WAIT).await;

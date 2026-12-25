@@ -15,10 +15,10 @@ use storage::StoredCharacter;
 use tracing::warn;
 
 use super::attack::Struck;
-use super::stats::stored_points;
 use super::{Attachment, Client, Simulation};
 use crate::character_inventory::{CharacterInventory, SharedInventory};
 use crate::combat::level_packet;
+use crate::live_character::stat_points_of;
 use crate::wear::item_durability;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -230,7 +230,7 @@ impl Simulation {
             let character = Arc::make_mut(&mut gear.character);
             character.level = level;
             character.unspent_stat_points = unspent_stat_points;
-            gear.inventory.live.reach(stored_points(character));
+            gear.inventory.live.reach(stat_points_of(character));
             level_attributes(gear)
         });
         let Some((attributes, base)) = attributes else {

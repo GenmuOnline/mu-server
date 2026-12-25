@@ -8,6 +8,19 @@ use content::VipCatalog;
 use storage::{StatPoints, StoredCharacter, VipWindow};
 use tokio::sync::Notify;
 
+/// The level, attributes and free points of a character, as they are stored.
+pub(crate) fn stat_points_of(character: &StoredCharacter) -> StatPoints {
+    StatPoints {
+        level: character.level,
+        strength: character.strength,
+        agility: character.agility,
+        vitality: character.vitality,
+        energy: character.energy,
+        command: character.command,
+        unspent_stat_points: character.unspent_stat_points,
+    }
+}
+
 /// Level, free points and VIP time of one character; only the world thread changes level and points.
 pub(crate) struct LiveCharacter {
     state: Mutex<State>,

@@ -8,8 +8,10 @@ use sqlx::PgPool;
 
 use crate::characters::Generation;
 use crate::combat::{BACKPACK, SHIELD_HAND, bytes, enter as enter_shielded, move_shield, seed_shielded_knight};
+use crate::inventory::request;
 use crate::login::{log_text, start};
 use crate::program::{Running, send_terminate, wait_for_exit};
+use crate::scrolls::wait_for_log;
 use crate::support::WAIT;
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -19,6 +21,8 @@ const VITALITY: u8 = 2;
 const ENERGY: u8 = 3;
 const COMMAND: u8 = 4;
 const REFUSED: [u8; 10] = [0xc1, 10, 0xf3, 6, 0, 0, 0, 0, 0, 0];
+/// A plain Kris, which asks a knight for 26 strength and 26 agility.
+const KRIS: [u8; 7] = [0, 0, 20, 0, 0, 0, 0];
 
 /// A level 1 knight with the given strength and free points.
 async fn seed_points(pool: &PgPool, strength: i32, free: i32) {
@@ -439,4 +443,74 @@ async fn a_point_whose_commit_was_not_answered_is_confirmed_and_stays_spent(pool
     assert!(wait_for_exit(&mut running).success());
     let (_restarted, _player, entry) = playing(&pool, "stat-answered").await;
     assert_eq!((entry.strength, entry.points_to_assign), (30, 0));
+}
+
+/// A knight one agility point short of the Kris it carries in the first backpack cell.
+async fn seed_knight_short_of_agility(pool: &PgPool) {
+    seed_points(pool, 28, 1).await;
+    sqlx::query("UPDATE characters SET agility = 25")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Asks to hold the Kris and returns the answer to the move.
+async fn equip_kris(player: &mut Player) -> Vec<u8> {
+    request(&mut player.client, BACKPACK, 0, KRIS).await;
+    loop {
+        let packet = player.client.receive().await;
+        if packet.code() == 0x24 {
+            return packet.as_bytes().to_vec();
+        }
+    }
+}
+
+/// Stored agility, free points and where the Kris is.
+async fn stored_agility_and_kris(pool: &PgPool) -> (i32, i32, String, i16) {
+    sqlx::query_as(
+        "SELECT c.agility, c.unspent_stat_points, i.location, i.slot
+         FROM characters c JOIN items i ON i.character_id = c.id WHERE c.name = 'Knight'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn an_item_is_not_equipped_on_agility_that_could_not_be_saved(pool: PgPool) {
+    seed_knight_short_of_agility(&pool).await;
+    let logged = "[log]\ndirectory = \"logs\"";
+    let (running, mut player, _) = playing_with(&pool, "stat-unsaved-agility", logged).await;
+    let in_backpack = |agility, free| (agility, free, "inventory".to_owned(), 0);
+    assert_eq!(equip_kris(&mut player).await[..4], [0xc3, 12, 0x24, 0xff]);
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_spending CHECK (unspent_stat_points > 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(spend(&mut player, AGILITY).await[4], 0x11);
+    wait_for_log(&running, "cannot save a spent point yet").await;
+
+    let refused = equip_kris(&mut player).await;
+
+    // Read while the player is still inside: leaving would write the point and hide the gap.
+    assert_eq!(stored_agility_and_kris(&pool).await, in_backpack(25, 1));
+    assert_eq!(refused[..4], [0xc3, 12, 0x24, 0xff]);
+
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_spending")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let equipped = equip_kris(&mut player).await;
+
+    assert_eq!(equipped[..5], [0xc3, 12, 0x24, 0, 0]);
+    assert_eq!(equipped[5..], KRIS);
+    let in_hand = (26, 0, "equipment".to_owned(), 0);
+    assert_eq!(stored_agility_and_kris(&pool).await, in_hand);
 }

@@ -232,6 +232,50 @@ async fn a_scroll_is_not_spent_on_energy_that_could_not_be_saved(pool: PgPool) {
     assert_eq!(saved_skills(&pool).await, both_balls());
 }
 
+/// Vitality, energy and free points as stored.
+async fn saved_vitality_and_energy(pool: &PgPool) -> (i32, i32, i32) {
+    sqlx::query_as("SELECT vitality, energy, unspent_stat_points FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn an_unsaved_point_the_skill_does_not_ask_for_does_not_hold_back_the_scroll(pool: PgPool) {
+    seed_student(&pool, "dark_wizard", 40).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let logged = "[log]\ndirectory = \"logs\"";
+    let mut running = start(&pool, "scroll-unsaved-vitality", logged, |config| config).await;
+    let mut player = enter(&running).await;
+    sqlx::query("ALTER TABLE characters ADD CONSTRAINT refuse_spending CHECK (unspent_stat_points > 0)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let vitality_point = Packet::short(0xf3, &[6, 2]).unwrap();
+    player.client.send(vitality_point).await;
+    assert_eq!(next_of_code(&mut player, 0xf3).await[3..5], [6, 0x12]);
+    wait_for_log(&running, "cannot save a spent point yet").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(use_outcome(&mut player).await, FIRE_BALL_ADDED);
+    assert_eq!(answer(&mut player).await, SCROLL_REMOVED);
+    assert_eq!(saved_vitality_and_energy(&pool).await, (25, 40, 1));
+    assert_eq!((scrolls(&pool).await, saved_skills(&pool).await), (0, both_balls()));
+
+    sqlx::query("ALTER TABLE characters DROP CONSTRAINT refuse_spending")
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The exit save carries the point that was left pending.
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+    assert_eq!(saved_vitality_and_energy(&pool).await, (26, 40, 0));
+}
+
 #[sqlx::test]
 async fn a_use_that_finds_the_selection_lost_stops_spending_and_closes(pool: PgPool) {
     seed_student_short_of_energy(&pool, 2).await;
@@ -313,7 +357,7 @@ async fn saved_level(pool: &PgPool) -> (i32, i64) {
         .unwrap()
 }
 
-async fn wait_for_log(running: &Running, line: &str) {
+pub(super) async fn wait_for_log(running: &Running, line: &str) {
     tokio::time::timeout(WAIT, async {
         while !log_text(running).contains(line) {
             tokio::time::sleep(Duration::from_millis(20)).await;
