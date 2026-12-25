@@ -13,7 +13,7 @@ use protocol::{Packet, TextEncoding};
 use runtime::OutboxBatch;
 use tracing::warn;
 
-use super::{Client, monsters};
+use super::{Client, monsters, summons};
 use crate::profile::{self, Arrivals};
 
 struct Recipient<'a> {
@@ -111,7 +111,8 @@ impl<'a> Deliveries<'a> {
             let Some(recipient) = self.recipient(to) else {
                 continue;
             };
-            if let Some(packets) = npc_packets(&fact, world)
+            if let Some(packets) = summons::packets(&fact, world, clients, encoding)
+                .or_else(|| npc_packets(&fact, world))
                 .or_else(|| monsters::packets(&fact))
                 .or_else(|| ground_packets(&fact, ground_items))
             {

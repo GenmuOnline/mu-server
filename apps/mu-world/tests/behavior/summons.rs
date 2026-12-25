@@ -224,5 +224,37 @@ async fn what_a_summon_kills_gives_its_owner_the_experience(pool: PgPool) {
     assert_eq!(reward.key.to_be_bytes(), monster);
     assert!(reward.experience > 0 && reward.damage > 0, "{reward:?}");
     let quiet = Duration::from_millis(400);
+    // One death pays once: neither is told again.
+    elf.client.expect_none_of(&[0x16, 0x17], quiet).await;
     watcher.client.expect_none_of(&[0x16], quiet).await;
+}
+
+#[sqlx::test]
+async fn a_view_with_a_wild_monster_and_a_summon_shows_each_as_what_it_is(pool: PgPool) {
+    seed_elf(&pool).await;
+    still_monster(&pool).await;
+    // Enough life to outlast the test under the goblin's blows.
+    soft_monster_with_life(&pool, 30000).await;
+    let running = start(&pool, "summon-among-monsters", "", delay_resources).await;
+    let mut elf = Player::login(&running, "Player", false).await;
+    elf.enter_listing("Caster", OPEN_CELL, &GOBLIN_ONLY).await;
+    let wild = key_of(&next(&mut elf.client, 0x13).await);
+    cast_summon(&mut elf).await;
+    let summon = summoned(&mut elf).await.key();
+
+    let mut watcher = Player::login(&running, "Second", false).await;
+    watcher.enter("Watcher", WATCHER_CELL).await;
+
+    let (mut seen_wild, mut seen_summon) = (None, None);
+    while seen_wild.is_none() || seen_summon.is_none() {
+        let packet = watcher.client.receive().await;
+        match packet.code() {
+            0x13 => seen_wild = Some(packet),
+            0x1f => seen_summon = Some(packet),
+            _ => {}
+        }
+    }
+    let (seen_wild, seen_summon) = (seen_wild.unwrap(), seen_summon.unwrap());
+    assert_eq!((seen_wild.as_bytes()[4], key_of(&seen_wild)), (1, wild));
+    assert_eq!((seen_summon.as_bytes()[4], key_of(&seen_summon)), (1, summon));
 }

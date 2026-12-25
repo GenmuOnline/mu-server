@@ -8,6 +8,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::attack::{self, Actor, AttackRequest, Swing};
 use super::cast::{self, CastRequest, QueuedCast};
+use super::summons::{self, QueuedSummon};
 use super::teleport::Jump;
 use super::{ToWorld, WorldGone};
 
@@ -23,6 +24,7 @@ pub(super) enum Movement {
     Attack(Swing),
     Teleport(Jump),
     Cast(QueuedCast),
+    Summon(QueuedSummon),
 }
 
 /// A movement request occupies a slot until the world takes it for a turn.
@@ -121,6 +123,10 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
         }
         Movement::Cast(queued) => {
             cast::resolve(world, actor, queued, facts);
+            false
+        }
+        Movement::Summon(queued) => {
+            summons::resolve(world, actor, queued, facts);
             false
         }
         // A jump needs the whole simulation; the turn takes it out before this.

@@ -32,6 +32,7 @@ mod relocation;
 pub(crate) mod shop;
 mod snapshot;
 pub(crate) mod stats;
+mod summons;
 mod teleport;
 mod trade;
 mod trade_offers;
@@ -951,6 +952,13 @@ struct Moved {
     jumps: Vec<(PlayerId, Jump)>,
 }
 
+impl Moved {
+    fn note_deaths(&mut self, facts: &[Fact]) {
+        self.kills.extend(experience::kills_in(facts));
+        self.expired.extend(experience::expired_in(facts));
+    }
+}
+
 struct Simulation {
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
@@ -1509,7 +1517,7 @@ impl Simulation {
                 }
             }
             Movement::Teleport(_) => self.refuse_teleport(player),
-            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) => {}
+            Movement::Turn(_) | Movement::Attack(_) | Movement::Cast(_) | Movement::Summon(_) => {}
         }
     }
 
@@ -1522,11 +1530,14 @@ impl Simulation {
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
 
-    /// Like an attack, the target is bound on arrival.
+    /// Like an attack, the target is bound on arrival; a summon skill has none to bind.
     fn queue_cast(&mut self, request: CastRequest) {
         let (player, index) = (request.player, request.player_index);
-        let queued = QueuedCast::admit(&self.world, request);
-        self.queue_movement(player, Movement::Cast(queued), Some(index));
+        let movement = match summons::QueuedSummon::admit(&self.skills(), &request) {
+            Some(summon) => Movement::Summon(summon),
+            None => Movement::Cast(QueuedCast::admit(&self.world, request)),
+        };
+        self.queue_movement(player, movement, Some(index));
     }
 
     fn enter(
@@ -1770,8 +1781,12 @@ impl Simulation {
         let mut lost_npcs = Vec::new();
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
+        let summon_blows = summons::blows_in(&facts);
         self.land_monster_blows(facts);
-        let moved = self.play_movements(&mut lost_npcs);
+        // After the monsters, so that a fallen owner's summon lands nothing.
+        let felled = self.land_summon_blows(summon_blows);
+        let mut moved = self.play_movements(&mut lost_npcs);
+        moved.note_deaths(&felled);
         // Paid before the wear, which may announce the values again.
         self.keep_payments(moved.paid);
         self.wear_weapons(moved.struck);
@@ -1828,8 +1843,7 @@ impl Simulation {
                     .closed_interactions
                     .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
                 moved.struck.extend(struck.map(|struck| (player, struck)));
-                moved.kills.extend(experience::kills_in(&facts));
-                moved.expired.extend(experience::expired_in(&facts));
+                moved.note_deaths(&facts);
                 collect_npc_losses(&facts, lost_npcs);
                 deliveries.queue(&self.world, facts, None);
                 paid.inspect(|&left| deliveries.push(player, mana_left(left)));

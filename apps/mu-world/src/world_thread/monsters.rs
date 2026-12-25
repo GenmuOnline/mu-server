@@ -29,7 +29,7 @@ pub(super) fn packets(fact: &Fact) -> Option<Vec<Result<Packet, WriteError>>> {
     }
 }
 
-fn appearances(monsters: &[MonsterSighting]) -> Vec<Result<Packet, WriteError>> {
+pub(super) fn appearances(monsters: &[MonsterSighting]) -> Vec<Result<Packet, WriteError>> {
     monsters
         .chunks(APPEAR_COUNT_LIMIT)
         .map(|chunk| {
@@ -41,13 +41,18 @@ fn appearances(monsters: &[MonsterSighting]) -> Vec<Result<Packet, WriteError>> 
         .collect()
 }
 
+/// The object number as an appearance writes it.
+pub(super) fn wire_key(monster: &MonsterSighting) -> u16 {
+    if monster.newborn {
+        monster.index | NEWBORN_KEY
+    } else {
+        monster.index
+    }
+}
+
 fn record(monster: &MonsterSighting) -> NpcsAppearNpc {
     NpcsAppearNpc {
-        key: if monster.newborn {
-            monster.index | NEWBORN_KEY
-        } else {
-            monster.index
-        },
+        key: wire_key(monster),
         class: monster.number,
         effects: 0,
         x: monster.cell.x,
