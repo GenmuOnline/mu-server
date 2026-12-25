@@ -78,14 +78,28 @@ fn unpriceable(amounts: ZenAmounts) -> Option<ZenLoss> {
     })
 }
 
+/// What a failed sum was for.
+#[derive(Clone, Copy)]
+enum Priced {
+    Death,
+    Ordinary { fixed: ExactDecimal },
+    Extra,
+}
+
 // What was computed and from what, so the operator can redo the sum.
-fn told(loss: ZenLoss, draw: &ZenDraw, proposal: &ExperienceProposal) -> String {
+fn told(priced: Priced, loss: ZenLoss, draw: &ZenDraw, proposal: &ExperienceProposal) -> String {
     let shares: Vec<_> = proposal.shares.iter().map(|share| share.base_experience).collect();
+    let (pile, fixed) = match priced {
+        Priced::Death => ("whole death", String::new()),
+        Priced::Ordinary { fixed } => ("ordinary pile", format!(", fixed extra {fixed}")),
+        Priced::Extra => ("extra pile", String::new()),
+    };
+    // The same writing as the console; rates are never negative, so the plain one is never needed.
+    let rate = draw.rates.zen_amount_multiplier();
+    let rate = ExactDecimal::canonical(rate).map_or_else(|| rate.to_string(), |rate| rate.to_string());
     format!(
-        "{loss} (shares {shares:?}, party total {:?}, Zen rate {}, finisher percent {})",
-        proposal.party_total,
-        draw.rates.zen_amount_multiplier(),
-        draw.percent
+        "{pile}: {loss} (shares {shares:?}, party total {:?}, Zen rate {rate}, finisher percent {}{fixed})",
+        proposal.party_total, draw.percent
     )
 }
 
@@ -136,14 +150,17 @@ impl Simulation {
         };
         let amounts = zen_amount(&draw.roll, proposal, draw.rates, &loot.rules, draw.percent);
         if let Some(fault) = unpriceable(amounts) {
-            return loot.lose_drop(draw.kill, &told(fault, draw, proposal));
+            return loot.lose_drop(draw.kill, &told(Priced::Death, fault, draw, proposal));
         }
+        let priced = Priced::Ordinary {
+            fixed: loot.rules.zen_extra(),
+        };
         let ordinary = amounts
             .ordinary
-            .map(|amount| amount.map_err(|loss| told(loss, draw, proposal)));
+            .map(|amount| amount.map_err(|loss| told(priced, loss, draw, proposal)));
         let extra = amounts
             .extra
-            .map(|amount| amount.map_err(|loss| told(loss, draw, proposal)));
+            .map(|amount| amount.map_err(|loss| told(Priced::Extra, loss, draw, proposal)));
         if let Some(ordinary) = ordinary {
             self.drop_pile(draw, Some(draw.cell), ordinary);
         }

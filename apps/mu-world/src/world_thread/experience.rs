@@ -395,9 +395,16 @@ impl Simulation {
             let zen = self.draw_zen(&kill);
             match (&mut self.experience, zen) {
                 (Some(experience), zen) => experience.request(&mut self.world, (kill, zen), (people, recipients)),
-                (None, Some(draw)) => self.lose_zen(&draw),
-                (None, None) => {}
+                (None, zen) => self.go_without_experience(zen),
             }
+        }
+    }
+
+    // No worker keeps the count, so the published figures do.
+    fn go_without_experience(&mut self, zen: Option<ZenDraw>) {
+        self.experience_stats.send_modify(|stats| stats.without_experience += 1);
+        if let Some(draw) = zen {
+            self.lose_zen(&draw);
         }
     }
 
@@ -410,7 +417,8 @@ impl Simulation {
     }
 
     pub(super) fn publish_experience(&self) {
-        let stats = self.experience.as_ref().map(Experience::stats).unwrap_or_default();
+        let worker = self.experience.as_ref().map(Experience::stats);
+        let stats = worker.unwrap_or_else(|| *self.experience_stats.borrow());
         let (zen_unpaid, drops_lost) = self.monster_loot.as_ref().map(MonsterLoot::losses).unwrap_or_default();
         self.experience_stats.send_replace(ExperienceStats {
             zen_unpaid,

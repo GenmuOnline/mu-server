@@ -115,6 +115,11 @@ impl MonsterDropRules {
         Ok(Self(numbers))
     }
 
+    /// The fixed Zen added to the ordinary pile.
+    pub fn zen_extra(&self) -> ExactDecimal {
+        self.0.zen_extra
+    }
+
     pub(super) fn numbers(&self) -> &MonsterDropNumbers {
         &self.0
     }
