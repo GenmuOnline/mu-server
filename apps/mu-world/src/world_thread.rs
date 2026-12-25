@@ -1891,9 +1891,9 @@ impl Simulation {
                 self.trade_result(players, 3);
             }
         }
-        self.settle_experience();
-        // Before anything that fights or recovers, so that an ended support counts no more.
+        // Before anything that levels up, fights or recovers, so that an ended support counts no more.
         self.expire_aid(self.now);
+        self.settle_experience();
         self.recover_players();
         self.respawn_due();
         self.wear_due_gear();
