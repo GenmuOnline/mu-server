@@ -97,16 +97,21 @@ async fn scene(pool: &PgPool, label: &str, life: u32) -> Scene {
     let mut watcher = Player::login(&running, "Second", false).await;
     caster.select("Caster").await;
     watcher.select("Watcher").await;
-    let monsters = two_monsters(&mut caster).await;
-    two_monsters(&mut watcher).await;
-    collect_for(&mut caster, TRAILING).await;
-    collect_for(&mut watcher, TRAILING).await;
+    let monsters = read_entry(&mut caster, &mut watcher).await;
     Scene {
         _running: running,
         caster,
         watcher,
         monsters,
     }
+}
+
+async fn read_entry(caster: &mut Player, watcher: &mut Player) -> [u16; 2] {
+    let monsters = two_monsters(caster).await;
+    two_monsters(watcher).await;
+    collect_for(caster, TRAILING).await;
+    collect_for(watcher, TRAILING).await;
+    monsters
 }
 
 async fn two_monsters(player: &mut Player) -> [u16; 2] {
