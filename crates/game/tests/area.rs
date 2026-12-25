@@ -3,7 +3,7 @@
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::ammunition::{NoAmmunition, Shot};
@@ -16,8 +16,8 @@ use game::skills::{
 use game::{
     AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackRefusal, Attacker, Attribute, Boost, Cast,
     CastRefusal, Caster, Cell, ClassKey, CountedHands, DamageRange, Dice, Direction, Fact, Hit, Location, MapNumber,
-    MapRules, MonsterKind, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions,
-    SwingPace, TeleportOrder, Terrain, World,
+    MapRules, MonsterKind, MonsterRules, Pace, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike,
+    Substitutions, SummonOrder, SummonRules, SwingPace, TeleportOrder, Terrain, World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -33,6 +33,7 @@ const METEORITE: &str = "meteorite";
 const ICE_ARROW: &str = "ice_arrow";
 const NOVA: &str = "nova";
 const HELLFIRE: &str = "hellfire";
+const SUMMON: &str = "summon_bull";
 
 /// Every roll at the top of its range, so a hand of 4 to 7 always deals 1 against 6 of defense.
 struct Max;
@@ -139,7 +140,13 @@ fn catalog() -> SkillCatalog {
             ..kind(ICE_ARROW, 51, 6, SkillTarget::EnemyThenListed { radius: 8 })
         },
     ];
-    for skill in skills {
+    let summon = SkillKind {
+        action: SkillAction::Summon {
+            monster: "bull_fighter".into(),
+        },
+        ..kind(SUMMON, 30, 0, SkillTarget::Caster)
+    };
+    for skill in skills.into_iter().chain([summon]) {
         catalog.insert(skill).expect("distinct skills");
     }
     catalog
@@ -158,6 +165,7 @@ fn book() -> SkillBook {
         COMETFALL,
         TRIPLE_SHOT,
         ICE_ARROW,
+        SUMMON,
     ]
     .map(key);
     let mut book = SkillBook::new(20, BTreeSet::from(held.clone()));
@@ -236,6 +244,39 @@ fn spawn(at: Cell) -> Spawn {
         count: NonZeroU16::MIN,
         life: None,
         respawn: None,
+    }
+}
+
+/// Every roll at the bottom of its range, so idle monsters rest.
+struct Min;
+
+impl Dice for Min {
+    fn roll(&mut self, _sides: NonZeroU32) -> u32 {
+        0
+    }
+}
+
+fn monster_rules() -> MonsterRules {
+    let millis = Duration::from_millis;
+    MonsterRules {
+        summon: SummonRules {
+            leash_cells: NonZeroU8::MIN.saturating_add(13),
+            roam_cells: NonZeroU8::MIN.saturating_add(14),
+            step: millis(200),
+            follow_wait: millis(1000),
+        },
+        decision: millis(500),
+        path_step: millis(300),
+        path_nodes: 14,
+        path_retreats: 9,
+        rest: millis(500),
+        stuck_rest: millis(1000),
+        destination_attempts: NonZeroU8::MIN.saturating_add(9),
+        diagonal_percent: NonZeroU16::MIN.saturating_add(129),
+        chase: millis(400),
+        blocked: millis(400),
+        flee: millis(800),
+        reaction: millis(100),
     }
 }
 
@@ -344,6 +385,47 @@ impl Field {
             self.vitals.ag = outcome.ag;
         }
         outcome
+    }
+
+    /// Calls a Bull Fighter to the knight's side, on monsters that can decide.
+    fn summon(&mut self) {
+        self.world.set_monster_rules(monster_rules());
+        let (book, skills) = (book(), catalog());
+        let caster = Caster {
+            attacker: &self.attacker,
+            wizardry: None,
+            energy: self.energy,
+            vitals: self.vitals,
+            book: &book,
+            skills: &skills,
+            limits: self.limits,
+            shot: self.shot,
+        };
+        let skill = key(SUMMON);
+        let order = SummonOrder {
+            player: self.player,
+            skill: &skill,
+            now: Duration::ZERO,
+        };
+        self.world
+            .summon(order, &caster, &mut Verdict(Pace::OnTime), &mut Vec::new())
+            .expect("summoned");
+    }
+
+    /// The object numbers the summon orders blows against, in order, over the first seconds.
+    fn summon_targets(&mut self) -> Vec<u16> {
+        let mut facts = Vec::new();
+        for tick in 2..60 {
+            self.world
+                .advance(Duration::from_millis(tick * 100), &mut Min, &mut facts);
+        }
+        facts
+            .iter()
+            .filter_map(|fact| match fact {
+                Fact::SummonStrike { target, .. } => self.world.monster_index(*target),
+                _ => None,
+            })
+            .collect()
     }
 
     fn announce(&mut self, skill: &str, millis: u64) -> Result<AreaOutcome, CastRefusal> {
@@ -963,6 +1045,22 @@ fn a_list_after_the_last_arrow_still_hits_without_paying_again() {
 
     assert_eq!(field.list(TRIPLE_SHOT, 100, &[index]).len(), 1);
     assert_eq!(paid(field.vitals), (Amount::from_units(55), Amount::from_units(60)));
+}
+
+#[test]
+fn the_first_valid_target_of_a_list_sends_the_idle_summon_after_it() {
+    // Both stand beyond the view of the summon; the second is nearer and would be noticed first.
+    let (first, second) = (cell(108, 100), cell(94, 100));
+    let mut field = Field::with(&[first, second]);
+    let (first, second) = (field.index(first), field.index(second));
+    field.summon();
+    field.shot = Ok(Some(Shot { slot: 0, remaining: 3 }));
+    field.announce(TRIPLE_SHOT, 0).expect("cast");
+
+    let blows = field.list(TRIPLE_SHOT, 100, &[u16::MAX, first, second]);
+
+    assert_eq!(hit_indexes(&blows), [first, second]);
+    assert_eq!(field.summon_targets().first(), Some(&first));
 }
 
 #[test]

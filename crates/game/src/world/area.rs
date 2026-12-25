@@ -260,6 +260,7 @@ impl World {
             let Some((target, aim)) = self.area_target(sweep, index) else {
                 continue;
             };
+            self.point_summon(sweep.player, target);
             let attack = resolve_skill_hit(&attacker, sweep.force, aim.defender, dice)?;
             attacker.life = attack.life_left;
             let blow = Blow {
