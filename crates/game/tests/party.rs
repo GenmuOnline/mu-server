@@ -1,0 +1,397 @@
+//! Forming and leaving a party as its members would notice it.
+
+use std::time::Duration;
+
+use game::PlayerId;
+use game::party::{Answer, Answered, Departure, Invitation, Parties, PartyRefusal, PartyRules, PartySlots, Reach};
+use slotmap::SlotMap;
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+const NOW: Duration = Duration::from_secs(100);
+
+fn players<const N: usize>() -> [PlayerId; N] {
+    let mut ids = SlotMap::<PlayerId, ()>::with_key();
+    std::array::from_fn(|_| ids.insert(()))
+}
+
+fn parties() -> Parties {
+    Parties::new(PartyRules::new(5, 130, TIMEOUT).unwrap())
+}
+
+fn same_level(_: PlayerId) -> u16 {
+    10
+}
+
+fn between(inviter: PlayerId, invitee: PlayerId) -> Invitation {
+    Invitation { inviter, invitee }
+}
+
+fn invite(parties: &mut Parties, inviter: PlayerId, invitee: PlayerId) -> Result<(), PartyRefusal> {
+    parties.invite(between(inviter, invitee), Reach::Available, same_level, NOW)
+}
+
+fn accept(parties: &mut Parties, inviter: PlayerId, invitee: PlayerId) -> Result<Answered, PartyRefusal> {
+    let answer = Answer::Accept(Reach::Available);
+    parties.answer(between(inviter, invitee), answer, same_level, NOW)
+}
+
+fn join(parties: &mut Parties, leader: PlayerId, member: PlayerId) {
+    invite(parties, leader, member).unwrap();
+    accept(parties, leader, member).unwrap();
+}
+
+fn party_of<const N: usize>(members: [PlayerId; N]) -> Parties {
+    let mut parties = parties();
+    for &member in &members[1..] {
+        join(&mut parties, members[0], member);
+    }
+    parties
+}
+
+fn slots<const N: usize>(members: [Option<PlayerId>; N]) -> PartySlots {
+    std::array::from_fn(|slot| members.get(slot).copied().flatten())
+}
+
+#[test]
+fn rules_keep_the_configured_limits() {
+    let rules = PartyRules::new(5, 130, TIMEOUT).unwrap();
+
+    assert_eq!(rules.max_members(), 5);
+    assert_eq!(rules.max_level_difference(), 130);
+    assert_eq!(rules.invitation_timeout(), TIMEOUT);
+}
+
+#[test]
+fn rules_accept_the_smallest_party_of_equal_levels() {
+    assert!(PartyRules::new(2, 0, TIMEOUT).is_ok());
+}
+
+#[test]
+fn rules_reject_limits_no_party_can_use() {
+    assert!(PartyRules::new(1, 130, TIMEOUT).is_err());
+    assert!(PartyRules::new(6, 130, TIMEOUT).is_err());
+    assert!(PartyRules::new(5, 130, Duration::ZERO).is_err());
+}
+
+#[test]
+fn accepting_an_invitation_puts_the_inviter_first() {
+    let [leader, friend] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+    let expected = slots([Some(leader), Some(friend)]);
+
+    assert_eq!(accept(&mut parties, leader, friend), Ok(Answered::Joined(expected)));
+    assert_eq!(parties.slots_of(leader), Some(expected));
+    assert_eq!(parties.slots_of(friend), Some(expected));
+}
+
+#[test]
+fn declining_forms_no_party() {
+    let [leader, friend] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+
+    let declined = parties.answer(between(leader, friend), Answer::Decline, same_level, NOW);
+
+    assert_eq!(declined, Ok(Answered::Declined));
+    assert_eq!(parties.slots_of(leader), None);
+    assert_eq!(accept(&mut parties, leader, friend), Err(PartyRefusal::NoInvitation));
+}
+
+#[test]
+fn an_answer_from_someone_else_leaves_the_invitation_open() {
+    let [leader, friend, stranger] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+
+    assert_eq!(accept(&mut parties, leader, stranger), Err(PartyRefusal::NoInvitation));
+    assert_eq!(accept(&mut parties, stranger, friend), Err(PartyRefusal::NoInvitation));
+    assert!(accept(&mut parties, leader, friend).is_ok());
+}
+
+#[test]
+fn nobody_can_invite_themselves() {
+    let [player] = players();
+
+    assert_eq!(invite(&mut parties(), player, player), Err(PartyRefusal::Unavailable));
+}
+
+#[test]
+fn a_busy_or_unreachable_player_cannot_be_invited() {
+    let [leader, friend] = players();
+    let cases = [
+        (Reach::Busy, PartyRefusal::Busy),
+        (Reach::Unavailable, PartyRefusal::Unavailable),
+    ];
+
+    for (reach, refusal) in cases {
+        let invited = parties().invite(between(leader, friend), reach, same_level, NOW);
+        assert_eq!(invited, Err(refusal));
+    }
+}
+
+#[test]
+fn the_inviter_must_still_be_reachable_and_free_on_acceptance() {
+    let [leader, friend] = players();
+    let cases = [
+        (Reach::Busy, PartyRefusal::Busy),
+        (Reach::Unavailable, PartyRefusal::Unavailable),
+    ];
+
+    for (reach, refusal) in cases {
+        let mut parties = parties();
+        invite(&mut parties, leader, friend).unwrap();
+        let answered = parties.answer(between(leader, friend), Answer::Accept(reach), same_level, NOW);
+        assert_eq!(answered, Err(refusal));
+        assert_eq!(parties.slots_of(friend), None);
+    }
+}
+
+#[test]
+fn a_pending_invitation_keeps_both_players_busy() {
+    let [leader, friend, stranger] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+
+    assert_eq!(invite(&mut parties, friend, leader), Err(PartyRefusal::Busy));
+    assert_eq!(invite(&mut parties, stranger, leader), Err(PartyRefusal::Busy));
+    assert_eq!(invite(&mut parties, stranger, friend), Err(PartyRefusal::Busy));
+    assert_eq!(invite(&mut parties, leader, stranger), Err(PartyRefusal::Busy));
+}
+
+#[test]
+fn an_invitation_can_be_accepted_just_before_its_deadline() {
+    let [leader, friend] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+    let just_in_time = NOW + TIMEOUT - Duration::from_millis(1);
+    let answer = Answer::Accept(Reach::Available);
+
+    let answered = parties.answer(between(leader, friend), answer, same_level, just_in_time);
+
+    assert!(matches!(answered, Ok(Answered::Joined(_))));
+}
+
+#[test]
+fn an_invitation_expires_at_its_deadline() {
+    let [leader, friend] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+    let answer = Answer::Accept(Reach::Available);
+
+    let answered = parties.answer(between(leader, friend), answer, same_level, NOW + TIMEOUT);
+
+    assert_eq!(answered, Err(PartyRefusal::Expired));
+    assert_eq!(parties.slots_of(friend), None);
+}
+
+#[test]
+fn expired_invitations_are_forgotten_when_someone_invites_again() {
+    let [first, second, third, fourth] = players();
+    let mut parties = parties();
+    invite(&mut parties, first, second).unwrap();
+
+    let later = NOW + TIMEOUT;
+    parties
+        .invite(between(third, fourth), Reach::Available, same_level, later)
+        .unwrap();
+
+    assert_eq!(parties.pending_invitations(), 1);
+}
+
+#[test]
+fn a_disconnection_cancels_the_invitation_from_either_side() {
+    let [leader, friend] = players();
+
+    for gone in [leader, friend] {
+        let mut parties = parties();
+        invite(&mut parties, leader, friend).unwrap();
+        parties.cancel_invitation(gone);
+        assert_eq!(accept(&mut parties, leader, friend), Err(PartyRefusal::NoInvitation));
+        assert_eq!(parties.pending_invitations(), 0);
+    }
+}
+
+#[test]
+fn a_disconnected_member_keeps_the_place_until_leaving_the_world() {
+    let [leader, friend, third] = players();
+    let mut parties = party_of([leader, friend, third]);
+
+    parties.cancel_invitation(friend);
+    assert_eq!(
+        parties.slots_of(friend),
+        Some(slots([Some(leader), Some(friend), Some(third)]))
+    );
+
+    parties.leave(friend).unwrap();
+    assert_eq!(parties.slots_of(friend), None);
+}
+
+#[test]
+fn a_player_with_a_party_cannot_be_invited() {
+    let [leader, friend, stranger] = players();
+    let mut parties = party_of([leader, friend]);
+
+    assert_eq!(
+        invite(&mut parties, stranger, friend),
+        Err(PartyRefusal::AlreadyGrouped)
+    );
+}
+
+#[test]
+fn only_the_leader_invites() {
+    let [leader, friend, stranger] = players();
+    let mut parties = party_of([leader, friend]);
+
+    assert_eq!(invite(&mut parties, friend, stranger), Err(PartyRefusal::NotLeader));
+}
+
+#[test]
+fn the_sixth_member_is_refused_on_acceptance() {
+    let [leader, second, third, fourth, fifth, sixth] = players();
+    let mut parties = party_of([leader, second, third, fourth, fifth]);
+    invite(&mut parties, leader, sixth).unwrap();
+
+    assert_eq!(accept(&mut parties, leader, sixth), Err(PartyRefusal::Full));
+    assert_eq!(parties.slots_of(sixth), None);
+}
+
+#[test]
+fn the_configured_member_limit_applies() {
+    let [leader, friend, third] = players();
+    let mut parties = Parties::new(PartyRules::new(2, 130, TIMEOUT).unwrap());
+    join(&mut parties, leader, friend);
+    invite(&mut parties, leader, third).unwrap();
+
+    assert_eq!(accept(&mut parties, leader, third), Err(PartyRefusal::Full));
+}
+
+#[test]
+fn a_level_difference_of_130_is_the_most_allowed() {
+    let [leader, friend] = players();
+    let level_of = |player: PlayerId| if player == leader { 1 } else { 131 };
+    let too_high = |player: PlayerId| if player == leader { 1 } else { 132 };
+
+    assert_eq!(
+        parties().invite(between(leader, friend), Reach::Available, level_of, NOW),
+        Ok(())
+    );
+    assert_eq!(
+        parties().invite(between(leader, friend), Reach::Available, too_high, NOW),
+        Err(PartyRefusal::LevelGap)
+    );
+}
+
+#[test]
+fn a_newcomer_is_compared_with_the_lowest_and_highest_member() {
+    let [leader, strong, newcomer] = players();
+
+    for (level, allowed) in [(69, false), (70, true), (230, true), (231, false)] {
+        let level_of = |player: PlayerId| match player {
+            player if player == leader => 100,
+            player if player == strong => 200,
+            _ => level,
+        };
+        let mut parties = party_of([leader]);
+        parties
+            .invite(between(leader, strong), Reach::Available, level_of, NOW)
+            .unwrap();
+        let answer = Answer::Accept(Reach::Available);
+        parties.answer(between(leader, strong), answer, level_of, NOW).unwrap();
+
+        let invited = parties.invite(between(leader, newcomer), Reach::Available, level_of, NOW);
+
+        assert_eq!(invited.is_ok(), allowed, "level {level}");
+    }
+}
+
+#[test]
+fn levels_are_checked_again_on_acceptance() {
+    let [leader, friend] = players();
+    let mut parties = parties();
+    invite(&mut parties, leader, friend).unwrap();
+    let level_of = |player: PlayerId| if player == leader { 141 } else { 10 };
+    let answer = Answer::Accept(Reach::Available);
+
+    let answered = parties.answer(between(leader, friend), answer, level_of, NOW);
+
+    assert_eq!(answered, Err(PartyRefusal::LevelGap));
+    assert_eq!(parties.slots_of(friend), None);
+}
+
+#[test]
+fn a_member_who_leaves_leaves_a_gap_that_the_next_one_fills() {
+    let [leader, second, third, fourth] = players();
+    let mut parties = party_of([leader, second, third]);
+    let remaining = slots([Some(leader), None, Some(third)]);
+
+    assert_eq!(parties.leave(second), Ok(Departure::Left { remaining }));
+    assert_eq!(parties.slots_of(third), Some(remaining));
+    assert_eq!(parties.slots_of(second), None);
+
+    join(&mut parties, leader, fourth);
+    let filled = slots([Some(leader), Some(fourth), Some(third)]);
+    assert_eq!(parties.slots_of(leader), Some(filled));
+}
+
+#[test]
+fn the_leader_leaving_disbands_even_a_large_party() {
+    let [leader, second, third] = players();
+    let mut parties = party_of([leader, second, third]);
+    let members = slots([Some(leader), Some(second), Some(third)]);
+
+    assert_eq!(parties.leave(leader), Ok(Departure::Disbanded { members }));
+    for player in [leader, second, third] {
+        assert_eq!(parties.slots_of(player), None);
+    }
+    assert_eq!(invite(&mut parties, third, second), Ok(()));
+}
+
+#[test]
+fn a_party_left_with_one_member_disbands() {
+    let [leader, friend] = players();
+    let mut parties = party_of([leader, friend]);
+    let members = slots([Some(leader), Some(friend)]);
+
+    assert_eq!(parties.leave(friend), Ok(Departure::Disbanded { members }));
+    assert_eq!(parties.slots_of(leader), None);
+}
+
+#[test]
+fn the_leader_can_expel_a_member() {
+    let [leader, second, third] = players();
+    let mut parties = party_of([leader, second, third]);
+    let remaining = slots([Some(leader), None, Some(third)]);
+
+    assert_eq!(parties.expel(leader, second), Ok(Departure::Left { remaining }));
+    assert_eq!(parties.slots_of(second), None);
+}
+
+#[test]
+fn a_member_cannot_expel_another() {
+    let [leader, second, third] = players();
+    let mut parties = party_of([leader, second, third]);
+
+    assert_eq!(parties.expel(second, third), Err(PartyRefusal::NotLeader));
+    assert_eq!(
+        parties.slots_of(third),
+        Some(slots([Some(leader), Some(second), Some(third)]))
+    );
+}
+
+#[test]
+fn the_leader_cannot_expel_someone_outside_the_party() {
+    let [leader, friend, stranger, other] = players();
+    let mut parties = party_of([leader, friend]);
+    join(&mut parties, stranger, other);
+
+    assert_eq!(parties.expel(leader, stranger), Err(PartyRefusal::NotInParty));
+    assert_eq!(parties.slots_of(stranger), Some(slots([Some(stranger), Some(other)])));
+}
+
+#[test]
+fn a_player_without_a_party_has_nothing_to_leave() {
+    let [player] = players();
+
+    assert_eq!(parties().leave(player), Err(PartyRefusal::NotInParty));
+}
