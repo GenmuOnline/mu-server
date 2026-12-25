@@ -850,13 +850,15 @@ Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/area_skills.rs) u
 
 ### 24. Aplicar mejoras y curación
 
-**Archivos.** `crates/game/src/combat/buffs.rs`. `protocols/custom-1.02.09/game/` con los mensajes de estado que fije la tarea 1.
+**Archivos.** `crates/game/src/combat/buffs.rs`, `crates/game/src/world/support.rs`, `apps/mu-world/src/world_thread/aid.rs`, `apps/mu-world/src/world_thread/combat.rs` y `protocols/custom-1.02.09/game/skill-cancelled.toml`.
 
-**Interfaz.** Las mejoras son efectos con duración sobre un jugador: curación, defensa y daño de la elfa, la barrera del Dark Wizard y la fortaleza del Dark Knight. Entran en `CombatAttributes` mientras duran. Solo se aplican a uno mismo o a otro jugador a la vista.
+**En juego.** El pedido con blanco admite las [siete habilidades de apoyo](../habilidades.md#lo-que-trae-la-tarea-24) que el personaje tenga en su lista. La curación es inmediata. Las mejoras duran hasta su vencimiento, muerte o salida del mundo. La sesión cobra maná y AG, informa el efecto y actualiza los atributos que usa el combate. El jugador que entra en vista ve las marcas activas. Al vencer se envía [P39](../evidencia/etapa-4.md#paquetes), salvo en la guardia del escudo.
 
-- [ ] La curación sube la vida la cantidad de la evidencia para la energía de la elfa, sin pasar el máximo.
-- [ ] Una mejora de defensa cambia el daño recibido mientras dura y deja de contar al vencer, con el reloj controlado. Repetirla renueva el plazo y no se acumula.
-- [ ] Las mejoras no sobreviven a la muerte ni a la salida del mundo.
+Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/aid.rs) parten de personajes que ya tienen las habilidades. La prueba de guardia equipa un escudo con su opción en una copia del catálogo. Los ítems de la generación se incorporan en [E9](2026-12-24-catalogo-de-datos.md#e9-los-datos). El orden de los avisos se verificó con clientes de prueba. Falta contrastarlo en Windows con el cliente original.
+
+- [x] La curación sube la vida la cantidad de la evidencia para la energía de la elfa, sin pasar el máximo.
+- [x] Una mejora de defensa cambia el daño recibido mientras dura y deja de contar al vencer, con el reloj controlado. Repetirla renueva el plazo y no se acumula.
+- [x] Las mejoras no sobreviven a la muerte ni a la salida del mundo.
 
 ### 25. Teletransportarse e invocar
 
