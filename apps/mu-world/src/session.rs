@@ -121,7 +121,7 @@ impl GameServices {
             return Ok(None);
         };
         let world_id = u16::try_from(config.world.id).map_err(|_| "commands.move requires a nonnegative world id")?;
-        MoveService::prepare(rules, scripts, generation, world_id)
+        MoveService::prepare(rules, scripts, generation, world_id, config.client.text_encoding)
     }
 
     pub(super) fn new(

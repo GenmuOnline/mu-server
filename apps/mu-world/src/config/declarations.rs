@@ -99,10 +99,15 @@ impl Config {
 
     /// Adds the alias list's declaration when the registry blames the world's own list.
     pub(crate) fn move_origin(&self, problem: &str) -> String {
+        let aliases = || prefix(self.declared(self.module_lines.move_aliases, "commands.move.aliases"));
+        // A rejected list says nothing about the module, which may be switched off.
+        let movement = self.commands.movement.as_ref();
+        if movement.is_some_and(|movement| movement.check_aliases().is_err()) {
+            return aliases();
+        }
         let mut origin = self.module_origin(RuleModule::Move);
         if problem.contains(" world/move[") {
-            let aliases = self.declared(self.module_lines.move_aliases, "commands.move.aliases");
-            origin.push_str(&prefix(aliases));
+            origin.push_str(&aliases());
         }
         origin
     }
