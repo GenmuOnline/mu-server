@@ -110,6 +110,17 @@ pub struct Finisher {
     pub summoned: bool,
 }
 
+impl Finisher {
+    /// Whoever gave this blow, by hand or through their summon.
+    fn of(strike: &Strike, summoned: bool) -> Self {
+        Self {
+            player: strike.attacker,
+            level: strike.level,
+            summoned,
+        }
+    }
+}
+
 /// Everything fixed at the instant a monster dies.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Kill {
@@ -267,11 +278,7 @@ impl World {
             map: monster.map,
             cell: sighting.cell,
             at: now,
-            finisher: Finisher {
-                player: strike.attacker,
-                level: strike.level,
-                summoned,
-            },
+            finisher: Finisher::of(&strike, summoned),
             finishing_damage: strike.damage,
             mode: strike.mode,
             top_damager: monster.contributions.top(),
