@@ -356,7 +356,7 @@ impl Map {
     }
 
     /// Nobody announces from a safe zone, nor on a cell farther than the skill gets.
-    fn check_announced(&self, player: PlayerId, cell: Cell, reach: u8) -> Result<(), AttackRefusal> {
+    pub(super) fn check_announced(&self, player: PlayerId, cell: Cell, reach: u8) -> Result<(), AttackRefusal> {
         let player = self.players.get(player).ok_or(AttackRefusal::AttackerDead)?;
         if self.rules.terrain.is_safe(player.cell) {
             return Err(AttackRefusal::SafeZone);

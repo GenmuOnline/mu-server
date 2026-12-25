@@ -4,11 +4,13 @@ use std::time::Duration;
 
 use super::area::Announced;
 use super::cast::{Admitted, Charge};
-use super::{AreaBlow, AreaCast, AreaOutcome, AttackJudges, AttackRefusal, Cast, CastRefusal, Caster};
+use super::{AreaBlow, AreaCast, AreaOutcome, AttackJudges, Cast, CastRefusal, Caster};
 use super::{MonsterTarget, PlayerId, World};
 use crate::recovery::{Amount, Vitals};
 use crate::skills::SkillKey;
 use crate::{Attacker, Cell, Dice, Fact};
+
+const TENTHS_PER_CELL: u8 = 10;
 
 /// What a released skill did.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +27,8 @@ pub struct Released {
 pub(super) struct Held {
     attacker: Attacker,
     cost: (u16, u16),
+    /// How far the skill reaches, to judge it again once the caster may have stepped.
+    range: u8,
     skill: SkillKey,
     order: Order,
 }
@@ -58,6 +62,7 @@ impl World {
         let held = Held {
             attacker: caster.attacker.clone(),
             cost: caster.cost(cast.skill)?,
+            range: caster.range(cast.skill)?,
             skill: cast.skill.clone(),
             order: Order::Area {
                 cell: cast.cell,
@@ -85,6 +90,7 @@ impl World {
         let held = Held {
             attacker: caster.attacker.clone(),
             cost: caster.cost(cast.skill)?,
+            range: caster.range(cast.skill)?,
             skill: cast.skill.clone(),
             order: Order::Target {
                 target: cast.target,
@@ -95,7 +101,9 @@ impl World {
         Ok(None)
     }
 
-    /// Gives a held skill its effect, paid from what the player has now; death or a map change drops it.
+    /// Gives a held skill its effect, paid from what the player has now.
+    ///
+    /// Death, a map change or losing the reach drops it without charging or opening a window.
     pub fn release(
         &mut self,
         player: PlayerId,
@@ -115,6 +123,8 @@ impl World {
                 mut announced,
             } => {
                 announced.charge.paid = paid;
+                let (_, map) = self.map_of_player(player)?;
+                map.check_announced(player, cell, held.range)?;
                 let cast = AreaCast {
                     player,
                     skill: &held.skill,
@@ -132,7 +142,7 @@ impl World {
                     target,
                     now,
                 };
-                vec![self.release_on_target(cast, admitted, &held.attacker, (dice, facts))?]
+                vec![self.release_on_target((cast, held.range), admitted, &held.attacker, (dice, facts))?]
             }
         };
         Ok(Some(Released {
@@ -145,15 +155,14 @@ impl World {
     /// The monster is read again, since it may have moved or died while the ammunition was spent.
     fn release_on_target(
         &mut self,
-        cast: Cast<'_>,
+        (cast, range): (Cast<'_>, u8),
         mut admitted: Admitted,
         attacker: &Attacker,
         (dice, facts): (&mut dyn Dice, &mut Vec<Fact>),
     ) -> Result<AreaBlow, CastRefusal> {
         let (at, aim) = self.aim_at(cast.target)?;
-        if self.map_of_player(cast.player)?.0 != at {
-            return Err(AttackRefusal::OutOfRange.into());
-        }
+        let (number, map) = self.map_of_player(cast.player)?;
+        map.check_aim(number == at, cast.player, aim, range.saturating_mul(TENTHS_PER_CELL))?;
         admitted.aim = aim;
         let (index, defense) = (aim.index, self.blow_defense(cast.target, admitted.force));
         let outcome = self.perform_cast(cast, admitted, attacker, (dice, facts))?;
@@ -176,6 +185,10 @@ impl Caster<'_> {
     fn cost(&self, skill: &SkillKey) -> Result<(u16, u16), CastRefusal> {
         let skill = self.held(skill)?;
         Ok((skill.mana, skill.ag))
+    }
+
+    fn range(&self, skill: &SkillKey) -> Result<u8, CastRefusal> {
+        Ok(self.held(skill)?.range)
     }
 }
 
