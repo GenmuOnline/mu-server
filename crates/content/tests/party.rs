@@ -110,10 +110,13 @@ fn each_value_comes_from_the_world_then_the_profile_then_the_generation() -> io:
     let manifest = directory.path().join("generation.toml");
     let mut text = fs::read_to_string(&manifest)?;
     text.push_str("\n[party]\nmax_members = 3\nmax_level_difference = 50\ninvitation_seconds = 9\n");
+    text.push_str("life_interval_milliseconds = 750\nexperience_range = 7\n");
     fs::write(&manifest, text)?;
     let (_world, settings) = world("max_members = 4")?;
     let generation = load(directory.path(), Some(&settings)).expect("three layers");
     assert_eq!(party(&generation), rules(4, 100, 9));
+    assert_eq!(life_interval(&generation), Some(Duration::from_millis(750)));
+    assert_eq!(experience_range(&generation), Some(7));
     Ok(())
 }
 
@@ -213,11 +216,16 @@ fn a_world_file_can_change_how_often_party_life_is_told() -> io::Result<()> {
 }
 
 #[test]
-fn a_party_table_from_before_the_life_interval_keeps_one_second() -> io::Result<()> {
-    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\n";
+fn a_party_table_without_the_life_interval_names_it() -> io::Result<()> {
+    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\nexperience_range = 10\n";
     let directory = altered(|text| format!("{}\n{table}", without_party(text)))?;
-    let generation = load(directory.path(), None).expect("an older table");
-    assert_eq!(life_interval(&generation), Some(Duration::from_secs(1)));
+    let error = load(directory.path(), None)
+        .expect_err("life_interval_milliseconds")
+        .to_string();
+    assert!(
+        error.ends_with("repack-1.02i.toml: no value configured for party.life_interval_milliseconds"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -263,11 +271,14 @@ fn a_world_file_can_change_how_close_experience_is_shared() -> io::Result<()> {
 }
 
 #[test]
-fn a_party_table_from_before_the_experience_range_keeps_ten_cells() -> io::Result<()> {
-    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\n";
+fn a_party_table_without_the_experience_range_names_it() -> io::Result<()> {
+    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\nlife_interval_milliseconds = 1000\n";
     let directory = altered(|text| format!("{}\n{table}", without_party(text)))?;
-    let generation = load(directory.path(), None).expect("an older table");
-    assert_eq!(experience_range(&generation), Some(10));
+    let error = load(directory.path(), None).expect_err("experience_range").to_string();
+    assert!(
+        error.ends_with("repack-1.02i.toml: no value configured for party.experience_range"),
+        "{error}"
+    );
     Ok(())
 }
 
