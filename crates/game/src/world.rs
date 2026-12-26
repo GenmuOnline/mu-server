@@ -20,6 +20,7 @@ mod teleport;
 mod viewport;
 mod wandering;
 
+use crate::party::Parties;
 use crate::view::Grid;
 use crate::walk::Walk;
 use crate::{
@@ -543,6 +544,7 @@ impl World {
         player: PlayerId,
         key: u16,
         now: Duration,
+        parties: Option<&Parties>,
     ) -> Option<GroundPickupReservation> {
         let (map, at) = self.where_is(player)?;
         let target = self.maps.get_mut(&map)?;
@@ -553,7 +555,11 @@ impl World {
         if !at.within(cell, 2) || !at.within(cell, target.rules.view_cells) {
             return None;
         }
-        if target.ground.claim(key).is_some_and(|claim| !claim.allows(player, now)) {
+        if target
+            .ground
+            .claim(key)
+            .is_some_and(|claim| !claim.allows(player, now, parties))
+        {
             return None;
         }
         let (item, cell, ticket) = target.ground.reserve_pickup(key)?;

@@ -462,7 +462,11 @@ fn a_later_drop_does_not_displace_a_monster_or_allow_a_blind_pickup() {
     assert!(world.confirm_ground_drop(drop, &mut facts));
     assert!(facts.is_empty());
     assert!(world.ground_sightings(owner).is_empty());
-    assert!(world.reserve_ground_pickup(owner, drop.key, Duration::ZERO).is_none());
+    assert!(
+        world
+            .reserve_ground_pickup(owner, drop.key, Duration::ZERO, None)
+            .is_none()
+    );
     assert_eq!(world.monster_sightings(owner).len(), 75);
 }
 
@@ -479,7 +483,9 @@ fn an_item_uses_the_first_slot_until_pickup_admits_monster_seventy_five() {
     assert_eq!(world.ground_sightings(newcomer)[0].item, GroundIdentity::Stored(42));
     assert!(world.monster_sightings(newcomer).iter().map(|s| s.index).eq(1..=74));
     assert!(world.sightings(newcomer).is_empty());
-    let pickup = world.reserve_ground_pickup(newcomer, drop.key, Duration::ZERO).unwrap();
+    let pickup = world
+        .reserve_ground_pickup(newcomer, drop.key, Duration::ZERO, None)
+        .unwrap();
     facts.clear();
     assert!(world.finish_ground_pickup(pickup, true, &mut facts));
     let last = world.monster_sightings(owner)[74];

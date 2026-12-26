@@ -58,6 +58,7 @@
 | 33 | Para casarse pide «1 reset», pero compara el nivel: lo cumple cualquiera | **Pide el reset de verdad** | I |
 | 34 | Avisa que la alianza salió bien aunque el otro gremio ya esté en otra | **Se corrige:** avisa lo que pasó | I |
 | 35 | Un asesino no puede atacar monstruos en un subservidor sin PvP. **Decidido: juega normal** | | V |
+| 36 | Al salir alguien del medio del grupo, la lista puede mostrar al siguiente miembro con la barra de quien se fue. [F73 y F74](evidencia/etapa-4.md#grupo) muestran cómo se numeran los avisos. Falta comprobarlo en pantalla | **Se adopta el orden de OpenMU.** Los de atrás suben, se renumeran y los nuevos entran al final. La lista, la vida y las órdenes de salida y expulsión usan el mismo número ([tarea 27](planes/2026-12-22-etapa-4-combate.md#27-compartir-la-vida-y-la-xp-del-grupo), decisión del 26 de diciembre de 2026) | D |
 
 ## Qué respondió el usuario (2026-12-16)
 - **Del 1 al 27: se corrigen todos,** con los cambios que figuran en el 5, 10, 11, 13, 15, 16 y 26. El 25, como primer paso.

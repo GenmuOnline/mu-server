@@ -28,6 +28,7 @@ mod playing;
 mod preparation;
 mod presence;
 pub mod profile;
+mod protocol_trace;
 mod revision;
 mod server;
 mod session;

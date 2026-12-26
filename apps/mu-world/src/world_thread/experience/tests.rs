@@ -34,10 +34,12 @@ use crate::world_thread::{
 };
 
 mod bow_lists;
+mod party;
 mod zen;
 
 const MAP: MapNumber = MapNumber(0);
 const HERO: Cell = Cell { x: 100, y: 100 };
+const OTHER_MAP: MapNumber = MapNumber(1);
 
 /// Every raw draw is the lowest one.
 struct Lowest;
@@ -125,15 +127,20 @@ fn arena_of(experience: Experience, kind: MonsterKind) -> Arena {
 }
 
 fn arena_as(experience: Experience, kind: MonsterKind, class: &str) -> Arena {
-    let map = MapRules {
+    arena_spawning(experience, kind, class, &[four_of_them()])
+}
+
+/// Monsters are installed before the hero enters, which the world requires.
+fn arena_spawning(experience: Experience, kind: MonsterKind, class: &str, spawns: &[Spawn]) -> Arena {
+    let map = || MapRules {
         terrain: Terrain::new(Box::new([0; 65_536])),
         view_cells: 15,
         step: Duration::from_millis(10),
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MAP, map)]));
-    let Ok(_) = world.set_monsters(&[kind], &[four_of_them()], &mut Lowest) else {
+    let mut world = World::new(BTreeMap::from([(MAP, map()), (OTHER_MAP, map())]));
+    let Ok(_) = world.set_monsters(&[kind, goblin()], spawns, &mut Lowest) else {
         panic!("invalid spawn");
     };
     let arrival = Arrival {
@@ -260,6 +267,15 @@ pub(super) fn monster() -> MonsterKind {
         max_item_level: 0,
         skill: 0,
         resistances: [0; 4],
+    }
+}
+
+/// The kind an elf of these tests summons, never spawned on its own.
+fn goblin() -> MonsterKind {
+    MonsterKind {
+        key: "goblin".into(),
+        number: 26,
+        ..monster()
     }
 }
 
@@ -756,6 +772,7 @@ fn kris_of(arena: &mut Arena, owner: PlayerId) -> u16 {
         map: MAP,
         cell: Cell { x: 100, y: 101 },
         owner: Some(owner),
+        access: content::LootAccess::Group,
         priority: Duration::from_secs(30),
         lifetime: Duration::from_secs(60),
         goods: LootGoods::Item {
@@ -768,7 +785,9 @@ fn kris_of(arena: &mut Arena, owner: PlayerId) -> u16 {
 
 fn may_reserve(arena: &mut Arena, player: PlayerId, key: u16) -> bool {
     let world = &mut arena.sim.world;
-    world.reserve_ground_pickup(player, key, arena.sim.now).is_some()
+    world
+        .reserve_ground_pickup(player, key, arena.sim.now, arena.sim.parties.as_ref())
+        .is_some()
 }
 
 #[test]

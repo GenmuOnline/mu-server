@@ -5,7 +5,7 @@ use game::party::{Invitation, PartySlots};
 use game::recovery::Amount;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{
-    Notice, PartyEnded, PartyInvitation, PartyList, PartyListMember, PartyResult,
+    Notice, PartyEnded, PartyInvitation, PartyLife, PartyLifeMember, PartyList, PartyListMember, PartyResult,
 };
 use protocol::{Packet, TextEncoding};
 use tracing::warn;
@@ -28,7 +28,7 @@ impl Simulation {
         self.tell_party(invitee, PartyInvitation { inviter }.write())
     }
 
-    /// Every member keeps the place it has in the party, gaps included.
+    /// The places are those of the roster, which the client names back to remove a member.
     pub(super) fn party_list(&self, player: PlayerId, slots: Option<PartySlots>) {
         let members = (0_u8..)
             .zip(slots.into_iter().flatten())
@@ -43,6 +43,29 @@ impl Simulation {
 
     pub(super) fn party_ended(&self, player: PlayerId) {
         self.tell_party(player, PartyEnded.write());
+    }
+
+    /// One packet with the whole party for each of its members, itself included.
+    pub(super) fn party_life(&self, slots: PartySlots) {
+        let members = (0_u8..)
+            .zip(slots)
+            .filter_map(|(slot, member)| self.life_entry(slot, member?))
+            .collect();
+        let life = PartyLife { members };
+        for member in slots.into_iter().flatten() {
+            self.tell_party(member, life.write());
+        }
+    }
+
+    fn life_entry(&self, slot: u8, member: PlayerId) -> Option<PartyLifeMember> {
+        let combat = self.clients.get(&member)?.combat.as_ref();
+        let tenths = combat.map_or(0, |combat| {
+            let maximum = Amount::from_single(combat.attributes().max_health);
+            combat.vitals().life.tenths_of(maximum)
+        });
+        Some(PartyLifeMember {
+            slot_and_life: (slot << 4) | tenths,
+        })
     }
 
     /// Tells both players of an accepted invitation who they are now in a party with.

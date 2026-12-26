@@ -245,6 +245,7 @@ impl MonsterLoot {
                     map: draw.map,
                     cell,
                     owner: draw.owner,
+                    access: self.zen.access(),
                     priority: self.zen.priority(),
                     lifetime: self.zen.lifetime(),
                     goods: LootGoods::Zen(amount),

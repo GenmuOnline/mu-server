@@ -91,9 +91,9 @@ fn field_row(field: &Field, prefix: &str) -> String {
         FieldKind::Hole => format!("{} bytes sin leer, en cero al escribir", field.length.unwrap_or(1)),
         FieldKind::Const => format!("siempre {}", field.value.unwrap_or(0)),
         FieldKind::List => format!(
-            "cuenta en `{}`, {} bytes por entrada",
+            "cuenta en `{}`, {} por entrada",
             field.count.as_deref().unwrap_or_default(),
-            field.stride.unwrap_or(0)
+            entry_size(field.stride.unwrap_or(0))
         ),
         _ => String::new(),
     };
@@ -109,6 +109,13 @@ fn field_row(field: &Field, prefix: &str) -> String {
         field.at,
         field.kind.name()
     )
+}
+
+fn entry_size(stride: usize) -> String {
+    match stride {
+        1 => "1 byte".to_owned(),
+        _ => format!("{stride} bytes"),
+    }
 }
 
 fn examples(message: &Message) -> String {

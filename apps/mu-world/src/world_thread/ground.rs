@@ -3,10 +3,11 @@ use std::num::NonZeroU32;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use content::LootAccess;
 use game::items::ItemInstance;
 use game::{
-    Cell, Fact, GroundClaim, GroundDropReservation, GroundIdentity, GroundPickupReservation, LootRefusal, MapNumber,
-    PlacedLoot, PlayerId,
+    Cell, Fact, GroundClaim, GroundDropReservation, GroundIdentity, GroundPickupReservation, LootPriority, LootRefusal,
+    MapNumber, PlacedLoot, PlayerId,
 };
 use protocol::Packet;
 use runtime::Outbox;
@@ -64,6 +65,7 @@ pub struct LootDrop {
     pub cell: Cell,
     /// Who has priority; without one it is for anyone.
     pub owner: Option<PlayerId>,
+    pub access: LootAccess,
     pub priority: Duration,
     pub lifetime: Duration,
     pub goods: LootGoods,
@@ -451,7 +453,10 @@ impl Simulation {
         if reply.is_closed() || !self.can_hold_ground_player(player, index) {
             return;
         }
-        let Some(reservation) = self.world.reserve_ground_pickup(player, key, self.now) else {
+        let Some(reservation) = self
+            .world
+            .reserve_ground_pickup(player, key, self.now, self.parties.as_ref())
+        else {
             return;
         };
         if self.key_changed_since(player, reservation.item, seen) {
@@ -510,10 +515,21 @@ impl Simulation {
 
     /// The periods of the drop count from the turn in which it appears.
     pub(super) fn place_loot(&mut self, drop: LootDrop) -> Result<PlacedLoot, LootRefusal> {
-        let claim = GroundClaim::new(drop.owner, self.now, drop.priority, drop.lifetime);
+        let access = match (drop.owner, drop.access) {
+            (Some(owner), LootAccess::Group) => LootPriority::Group(owner),
+            (Some(owner), LootAccess::Individual) => LootPriority::Individual(owner),
+            (_, LootAccess::Public) | (None, _) => LootPriority::Public,
+        };
+        let claim = GroundClaim::new(access, self.now, drop.priority, drop.lifetime);
         let mut facts = Vec::new();
         let placed = self.world.place_loot(drop.map, drop.cell, claim, &mut facts)?;
         self.ground_items.insert(placed.identity, drop.goods.floor_bytes());
+        if let LootGoods::Zen(amount) = &drop.goods {
+            tracing::debug!(
+                map = drop.map.0, ground_key = placed.key, zen = amount.get(),
+                x = drop.cell.x, y = drop.cell.y, world_ms = %self.now.as_millis(), "Zen placed"
+            );
+        }
         let loot = FloorLoot {
             placed_at: self.advance_ground_revision(),
             goods: drop.goods,

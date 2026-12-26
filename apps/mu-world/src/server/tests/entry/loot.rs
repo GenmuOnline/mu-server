@@ -4,10 +4,13 @@ use std::net::SocketAddr;
 use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
+use content::LootAccess;
 use game::items::{ItemInstance, ItemKey, OptionKind};
 use game::{Attribute, Cell, MapNumber, PlacedLoot, PlayerId, Spawn, SpawnFacing};
 use protocol::Packet;
-use protocol::profiles::custom_1_02_09::game::GroundItemsAppear;
+use protocol::profiles::custom_1_02_09::game::{
+    GroundItemsAppear, PartyAnswer, PartyInvitation, PartyLeave, PartyRequest,
+};
 use sqlx::PgPool;
 use tokio::sync::{oneshot, watch};
 
@@ -74,6 +77,65 @@ async fn the_ordinary_zen_of_a_killed_monster_is_picked_up_and_credited(pool: Pg
     drop(knight);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_trace_follows_an_attack_through_death_drop_and_pickup(pool: PgPool) -> TestResult {
+    use crate::command::TraceCommand;
+
+    let generation = GenerationCopy::of_the_packaged("protocol-trace")?;
+    std::fs::write(generation.0.join("scripts/monster_experience.luau"), FIXED_BASE)?;
+    let traces = generation.0.join("traces");
+    let mut config = example()?;
+    config.world.generation.clone_from(&generation.0);
+    config.limits.monster_experience.proposal_milliseconds = 2_000.try_into()?;
+    config.protocol_trace = Some(crate::protocol_trace::Settings {
+        directory: traces.clone(),
+        seconds: 30.try_into()?,
+        max_bytes: 64_000.try_into()?,
+        waiting_lines: 256.try_into()?,
+    });
+    let (mut server, simulation, address) = start_with_a_still_bull_fighter(&pool, config).await?;
+    let mut knight = enter_beside_the_den(&pool, address, 1_000).await?;
+    let start = server.trace(TraceCommand::Start("Knight".into())).await;
+    assert!(start.contains("recording"), "{start}");
+
+    kill_the_monster(&mut knight).await?;
+    let pile = ordinary_pile(&mut knight).await?;
+    let reply = pick_up_once_free(&mut knight, pile).await?;
+    assert_eq!(reply, [0xc3, 9, 0x22, 0xfe, 0, 0, 0xee, 0x4f, 0]);
+
+    let _ = server.trace(TraceCommand::Stop).await;
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    let path = std::fs::read_dir(traces)?.next().ok_or("trace file missing")??.path();
+    let log = std::fs::read_to_string(path)?;
+    assert_follows_one_kill(&log, pile)
+}
+
+fn assert_follows_one_kill(log: &str, pile: u16) -> TestResult {
+    let attack_line = "\trx\treceived\tC1\tD7\t7\tAttack\ttarget=";
+    let attack = log.find(attack_line).ok_or("the attack is missing")?;
+    let target = log[attack + attack_line.len()..]
+        .split_whitespace()
+        .next()
+        .ok_or("the target is missing")?;
+    let later = [
+        format!("\tC1\t17\t5\tObjectDied\tobject={target}\n"),
+        format!("\tGroundItemsAppear\tground_key={pile} new=true cell=179,116 zen=60007"),
+        format!("\tPickUpItem\tground_key={pile}\n"),
+        "\tZenBalance\tbalance=61007\n".to_owned(),
+    ];
+    let [Some(death), Some(ground), Some(picked_up), Some(balance)] = later.map(|entry| log.find(&entry)) else {
+        return Err(format!("a death or loot event is missing:\n{log}").into());
+    };
+    assert!(
+        attack < death && death < ground && ground < picked_up && picked_up < balance,
+        "{log}"
+    );
+    assert!(!log.contains("Knight") && !log.contains("Player"), "{log}");
     Ok(())
 }
 
@@ -404,6 +466,40 @@ async fn only_the_owner_takes_it_during_the_priority_even_after_reconnecting(poo
 }
 
 #[sqlx::test]
+async fn party_loot_checks_membership_and_the_priority_at_pickup(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut squire = world.second_player(&pool, 0).await?;
+    let owner = world.player("Knight").await?;
+    let (_, squire_index, _) = world
+        .server
+        .presence
+        .trade_connection_for_test("Squire")
+        .await
+        .ok_or("expected Squire in the world")?;
+    let first = world.kris_with_access(Some(owner), LootAccess::Group).await?;
+    let second = world.kris_with_access(Some(owner), LootAccess::Group).await?;
+
+    world.clock(APPEARS * 1_000 + 29_999)?;
+    assert_eq!(pick_up(&mut squire, first).await?, REFUSED);
+    send(&mut world.knight, PartyRequest { target: squire_index }.write()?).await;
+    let invite = receive_code(&mut squire, 0x40).await;
+    let PartyInvitation { inviter } = PartyInvitation::read(&invite)?.ok_or("expected the invitation")?;
+    send(&mut squire, PartyAnswer { answer: 1, inviter }.write()?).await;
+    receive_code(&mut squire, 0x42).await;
+
+    assert_eq!(pick_up(&mut squire, first).await?[4..], KRIS);
+    send(&mut squire, PartyLeave { slot: 1 }.write()?).await;
+    receive_code(&mut squire, 0x43).await;
+    assert_eq!(pick_up(&mut squire, second).await?, REFUSED);
+    world.clock(APPEARS * 1_000 + 30_000)?;
+    assert_eq!(pick_up(&mut squire, second).await?[4..], KRIS);
+    assert_eq!(krises(&pool).await?, 2);
+    drop(squire);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_write_that_fails_before_committing_leaves_no_item_and_the_drop_on_the_floor(pool: PgPool) -> TestResult {
     let mut world = TestWorld::start(&pool, 0).await?;
     sqlx::raw_sql(
@@ -509,6 +605,7 @@ async fn a_delayed_pickup_never_takes_what_later_uses_its_key(pool: PgPool) -> T
         map: MapNumber(0),
         cell: PILE,
         owner: None,
+        access: LootAccess::Public,
         priority: Duration::ZERO,
         lifetime: Duration::from_secs(30),
         goods: LootGoods::Zen(NonZeroU32::new(100).ok_or("a pile holds something")?),
@@ -864,10 +961,14 @@ impl TestWorld {
 
     async fn zen(&mut self, amount: u32, priority: u64, lifetime: u64) -> TestResult<PlacedLoot> {
         let goods = LootGoods::Zen(NonZeroU32::new(amount).ok_or("a pile holds something")?);
-        self.place(None, goods, (priority, lifetime)).await
+        self.place(None, goods, LootAccess::Public, (priority, lifetime)).await
     }
 
     async fn kris(&mut self, owner: Option<PlayerId>) -> TestResult<PlacedLoot> {
+        self.kris_with_access(owner, LootAccess::Individual).await
+    }
+
+    async fn kris_with_access(&mut self, owner: Option<PlayerId>, access: LootAccess) -> TestResult<PlacedLoot> {
         let item = ItemInstance {
             definition: ItemKey("kris".to_owned()),
             level: 0,
@@ -878,7 +979,7 @@ impl TestWorld {
             instance: item,
             bytes: KRIS,
         };
-        self.place(owner, goods, (30, 60)).await
+        self.place(owner, goods, access, (30, 60)).await
     }
 
     /// Puts the clock at the instant of appearance and waits until the knight sees the drop.
@@ -886,6 +987,7 @@ impl TestWorld {
         &mut self,
         owner: Option<PlayerId>,
         goods: LootGoods,
+        access: LootAccess,
         (priority, lifetime): (u64, u64),
     ) -> TestResult<PlacedLoot> {
         self.clock(APPEARS * 1_000)?;
@@ -893,6 +995,7 @@ impl TestWorld {
             map: MapNumber(0),
             cell: PILE,
             owner,
+            access,
             priority: Duration::from_secs(priority),
             lifetime: Duration::from_secs(lifetime),
             goods,

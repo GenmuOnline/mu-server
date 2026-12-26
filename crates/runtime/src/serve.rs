@@ -18,9 +18,20 @@ use crate::stats::{CloseReason, Stats};
 const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(100);
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
+/// The outcome of an attempted batch. A cancelled write has no completed outcome.
+pub type WriteReport = Box<dyn FnOnce(Result<(), CloseReason>) + Send>;
+
+/// Optional diagnostics for complete logical packets at the transport boundary.
+pub trait ObserveOutput: Send + Sync {
+    fn writing(&self, packets: &[Packet]) -> Option<WriteReport>;
+}
+
 /// What one client is told and what it asks, one packet at a time.
 pub trait Session: Send + 'static {
     fn greeting(&mut self) -> Vec<Packet>;
+    fn output_observer(&self) -> Option<Arc<dyn ObserveOutput>> {
+        None
+    }
     fn disconnected(&mut self, _reason: CloseReason) {}
     /// Whether to drop the next handler future when the peer's end of input is detected.
     fn cancel_on_disconnect(&self) -> bool {

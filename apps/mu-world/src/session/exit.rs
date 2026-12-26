@@ -100,6 +100,9 @@ impl GameSession {
         match presence.leave_world(response, keep_session).await {
             Ok(true) if keep_session => {
                 *playing = None;
+                if let Some(peer) = &self.trace {
+                    peer.left("character left");
+                }
                 self.exit = Exit::Returning;
                 Flow::Reply(Vec::new())
             }

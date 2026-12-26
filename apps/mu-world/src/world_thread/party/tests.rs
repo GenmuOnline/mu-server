@@ -23,6 +23,8 @@ use super::super::{
 use super::PartyAction;
 use crate::dice::SystemDice;
 
+mod life;
+
 const TIMEOUT: Duration = Duration::from_secs(5);
 const TURN: Duration = Duration::from_secs(1);
 const AFTER_THE_TURN: Duration = Duration::from_millis(49);
@@ -82,7 +84,7 @@ fn take_packet(unread: &mut Vec<u8>) -> Option<Vec<u8>> {
 }
 
 fn is_party(packet: &[u8]) -> bool {
-    matches!(packet, [0xc1, _, 0x40..=0x43, ..])
+    matches!(packet, [0xc1, _, 0x40..=0x44, ..])
 }
 
 struct Stage {
@@ -108,7 +110,7 @@ impl Stage {
             trade_invite_duration: Duration::from_secs(30),
         };
         let features = Features {
-            party: Some(PartyRules::new(5, 130, TIMEOUT).expect("valid rules")),
+            party: Some(PartyRules::new(5, 130, TIMEOUT, TURN, 10).expect("valid rules")),
             ..Features::default()
         };
         let dice = SystemDice::from_system().expect("dice");
@@ -180,8 +182,8 @@ fn service() -> Service {
             encrypted: false,
         },
         limits: Limits {
-            connections: 2,
-            connections_per_address: 2,
+            connections: 4,
+            connections_per_address: 4,
             request_bytes: 8192,
             requests_per_second: 50,
             first_request: wait,

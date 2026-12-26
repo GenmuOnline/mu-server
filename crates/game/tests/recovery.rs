@@ -410,3 +410,14 @@ fn a_skill_without_enough_mana_takes_nothing() {
 fn a_skill_without_enough_ag_takes_nothing() {
     assert_eq!(precise(20_000, 11).pay(10, 12), Err(Shortage::Ag));
 }
+
+#[test]
+fn an_amount_above_its_maximum_is_still_ten_tenths() {
+    assert_eq!(Amount::from_units(250).tenths_of(Amount::from_units(100)), 10);
+}
+
+#[test]
+fn nothing_is_a_tenth_of_a_maximum_of_zero() {
+    assert_eq!(Amount::from_units(100).tenths_of(Amount::default()), 0);
+    assert_eq!(Amount::default().tenths_of(Amount::default()), 0);
+}

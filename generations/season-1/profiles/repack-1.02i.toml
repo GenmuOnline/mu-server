@@ -69,6 +69,8 @@ targets_per_list = 5
 max_members = 5
 max_level_difference = 130
 invitation_seconds = 5
+life_interval_milliseconds = 1000
+experience_range = 10
 
 
 [recovery]

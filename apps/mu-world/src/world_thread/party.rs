@@ -74,6 +74,16 @@ impl Simulation {
         }
     }
 
+    /// Tells each party the life of its members, when the round is due.
+    pub(super) fn show_party_life(&mut self) {
+        let Some(parties) = &mut self.parties else {
+            return;
+        };
+        for slots in parties.due_for_life(self.now) {
+            self.party_life(slots);
+        }
+    }
+
     // The world clock only moves on each turn, too coarse to time an invitation asked between two.
     fn party_time(&self, at: Instant) -> Duration {
         at.saturating_duration_since(self.party_epoch)

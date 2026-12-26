@@ -2,7 +2,7 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por tarea. Las casillas indican resultados comprobados.
 
-**Estado al 25 de diciembre de 2026.** Las tareas 1 a 14 ya están en `main`. También se integraron la [entrega de XP y las subidas](https://github.com/GenmuOnline/mu-server/pull/198), el [reparto de puntos](https://github.com/GenmuOnline/mu-server/pull/201), el [sorteo de botín](https://github.com/GenmuOnline/mu-server/pull/199) y la [recogida](https://github.com/GenmuOnline/mu-server/pull/200). Ya están en `main` la [preparación](https://github.com/GenmuOnline/mu-server/pull/203) y la [recarga de reglas](https://github.com/GenmuOnline/mu-server/pull/204), la [entrega de Zen](https://github.com/GenmuOnline/mu-server/pull/208) y los [primeros conjuntos de habilidades de las tareas 20 a 25](2026-12-22-stage-4-handoff.md#por-dónde-seguir). Las casillas de cada tarea distinguen los casos comprobados de los pendientes.
+**Estado al 26 de diciembre de 2026.** Las tareas 1 a 14 ya están en `main`. También se integraron la [entrega de XP y las subidas](https://github.com/GenmuOnline/mu-server/pull/198), el [reparto de puntos](https://github.com/GenmuOnline/mu-server/pull/201), el [sorteo de botín](https://github.com/GenmuOnline/mu-server/pull/199) y la [recogida](https://github.com/GenmuOnline/mu-server/pull/200). Ya están en `main` la [preparación](https://github.com/GenmuOnline/mu-server/pull/203) y la [recarga de reglas](https://github.com/GenmuOnline/mu-server/pull/204), la [entrega de Zen](https://github.com/GenmuOnline/mu-server/pull/208) y los [primeros conjuntos de habilidades de las tareas 20 a 25](2026-12-22-stage-4-handoff.md#por-dónde-seguir). También se integró la [formación de grupos](https://github.com/GenmuOnline/mu-server/pull/213). Las casillas de cada tarea distinguen los casos comprobados de los pendientes.
 
 Emanuel aprobó el [plan original](https://github.com/GenmuOnline/mu-server/pull/155) el 22 de diciembre, tomó por tarjeta las [seis decisiones](#decisiones) y sumó la pelea entre jugadores. Las propuestas nuevas para las tareas 15a y 15b y el Zen se distinguen de las decisiones ya tomadas.
 
@@ -30,7 +30,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | Guardar al momento los hitos de nivel, puntos y habilidades | [Caídas](../caidas-y-respaldos.md), tabla por etapa |
 | Guardar la XP, la vida y el maná reales en el guardado periódico | [Etapa 3](2026-12-17-etapa-3-items-y-guardado.md), tarea 5 |
 | Cada cuánto se guardan consumibles, durabilidad y gastos chicos | [Etapa 3](2026-12-17-etapa-3-items-y-guardado.md#decisiones-que-aún-cambian-el-resultado) |
-| A un personaje sin conexión le pueden pegar y puede morir. Conserva su lugar en el grupo | [Reconexión](../reconexion.md) |
+| A un personaje sin conexión le pueden pegar y puede morir. Sigue en el grupo durante la reserva de reconexión | [Reconexión](../reconexion.md) |
 | Medir si Luau alcanza para una fórmula por golpe, con `criterion` | [Motor de Lua](../motor-de-lua.md#cuándo), [librerías](../librerias.md) |
 | Repetir la prueba de carga, ahora con monstruos y combate | [Diseño](../2026-12-15-servidor-rust-design.md), [decisiones](../decisiones-abiertas.md) |
 
@@ -87,7 +87,8 @@ Propongo además una revisión adversarial con Claude Opus 5.5 en siete tareas d
 | **Las invocaciones de la elfa entran, en la tarea 25. El cuervo y el caballo del Dark Lord quedan para un plan propio** | 2026-12-22, por tarjeta |
 | **El operador edita los archivos y da una sola orden `reload` en la consola local de `mu-world`.** Se publican juntas las tres tasas (XP por monstruos, probabilidad de botín común e importe de Zen) y las reglas de MUna del mundo (lista y código). Sin vigilancia automática. La consola avisa qué queda para el reinicio | 2026-12-22 |
 | **Retirar la caída en un paso, como en OpenMU.** Ante un pedido nuevo simultáneo gana el vencimiento. Se respeta la reserva anterior. Plazos configurables por mundo, separados para equipo y Zen | 2026-12-22 |
-| **XP de grupo al confirmar la muerte.** Cuenta el miembro conectado en el mismo mapa a menos de 10 celdas del monstruo, aunque esté muerto. El desconectado conserva su lugar 60 s y lo ganado con la misma sesión antes del corte | 2026-12-22 |
+| **El grupo sigue el orden de [OpenMU](../evidencia/etapa-4.md#openmu).** Si sale un miembro y el grupo sigue, los de atrás suben y se renumeran. Los nuevos entran al final. Se usa el mismo número para lista, vida, salida y expulsión | 2026-12-26, Emanuel, [caso 36](../errores-del-1.02i.md#d-se-notan-al-jugar) |
+| **XP de grupo al confirmar la muerte.** Cuenta el miembro conectado en el mismo mapa a menos de 10 celdas del monstruo, aunque esté muerto. El desconectado sigue en el grupo 60 s y conserva lo ganado con la misma sesión antes del corte | 2026-12-22 |
 | **El Zen de grupo se calcula sobre el total común `party_total`,** antes de porcentajes, reparto, topes, tasas y bonos | 2026-12-23, Emanuel |
 | **Además del montón ordinario puede haber hasta cuatro montones extra de Zen, también si cayó un ítem,** como en el 1.02i | 2026-12-23, Emanuel |
 | **Los puntos por nivel son un dato configurable por clase y tramo de nivel,** con una regla opcional de MUna para lo complejo | 2026-12-23, Emanuel |
@@ -885,33 +886,50 @@ Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/summons.rs) parte
 
 - [x] Dos jugadores que se ven forman un grupo. El cupo se comprueba al aceptar. Con el perfil del repack se rechaza al sexto. Una diferencia de 131 niveles se rechaza y una de 130 se admite ([pruebas de invitación](../../../apps/mu-world/tests/behavior/party/invitations.rs)).
 - [x] El [reloj de la invitación](../../../apps/mu-world/src/world_thread/party/tests.rs) admite la respuesta a los 4.999 ms y la rechaza a los 5.000 ms. Invitar a alguien que ya tiene grupo da 4. Para uno mismo o un jugador fuera de la vista mutua se eligió 3. Falta observar esos dos casos en el original ([F72](../evidencia/etapa-4.md#grupo) y [diferencias](../../differences.md#party-membership)).
-- [x] El grupo se disuelve si sale el líder o si eran dos. En los demás casos los restantes conservan su lugar, según F73. Un corte conserva el lugar durante la reserva de reconexión, de 60 s en el ejemplo. Salir del mundo lo libera. Las [pruebas de salida](../../../apps/mu-world/tests/behavior/party/membership.rs) acortan la reserva a un segundo para probar el vencimiento.
+- [x] El grupo se disuelve si sale el líder o si eran dos. La tarea 26 conservaba los números de F73. Desde la tarea 27, los que quedan conservan el orden y se renumeran desde cero. Un corte reserva la pertenencia al grupo durante 60 s en el ejemplo. El número puede cambiar si sale otro antes de la reconexión. Volver a la selección de personajes libera el lugar. Las [pruebas de salida](../../../apps/mu-world/tests/behavior/party/membership.rs) acortan la reserva para probar el vencimiento.
 
 **Pendiente del bloque de grupos.** La pertenencia permite identificar compañeros. Queda aplicarles las [mejoras de grupo](../habilidades.md#lo-que-trae-la-tarea-24) de Soul Barrier, Greater Fortitude e Increase Critical Damage y resolver Teleport Ally y Summon Party. La vida periódica, la XP y el botín tienen sus propias comprobaciones en las tareas 27 y 28.
 
 ### 27. Compartir la vida y la XP del grupo
 
-**Archivos.** `crates/game/src/party.rs`. `protocols/custom-1.02.09/game/party-life.toml`. `generations/season-1/scripts/monster_experience.luau`.
+**Archivos.** [Reglas de grupo](../../../crates/game/src/party.rs), [perfil](../../../crates/content/src/profile/party.rs), [aviso de vida P37](../../../docs/protocols/custom-1.02.09/game/party-life.md), [miembros al confirmar la baja](../../../apps/mu-world/src/world_thread/experience/capture.rs) y [reparto en Luau](../../../generations/season-1/scripts/monster_experience.luau).
 
-**Interfaz.** `Kill` fija los miembros elegibles del grupo del rematador efectivo al confirmar la muerte. Se usa el modo y el nivel del rematador guardados para la tarea 14, aunque él no sea elegible. Desde el nivel 65 del monstruo y con varios elegibles, F50 usa ese nivel del rematador para el adicional. La revisión de Luau de esa muerte devuelve el total común y las partes. `experience::grant` aplica a cada parte `kill.rates.monster_experience_multiplier`, aunque las tasas hayan cambiado. La tarea 18 usa `party_total` aunque el rematador esté fuera del reparto. Sin miembros elegibles se exige lista vacía y total cero. Cada miembro recibe la vida de los demás con el intervalo de la evidencia.
+**Límite de la orden de expulsión.** [P35](../../../docs/protocols/custom-1.02.09/game/party-leave.md) solo lleva el número de fila. El [hilo del mundo](../../../apps/mu-world/src/world_thread/party.rs) lo interpreta al procesar el pedido. Si se cruzan una salida y una expulsión, otro miembro puede estar ya en esa fila. No hay nombre ni versión de la lista en la orden para distinguirlo. Falta observar ese cruce en el cliente.
 
-- [ ] Las comprobaciones de grupo de «Entregar XP por monstruos» del plan de recompensas.
-- [ ] Dos miembros de nivel 10 que matan un Bull Fighter reciben cada uno la mitad del 120 % de la XP de grupo. Tres miembros de las tres clases reciben el 200 % repartido por nivel.
-- [ ] Un miembro a 10 celdas o más del monstruo, en otro mapa o sin conexión al confirmar no recibe XP y no cuenta para el porcentaje. Un miembro muerto, conectado y a 9 celdas en el mismo mapa sí cuenta. Un corte posterior conserva la XP de la misma sesión.
-- [ ] Con dos partes de ensayo de 3 por muerte en la secuencia de 15b, cada miembro recibe 4 de XP por A y 15 por B.
-- [ ] Con dos miembros de nivel 10 y el Bull Fighter de F51, dado 0, tasas 1 y sin otros bonos, el total común es 24 y cada parte 14. Sin ítem y con Zen sorteado caen 31. Si el rematador es un tercero a 10 celdas, omitirlo y conservar los 31. Repetir un destinatario o quitar el total invalida toda la propuesta: cero XP y cero Zen.
-- [ ] Repetir el caso sintético de nivel 65 de la tarea 14 desde la confirmación hasta el reparto. Al rematador excluido no se le da parte; los dos elegibles reciben las suyas sobre 1.416 o 1.414 según el nivel guardado.
-- [ ] En A y B de 15b, con `party_total = 24` en ambas, sin ítem, sin bono de dinero y con Zen sorteado, resolver B antes que A, ambas en plazo. A deja 31 a tasa 1 y B deja 60.007 a tasa 2500.
+**Al confirmar la muerte.** `ConfirmedDeath` guarda la baja, los participantes y los destinatarios antes de que se resuelva el siguiente movimiento. Cuenta el grupo del rematador o del dueño de la invocación que remató. El modo y el nivel del rematador quedan en `Kill`, aunque él quede fuera del reparto. Con un monstruo de nivel 65 o más y varios miembros elegibles, F50 usa el nivel del rematador al impactar. Mientras esperaba la munición puede haber subido de nivel o haber cambiado su bono de Zen. Ambos se toman al impactar. Una invocación aporta cero de bono de Zen.
+
+**Quién está en línea.** El hilo del mundo procesa los cortes al comienzo de la vuelta y los pedidos de salida y reconexión entre vueltas. Al confirmar la baja consulta ese estado. Si se cierra la conexión mientras se resuelve un ataque, el cierre no cambia retroactivamente a quién le corresponde la XP. En la próxima vuelta se procesa el corte antes de los golpes nuevos. En un ataque de área se calcula la distancia a cada monstruo por separado.
+
+**Al recibir la propuesta de Luau.** La revisión de esa baja entrega el total común y las partes. `experience::grant` aplica a cada parte la tasa de XP guardada al morir el monstruo. El Zen se calcula a partir de `party_total` con su propia tasa, aunque el rematador esté fuera del reparto. Si nadie cumple las condiciones, se exige una lista vacía y total cero.
+
+**Configuración.** El [perfil del repack](../../../generations/season-1/profiles/repack-1.02i.toml) fija `party.experience_range = 10` y `party.life_interval_milliseconds = 1000`. Para habilitar los grupos hay que definir las cinco claves entre el mundo, el perfil y la generación. Si falta alguna, el arranque indica cuál. Las [diferencias](../../differences.md#party-membership) explican el tratamiento de desconexiones, el bono de clases y los envíos repetidos de F74.
+
+- [x] Si sale el segundo de tres, el tercero pasa al lugar 1. La lista P34, las órdenes P35 y la vida P37 siguen el nuevo orden. El siguiente invitado entra al final. Las [pruebas de grupo](../../../crates/game/tests/party.rs) y las [pruebas por TCP](../../../apps/mu-world/tests/behavior/party/life.rs) cubren salida, expulsión e ingreso, incluso si se mueve un miembro que espera reconectarse.
+- [x] Cada miembro conectado recibe una actualización de vida de todo el grupo por intervalo, incluido su propio personaje. Si el mundo se atrasa, evita repetir rondas vencidas. Se probó el [reloj, el redondeo y la reconexión](../../../apps/mu-world/src/world_thread/party/tests/life.rs) y se leyeron los [paquetes por TCP](../../../apps/mu-world/tests/behavior/party/life.rs).
+- [x] Las comprobaciones de grupo de «Entregar XP por monstruos» del [plan de recompensas](stage-4-monster-rewards.md#tareas-de-etapa-4).
+- [x] Dos miembros de nivel 10 que matan un Bull Fighter reciben cada uno la mitad del 120 % de la XP de grupo. Tres miembros de las tres clases reciben el 200 % repartido por nivel.
+- [x] Un miembro a 10 celdas o más del monstruo, en otro mapa o sin conexión al confirmar no recibe XP y no cuenta para el porcentaje. Un miembro muerto, conectado y a 9 celdas en el mismo mapa sí cuenta. Un corte posterior conserva la XP de la misma sesión.
+- [x] Con dos partes de ensayo de 3 por muerte en la secuencia de 15b, cada miembro recibe 4 de XP por A y 15 por B.
+- [x] Con dos miembros de nivel 10 y el Bull Fighter de F51, dado 0, tasas 1 y sin otros bonos, el total común es 24 y cada parte 14. Sin ítem y con Zen sorteado caen 31. Si el rematador es un tercero a 10 celdas, omitirlo y conservar los 31. Repetir un destinatario o quitar el total invalida toda la propuesta: cero XP y cero Zen.
+- [x] Repetir el caso sintético de nivel 65 de la tarea 14 desde la confirmación hasta el reparto. Al rematador excluido no se le da parte; los dos elegibles reciben las suyas sobre 1.416 o 1.414 según el nivel guardado.
+- [x] En A y B de 15b, con `party_total = 24` en ambas, sin ítem, sin bono de dinero y con Zen sorteado, resolver B antes que A, ambas en plazo. A deja 31 a tasa 1 y B deja 60.007 a tasa 2500.
+
+**Pruebas de reparto.** Los [casos de combate](../../../apps/mu-world/src/world_thread/experience/tests/party.rs) comprueban el bono de clases y las invocaciones. Cubren también la [distancia y el atacante 41](../../../apps/mu-world/src/world_thread/experience/tests/party/eligibility.rs), el [disparo retenido](../../../apps/mu-world/src/world_thread/experience/tests/party/held.rs), las [dos bajas de un mismo ataque de área](../../../apps/mu-world/src/world_thread/experience/tests/party/area.rs), los [cambios entre la baja y el pago](../../../apps/mu-world/src/world_thread/experience/tests/party/after_death.rs) y el [rechazo de propuestas incompletas](../../../apps/mu-world/src/world_thread/experience/tests/party/rejection.rs). Un [ensayo por TCP](../../../apps/mu-world/tests/behavior/party/experience.rs) comprueba que cobra el compañero que nunca golpeó.
 
 ### 28. Compartir el botín del grupo
 
-**Archivos.** `crates/game/src/ground.rs` y `party.rs`.
+**Archivos.** `crates/game/src/ground.rs` y `apps/mu-world/src/world_thread/ground.rs`.
 
-**Interfaz.** Con acceso de grupo, la prioridad alcanza a quienes pertenecen al grupo del dueño en el momento de intentar la recogida.
+**Interfaz.** El acceso y los plazos se fijan al aparecer. Con acceso de grupo, el hilo
+del mundo lee la lista actual del grupo del dueño al reservar la recogida. Una reserva
+aceptada conserva su derecho a terminar la operación.
 
-- [ ] Para equipo, las comprobaciones de grupo de «Aplicar los dos plazos» del plan de botín: a los 29,999 s puede levantar un compañero y no un tercero. A los 30 s puede cualquiera. El Zen del repack es público desde que aparece.
-- [ ] Quien dejó el grupo antes de intentar ya no tiene prioridad. Quien entró después de la caída sí.
-- [ ] Un personaje sin grupo tiene prioridad individual en el modo de grupo.
+- [x] A los 29,999 s el dueño y su compañero pueden recoger el equipo y un tercero tiene que esperar. A los 30 s puede cualquiera, a los 59,999 s sigue disponible y a los 60 s vence. El Zen del repack es público desde que aparece. [Pruebas de los plazos](../../../crates/game/tests/loot_ground.rs).
+- [x] Quien entró después de la caída obtiene prioridad y quien salió antes de pedirla la pierde. Se comprobó por TCP con dos personajes y equipo inyectado en el piso. [Prueba de recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs).
+- [x] Si el dueño está sin grupo, la prioridad es individual. [Prueba sin grupo](../../../crates/game/tests/loot_ground.rs).
+
+Las pruebas inyectan equipo para cubrir la recogida. El sorteo de equipo con el catálogo
+del mundo jugable se habilita con [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).
 
 ## H. Pelea entre jugadores
 

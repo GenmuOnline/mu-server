@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**110 mensajes descritos · 52 comprobados.**
+**111 mensajes descritos · 52 comprobados.**
 
 ## connect
 
@@ -79,6 +79,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 43` | [PartyEnded](game/party-ended.md) | servidor a cliente | deducido |
 | `C1 40` | [PartyInvitation](game/party-invitation.md) | servidor a cliente | deducido |
 | `C1 43` | [PartyLeave](game/party-leave.md) | cliente a servidor | deducido |
+| `C1 44` | [PartyLife](game/party-life.md) | servidor a cliente | deducido |
 | `C1 42` | [PartyListRequest](game/party-list-request.md) | cliente a servidor | deducido |
 | `C1 42` | [PartyList](game/party-list.md) | servidor a cliente | deducido |
 | `C1 40` | [PartyRequest](game/party-request.md) | cliente a servidor | deducido |

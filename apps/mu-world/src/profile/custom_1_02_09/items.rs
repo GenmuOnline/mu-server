@@ -51,6 +51,13 @@ pub fn zen_floor_bytes(amount: u32) -> [u8; 7] {
     [0x0f, high, middle, 0, low, 0xe0, 0]
 }
 
+pub(crate) fn floor_zen_amount(bytes: &[u8]) -> Option<u32> {
+    let &[0x0f, high, middle, 0, low, 0xe0, 0] = bytes else {
+        return None;
+    };
+    Some(u32::from_be_bytes([0, high, middle, low]))
+}
+
 fn legacy_item_bytes(item: Item<'_>) -> Result<[u8; 4], ItemWireError> {
     item.definition.validate_instance(item.instance)?;
     let client = item.definition.client;

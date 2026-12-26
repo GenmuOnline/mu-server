@@ -84,6 +84,8 @@ Si el ítem vence sin recogida o el mundo se reinicia, la caída generada se des
 
 - [x] **Resolver la configuración.** Probar dos mundos de la misma generación con modos de acceso distintos. Verificar 30 y 60 segundos para equipo normal y Excelente en el perfil 1.02i. Probar una regla Excelente y un ajuste de ítem especial que coincidan, incluida la herencia de un plazo que la regla especial omite. Rechazar vida cero, prioridad mayor que la vida, prioridad positiva con acceso público y una clave de catálogo inexistente.
 - [ ] **Aplicar los dos plazos.** Con un reloj controlado, comprobar a 29,999 s, 30 s, 59,999 s y 60 s qué ocurre con el personaje premiado, su grupo y un tercero. Probar los tres modos, al personaje sin grupo y prioridad igual a vida total. Comprobar que el vencimiento retira la caída y que los observadores ven su desaparición.
-  Falta el grupo (su acceso y el reparto sin elegibles) y la recarga de los plazos en caliente.
+  La [tarea 28](2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo) cubre los plazos y el
+  acceso por grupo con equipo inyectado. La activación del catálogo de botín se comprueba en E10.
+  La recarga en caliente de los plazos sigue pendiente.
 - [ ] **Confirmar una sola recogida.** Probar dos pedidos sobre la misma caída, una recogida reservada antes del vencimiento y un pedido nuevo al cumplirse. Cortar el mundo antes de confirmar y comprobar que la caída generada queda fuera del inventario. Cortarlo después y comprobar que el ejemplar con sus opciones ya está guardado, que el reintento devuelve el resultado original y que un vencimiento atrasado no retira un ítem recogido.
   Los dos cortes del mundo se prueban con el enganche del sorteo; hoy los cubren una escritura que falla, un commit tardío y una desconexión.
