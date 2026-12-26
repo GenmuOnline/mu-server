@@ -3,7 +3,7 @@ direction = "server-to-client"
 header    = "C1"
 code      = 0x44
 status    = "inferred"
-sent_when = "En cada pasada de un segundo, por cada personaje agrupado; un grupo puede recibirlo más de una vez por pasada."
+sent_when = "mu-world manda una actualización por miembro conectado en cada intervalo, de 1000 ms por defecto. El original podía repetir envíos en la pasada de un segundo."
 effect    = "El cliente actualiza la vida de cada miembro. Cada byte lleva el lugar (0 a 4) en los 4 bits altos y la vida en décimos, truncada (0 a 10), en los 4 bajos: `trunc(vida / (máximo / 10,0))`, con el máximo más la vida adicional. Lleva a todos los miembros, incluido quien lo recibe."
 evidence  = ["docs/specs/evidencia/etapa-4.md, P37 y F74", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h y Party.cpp, ReadPartyLife", "GameServer 1.02i reconstruido (7253ea15), Party.cpp, PartyClass::PartyMemberLifeSend"]
 
