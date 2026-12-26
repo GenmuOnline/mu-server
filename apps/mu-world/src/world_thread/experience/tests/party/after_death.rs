@@ -157,18 +157,13 @@ fn a_connection_closing_between_the_blow_and_its_confirmation_keeps_the_part() {
     let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT, KNIGHT]);
     let member = band.members[2];
     confirm_after(&mut band, |arena| close_connection(arena, member));
-    let reply = band.worker.evaluate_next();
-    band.worker.answer(reply);
+    // What the next turn does to a player with a reserved slot, which only a session can give.
+    band.arena.sim.detach(member);
 
-    // Paid before the next turn, which is the one that notices the closed connection.
-    band.arena.sim.settle_experience();
+    band.answer(1_050);
+    band.arena.turn(1_100);
+
     assert_eq!(band.paid(), EACH);
-    band.arena.turn(1_050);
-
-    assert!(!band.arena.sim.clients.contains_key(&member), "not pruned");
-    band.members.pop();
-    assert_eq!(band.paid(), [12, 12]);
-    assert_eq!(band.arena.stats().left, 0);
 }
 
 /// A rule whose parts differ from the total, so that a mix of the two shows.

@@ -328,6 +328,14 @@ fn a_blow_beyond_the_life_left_counts_up_to_the_whole_life_of_the_monster() {
 #[test]
 fn a_summon_that_finishes_the_monster_shares_with_its_owners_party() {
     let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT]);
+    // The owner's own blow would leave 40 Zen; a summon's takes no bonus from them.
+    let attributes = CombatAttributes {
+        level: 10,
+        zen_bonus_percent: 40,
+        ..knight()
+    };
+    let owner = band.arena.sim.clients.get_mut(&band.arena.hero);
+    owner.expect("the hero's client").combat = Some(PlayerCombat::entering(attributes, 110.0, 20.0).with_experience(0));
     let summon = call_goblin(&mut band.arena);
 
     finish_with(&mut band.arena, summon);
