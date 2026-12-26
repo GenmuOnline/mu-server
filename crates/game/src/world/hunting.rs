@@ -115,6 +115,7 @@ impl World {
         if let Some(player) = self.player_mut(player) {
             player.fallen = fallen;
             if fallen {
+                player.life = player.life.wrapping_add(1);
                 player.area = None;
                 player.held = None;
                 player.buffs = Buffs::default();

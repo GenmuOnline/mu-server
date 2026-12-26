@@ -17,6 +17,7 @@ mod stats;
 mod summons;
 mod support;
 mod teleport;
+mod versus;
 mod viewport;
 mod wandering;
 
@@ -39,6 +40,7 @@ pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
 pub use support::{Aid, Aided, Bearer, PlayerTarget, SupportCast, SupportOrder, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
+pub use versus::{PlayerCombatTarget, Target};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -320,6 +322,7 @@ impl World {
                 walk: Walk::default(),
                 connected: true,
                 fallen: false,
+                life: 0,
                 departures: 0,
                 game_master: false,
                 last_swing: None,
@@ -649,6 +652,7 @@ struct Player {
     connected: bool,
     last_swing: Option<Duration>,
     fallen: bool,
+    life: u64,
     /// Times the player stopped being there to aim at: a death, a lost connection or another map.
     departures: u32,
     game_master: bool,

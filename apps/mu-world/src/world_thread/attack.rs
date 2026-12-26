@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use game::{
     AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedRules,
     AttackVerdict, Attacker, CombatAttributes, DamageRange, Dice, Direction, Fact, MonsterTarget, Pace, PhysicalDamage,
-    PlayerId, ShareMode, SwingPace, World,
+    PlayerId, ShareMode, SwingPace, Target, World,
 };
 
 use game::durability::Stroke;
@@ -47,7 +47,7 @@ pub struct AttackRequest {
 /// A request waiting for its turn, already bound to the monster life it named.
 #[derive(Clone, Copy)]
 pub(super) struct Swing {
-    target: Option<MonsterTarget>,
+    target: Option<Target>,
     action: u8,
     facing: Direction,
     pub(super) received: Instant,
@@ -85,7 +85,8 @@ impl Swing {
         Self {
             target: request
                 .aimed
-                .or_else(|| world.monster_at(request.player, request.target)),
+                .map(Target::Monster)
+                .or_else(|| world.target_at(request.player, request.target)),
             action: request.action,
             facing: request.facing,
             received: request.received,
@@ -278,7 +279,8 @@ pub(super) struct Actor<'a> {
 
 /// The world decides whether the swing lands; a refusal tells the client nothing more.
 pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: &mut Vec<Fact>) {
-    let (Some(target), Some(combat), Some(rules)) = (swing.target, actor.combat, &actor.attacks.rules) else {
+    let (Some(Target::Monster(target)), Some(combat), Some(rules)) = (swing.target, actor.combat, &actor.attacks.rules)
+    else {
         return;
     };
     let (speed, reach) = (rules.speed, rules.reach);
