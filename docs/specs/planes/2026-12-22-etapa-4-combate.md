@@ -933,11 +933,11 @@ del mundo jugable se habilita con [E10](2026-12-24-catalogo-de-datos.md#e10-la-c
 
 ## H. Pelea entre jugadores
 
-Emanuel sumó este bloque el 2026-12-22. El GameServer reconstruido no muestra un duelo. La [evidencia del repack](../evidencia/etapa-4.md#correcciones-al-plan) identifica una extensión de MyDLL y del cliente que queda para otra etapa. Los intercambios de PvP de este bloque se conocen por la fuente y sus paquetes nacen `inferred`. Cada mundo declara si tiene PvP. En un mundo sin PvP, los asesinos juegan normalmente contra los monstruos según lo decidido en [subservidores](../subservidores.md).
+Emanuel sumó este bloque el 2026-12-22. El GameServer reconstruido no muestra un duelo. La [evidencia del repack](../evidencia/etapa-4.md#correcciones-al-plan) identifica una extensión de MyDLL y del cliente que queda para otra etapa. Los intercambios de PvP de este bloque se conocen por la fuente. Los paquetes `Attack` y `ObjectDied` registran `inferred` por su uso entre jugadores. Sus formatos con monstruos están capturados. Cada mundo declara si tiene PvP. En un mundo sin PvP, los asesinos juegan normalmente contra los monstruos según lo decidido en [subservidores](../subservidores.md).
 
 ### 29. Pegarle a otro jugador
 
-**Archivos.** `crates/game/src/combat/{hit.rs,versus.rs}` y `crates/game/src/world/{area.rs,cast.rs,combat.rs,held.rs,hunting.rs,summons.rs,versus.rs}`. `apps/mu-world/src/world_thread/{death.rs,summons.rs,versus.rs}` aplica los golpes y las bajas. `apps/mu-world/src/config.rs`, `config/mu-world.example.toml` y `crates/content/src/profile/versus.rs` configuran las reglas.
+**Archivos.** `crates/game/src/combat/versus.rs` y `crates/game/src/world/{area.rs,cast.rs,combat.rs,held.rs,hunting.rs,summons.rs,versus.rs}`. El hilo del mundo liga los blancos y aplica los golpes y las bajas en `apps/mu-world/src/world_thread/{area.rs,attack.rs,cast.rs,death.rs,summons.rs,versus.rs}`. `apps/mu-world/src/config.rs`, `config/mu-world.example.toml` y `crates/content/src/profile/versus.rs` configuran las reglas.
 
 **Interfaz.** `[world] pvp` es obligatorio y no tiene valor por defecto. El blanco de `World::attack`, de `Cast` y de cada entrada de `AreaList` pasa a ser `Target::Monster(MonsterTarget)` o `Target::Player(PlayerCombatTarget)`. Ambos identifican una vida. El vínculo del jugador vence al morir y sigue vigente durante un corte de conexión. Al resolver se vuelven a comprobar mapa y alcance. `AttackRefusal` suma `PvpDisabled`, `LevelTooLow` y `SameParty`. `[versus]` se exige y se valida en todos los mundos y se resuelve aplicando generación, perfil y ajustes del mundo en ese orden. Fija el nivel mínimo en 6 en el perfil inicial. Con `automatic_area_targets = "monsters_only"`, el servidor apunta las áreas a monstruos. Con `"monsters_and_players"` incluye jugadores elegibles. Las listas del cliente pueden nombrar jugadores.
 
@@ -946,7 +946,7 @@ Emanuel sumó este bloque el 2026-12-22. El GameServer reconstruido no muestra u
 - [x] El acierto y el daño entre dos jugadores usan la cuenta de la evidencia, con golpe básico, habilidad con blanco y habilidad de área.
 - [x] Una invocación sigue la regla de su dueño. A un personaje sin conexión se le puede pegar durante sus 60 s.
 
-Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, el golpe se muestra y no consume flechas, maná ni AG. Una muerte por otro jugador conserva la identidad del matador y no cobra experiencia ni Zen. La [tirada de reacción del jugador](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) sigue pendiente de interpretación.
+Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra el intento de golpe básico o habilidad dirigida y se conservan las flechas, el maná y el AG. Una invocación suelta al jugador si entra a una zona segura, sale de la vista del dueño o deja de cumplir las reglas de PvP al resolver el golpe. Una muerte por otro jugador conserva la identidad del matador y no cobra experiencia ni Zen. La [tirada de reacción del jugador](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) sigue pendiente de interpretación.
 
 ### 29b. Atacar una invocación ajena
 

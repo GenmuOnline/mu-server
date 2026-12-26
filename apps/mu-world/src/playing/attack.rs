@@ -70,7 +70,7 @@ impl PlayingService {
         }
     }
 
-    /// The world decides whether the skill can be cast; a refusal tells the client nothing.
+    /// The world checks the cast and shows a failed attempt when player combat rules refuse it.
     pub(crate) async fn cast(
         &self,
         presence: &PresenceSession,
