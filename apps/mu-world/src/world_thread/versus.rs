@@ -12,11 +12,21 @@ use crate::death::DeathCause;
 pub(super) struct Fighters<'a> {
     clients: &'a BTreeMap<PlayerId, Client>,
     parties: Option<&'a Parties>,
+    payments: &'a [(PlayerId, Vitals)],
 }
 
 impl<'a> Fighters<'a> {
     pub(super) fn new(clients: &'a BTreeMap<PlayerId, Client>, parties: Option<&'a Parties>) -> Self {
-        Self { clients, parties }
+        Self {
+            clients,
+            parties,
+            payments: &[],
+        }
+    }
+
+    pub(super) fn with_payments(mut self, payments: &'a [(PlayerId, Vitals)]) -> Self {
+        self.payments = payments;
+        self
     }
 }
 
@@ -38,6 +48,14 @@ impl Combatants for Fighters<'_> {
             },
             reduction: attributes.damage_reduction,
         })
+    }
+
+    fn vitals(&self, player: PlayerId) -> Option<Vitals> {
+        let mut vitals = self.clients.get(&player)?.combat.as_ref()?.vitals();
+        if let Some((_, payment)) = self.payments.iter().rev().find(|(id, _)| *id == player) {
+            vitals.mana = payment.mana;
+        }
+        Some(vitals)
     }
 
     fn same_party(&self, attacker: PlayerId, target: PlayerId) -> bool {

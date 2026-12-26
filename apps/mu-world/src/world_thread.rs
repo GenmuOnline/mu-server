@@ -2011,7 +2011,7 @@ impl Simulation {
                 now: self.now,
                 combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
                 dice: &mut self.dice,
-                combatants: &versus::Fighters::new(&self.clients, self.parties.as_ref()),
+                combatants: &versus::Fighters::new(&self.clients, self.parties.as_ref()).with_payments(&moved.paid),
                 attacks: &mut self.attacks,
                 struck: &mut struck,
                 purse: purse.map(|(_, left)| left),

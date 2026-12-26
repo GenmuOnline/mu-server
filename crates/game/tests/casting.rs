@@ -1367,6 +1367,47 @@ fn a_refused_bow_skill_never_waits_for_an_arrow() {
 
 #[test]
 fn a_listed_area_skill_uses_the_player_target_and_charges_only_the_announcement() {
+    let (hits, _) = evil_spirit_list(&KnightOpponent, 1, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].attack.hit, hit_for(66));
+}
+
+struct WoundedKnight;
+
+impl game::Combatants for WoundedKnight {
+    fn defense(&self, player: PlayerId) -> Option<game::PlayerDefense> {
+        game::Combatants::defense(&KnightOpponent, player)
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        false
+    }
+
+    fn vitals(&self, _: PlayerId) -> Option<Vitals> {
+        Some(Vitals::new(66, 0, 0))
+    }
+}
+
+#[test]
+fn a_lethal_list_entry_leaves_no_second_blow_or_wear_against_that_life() {
+    let (hits, facts) = evil_spirit_list(&WoundedKnight, 2, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].attack.hit, hit_for(66));
+    assert!(hits[0].attack.base_damaged);
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| matches!(fact, Fact::PlayerBlow { .. }))
+            .count(),
+        1
+    );
+}
+
+fn evil_spirit_list(
+    opponent: &dyn game::Combatants,
+    entries: usize,
+    dice: &mut Scripted,
+) -> (Vec<game::AreaBlow>, Vec<Fact>) {
     let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
     let spell = kind("evil_spirit", 9, 45, [90, 0], SkillTarget::Listed { radius: 8 });
     let skill = spell.key.clone();
@@ -1415,16 +1456,14 @@ fn a_listed_area_skill_uses_the_player_target_and_charges_only_the_announcement(
     let list = game::AreaList {
         player: duel.player,
         skill: &skill,
-        targets: &[Some(target)],
+        targets: &vec![Some(target); entries],
         now: Duration::from_millis(10),
     };
-    let mut dice = Scripted::new([(61, 3), (1, 0), (54, 0)]);
     let hits = duel
         .world
-        .area_hits(list, &caster, (&mut dice, &KnightOpponent), &mut facts)
+        .area_hits(list, &caster, (dice, opponent), &mut facts)
         .unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].attack.hit, hit_for(66));
+    (hits, facts)
 }
 
 #[test]

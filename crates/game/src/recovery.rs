@@ -147,6 +147,18 @@ impl Vitals {
         }
     }
 
+    /// Lowers life and reports whether the victim fell.
+    pub fn take_damage(&mut self, amount: u32) -> bool {
+        let amount = u16::try_from(amount).unwrap_or(u16::MAX);
+        let left = self.life.to_single() - f32::from(amount);
+        self.life = if left < 1.0 {
+            Amount::default()
+        } else {
+            Amount::from_single(left)
+        };
+        self.life == Amount::default()
+    }
+
     /// Gives back life up to the maximum; the dead stay dead.
     pub fn heal(&mut self, amount: u32, life: Pool) {
         if self.life > Amount::default() {

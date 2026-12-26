@@ -56,6 +56,11 @@ pub trait Combatants {
     /// Defense of a living character who can still be hit.
     fn defense(&self, player: PlayerId) -> Option<PlayerDefense>;
 
+    /// Current resources for tracking consecutive blows against the same life.
+    fn vitals(&self, _player: PlayerId) -> Option<crate::recovery::Vitals> {
+        None
+    }
+
     /// Whether the two players currently share a party.
     fn same_party(&self, attacker: PlayerId, target: PlayerId) -> bool;
 }

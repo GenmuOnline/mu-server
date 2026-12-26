@@ -248,16 +248,10 @@ impl PlayerCombat {
 
     /// Lowers life and reports whether nothing is left.
     pub(crate) fn damage(&mut self, amount: u32) -> bool {
-        let amount = u16::try_from(amount).unwrap_or(u16::MAX);
         let mut vitals = self.vitals();
-        let left = vitals.life.to_single() - f32::from(amount);
-        vitals.life = if left < 1.0 {
-            Amount::default()
-        } else {
-            Amount::from_single(left)
-        };
+        let fell = vitals.take_damage(amount);
         self.put(vitals);
-        vitals.life == Amount::default()
+        fell
     }
 
     /// Fills life and mana, as a character who comes back does.

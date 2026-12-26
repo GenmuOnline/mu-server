@@ -1,5 +1,6 @@
 //! A skill that hits the monsters around a cell, chosen by the server or listed by the client.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::cast::{CastAim, Charge, Projectile, Turn};
@@ -322,7 +323,15 @@ impl World {
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
         let mut attacker = sweep.attacker.clone();
         let mut blows = Vec::new();
+        let mut victims = BTreeMap::new();
         for &target in targets.iter().flatten() {
+            if let Target::Player(target) = target
+                && victims
+                    .get(&target.player)
+                    .is_some_and(|vitals: &crate::recovery::Vitals| vitals.life == Default::default())
+            {
+                continue;
+            }
             let Some(aim) = self.area_target(sweep, target, combatants) else {
                 continue;
             };
@@ -334,6 +343,16 @@ impl World {
                     resolve_player_skill_hit(&attacker, sweep.force, (defense, self.buffs(player)), dice)?
                 }
             };
+            if let (Target::Player(target), crate::Hit::Damaged { amount, .. }) = (target, attack.hit) {
+                let entry = victims.entry(target.player);
+                if let Some(vitals) = projected_vitals(entry, combatants) {
+                    let (amount, mana) = self
+                        .buffs(target.player)
+                        .map_or((amount, vitals.mana), |buffs| buffs.barrier(amount, vitals.mana));
+                    vitals.mana = mana;
+                    vitals.take_damage(amount);
+                }
+            }
             attacker.life = attack.life_left;
             self.settle_area(sweep, (target, index), (&attacker, &attack), facts)?;
             blows.push(AreaBlow {
@@ -403,6 +422,20 @@ impl World {
         };
         let reach = sweep.radius.saturating_mul(TENTHS_PER_CELL);
         cell.within_tenths(sweep.center, reach).then_some(aim)
+    }
+}
+
+fn projected_vitals<'a>(
+    entry: std::collections::btree_map::Entry<'a, PlayerId, crate::recovery::Vitals>,
+    combatants: &dyn Combatants,
+) -> Option<&'a mut crate::recovery::Vitals> {
+    use std::collections::btree_map::Entry;
+    match entry {
+        Entry::Occupied(entry) => Some(entry.into_mut()),
+        Entry::Vacant(entry) => {
+            let vitals = combatants.vitals(*entry.key())?;
+            Some(entry.insert(vitals))
+        }
     }
 }
 
