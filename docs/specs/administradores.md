@@ -34,8 +34,8 @@ may = ["item.create", "character.edit", "role.grant"]
 
 4. **Hoy el traslado de personal sigue usando `/gm on` y `/gm off`.** Al entrar o volver al mundo, solo `game_master` activa el trato de GM ante los monstruos. En la segunda entrega, el nivel estará siempre activo, el cliente dibujará la marca para GM y administradores, y se agregarán `/hide` y `/unhide`. Los GM visibles podrán recibir golpes de jugadores. Los monstruos los atacarán según la regla del perfil. El de 1.02i usará `[monsters] hunt_game_masters = false`.
 5. **Pendiente:** dar y sacar niveles desde la consola. Nadie podrá dar un nivel igual o mayor que el suyo ni cambiar el propio. Hasta entonces se asignan [por SQL](traslados.md#configuración-del-mundo).
-6. **Todo comando de un GM queda escrito:** quién, cuál, sobre quién y dónde. También los rechazados.
-7. **Pendiente:** registrar cada cambio de nivel y aplicar la revocación en el momento, aunque el personaje esté jugando.
+6. **Se registran `/gm` y los traslados de personal**, incluidos los rechazos.
+7. **Pendiente:** registrar todos los comandos de personal, incluidos los rechazados, y cada cambio de nivel. También falta aplicar la revocación en el momento, aunque el personaje esté jugando.
 
 En la base, `characters.staff_role`. Solo las filas `administrator` de `account_roles` se usan para la [admisión VIP](entrada-y-vip.md). Crear ítems o editar personajes queda solo para el administrador: son los que pueden arruinar la economía.
 

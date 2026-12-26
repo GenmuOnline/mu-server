@@ -269,7 +269,7 @@ impl PlayingService {
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 
-    /// Binds the session to the character and returns whether monsters must ignore its account.
+    /// Binds the session to the character and returns whether monsters must ignore that character.
     async fn claim_character(&self, presence: &PresenceSession, character: &StoredCharacter) -> Result<bool, Flow> {
         if !presence.release_retained().await {
             return Err(Flow::Close(CloseReason::Refused));

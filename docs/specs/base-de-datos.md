@@ -51,7 +51,9 @@ Las reglas están en [`nombres.md`](nombres.md).
 **Corregido el 2026-12-15:** el mando sale de `Leaderpoint`; los bytes de `Quest` son una copia. `zs_count` no es la cantidad de resets: todos los personajes nacen con 5 y ningún programa revisado lo usa.
 
 ## Qué está probado
-`sql/check_schema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/schema_checks.sql`](sql/schema_checks.sql). Un personaje borrado libera su plaza y conserva su nombre hasta la purga. `characters.staff_role` admite `moderator`, `game_master`, `administrator` o `NULL` para un personaje común. El nivel vale en todos los mundos. `account_roles` conserva las asignaciones anteriores, con alcance global o por mundo. Solo las de administrador se consultan para la admisión VIP.
+`sql/check_schema.sh` carga el esquema en un PostgreSQL 18 descartable, revisa los nombres y corre [`sql/schema_checks.sql`](sql/schema_checks.sql). Un personaje borrado libera su plaza y conserva su nombre hasta la purga.
+
+`characters.staff_role` admite `moderator`, `game_master`, `administrator` o `NULL` para un personaje común. El nivel vale en todos los mundos. La prueba de almacenamiento [`an_unknown_character_staff_role_is_rejected`](../../crates/storage/src/database/tests.rs#L93) comprueba que la base rechaza un nivel desconocido. `account_roles` conserva las asignaciones anteriores, con alcance global o por mundo. Solo las de administrador se consultan para la admisión VIP.
 
 Aparte, con dos conexiones a la vez: si una sesión está guardando y otra la reemplaza, la segunda espera a que termine y lee lo último. Un guardado que llega después del reemplazo no cambia nada.
 
