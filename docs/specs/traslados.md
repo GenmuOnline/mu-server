@@ -10,16 +10,18 @@ Copiá las secciones de `commands.move` del ejemplo de configuración y elegí l
 
 El módulo de Season 1 pide nivel 50 y cobra 2.000 Zen por un viaje a Lorencia o Noria. Magic Gladiator puede viajar desde nivel 32, según la división entera del GameServer de referencia. Para agregar otro destino de viaje propio, definí su celda de llegada en el mundo y sus condiciones en el módulo. El traslado administrativo conserva el saldo. Para aplicar un cambio de módulo en esta entrega hay que reiniciar el mundo. [Regla de Season 1](../../generations/season-1/scripts/move.luau)
 
-Para habilitar el traslado administrativo, configurá el permiso en el archivo indicado por `commands.move.staff.roles`. Una cuenta puede tener un rol global o uno limitado al número de mundo. Solo se consideran los roles vigentes. Una cuenta con modo GM activo pierde el permiso al revocar su último rol habilitante. [Ejemplo de roles](../../config/roles.example.toml) · [Modelo de administración](administradores.md)
+Para habilitar el traslado administrativo, configurá el permiso en el archivo indicado por `commands.move.staff.roles`. El servidor lee el nivel del personaje seleccionado al autorizar el comando y lo vuelve a comprobar al ejecutar el traslado. Si se revoca el nivel que daba `player.move`, el siguiente comando privilegiado pierde ese permiso. [Ejemplo de roles](../../config/roles.example.toml) · [Modelo de administración](administradores.md)
 
-La migración `0006_account_roles` crea las asignaciones persistentes. Desde la conexión de administración a PostgreSQL, el siguiente ejemplo asigna el rol `game_master` a la cuenta de ejemplo `Operator` en el mundo 0. Para un alcance global se usa `NULL` como mundo.
+Desde una conexión de administración a PostgreSQL, este ejemplo asigna el nivel `game_master` al personaje de ejemplo `Operator` en todos los subservidores:
 
 ```sql
-INSERT INTO account_roles (account_id, world_id, role, granted_by)
-SELECT id, 0, 'game_master', 'console'
-FROM accounts
-WHERE lower(login_name) = lower('Operator');
+UPDATE characters
+SET staff_role = 'game_master'
+WHERE lower(name) = lower('Operator') AND deleted_at IS NULL
+RETURNING id, name, staff_role;
 ```
+
+Comprobá que devuelva el personaje esperado. Para retirar el nivel, usá `SET staff_role = NULL`. La migración conserva las filas de `account_roles`. Las de `administrator` siguen habilitando la admisión VIP en su alcance. Las de `moderator` y `game_master` quedan sin efecto. Si alguien debe conservar sus comandos, asignale el nivel al personaje que corresponda.
 
 ## Cobro y sesión
 
