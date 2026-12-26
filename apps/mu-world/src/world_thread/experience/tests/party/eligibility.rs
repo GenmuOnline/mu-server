@@ -130,6 +130,66 @@ fn an_excluded_finisher_of_level_twenty_lowers_the_high_level_total() {
     assert_eq!(floor, [1_421]);
 }
 
+/// Players of no party, as many as a monster remembers attackers, standing beside it.
+fn crowd(arena: &mut Arena) -> Vec<PlayerId> {
+    (10..50).map(|index| enlist(arena, KNIGHT, index)).collect()
+}
+
+/// The world's own death of a level 65 monster, finished from ten cells away once every slot is taken.
+fn level_65_finished_outside_a_full_list(finisher_level: u16) -> (Vec<u64>, Vec<u32>) {
+    let strong = MonsterKind {
+        level: 65,
+        life: NonZeroU32::new(41).expect("positive"),
+        ..monster()
+    };
+    let mut band = Band::facing(season_one(), strong, &[("dark_knight", finisher_level), KNIGHT, KNIGHT]);
+    band.place(0, MAP, 111, 100);
+    let finisher = band.members[0];
+    let attackers = crowd(&mut band.arena);
+    band.arena.turn(1_000);
+    let mut facts = Vec::new();
+    for &attacker in attackers.iter().chain([&finisher]) {
+        let world = &mut band.arena.sim.world;
+        let aim = world.monster_at(attacker, 1).expect("a monster");
+        let strike = Strike {
+            attacker,
+            level: if attacker == finisher { finisher_level } else { 10 },
+            mode: ShareMode::Individual,
+            damage: 1,
+        };
+        let struck = world.strike_monster(aim, strike, band.arena.sim.now, &mut facts);
+        struck.expect("an applied blow");
+    }
+    let kill = kills_in(&facts).next().expect("the last blow kills");
+    assert_eq!(kill.finisher.player, finisher);
+    let listed: Vec<_> = kill.contributions.iter().map(|entry| entry.player).collect();
+    assert_eq!(listed, attackers);
+
+    band.arena.sim.request_experience(vec![kill]);
+    dress(&mut band.arena, finisher, 30 - finisher_level);
+    band.answer(1_050);
+
+    let unpaid = |&player| experience_of(&band.arena, player) == Some(0);
+    assert!(attackers.iter().all(unpaid));
+    (band.paid(), piles(&band.arena))
+}
+
+#[test]
+fn a_level_ten_finisher_left_out_of_a_full_list_still_sets_the_total() {
+    let (paid, floor) = level_65_finished_outside_a_full_list(10);
+
+    assert_eq!(paid, [0, 849, 849]);
+    assert_eq!(floor, [1_423]);
+}
+
+#[test]
+fn a_level_twenty_finisher_left_out_of_a_full_list_lowers_the_total() {
+    let (paid, floor) = level_65_finished_outside_a_full_list(20);
+
+    assert_eq!(paid, [0, 848, 848]);
+    assert_eq!(floor, [1_421]);
+}
+
 #[test]
 fn an_excluded_finisher_takes_no_part_and_leaves_the_zen_of_the_whole_total() {
     let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT, KNIGHT]);

@@ -79,7 +79,8 @@ impl Band {
         let strike = Strike {
             attacker: finisher,
             level,
-            mode: ShareMode::Party,
+            // The thread decides the division when it confirms the death.
+            mode: ShareMode::Individual,
             damage: 1,
         };
         let mut facts = Vec::new();
@@ -268,8 +269,8 @@ fn an_attacker_outside_the_finishers_party_takes_nothing() {
     assert_eq!(experience_of(&band.arena, outsider), Some(0));
 }
 
-#[test]
-fn a_finisher_without_a_party_leaves_the_death_divided_by_damage() {
+/// Two members of a party and a hero outside it, beside a monster a member has half killed.
+fn half_killed_beside_a_party() -> (Arena, Worker, Line, [PlayerId; 3]) {
     let tough = MonsterKind {
         life: NonZeroU32::new(TOUGH_LIFE).expect("positive"),
         ..monster()
@@ -284,16 +285,38 @@ fn a_finisher_without_a_party_leaves_the_death_divided_by_damage() {
         line.connect(&mut arena, player);
     }
     form_party(&mut arena, &grouped);
-    let mut worker = Worker { jobs, replies };
-    hit(&mut arena, grouped[0], 1, 5);
+    hit(&mut arena, grouped[0], 1, TOUGH_LIFE / 2);
+    (arena, Worker { jobs, replies }, line, [hero, grouped[0], grouped[1]])
+}
 
-    arena.kill(1, 1_000);
+/// Answers the death and reads what the hero, the attacking member and the idle one hold.
+fn paid_once_answered(arena: &mut Arena, worker: &mut Worker, players: [PlayerId; 3]) -> [Option<u64>; 3] {
     let reply = worker.evaluate_next();
     worker.answer(reply);
     arena.turn(1_050);
+    players.map(|player| experience_of(arena, player))
+}
 
-    let paid = [hero, grouped[0], grouped[1]].map(|player| experience_of(&arena, player));
+#[test]
+fn a_finisher_without_a_party_leaves_the_death_divided_by_damage() {
+    let (mut arena, mut worker, _line, players) = half_killed_beside_a_party();
+
+    arena.turn(1_000);
+    hit(&mut arena, players[0], 1, TOUGH_LIFE / 2);
+
+    let paid = paid_once_answered(&mut arena, &mut worker, players);
     assert_eq!(paid, [Some(12), Some(12), Some(0)]);
+}
+
+#[test]
+fn a_blow_beyond_the_life_left_counts_up_to_the_whole_life_of_the_monster() {
+    let (mut arena, mut worker, _line, players) = half_killed_beside_a_party();
+
+    // The hero's swing takes at least 40 of the 5 left, and counts as the 10 the monster was born with.
+    arena.kill(1, 1_000);
+
+    let paid = paid_once_answered(&mut arena, &mut worker, players);
+    assert_eq!(paid, [Some(24), Some(12), Some(0)]);
 }
 
 #[test]
