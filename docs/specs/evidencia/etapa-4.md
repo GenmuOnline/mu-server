@@ -384,6 +384,8 @@ Cada fila F identifica una regla o un ejemplo calculado. Se cuentan por fila, si
 
 **Deducido · F74.** Si sale el miembro del lugar 1 y quedan los de los lugares 0 y 2, el cliente dibuja dos filas. La segunda ocupa el índice 1. Con la vida a la mitad, el byte `25` del original actualiza el índice 2 y el índice 1 puede conservar la barra anterior. Falta comprobarlo en pantalla con tres jugadores y niveles de vida distintos.
 
+**Decidido · 2026-12-26.** Para el [caso 36](../errores-del-1.02i.md#d-se-notan-al-jugar) se adopta el [orden de OpenMU](#openmu). Quien estaba en el lugar 2 pasa al 1. Con media vida, P37 envía `15` y P34 y P35 usan el lugar 1. El próximo integrante entra en el 2. Se conserva la disolución del grupo al salir el líder.
+
 ### Ítems y Zen de monstruos
 
 **Leído · V `item(Kor).txt:13–468`, D `lang/kor/item(Kor).txt:19–468`, R `zzzitem.cpp:2253–2265`, I `zzzitem.cpp:2310–2314`.** El sexto entero, antes del nombre, es `Drop`. G 4830e0:32–40 e I `zzzitem.cpp:2256–2261` trasladan los índices ≥32 al grupo +16, índice −32. I `GameMain.cpp:1022–1023,1068–1069,1112–1127` carga los datos de ítems y habilidades de las tablas coreanas; en la rama china toma de las locales los nombres.

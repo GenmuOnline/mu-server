@@ -230,7 +230,9 @@ experience_range = 10
 
 The world looks up each value in its content settings, then the gameplay profile, then the generation manifest. Supply all five keys across those files to enable parties. Omit all five to disable them. If you use a custom profile with the first three keys, add `life_interval_milliseconds` and `experience_range` before upgrading. A missing key stops startup and the error names it. Restart the world after changing these settings.
 
-Choose 2 to 5 members including the leader. A newcomer must be within the level limit of every member, both when invited and when accepting. Set the timeout to a positive number of seconds. Disconnecting cancels an invitation. An existing member keeps their place during the reconnection grace period. Leaving the world releases it. A party ends when the leader leaves or only one member would remain.
+Choose 2 to 5 members including the leader. A newcomer must be within the level limit of every member, both when invited and when accepting. Set the timeout to a positive number of seconds. Disconnecting cancels an invitation. A member stays in the party during the reconnection grace period. Returning to character selection ends membership immediately. A party ends when the leader leaves or only one member would remain.
+
+When someone leaves or is expelled, everyone below them moves up one row. The list, life updates and commands to leave or expel a member all use the new row numbers, starting at zero. Members who reconnect see their current row even if it changed while they were away. New members join at the end.
 
 Set `life_interval_milliseconds` to a positive interval. Each connected member gets one update for the whole party per interval. The client shows life in tenths of the current maximum. A member waiting to reconnect still occupies a place in the list.
 

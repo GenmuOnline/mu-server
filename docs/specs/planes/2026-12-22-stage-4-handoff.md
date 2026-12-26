@@ -4,7 +4,7 @@
 
 ## Por dónde seguir
 
-**Actualización del 26 de diciembre de 2026.** [#213](https://github.com/GenmuOnline/mu-server/commit/dd523743713570c938e17e0baadc5617117d90af) permite formar grupos. La [tarea 27](2026-12-22-etapa-4-combate.md#27-compartir-la-vida-y-la-xp-del-grupo) incorpora la vida periódica y la XP compartida. Falta la [prioridad de grupo al recoger botín](2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo). Después siguen la pelea entre jugadores y la reputación (29 a 34), los controles de velocidad, la carga y la paridad con el original (35 a 37). La tabla indica qué llegó a `main`. Las casillas del plan registran por separado qué se comprobó.
+**Actualización del 26 de diciembre de 2026.** [#213](https://github.com/GenmuOnline/mu-server/commit/dd523743713570c938e17e0baadc5617117d90af) permite formar grupos. La [tarea 27](2026-12-22-etapa-4-combate.md#27-compartir-la-vida-y-la-xp-del-grupo) incorpora la vida periódica y la XP compartida. También cambia el orden que dejaba #213. Cuando sale alguien del medio, los que siguen suben en la lista y se renumeran, incluso si esperan reconectarse. Los nuevos entran al final ([decisión 36](../errores-del-1.02i.md#d-se-notan-al-jugar)). Falta la [prioridad de grupo al recoger botín](2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo). Después siguen la pelea entre jugadores y la reputación (29 a 34), los controles de velocidad, la carga y la paridad con el original (35 a 37). La tabla indica qué llegó a `main`. Las casillas del plan registran por separado qué se comprobó.
 
 | Tareas | Qué se integró | PR |
 |---|---|---|
