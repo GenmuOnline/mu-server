@@ -28,7 +28,7 @@ impl Simulation {
         self.tell_party(invitee, PartyInvitation { inviter }.write())
     }
 
-    /// Every member keeps the place it has in the party, gaps included.
+    /// The places are those of the roster, which the client names back to remove a member.
     pub(super) fn party_list(&self, player: PlayerId, slots: Option<PartySlots>) {
         let members = (0_u8..)
             .zip(slots.into_iter().flatten())

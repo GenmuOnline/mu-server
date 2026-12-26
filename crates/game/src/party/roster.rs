@@ -1,4 +1,4 @@
-//! Who holds each place of every party.
+//! Who holds each place of every party, with no free place between two members.
 
 use std::collections::BTreeMap;
 
@@ -25,7 +25,7 @@ impl Roster {
         self.parties.values().copied()
     }
 
-    /// Fills the first free place, forming the party if needed, unless it is full.
+    /// Adds the member last, forming the party if needed, unless it is full.
     pub(super) fn join(&mut self, leader: PlayerId, member: PlayerId, max_members: u8) -> Option<PartySlots> {
         let mut slots = self
             .slots_of(leader)
@@ -44,7 +44,7 @@ impl Roster {
     /// Disbands when the leader goes or a single member would remain.
     pub(super) fn remove(&mut self, member: PlayerId) -> Option<Departure> {
         let leader = self.leader_of(member)?;
-        let mut slots = self.slots_of(member)?;
+        let slots = self.slots_of(member)?;
         if member == leader || slots.iter().flatten().count() <= 2 {
             self.parties.remove(&leader);
             for player in slots.iter().flatten() {
@@ -52,11 +52,10 @@ impl Roster {
             }
             return Some(Departure::Disbanded { members: slots });
         }
-        for slot in slots.iter_mut().filter(|slot| **slot == Some(member)) {
-            *slot = None;
-        }
-        self.parties.insert(leader, slots);
+        let mut staying = slots.into_iter().flatten().filter(|&player| player != member);
+        let remaining = std::array::from_fn(|_| staying.next());
+        self.parties.insert(leader, remaining);
         self.leaders.remove(&member);
-        Some(Departure::Left { remaining: slots })
+        Some(Departure::Left { remaining })
     }
 }

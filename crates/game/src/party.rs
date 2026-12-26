@@ -13,7 +13,7 @@ use roster::Roster;
 
 const MOST_MEMBERS: u8 = 5;
 
-/// Members by their place in the party, where the first place is the leader's.
+/// Members in order with no gap between them, where the first place is the leader's.
 pub type PartySlots = [Option<PlayerId>; 5];
 
 /// Limits every party of a world follows.
@@ -152,7 +152,7 @@ pub enum Answered {
 pub enum Departure {
     /// The party goes on without the member.
     Left {
-        /// Members who stay, each in the same place.
+        /// Members who stay, in the same order, those behind the leaver one place up.
         remaining: PartySlots,
     },
     /// Nobody is in the party any more.
