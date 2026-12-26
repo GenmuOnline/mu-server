@@ -44,7 +44,7 @@ impl Line {
         let listener = bound.local_addr().expect("address");
         let (send, outboxes) = unbounded_channel();
         let shutdown = CancellationToken::new();
-        let connected = move |_, outbox| {
+        let connected = move |_, outbox: Outbox| {
             assert!(send.send(outbox).is_ok());
             IdleSession
         };

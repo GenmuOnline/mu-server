@@ -317,7 +317,7 @@ fn finish_with(arena: &mut Arena, summon: game::MonsterId) {
             return;
         };
         let felled = arena.sim.land_summon_blows(vec![(summon, target)]);
-        arena.sim.request_experience(felled.kills);
+        arena.sim.offer_experience(felled.deaths);
     }
     panic!("the goblin never hit");
 }
