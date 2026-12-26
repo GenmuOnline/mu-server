@@ -37,9 +37,13 @@ impl Band {
     }
 
     fn facing(rule: MonsterExperienceRule, kind: MonsterKind, members: &[Member]) -> Self {
+        Self::among(rule, kind, members, &[four_of_them()])
+    }
+
+    fn among(rule: MonsterExperienceRule, kind: MonsterKind, members: &[Member], spawns: &[Spawn]) -> Self {
         let (experience, jobs, replies) = Experience::new(Arc::new(rule), &budget(4));
         let (&(class, level), others) = members.split_first().expect("a leader");
-        let mut arena = arena_as(experience, kind, class);
+        let mut arena = arena_spawning(experience, kind, class, spawns);
         drop_loot(&mut arena, false);
         let hero = arena.hero;
         dress(&mut arena, hero, level);

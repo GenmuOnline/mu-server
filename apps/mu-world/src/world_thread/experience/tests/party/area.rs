@@ -4,19 +4,14 @@ use super::*;
 use crate::world_thread::area::QueuedArea;
 use crate::world_thread::{AreaOrder, AreaRequest, Arming};
 
-/// Leaves only two monsters, one beside the leader and one three cells further east.
-fn spread_monsters(band: &mut Band) {
-    let spawns = [101, 104].map(|x| Spawn {
+/// Only two monsters: one beside the leader and one three cells further east.
+fn two_apart() -> [Spawn; 2] {
+    [101, 104].map(|x| Spawn {
         start: Cell { x, y: 100 },
         end: Cell { x, y: 100 },
         count: NonZeroU16::MIN,
         ..four_of_them()
-    });
-    let world = &mut band.arena.sim.world;
-    let omitted = world.set_monsters(&[monster()], &spawns, &mut Lowest);
-    assert!(omitted.expect("valid spawns").is_empty());
-    // Arriving again shows the leader the new monsters.
-    band.place(0, MAP, HERO.x, HERO.y);
+    })
 }
 
 /// Casts the season's Twisting Slash between the two monsters in one turn.
@@ -55,16 +50,29 @@ fn slash(arena: &mut Arena) {
     arena.turn(1_000);
 }
 
+/// The replies of both deaths, the near monster's first whichever died first.
+fn near_then_far(band: &mut Band) -> [Reply; 2] {
+    let mut replies = [band.worker.evaluate_next(), band.worker.evaluate_next()];
+    let experience = band.arena.sim.experience.as_ref().expect("experience");
+    replies.sort_by_key(|reply| experience.pending[&reply.ticket.kill].kill.cell.x);
+    replies
+}
+
 #[test]
 fn two_monsters_killed_by_one_area_skill_are_each_shared_with_the_members_in_range() {
-    let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT]);
-    spread_monsters(&mut band);
+    let mut band = Band::among(season_one(), monster(), &[KNIGHT, KNIGHT], &two_apart());
     // Eleven cells from the near monster and eight from the far one.
     band.place(1, MAP, 112, 100);
 
     slash(&mut band.arena);
-    band.answer(1_050);
-    band.answer(1_100);
+    let [near, far] = near_then_far(&mut band);
+    band.worker.answer(near);
+    band.arena.turn(1_050);
+
+    assert_eq!(band.paid(), [24, 0]);
+    assert_eq!(piles(&band.arena), [31]);
+    band.worker.answer(far);
+    band.arena.turn(1_100);
 
     assert_eq!(band.paid(), [24 + 14, 14]);
     assert_eq!(piles(&band.arena), [31, 31]);

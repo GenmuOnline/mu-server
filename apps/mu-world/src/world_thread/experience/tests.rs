@@ -127,6 +127,11 @@ fn arena_of(experience: Experience, kind: MonsterKind) -> Arena {
 }
 
 fn arena_as(experience: Experience, kind: MonsterKind, class: &str) -> Arena {
+    arena_spawning(experience, kind, class, &[four_of_them()])
+}
+
+/// Monsters are installed before the hero enters, which the world requires.
+fn arena_spawning(experience: Experience, kind: MonsterKind, class: &str, spawns: &[Spawn]) -> Arena {
     let map = || MapRules {
         terrain: Terrain::new(Box::new([0; 65_536])),
         view_cells: 15,
@@ -135,7 +140,7 @@ fn arena_as(experience: Experience, kind: MonsterKind, class: &str) -> Arena {
         longest_path_steps: 14,
     };
     let mut world = World::new(BTreeMap::from([(MAP, map()), (OTHER_MAP, map())]));
-    let Ok(_) = world.set_monsters(&[kind, goblin()], &[four_of_them()], &mut Lowest) else {
+    let Ok(_) = world.set_monsters(&[kind, goblin()], spawns, &mut Lowest) else {
         panic!("invalid spawn");
     };
     let arrival = Arrival {
