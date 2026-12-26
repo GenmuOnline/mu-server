@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use game::party::PartyRules;
-use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, PlayerId, Terrain, World};
+use game::{Arrival, Cell, ClassKey, Direction, MapNumber, MapRules, Npc, NpcKind, PlayerId, Terrain, World};
 use protocol::{Packet, Plain, TextEncoding};
 use runtime::{Flow, Limits, Outbox, Service, Session, Stats, Transport};
 use tokio::io::AsyncReadExt;
@@ -17,7 +17,8 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::super::{
-    Attachment, Features, JoiningOutput, Simulation, ToWorld, TradeCommand, VisibleIndex, WorldLimits, simulation,
+    Attachment, Features, JoiningOutput, NpcTalkResult, Simulation, ToWorld, TradeCommand, VisibleIndex, WorldLimits,
+    simulation,
 };
 use super::PartyAction;
 use crate::dice::SystemDice;
@@ -27,6 +28,8 @@ const TURN: Duration = Duration::from_secs(1);
 const AFTER_THE_TURN: Duration = Duration::from_millis(49);
 const LEADER: u16 = 1;
 const GUEST: u16 = 2;
+// NPC numbers are their own: the first one does not name the first player.
+const VAULT: u16 = 1;
 
 struct IdleSession;
 
@@ -109,7 +112,7 @@ impl Stage {
             ..Features::default()
         };
         let dice = SystemDice::from_system().expect("dice");
-        let world = World::new([(MapNumber(0), map)].into());
+        let world = world_with_a_vault(map);
         let (_, sim, _) = simulation(world, limits, dice, features);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let address = listener.local_addr().expect("address");
@@ -151,6 +154,22 @@ impl Stage {
             socket,
         }
     }
+}
+
+/// A vault within reach of where the tests stand their players.
+fn world_with_a_vault(map: MapRules) -> World {
+    let mut world = World::new([(MapNumber(0), map)].into());
+    let vault = Npc {
+        key: "vault".into(),
+        kind: NpcKind::Vault,
+        map: MapNumber(0),
+        cell: Cell { x: 141, y: 75 },
+        facing: Direction::South,
+        class: 240,
+        interaction_range: 5,
+    };
+    assert!(world.set_npcs(vec![vault]));
+    world
 }
 
 fn service() -> Service {
@@ -262,14 +281,20 @@ async fn a_lapsed_invitation_is_over_when_either_player_talks_to_an_npc() {
     for asks in [LEADER, GUEST] {
         let (mut stage, leader, guest) = lapsed_invitation().await;
         let player = if asks == LEADER { leader.player } else { guest.player };
-        let (reply, _answer) = oneshot::channel();
+        let (reply, mut answer) = oneshot::channel();
 
         stage.sim.handle(ToWorld::TalkToNpc {
             player,
             player_index: asks,
-            npc_index: 0,
+            npc_index: VAULT,
             reply,
         });
+
+        let answer = answer.try_recv();
+        assert!(
+            matches!(answer, Ok(NpcTalkResult::VaultReserved(_))),
+            "asked by {asks}: {answer:?}"
+        );
 
         assert!(!stage.sim.party_pending(leader.player), "asked by {asks}");
         assert!(!stage.sim.party_pending(guest.player), "asked by {asks}");
