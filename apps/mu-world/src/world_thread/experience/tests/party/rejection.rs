@@ -22,8 +22,10 @@ fn assert_rejected(name: &str, proposal: &str, reason: &str) {
     assert!(told.contains(reason), "{told}");
     assert_eq!(counts(&band.arena), (0, 1, 0));
     assert_eq!(band.paid(), [0, 0, 0]);
-    assert_eq!(piles(&band.arena), Vec::<u32>::new());
     assert_eq!(losses(&band.arena), (1, 0));
+
+    band.wait_for_zen(1_000);
+    assert_eq!(piles(&band.arena), Vec::<u32>::new());
 }
 
 #[test]
@@ -79,6 +81,8 @@ fn a_party_proposal_past_its_deadline_is_one_loss_however_often_it_arrives() {
     assert!(told[0].contains("no proposal before the deadline"), "{told:?}");
     assert_eq!(counts(&band.arena), (0, 1, 1));
     assert_eq!(band.paid(), [0, 0]);
-    assert_eq!(piles(&band.arena), Vec::<u32>::new());
     assert_eq!(losses(&band.arena), (1, 0));
+
+    band.wait_for_zen(1_000);
+    assert_eq!(piles(&band.arena), Vec::<u32>::new());
 }

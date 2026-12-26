@@ -205,8 +205,9 @@ fn deaths_resolved_out_of_order_keep_their_own_experience_and_zen_rates() {
 
     assert_eq!(band.paid(), [19, 19]);
     // The first death must be answered before its deadline, which is earlier than any Zen appears.
+    band.wait_for_zen(1_000);
+    assert_eq!(piles(&band.arena), [31]);
+
     band.wait_for_zen(1_050);
-    let mut floor = piles(&band.arena);
-    floor.sort_unstable();
-    assert_eq!(floor, [31, 60_007]);
+    assert_eq!(piles(&band.arena), [31, 60_007]);
 }

@@ -171,8 +171,10 @@ fn a_rejected_proposal_loses_the_zen() {
 
     answer_at(&mut arena, &mut worker, 1_050);
 
-    assert_eq!(piles(&arena), Vec::<u32>::new());
     assert_eq!(losses(&arena), (1, 0));
+
+    wait_for_zen(&mut arena, 1_000);
+    assert_eq!(piles(&arena), Vec::<u32>::new());
 }
 
 #[test]
@@ -185,6 +187,9 @@ fn a_world_that_grants_no_experience_loses_the_zen() {
     arena.turn(1_050);
 
     assert_eq!(losses(&arena), (1, 0));
+
+    wait_for_zen(&mut arena, 1_000);
+    assert_eq!(piles(&arena), Vec::<u32>::new());
 }
 
 fn stop_leveling_at(arena: &mut Arena, level: u16) {
@@ -240,8 +245,10 @@ fn a_zero_zen_rate_leaves_nothing_and_counts_no_loss() {
 
     answer_at(&mut arena, &mut worker, 1_050);
 
-    assert_eq!(piles(&arena), Vec::<u32>::new());
     assert_eq!(losses(&arena), (0, 0));
+
+    wait_for_zen(&mut arena, 1_000);
+    assert_eq!(piles(&arena), Vec::<u32>::new());
 }
 
 #[test]
@@ -385,9 +392,11 @@ fn a_death_whose_rule_fails_loses_its_zen_once() {
     answer_at(&mut arena, &mut worker, 1_050);
     arena.turn(1_500);
 
-    assert_eq!(piles(&arena), Vec::<u32>::new());
     assert_eq!(counts(&arena), (0, 1, 0));
     assert_eq!(losses(&arena), (1, 0));
+
+    wait_for_zen(&mut arena, 1_000);
+    assert_eq!(piles(&arena), Vec::<u32>::new());
 }
 
 #[test]
