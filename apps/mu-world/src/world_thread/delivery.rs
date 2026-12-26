@@ -217,6 +217,7 @@ fn addressee(fact: &Fact) -> Option<PlayerId> {
         Fact::MonsterKilled(_)
         | Fact::PlayerBlow { .. }
         | Fact::MonsterStrike { .. }
+        | Fact::SummonPlayerStrike { .. }
         | Fact::SummonStrike { .. }
         | Fact::ExperienceExpired(_) => None,
     }

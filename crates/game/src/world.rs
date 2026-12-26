@@ -330,6 +330,7 @@ impl World {
                 last_swing: None,
                 area: None,
                 held: None,
+                held_swing: None,
                 buffs: Buffs::default(),
                 progress: None,
                 stats: None,
@@ -366,6 +367,7 @@ impl World {
         character.walk = Walk::default();
         character.area = None;
         character.held = None;
+        character.held_swing = None;
         if *map_number != destination.map {
             character.departures = character.departures.wrapping_add(1);
         }
@@ -662,6 +664,7 @@ struct Player {
     area: Option<area::AreaWindow>,
     /// A skill accepted and waiting for its ammunition.
     held: Option<held::Held>,
+    held_swing: Option<held::HeldSwing>,
     buffs: Buffs,
     progress: Option<crate::experience::Progress>,
     stats: Option<Stats>,

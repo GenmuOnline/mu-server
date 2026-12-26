@@ -4,17 +4,12 @@ use std::time::Instant;
 
 use game::recovery::Vitals;
 use game::skills::SkillKey;
-use game::{
-    AreaBlow, AreaCast, AreaList, AreaOutcome, AttackJudges, Caster, Cell, Fact, MonsterTarget, PlayerId, World,
-};
+use game::{AreaBlow, AreaCast, AreaList, AreaOutcome, AttackJudges, Caster, Cell, Fact, PlayerId, Target, World};
 use tokio::sync::oneshot;
 
 use super::arming::{Arming, unless_held, wears_a_bow};
 use super::attack::{Actor, Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
-
-/// A number that names no monster, so a stale entry keeps its place in the list.
-const NOBODY: u16 = u16::MAX;
 
 /// What the client asks of an area skill.
 pub enum AreaOrder {
@@ -39,11 +34,11 @@ pub struct AreaRequest {
     pub received: Instant,
 }
 
-/// A request waiting for its turn, its listed numbers already bound to the monster lives they named.
+/// A request waiting for its turn, with each listed number already bound to a life.
 pub(super) struct QueuedArea {
     order: AreaOrder,
     arming: Arming,
-    listed: Vec<Option<MonsterTarget>>,
+    listed: Vec<Option<Target>>,
     pub(super) received: Instant,
 }
 
@@ -57,7 +52,7 @@ impl QueuedArea {
             AreaOrder::Announce { .. } => Vec::new(),
             AreaOrder::Hits { targets, .. } => targets
                 .iter()
-                .map(|&number| world.monster_at(request.player, number))
+                .map(|&number| world.target_at(request.player, number))
                 .collect(),
         };
         Self {
@@ -102,18 +97,14 @@ pub(super) fn resolve(world: &mut World, mut actor: Actor<'_>, queued: QueuedAre
             *actor.paid = Some(paid(&outcome, caster.vitals));
             outcome.blows
         }
-        AreaOrder::Hits {
-            skill: Some(skill),
-            targets,
-        } => {
-            let targets = still_named(world, actor.player, &targets, &queued.listed);
+        AreaOrder::Hits { skill: Some(skill), .. } => {
             let list = AreaList {
                 player: actor.player,
                 skill: &skill,
-                targets: &targets,
+                targets: &queued.listed,
                 now: actor.now,
             };
-            let result = world.area_hits(list, &caster, actor.dice, facts);
+            let result = world.area_hits(list, &caster, (actor.dice, actor.combatants), facts);
             result.inspect_err(report).unwrap_or_default()
         }
         AreaOrder::Announce { skill: None, .. } | AreaOrder::Hits { skill: None, .. } => return,
@@ -133,7 +124,7 @@ fn announce(
     let worn = actor.combat?.attributes().attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, received);
     let judges = AttackJudges {
-        combatants: &(),
+        combatants: actor.combatants,
         dice: &mut *actor.dice,
         pace: &mut paced,
     };
@@ -152,28 +143,18 @@ pub(super) fn release(world: &mut World, actor: Actor<'_>, facts: &mut Vec<Fact>
         return;
     };
     let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
-    let result = world.release(actor.player, (vitals, actor.now), actor.dice, facts);
+    let result = world.release(actor.player, (vitals, actor.now), (actor.dice, actor.combatants), facts);
     let Some(released) = result.inspect_err(report_cast).ok().flatten() else {
         return;
     };
-    *actor.paid = Some(Vitals {
-        mana: released.mana,
-        ag: released.ag,
-        ..vitals
-    });
+    if released.paid_skill {
+        *actor.paid = Some(Vitals {
+            mana: released.mana,
+            ag: released.ag,
+            ..vitals
+        });
+    }
     actor.struck.extend(released.blows.iter().filter_map(struck));
-}
-
-/// The numbers of a list, without those that no longer name the monster they did on arrival.
-fn still_named(world: &World, player: PlayerId, numbers: &[u16], bound: &[Option<MonsterTarget>]) -> Vec<u16> {
-    numbers
-        .iter()
-        .zip(bound)
-        .map(|(&number, &bound)| {
-            let same = bound.is_some() && world.monster_at(player, number) == bound;
-            if same { number } else { NOBODY }
-        })
-        .collect()
 }
 
 fn paid(outcome: &AreaOutcome, before: Vitals) -> Vitals {

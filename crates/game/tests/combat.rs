@@ -808,7 +808,7 @@ fn opponent(world: &mut World, at: Cell) -> PlayerId {
     };
     world
         .enter_indexed(arrival, 4800, &mut Vec::new())
-        .expect("opponent enters")
+        .unwrap_or_else(|error| panic!("opponent could not enter: {error:?}"))
 }
 
 fn versus_swing(
@@ -851,12 +851,14 @@ fn versus_swing(
 fn players_at((from, to): (Cell, Cell), terrain: &[(Cell, u8)]) -> (World, PlayerId, PlayerId, game::Target) {
     let mut world = world(15, terrain);
     world.set_versus_rules(Some(game::VersusRules {
-        minimum_level: NonZeroU16::new(6).unwrap(),
+        minimum_level: NonZeroU16::MIN.saturating_add(5),
         automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
     }));
     let player = enter(&mut world, "Attacker", from);
     let opponent = opponent(&mut world, to);
-    let target = world.target_at(player, 4800).expect("visible opponent");
+    let Some(target) = world.target_at(player, 4800) else {
+        panic!("the opponent must be visible");
+    };
     (world, player, opponent, target)
 }
 

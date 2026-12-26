@@ -7,7 +7,7 @@ use game::durability::Stroke;
 use game::recovery::Vitals;
 use game::skills::SkillKey;
 use game::{
-    AttackJudges, Attacker, Cast, CastOutcome, CastRefusal, Caster, Fact, MonsterTarget, PlayerId, PlayerTarget, World,
+    AttackJudges, Attacker, Cast, CastOutcome, CastRefusal, Caster, Fact, PlayerId, PlayerTarget, Target, World,
 };
 use protocol::Packet;
 use protocol::profiles::WriteError;
@@ -31,9 +31,9 @@ pub struct CastRequest {
     pub received: Instant,
 }
 
-/// A cast waiting for its turn, already bound to the monster life it named.
+/// A cast waiting for its turn, already bound to the life it named.
 pub(super) struct QueuedCast {
-    target: Option<MonsterTarget>,
+    target: Option<Target>,
     /// The player the same number named, whom only a support aims at.
     pub(super) receiver: Option<PlayerTarget>,
     pub(super) skill: Option<SkillKey>,
@@ -45,7 +45,7 @@ impl QueuedCast {
     /// Binds the object number now, so that whoever takes it while this waits is never aimed at.
     pub(super) fn admit(world: &World, request: CastRequest) -> Self {
         Self {
-            target: world.monster_at(request.player, request.target),
+            target: world.target_at(request.player, request.target),
             receiver: world.player_at(request.player, request.player_index, request.target),
             skill: request.skill,
             arming: Arming::bare(),
@@ -89,9 +89,18 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     let worn = attributes.attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, queued.received);
     // Read first: a killing blow removes the monster.
-    let defenses = (world.monster_defense(target), world.monster_magic_defense(target));
+    let defenses = match target {
+        Target::Monster(target) => (world.monster_defense(target), world.monster_magic_defense(target)),
+        Target::Player(target) => {
+            let defense = actor
+                .combatants
+                .defense(target.player)
+                .map(|value| value.defender.defense);
+            (defense, defense)
+        }
+    };
     let judges = AttackJudges {
-        combatants: &(),
+        combatants: actor.combatants,
         dice: actor.dice,
         pace: &mut paced,
     };

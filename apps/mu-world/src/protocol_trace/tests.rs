@@ -124,3 +124,19 @@ async fn an_idle_capture_finishes_at_its_deadline() {
     assert!(capture.status().contains("closed (time limit reached)"));
     assert!(!capture.running());
 }
+
+#[test]
+fn a_player_hit_is_recorded_as_an_object() {
+    use protocol::profiles::custom_1_02_09::game::AttackResult;
+
+    let packet = AttackResult {
+        key: 4800,
+        damage: 3,
+        kind: 0,
+    }
+    .write()
+    .unwrap();
+    let trace = super::message::outgoing(&packet).unwrap().row(0, "tx", "written");
+
+    assert!(trace.ends_with("\tAttackResult\tobject=4800 damage=3 kind=0\n"));
+}

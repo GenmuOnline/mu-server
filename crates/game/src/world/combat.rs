@@ -125,7 +125,7 @@ impl World {
             return self.attack_opponent(order, attacker, judges, facts);
         };
         let aim = self.admit_swing((order, target), attacker, judges.pace, facts)?;
-        self.point_summon(order.player, target);
+        self.point_summon(order.player, order.target);
         let mut outcome = resolve_hit(attacker, aim.defender, judges.dice)?;
         outcome.pace = aim.pace;
         let blow = Blow {
@@ -145,9 +145,20 @@ impl World {
         &mut self,
         order: AttackOrder,
         attacker: &Attacker,
-        judges: AttackJudges<'_>,
+        mut judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<AttackOutcome, AttackRefusal> {
+        let ((index, defense), pace) = self.admit_player_swing(order, attacker, &mut judges, facts)?;
+        self.resolve_player_swing(order, attacker, (index, defense, pace), (judges.dice, facts))
+    }
+
+    pub(super) fn admit_player_swing(
+        &mut self,
+        order: AttackOrder,
+        attacker: &Attacker,
+        judges: &mut AttackJudges<'_>,
+        facts: &mut Vec<Fact>,
+    ) -> Result<((u16, PlayerDefense), Pace), AttackRefusal> {
         let Target::Player(target) = order.target else {
             return Err(AttackRefusal::TargetDead);
         };
@@ -159,7 +170,7 @@ impl World {
             judges.combatants,
         );
         let (_, map) = self.map_of_player(order.player)?;
-        let (index, defense) = aim.inspect_err(|refusal| {
+        let aim = aim.inspect_err(|refusal| {
             if *refusal != AttackRefusal::TargetDead {
                 map.swing(order, facts);
             }
@@ -169,7 +180,21 @@ impl World {
             return Err(AttackRefusal::TooFast);
         }
         map.swing(order, facts);
-        let mut outcome = resolve_player_hit(attacker, defense, judges.dice)?;
+        Ok((aim, pace))
+    }
+
+    pub(super) fn resolve_player_swing(
+        &mut self,
+        order: AttackOrder,
+        attacker: &Attacker,
+        (index, defense, pace): (u16, PlayerDefense, Pace),
+        (dice, facts): (&mut dyn Dice, &mut Vec<Fact>),
+    ) -> Result<AttackOutcome, AttackRefusal> {
+        let Target::Player(target) = order.target else {
+            return Err(AttackRefusal::TargetDead);
+        };
+        self.point_summon(order.player, order.target);
+        let mut outcome = resolve_player_hit(attacker, (defense, self.buffs(target.player)), dice)?;
         outcome.pace = pace;
         player_blow(order.player, target, index, outcome.hit, facts);
         Ok(outcome)

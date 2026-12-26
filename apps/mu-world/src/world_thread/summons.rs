@@ -1,5 +1,7 @@
 //! An elf's summon as the thread drives it: the request, what is shown of it and the blows it lands.
 
+use game::PlayerCombatTarget;
+
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -83,7 +85,32 @@ pub(super) fn blows_in(facts: &[Fact]) -> Vec<(MonsterId, MonsterTarget)> {
         .collect()
 }
 
+pub(super) fn player_blows_in(facts: &[Fact]) -> Vec<(MonsterId, PlayerCombatTarget)> {
+    facts
+        .iter()
+        .filter_map(|fact| match *fact {
+            Fact::SummonPlayerStrike { summon, target } => Some((summon, target)),
+            _ => None,
+        })
+        .collect()
+}
+
 impl Simulation {
+    pub(super) fn land_summon_player_blows(&mut self, orders: Vec<(MonsterId, PlayerCombatTarget)>) {
+        for (summon, target) in orders {
+            let Some(level) = self.world.summoner(summon).and_then(|owner| self.level_of(owner)) else {
+                continue;
+            };
+            let combatants = super::versus::Fighters::new(&self.clients, self.parties.as_ref());
+            if let Some((owner, index, hit)) =
+                self.world
+                    .summon_player_strike((summon, target), (level, &combatants), &mut self.dice)
+            {
+                self.land_player_blow((owner, index), target.player, hit);
+            }
+        }
+    }
+
     /// Takes the owner's summon out at once: a return before the next pulse would keep it.
     pub(super) fn retire_summon(&mut self, owner: PlayerId) {
         let mut facts = Vec::new();

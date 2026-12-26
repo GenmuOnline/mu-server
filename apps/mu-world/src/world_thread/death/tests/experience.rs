@@ -80,3 +80,30 @@ async fn the_respawn_packet_shows_the_reduced_experience() {
     let field = hero.field_after(&[0xf3, 4], 12).await;
     assert_eq!(u64::from(u32::from_le_bytes(field)), AFTER_ONE_DEATH);
 }
+
+#[tokio::test]
+async fn a_player_blow_kills_a_detached_character_without_reward_or_loss() {
+    let mut arena = Arena::new().await;
+    let killer = arena.hero("Alice", 1).await;
+    let victim = arena.hero("Bobby", 2).await;
+    arena.sim.detach(victim.player).expect("the victim stays in the world");
+
+    arena.sim.land_player_blow(
+        (killer.player, 2),
+        victim.player,
+        game::Hit::Damaged {
+            amount: 500,
+            critical: false,
+            excellent: false,
+            ignored_defense: false,
+        },
+    );
+
+    assert_eq!(
+        victim.handle.inbox.pop().unwrap().cause,
+        DeathCause::Player(killer.player)
+    );
+    assert!(!victim.handle.inbox.owes_zen());
+    assert_eq!(experience(&mut arena, victim.player), Some(MIDWAY));
+    assert_eq!(experience(&mut arena, killer.player), Some(MIDWAY));
+}

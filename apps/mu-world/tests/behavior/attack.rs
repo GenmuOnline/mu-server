@@ -151,13 +151,17 @@ async fn an_attack_of_the_original_client_arrives_as_a4(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn another_player_cannot_be_attacked(pool: PgPool) {
+async fn another_player_takes_no_damage_when_pvp_is_off(pool: PgPool) {
     let mut fight = fight(&pool, "attack-a-player", false).await;
     fight
         .knight
         .client
         .send(attack(0xd7, fight.watcher.key, ACTION, EAST))
         .await;
+    assert_eq!(
+        fight.watcher.client.receive().await.as_bytes(),
+        swing_of(fight.knight.key)
+    );
     fight.watcher.client.expect_silence(Duration::from_millis(150)).await;
 
     fight

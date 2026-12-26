@@ -459,14 +459,18 @@ impl Field {
             shot: self.shot,
         };
         let skill = key(skill);
+        let targets: Vec<_> = targets
+            .iter()
+            .map(|&index| self.world.target_at(self.player, index))
+            .collect();
         let list = AreaList {
             player: self.player,
             skill: &skill,
-            targets,
+            targets: &targets,
             now: Duration::from_millis(millis),
         };
         self.world
-            .area_hits(list, &caster, dice, &mut self.told)
+            .area_hits(list, &caster, (dice, &()), &mut self.told)
             .expect("rollable damage")
     }
 
@@ -1125,7 +1129,7 @@ fn a_targeted_cast_with_an_empty_quiver_is_paid_and_hurts_nobody() {
     let cast = Cast {
         player: field.player,
         skill: &skill,
-        target,
+        target: game::Target::Monster(target),
         now: Duration::ZERO,
     };
     let (mut dice, mut pace) = (no_dice(), Verdict(Pace::OnTime));
@@ -1182,7 +1186,7 @@ fn a_targeted_cast_of_cometfall_opens_a_window_around_the_monster() {
     let cast = Cast {
         player: field.player,
         skill: &skill,
-        target,
+        target: game::Target::Monster(target),
         now: Duration::ZERO,
     };
     let (mut dice, mut pace) = (Max, Verdict(Pace::OnTime));
@@ -1219,7 +1223,7 @@ fn a_targeted_skill_without_a_list_leaves_the_window_alone() {
     let cast = Cast {
         player: field.player,
         skill: &skill,
-        target,
+        target: game::Target::Monster(target),
         now: Duration::ZERO,
     };
     let (mut dice, mut pace) = (Max, Verdict(Pace::OnTime));
@@ -1253,7 +1257,7 @@ fn a_targeted_skill_that_shoots_is_refused_without_a_bow() {
     let cast = Cast {
         player: field.player,
         skill: &skill,
-        target,
+        target: game::Target::Monster(target),
         now: Duration::ZERO,
     };
     let (mut dice, mut pace) = (no_dice(), Verdict(Pace::OnTime));
@@ -1356,7 +1360,7 @@ fn release(field: &mut Field, facts: &mut Vec<Fact>) -> Option<Released> {
     let order = (field.vitals, Duration::from_millis(100));
     field
         .world
-        .release(field.player, order, &mut no_dice(), facts)
+        .release(field.player, order, (&mut no_dice(), &()), facts)
         .expect("released")
 }
 
@@ -1415,7 +1419,7 @@ fn hold_shot(field: &mut Field, skill: &str, target: Option<u16>) {
             let cast = Cast {
                 player: field.player,
                 skill: &skill,
-                target: field.world.monster_at(field.player, index).expect("monster"),
+                target: game::Target::Monster(field.world.monster_at(field.player, index).expect("monster")),
                 now: Duration::ZERO,
             };
             let outcome = field.world.hold_cast(cast, &caster, judges, &mut Vec::new());
@@ -1455,7 +1459,9 @@ fn assert_dropped(field: &mut Field, skill: &str, index: u16, why: AttackRefusal
     let mut facts = Vec::new();
     let order = (field.vitals, Duration::from_millis(100));
 
-    let released = field.world.release(field.player, order, &mut no_dice(), &mut facts);
+    let released = field
+        .world
+        .release(field.player, order, (&mut no_dice(), &()), &mut facts);
 
     assert_eq!(released, Err(CastRefusal::Attack(why)));
     assert!(facts.is_empty(), "{facts:?}");

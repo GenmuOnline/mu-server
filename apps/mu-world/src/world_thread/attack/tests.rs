@@ -231,6 +231,7 @@ impl Duel {
             facing: Direction::South,
             received: self.attacks.epoch + Duration::from_millis(milliseconds),
             aimed: None,
+            hold: None,
             emptied: None,
         };
         Swing::admit(&self.world, &request)
@@ -871,7 +872,8 @@ fn a_life_that_ended_while_the_arrow_was_paid_is_not_replaced_by_the_next() {
         action: ACTION,
         facing: Direction::South,
         received: duel.attacks.epoch,
-        aimed,
+        aimed: aimed.map(game::Target::Monster),
+        hold: None,
         emptied: None,
     };
     let swing = Swing::admit(&duel.world, &request);

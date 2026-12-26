@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use game::ammunition::NoAmmunition;
+use game::ammunition::{NoAmmunition, Shot};
 use game::durability::Stroke;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClassRequirement, Requirements};
@@ -547,7 +547,7 @@ impl Duel {
         let cast = Cast {
             player: self.player,
             skill: &key,
-            target: self.target,
+            target: game::Target::Monster(self.target),
             now: Duration::from_millis(millis),
         };
         self.world.cast(
@@ -1235,4 +1235,248 @@ fn a_skill_given_by_a_worn_out_weapon_is_still_cast_and_paid() {
     let outcome = duel.cast(FALLING_SLASH, &mut weapon_hit()).expect("cast");
 
     assert_eq!(outcome.mana, Amount::from_units(51));
+}
+
+struct KnightOpponent;
+
+impl game::Combatants for KnightOpponent {
+    fn defense(&self, _: PlayerId) -> Option<game::PlayerDefense> {
+        Some(game::PlayerDefense {
+            level: 6,
+            defender: game::Defender {
+                evasion: 6,
+                defense: 3,
+                resistances: Default::default(),
+                running: Default::default(),
+            },
+            reduction: 0,
+        })
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        false
+    }
+}
+
+fn wizard_duel(targets: game::AutomaticAreaTargets) -> (Duel, game::Target) {
+    let mut duel = Duel::at(cell(112, 100), &[]);
+    duel.attacker.level = 6;
+    duel.attacker.attack_rating = 61;
+    duel.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: targets,
+    }));
+    let opponent = Arrival {
+        name: "Opponent".into(),
+        class: ClassKey("dark_knight".into()),
+        map: MAP,
+        cell: cell(101, 100),
+        facing: Direction::North,
+    };
+    duel.world
+        .enter_indexed(opponent, 4800, &mut Vec::new())
+        .expect("opponent enters");
+    let target = duel.world.target_at(duel.player, 4800).expect("visible opponent");
+    (duel, target)
+}
+
+#[test]
+fn energy_ball_hits_a_player_with_the_same_magic_formula() {
+    let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
+    let skill = skill_key(ENERGY_BALL);
+    let caster = Caster {
+        attacker: &duel.attacker,
+        wizardry: duel.wizardry,
+        energy: duel.energy,
+        vitals: duel.vitals,
+        book: &duel.book,
+        skills: &catalog(),
+        limits: AREA_LIMITS,
+        shot: Ok(None),
+    };
+    for (point, damage) in [(0, 3), (5, 8)] {
+        let request = Cast {
+            player: duel.player,
+            skill: &skill,
+            target,
+            now: Duration::ZERO,
+        };
+        let mut dice = Scripted::new([(61, 3), (1, 0), (6, point)]);
+        let mut facts = Vec::new();
+        let judges = AttackJudges {
+            dice: &mut dice,
+            pace: &mut Verdict(Pace::OnTime),
+            combatants: &KnightOpponent,
+        };
+        let result = duel.world.cast(request, &caster, judges, &mut facts).unwrap();
+        assert_eq!(result.attack.hit, hit_for(damage));
+        assert_eq!(result.mana, Amount::from_units(59));
+        assert!(
+            facts
+                .iter()
+                .any(|fact| matches!(fact, Fact::PlayerBlow { index: 4800, hit, .. } if *hit == hit_for(damage)))
+        );
+    }
+}
+
+#[test]
+fn a_refused_bow_skill_never_waits_for_an_arrow() {
+    let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
+    duel.world.set_versus_rules(None);
+    let skill = skill_key(BOW_SHOT);
+    let caster = Caster {
+        attacker: &duel.attacker,
+        wizardry: duel.wizardry,
+        energy: duel.energy,
+        vitals: duel.vitals,
+        book: &duel.book,
+        skills: &catalog(),
+        limits: AREA_LIMITS,
+        shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
+    };
+    let request = Cast {
+        player: duel.player,
+        skill: &skill,
+        target,
+        now: Duration::ZERO,
+    };
+    let mut pace = Verdict(Pace::OnTime);
+    let mut dice = Scripted::new([]);
+    let mut facts = Vec::new();
+    let judges = AttackJudges {
+        dice: &mut dice,
+        pace: &mut pace,
+        combatants: &KnightOpponent,
+    };
+
+    assert_eq!(
+        duel.world.hold_cast(request, &caster, judges, &mut facts),
+        Err(CastRefusal::Attack(AttackRefusal::PvpDisabled))
+    );
+    let released = duel
+        .world
+        .release(
+            duel.player,
+            (duel.vitals, Duration::ZERO),
+            (&mut dice, &KnightOpponent),
+            &mut facts,
+        )
+        .unwrap();
+    assert!(released.is_none());
+}
+
+#[test]
+fn a_listed_area_skill_uses_the_player_target_and_charges_only_the_announcement() {
+    let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
+    let spell = kind("evil_spirit", 9, 45, [90, 0], SkillTarget::Listed { radius: 8 });
+    let skill = spell.key.clone();
+    let mut skills = SkillCatalog::default();
+    skills.insert(spell).unwrap();
+    let mut book = SkillBook::new(20, BTreeSet::from([skill.clone()]));
+    assert_eq!(
+        book.restore(SkillPlace {
+            position: 0,
+            skill: skill.clone(),
+            level: 0
+        }),
+        Restored::Listed
+    );
+    let caster = Caster {
+        attacker: &duel.attacker,
+        wizardry: Some(Wizardry {
+            damage: DamageRange { min: 24, max: 55 },
+            ..ENERGY_30
+        }),
+        energy: 220,
+        vitals: Vitals::new(60, 100, 20),
+        book: &book,
+        skills: &skills,
+        limits: AREA_LIMITS,
+        shot: Ok(None),
+    };
+    let cast = AreaCast {
+        player: duel.player,
+        skill: &skill,
+        cell: cell(100, 100),
+        heading: 0,
+        now: Duration::ZERO,
+    };
+    let mut facts = Vec::new();
+    let mut empty = Scripted::new([]);
+    let judges = AttackJudges {
+        dice: &mut empty,
+        pace: &mut Verdict(Pace::OnTime),
+        combatants: &KnightOpponent,
+    };
+    let announcement = duel.world.cast_area(cast, &caster, judges, &mut facts).unwrap();
+    assert_eq!(announcement.mana, Amount::from_units(10));
+    assert!(announcement.blows.is_empty());
+
+    let list = game::AreaList {
+        player: duel.player,
+        skill: &skill,
+        targets: &[Some(target)],
+        now: Duration::from_millis(10),
+    };
+    let mut dice = Scripted::new([(61, 3), (1, 0), (54, 0)]);
+    let hits = duel
+        .world
+        .area_hits(list, &caster, (&mut dice, &KnightOpponent), &mut facts)
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].attack.hit, hit_for(66));
+}
+
+#[test]
+fn automatic_areas_select_players_only_when_the_policy_includes_them() {
+    use game::AutomaticAreaTargets::{MonstersAndPlayers, MonstersOnly};
+
+    let spell = kind("around", 9, 3, [1, 0], SkillTarget::Around { radius: 2 });
+    let skill = spell.key.clone();
+    let mut skills = SkillCatalog::default();
+    skills.insert(spell).unwrap();
+    let mut book = SkillBook::new(20, BTreeSet::from([skill.clone()]));
+    assert_eq!(
+        book.restore(SkillPlace {
+            position: 0,
+            skill: skill.clone(),
+            level: 0
+        }),
+        Restored::Listed
+    );
+
+    for (policy, rolls) in [
+        (MonstersOnly, Vec::new()),
+        (MonstersAndPlayers, vec![(61, 3), (1, 0), (6, 0)]),
+    ] {
+        let (mut duel, _) = wizard_duel(policy);
+        let caster = Caster {
+            attacker: &duel.attacker,
+            wizardry: duel.wizardry,
+            energy: duel.energy,
+            vitals: duel.vitals,
+            book: &book,
+            skills: &skills,
+            limits: AREA_LIMITS,
+            shot: Ok(None),
+        };
+        let cast = AreaCast {
+            player: duel.player,
+            skill: &skill,
+            cell: cell(100, 100),
+            heading: 0,
+            now: Duration::ZERO,
+        };
+        let mut dice = Scripted::new(rolls);
+        let judges = AttackJudges {
+            dice: &mut dice,
+            pace: &mut Verdict(Pace::OnTime),
+            combatants: &KnightOpponent,
+        };
+        let outcome = duel.world.cast_area(cast, &caster, judges, &mut Vec::new()).unwrap();
+
+        let indexes: Vec<_> = outcome.blows.iter().map(|blow| blow.index).collect();
+        let expected: &[u16] = if policy == MonstersOnly { &[] } else { &[4800] };
+        assert_eq!(indexes, expected);
+    }
 }

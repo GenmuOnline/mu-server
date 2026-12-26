@@ -1513,6 +1513,8 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::ExperienceGained { .. }
         | Fact::LeveledUp { .. }
         | Fact::SummonLife { .. }
+        | Fact::PlayerBlow { .. }
+        | Fact::SummonPlayerStrike { .. }
         | Fact::SummonStrike { .. } => {}
     }
 }

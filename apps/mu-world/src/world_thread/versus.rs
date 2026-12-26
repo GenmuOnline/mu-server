@@ -48,12 +48,12 @@ impl Combatants for Fighters<'_> {
 }
 
 impl Simulation {
-    pub(super) fn tell_movement(&mut self, facts: Vec<Fact>, payment: (PlayerId, Option<Vitals>, bool)) {
-        if !facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { .. })) {
-            return self.tell_movement_facts(facts, payment);
+    pub(super) fn tell_player_battle(&mut self, facts: Vec<Fact>, payment: (PlayerId, Option<Vitals>, bool)) {
+        let (player, paid, cost_first) = payment;
+        if cost_first {
+            self.tell_movement_facts(Vec::new(), payment);
         }
         let mut pending = Vec::new();
-        let mut payment = payment;
         for fact in facts {
             if let Fact::PlayerBlow {
                 attacker,
@@ -62,14 +62,13 @@ impl Simulation {
                 hit,
             } = fact
             {
-                self.tell_movement_facts(std::mem::take(&mut pending), payment);
-                payment.1 = None;
+                self.send_facts(std::mem::take(&mut pending), None);
                 self.land_player_blow((attacker, index), target.player, hit);
             } else {
                 pending.push(fact);
             }
         }
-        self.tell_movement_facts(pending, payment);
+        self.tell_movement_facts(pending, (player, paid.filter(|_| !cost_first), false));
     }
 
     fn tell_movement_facts(&self, facts: Vec<Fact>, payment: (PlayerId, Option<Vitals>, bool)) {
@@ -82,6 +81,17 @@ impl Simulation {
         tell(&mut deliveries, &self.world, facts, payment);
     }
 
+    fn barrier(&self, victim: PlayerId, amount: u32) -> super::combat::Softened {
+        let mana = self.combat_of(victim).zip(self.world.buffs(victim));
+        match mana.map(|(combat, buffs)| buffs.barrier(amount, combat.vitals().mana)) {
+            Some((amount, mana)) => super::combat::Softened {
+                amount,
+                mana: Some(mana),
+            },
+            None => super::combat::Softened { amount, mana: None },
+        }
+    }
+
     pub(super) fn land_player_blow(&mut self, (attacker, index): (PlayerId, u16), victim: PlayerId, hit: Hit) {
         if Fighters::new(&self.clients, self.parties.as_ref())
             .defense(victim)
@@ -91,7 +101,7 @@ impl Simulation {
         }
         let mut hit = hit;
         let softened = if let Hit::Damaged { amount, .. } = &mut hit {
-            let blow = self.soften(victim, *amount);
+            let blow = self.barrier(victim, *amount);
             *amount = blow.amount;
             Some(blow)
         } else {

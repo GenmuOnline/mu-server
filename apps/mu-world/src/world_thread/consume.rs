@@ -2,7 +2,7 @@
 
 use game::recovery::Potion;
 use game::skills::{SkillBook, SkillPlace};
-use game::{MonsterTarget, PlayerId};
+use game::{PlayerId, Target};
 use protocol::Packet;
 use tokio::sync::oneshot;
 
@@ -30,7 +30,7 @@ pub enum ConsumeRequest {
     Sight {
         player: PlayerId,
         number: u16,
-        reply: oneshot::Sender<MonsterTarget>,
+        reply: oneshot::Sender<Target>,
     },
     /// The unit is already gone from storage; `item` tells the client so.
     Drink {
@@ -110,7 +110,7 @@ impl WorldHandle {
     }
 
     /// Nothing unless that number is a living monster on the player's screen.
-    pub(crate) async fn sight(&self, player: PlayerId, number: u16) -> Option<MonsterTarget> {
+    pub(crate) async fn sight(&self, player: PlayerId, number: u16) -> Option<Target> {
         let (reply, answered) = oneshot::channel();
         let request = ConsumeRequest::Sight { player, number, reply };
         self.consume(request).ok()?;
@@ -127,7 +127,12 @@ impl Simulation {
                 reply,
             } => reply_if_present(reply, self.readiness(player, player_index)),
             ConsumeRequest::Sight { player, number, reply } => {
-                reply_if_present(reply, self.world.living_monster_in_view(player, number));
+                let target = match self.world.target_at(player, number) {
+                    Some(Target::Player(target)) => Some(Target::Player(target)),
+                    Some(Target::Monster(_)) => self.world.living_monster_in_view(player, number).map(Target::Monster),
+                    None => None,
+                };
+                reply_if_present(reply, target);
             }
             ConsumeRequest::Drink {
                 player,

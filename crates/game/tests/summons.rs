@@ -22,6 +22,7 @@ use game::{
     ProgressionRules, ShareMode, Spawn, SpawnFacing, Substitutions, SummonBlow, SummonOrder, SummonOutcome,
     SummonRefusal, SummonRules, SwingPace, Terrain, World,
 };
+use game::{AutomaticAreaTargets, Combatants, Defender, PlayerCombatTarget, PlayerDefense, Target, VersusRules};
 
 const MAP: MapNumber = MapNumber(0);
 const ELSEWHERE: MapNumber = MapNumber(3);
@@ -397,7 +398,7 @@ impl Arena {
         let cast = Cast {
             player: self.elf,
             skill: &held,
-            target: self.world.monster_at(self.elf, index).expect("installed"),
+            target: game::Target::Monster(self.world.monster_at(self.elf, index).expect("installed")),
             now: millis(self.now),
         };
         let judges = AttackJudges {
@@ -975,7 +976,7 @@ fn a_summon_skill_is_neither_cast_on_a_target_nor_announced_on_a_cell() {
     let cast = Cast {
         player: arena.elf,
         skill: &skill,
-        target: arena.world.monster_at(arena.elf, index).expect("installed"),
+        target: game::Target::Monster(arena.world.monster_at(arena.elf, index).expect("installed")),
         now: millis(0),
     };
     let announced = AreaCast {
@@ -1319,4 +1320,131 @@ fn a_dead_summon_leaves_nothing_and_never_returns() {
     arena.run(30_000);
     assert_eq!(arena.seen(summon), None);
     assert_eq!(arena.world.monster_sightings(arena.elf).len(), 1);
+}
+
+struct Opponent;
+impl Combatants for Opponent {
+    fn defense(&self, _: PlayerId) -> Option<PlayerDefense> {
+        Some(PlayerDefense {
+            level: 6,
+            defender: Defender {
+                evasion: 6,
+                defense: 3,
+                resistances: Default::default(),
+                running: Default::default(),
+            },
+            reduction: 0,
+        })
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        false
+    }
+}
+
+struct GoblinRolls(Vec<(u32, u32)>);
+impl Dice for GoblinRolls {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        let (expected, roll) = self.0.pop().expect("evidenced roll");
+        assert_eq!(sides.get(), expected);
+        roll
+    }
+}
+
+fn fighting_summon() -> (Arena, MonsterId, PlayerCombatTarget) {
+    let mut kinds = species();
+    kinds[0].min_damage = 9;
+    kinds[0].max_damage = 11;
+    kinds[0].accuracy = 15;
+    kinds[0].level = 3;
+    let mut arena = Arena::new(&[], &[], kinds);
+    let summon = arena.call();
+    let arrival = Arrival {
+        name: "Opponent".into(),
+        class: ClassKey("dark_knight".into()),
+        map: MAP,
+        cell: arena.seen(summon).expect("summon in view").cell,
+        facing: Direction::North,
+    };
+    arena
+        .world
+        .enter_indexed(arrival, 4800, &mut arena.facts)
+        .expect("opponent enters");
+    let target = arena.world.target_at(arena.elf, 4800).expect("visible opponent");
+    let Target::Player(named) = target else {
+        panic!("player target");
+    };
+
+    (arena, summon, named)
+}
+
+fn enable_pvp(arena: &mut Arena) {
+    arena.world.set_versus_rules(Some(VersusRules {
+        minimum_level: NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: AutomaticAreaTargets::MonstersOnly,
+    }));
+}
+
+#[test]
+fn a_summon_needs_pvp_and_an_owner_of_level_six_to_hit_a_player() {
+    let (mut arena, summon, named) = fighting_summon();
+    let mut empty = GoblinRolls(Vec::new());
+    assert_eq!(
+        arena
+            .world
+            .summon_player_strike((summon, named), (6, &Opponent), &mut empty),
+        None
+    );
+    enable_pvp(&mut arena);
+    assert_eq!(
+        arena
+            .world
+            .summon_player_strike((summon, named), (5, &Opponent), &mut empty),
+        None
+    );
+}
+
+#[test]
+fn a_summon_follows_its_owners_player_target_and_strikes_with_its_own_damage() {
+    let (mut arena, summon, named) = fighting_summon();
+    enable_pvp(&mut arena);
+    let target = Target::Player(named);
+    let order = AttackOrder {
+        player: arena.elf,
+        target,
+        action: 0x78,
+        facing: Direction::North,
+        now: Duration::ZERO,
+    };
+    let attacker = Attacker {
+        level: 6,
+        reach: 60,
+        ..elf()
+    };
+    arena
+        .world
+        .attack(
+            order,
+            &attacker,
+            AttackJudges {
+                dice: &mut Lowest,
+                pace: &mut Timing(Pace::OnTime),
+                combatants: &Opponent,
+            },
+            &mut arena.facts,
+        )
+        .unwrap();
+    arena.run(3_000);
+    assert!(arena.facts.iter().any(
+        |fact| matches!(fact, Fact::SummonPlayerStrike { summon: who, target } if *who == summon && *target == named)
+    ));
+    let mut dice = GoblinRolls(vec![(3, 0), (15, 3)]);
+    let (owner, index, hit) = arena
+        .world
+        .summon_player_strike((summon, named), (6, &Opponent), &mut dice)
+        .unwrap();
+
+    assert!(dice.0.is_empty());
+    assert_eq!((owner, index), (arena.elf, 4800));
+    assert!(matches!(hit, Hit::Damaged { amount: 6, .. }));
 }

@@ -6,14 +6,17 @@ use thiserror::Error;
 
 use super::area::stroke_of;
 use super::combat::{Aim, Blow};
-use super::{AttackJudges, AttackRefusal, ClassKey, Map, MonsterTarget, PlayerId, SupportRefusal, SwingPace, World};
+use super::versus::player_blow;
+use super::{AttackJudges, AttackRefusal, ClassKey, Map, PlayerId, SupportRefusal, SwingPace, World};
 use crate::ammunition::{NoAmmunition, Shot};
+use crate::combat::resolve_player_skill_hit;
 use crate::durability::Stroke;
 use crate::recovery::{Amount, Shortage, Vitals};
 use crate::skills::{AreaLimits, SkillAction, SkillBook, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
 use crate::{
     AttackOutcome, Attacker, CastTarget, Dice, Fact, Hit, Pace, SkillForce, Spell, Wizardry, resolve_skill_hit,
 };
+use crate::{Cell, Combatants, PlayerDefense, Target};
 
 pub(super) const TENTHS_PER_CELL: u8 = 10;
 
@@ -24,8 +27,8 @@ pub struct Cast<'a> {
     pub player: PlayerId,
     /// Skill the player asked for.
     pub skill: &'a SkillKey,
-    /// Targeted monster.
-    pub target: MonsterTarget,
+    /// Targeted life.
+    pub target: Target,
     /// Instant the skill is resolved.
     pub now: Duration,
 }
@@ -97,11 +100,39 @@ pub enum CastRefusal {
 
 /// A cast that passed every check and is paid for.
 pub(super) struct Admitted {
-    pub(super) aim: Aim,
+    pub(super) aim: CastAim,
     pub(super) force: SkillForce,
     pub(super) charge: Charge,
     /// Set for a skill whose targets the client then lists.
     radius: Option<u8>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CastAim {
+    Monster(Aim),
+    Player {
+        player: PlayerId,
+        index: u16,
+        center: Cell,
+        defense: PlayerDefense,
+    },
+}
+
+impl CastAim {
+    pub(super) fn index(self) -> u16 {
+        match self {
+            Self::Monster(aim) => aim.index,
+            Self::Player { index, .. } => index,
+        }
+    }
+
+    pub(super) fn for_wear(self, world: &World, target: Target, force: SkillForce) -> u32 {
+        match (self, target) {
+            (Self::Monster(_), Target::Monster(monster)) => world.blow_defense(monster, force),
+            (Self::Player { defense, .. }, _) => defense.defender.defense,
+            _ => 0,
+        }
+    }
 }
 
 /// The attack turn a cast asks for.
@@ -145,7 +176,7 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
-        let admitted = self.admit_cast(cast, caster, judges.pace)?;
+        let admitted = self.admit_cast(cast, caster, (judges.pace, judges.combatants))?;
         self.perform_cast(cast, admitted, caster.attacker, (judges.dice, facts))
     }
 
@@ -166,7 +197,11 @@ impl World {
         if let Some(radius) = radius {
             let listed = (charge.projectile != Projectile::Missing).then_some(radius);
             let (_, map) = self.map_of_player(cast.player)?;
-            map.open_on_target(cast.player, aim, (cast.skill, listed), cast.now);
+            let center = match aim {
+                CastAim::Monster(aim) => map.monsters.get(&aim.index).map(|monster| monster.cell),
+                CastAim::Player { center, .. } => Some(center),
+            };
+            map.open_on_target(cast.player, center, (cast.skill, listed), cast.now);
         }
         self.end_guard(cast.player);
         self.point_summon(cast.player, cast.target);
@@ -183,30 +218,80 @@ impl World {
                 pace: charge.pace,
                 ..AttackOutcome::missed(attacker)
             };
-            self.show_cast(cast, aim.index, &attack, facts);
+            self.show_cast(cast, aim.index(), &attack, facts);
             return Ok(outcome(attack));
         }
-        let mut attack = resolve_skill_hit(attacker, force, aim.defender, dice).map_err(AttackRefusal::from)?;
+        let mut attack = match aim {
+            CastAim::Monster(aim) => resolve_skill_hit(attacker, force, aim.defender, dice),
+            CastAim::Player { player, defense, .. } => {
+                resolve_player_skill_hit(attacker, force, (defense, self.buffs(player)), dice)
+            }
+        }
+        .map_err(AttackRefusal::from)?;
         attack.pace = charge.pace;
         // The original reports a missed blow before it echoes the skill.
         let missed = matches!(attack.hit, Hit::Missed);
         if !missed {
-            self.show_cast(cast, aim.index, &attack, facts);
+            self.show_cast(cast, aim.index(), &attack, facts);
         }
+        self.settle_cast(cast, aim, (attacker, &attack), facts)?;
+        if missed {
+            self.show_cast(cast, aim.index(), &attack, facts);
+        }
+        Ok(outcome(attack))
+    }
+
+    fn settle_cast(
+        &mut self,
+        cast: Cast<'_>,
+        aim: CastAim,
+        (attacker, attack): (&Attacker, &AttackOutcome),
+        facts: &mut Vec<Fact>,
+    ) -> Result<(), AttackRefusal> {
+        let index = aim.index();
+        let Target::Monster(target) = cast.target else {
+            if let Target::Player(target) = cast.target {
+                player_blow(cast.player, target, index, attack.hit, facts);
+            }
+            return Ok(());
+        };
         let blow = Blow {
             player: cast.player,
             level: attacker.level,
             share: attacker.share,
-            target: cast.target,
-            index: aim.index,
+            target,
+            index,
             now: cast.now,
             zen_bonus_percent: attacker.zen_bonus_percent,
         };
-        self.settle(blow, &attack, facts)?;
-        if missed {
-            self.show_cast(cast, aim.index, &attack, facts);
+        self.settle(blow, attack, facts)
+    }
+
+    pub(super) fn aim_cast(
+        &mut self,
+        cast: Cast<'_>,
+        level: u16,
+        reach: u8,
+        combatants: &dyn Combatants,
+    ) -> Result<CastAim, AttackRefusal> {
+        match cast.target {
+            Target::Monster(target) => {
+                let (at, aim) = self.aim_at(target)?;
+                let (number, map) = self.map_of_player(cast.player)?;
+                map.check_aim(number == at, cast.player, aim, reach)?;
+                Ok(CastAim::Monster(aim))
+            }
+            Target::Player(target) => {
+                let (index, defense) = self.check_opponent((cast.player, level), target, reach, combatants)?;
+                let (_, center) = self.where_is(target.player).ok_or(AttackRefusal::TargetDead)?;
+                Ok(CastAim::Player {
+                    player: target.player,
+                    index,
+                    center,
+                    defense,
+                })
+            }
         }
-        Ok(outcome(attack))
     }
 
     /// Checks target, skill, speed and resources in the order of the original, without using the dice.
@@ -214,23 +299,25 @@ impl World {
         &mut self,
         cast: Cast<'_>,
         caster: &Caster<'_>,
-        pace: &mut dyn SwingPace,
+        (pace, combatants): (&mut dyn SwingPace, &dyn Combatants),
     ) -> Result<Admitted, CastRefusal> {
-        if !caster.attacker.alive {
+        if !caster.attacker.alive || !self.can_fight(cast.player) {
             return Err(AttackRefusal::AttackerDead.into());
         }
-        let (at, aim) = self.aim_at(cast.target)?;
+        if let Target::Monster(target) = cast.target {
+            self.aim_at(target)?;
+        }
         let skill = caster.held(cast.skill)?;
         let (damage, radius) = match (skill.target, &skill.action) {
             (SkillTarget::Enemy, SkillAction::Damage(damage)) => (damage, None),
             (SkillTarget::EnemyThenListed { radius }, SkillAction::Damage(damage)) => (damage, Some(radius)),
             _ => return Err(CastRefusal::NotTargeted),
         };
-        let (number, map) = self.map_of_player(cast.player)?;
+        let reach = skill.range.saturating_mul(TENTHS_PER_CELL);
+        let aim = self.aim_cast(cast, caster.attacker.level, reach, combatants)?;
+        let (_, map) = self.map_of_player(cast.player)?;
         let force = caster.force(damage, map.class_for(cast.player, skill)?);
         caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
-        let reach = skill.range.saturating_mul(TENTHS_PER_CELL);
-        map.check_aim(number == at, cast.player, aim, reach)?;
         let turn = Turn {
             player: cast.player,
             now: cast.now,
@@ -262,7 +349,10 @@ impl World {
                 to,
                 who: cast.player,
                 skill: skill.clone(),
-                target: CastTarget::Monster(target),
+                target: match cast.target {
+                    Target::Monster(_) => CastTarget::Monster(target),
+                    Target::Player(player) => CastTarget::Player(player.player),
+                },
                 succeeded,
             });
         }

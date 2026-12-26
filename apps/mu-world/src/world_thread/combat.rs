@@ -74,7 +74,7 @@ impl Simulation {
         Some((armed, revision))
     }
 
-    fn combat_of(&self, player: PlayerId) -> Option<&PlayerCombat> {
+    pub(super) fn combat_of(&self, player: PlayerId) -> Option<&PlayerCombat> {
         self.clients.get(&player)?.combat.as_ref()
     }
 

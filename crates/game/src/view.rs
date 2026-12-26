@@ -282,6 +282,13 @@ pub enum Fact {
         /// From 0 to 100.
         percent: u8,
     },
+    /// A summon is ready to hit the player its owner targeted.
+    SummonPlayerStrike {
+        /// The striking summon.
+        summon: crate::MonsterId,
+        /// The life the owner targeted.
+        target: crate::PlayerCombatTarget,
+    },
     /// A summon ordered a blow, for the caller to land with what its owner is now.
     SummonStrike {
         /// The striking summon.

@@ -1608,6 +1608,7 @@ impl Simulation {
     /// The target is bound on arrival, before the turns that may replace the monster.
     fn queue_attack(&mut self, mut request: AttackRequest) {
         let mut swing = Swing::admit(&self.world, &request);
+        swing.hold = request.hold.take();
         if let Some(change) = request.emptied.take()
             && let Some((armed, revision)) = self.empty_hand(request.player, change)
         {
@@ -1937,7 +1938,9 @@ impl Simulation {
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
         let summon_blows = summons::blows_in(&facts);
+        let summon_player_blows = summons::player_blows_in(&facts);
         self.land_monster_blows(facts);
+        self.land_summon_player_blows(summon_player_blows);
         // After the monsters, so that a fallen owner's summon lands nothing.
         let felled = self.land_summon_blows(summon_blows);
         let moved = self.play_movements(felled, &mut lost_npcs);
@@ -1981,6 +1984,8 @@ impl Simulation {
 
     fn play_movements(&mut self, mut moved: Moved, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
         let shares = self.take_shares(&mut moved.jumps);
+        let (encoding, skills) = (self.limits.text_encoding, self.skills());
+        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
         // What the casts of a player's share have left, until it is kept.
         let mut purse: Option<(PlayerId, Vitals)> = None;
         for (player, movement) in shares {
@@ -1989,10 +1994,12 @@ impl Simulation {
                 && self.is_aid(queued)
             {
                 // A support tells and changes values at once, after what is queued and paid so far.
+                drop(deliveries);
                 moved.paid.extend(purse.take());
                 self.keep_payments(std::mem::take(&mut moved.paid));
                 let (facts, paid) = self.cast_aid(player, queued);
-                self.tell_movement(facts, (player, paid, false));
+                deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
+                tell(&mut deliveries, &self.world, facts, (player, paid, false));
                 continue;
             }
             let mut facts = Vec::new();
@@ -2018,9 +2025,13 @@ impl Simulation {
             moved.expired.extend(experience::expired_in(&facts));
             collect_npc_losses(&facts, lost_npcs);
             if facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { .. })) {
+                drop(deliveries);
                 self.keep_payments(std::mem::take(&mut moved.paid));
+                self.tell_player_battle(facts, (player, paid, cost_first));
+                deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
+            } else {
+                tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
             }
-            self.tell_movement(facts, (player, paid, cost_first));
             purse = paid.map(|left| (player, left)).or(purse);
         }
         moved.paid.extend(purse);

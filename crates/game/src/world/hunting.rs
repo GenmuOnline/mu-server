@@ -118,6 +118,7 @@ impl World {
                 player.life = player.life.wrapping_add(1);
                 player.area = None;
                 player.held = None;
+                player.held_swing = None;
                 player.buffs = Buffs::default();
                 player.departures = player.departures.wrapping_add(1);
             }
@@ -263,7 +264,7 @@ impl Map {
         };
         let fled = match quarry {
             Quarry::Player(player) => monster.hunt.refuge.fled(player, self.in_safety(player)),
-            Quarry::Monster(_) => false,
+            Quarry::Monster(_) | Quarry::Opponent(_) => false,
         };
         if fled {
             monster.hunt.mind.lose_target();
@@ -349,6 +350,7 @@ impl Map {
         }
         match victim {
             Quarry::Player(player) => turn.facts.push(Fact::MonsterStrike { monster: id, player }),
+            Quarry::Opponent(target) => turn.facts.push(Fact::SummonPlayerStrike { summon: id, target }),
             Quarry::Monster(victim) => turn.clashes.push((id, victim)),
         }
     }
@@ -481,6 +483,15 @@ impl Map {
     fn candidate(&self, quarry: Quarry) -> Option<Candidate> {
         match quarry {
             Quarry::Player(player) => self.player_candidate(player),
+            Quarry::Opponent(target) => {
+                let player = self.players.get(target.player)?;
+                if player.life != target.life {
+                    return None;
+                }
+                let mut candidate = self.player_candidate(target.player)?;
+                candidate.quarry = quarry;
+                Some(candidate)
+            }
             // Dead monsters are off the map.
             Quarry::Monster(id) => {
                 let found = self.monsters.values().find(|monster| monster.monster == id);
