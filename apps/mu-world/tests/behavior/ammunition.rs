@@ -142,19 +142,25 @@ async fn a_bow_without_arrows_does_nothing(pool: PgPool) {
     player.client.expect_silence(Duration::from_millis(300)).await;
 }
 
-async fn seed_versus_archer(pool: &PgPool, beside: [u8; 2]) {
+async fn seed_versus_archer(pool: &PgPool, beside: [u8; 2], (level, life): (i16, f32)) {
     seed_archer(pool, Some(2)).await;
     seed(pool, "Second", "Watcher", beside).await;
-    sqlx::query("UPDATE characters SET level = 6")
-        .execute(pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE characters SET level = CASE WHEN name = 'Watcher' THEN $1 ELSE 6 END,
+         agility = CASE WHEN name = 'Watcher' THEN 0 ELSE agility END,
+         current_health = CASE WHEN name = 'Watcher' THEN $2 ELSE current_health END",
+    )
+    .bind(level)
+    .bind(life)
+    .execute(pool)
+    .await
+    .unwrap();
     still_monster(pool).await;
 }
 
-async fn versus_archer(pool: &PgPool, pvp: bool) -> (Running, Player, Player) {
+async fn versus_archer(pool: &PgPool, pvp: bool, victim: (i16, f32)) -> (Running, Player, Player) {
     let beside = [OPEN_CELL[0], OPEN_CELL[1] + 1];
-    seed_versus_archer(pool, beside).await;
+    seed_versus_archer(pool, beside, victim).await;
     let running = start(pool, "shoot-player", "", |config| {
         config.replace("pvp = false", &format!("pvp = {pvp}"))
     })
@@ -170,7 +176,7 @@ async fn versus_archer(pool: &PgPool, pvp: bool) -> (Running, Player, Player) {
 
 #[sqlx::test]
 async fn an_arrow_refused_by_the_pvp_rule_stays_in_the_quiver(pool: PgPool) {
-    let (_running, mut archer, mut watcher) = versus_archer(&pool, false).await;
+    let (_running, mut archer, mut watcher) = versus_archer(&pool, false, (6, 110.0)).await;
 
     attack(&mut archer, watcher.key).await;
 
@@ -182,7 +188,7 @@ async fn an_arrow_refused_by_the_pvp_rule_stays_in_the_quiver(pool: PgPool) {
 
 #[sqlx::test]
 async fn an_arrow_admitted_against_a_player_is_spent_once(pool: PgPool) {
-    let (_running, mut archer, mut watcher) = versus_archer(&pool, true).await;
+    let (_running, mut archer, mut watcher) = versus_archer(&pool, true, (6, 110.0)).await;
 
     attack(&mut archer, watcher.key).await;
 
@@ -191,5 +197,55 @@ async fn an_arrow_admitted_against_a_player_is_spent_once(pool: PgPool) {
     assert_eq!(&result.as_bytes()[3..5], &watcher.key);
     let received = next(&mut watcher.client, 0xd7).await;
     assert_eq!(&received.as_bytes()[3..], &result.as_bytes()[3..]);
+    let damage = u16::from_be_bytes(result.as_bytes()[5..7].try_into().unwrap());
+    assert!(damage > 0);
+    let life = next(&mut watcher.client, 0x26).await;
+    assert_eq!(
+        u16::from_be_bytes(life.as_bytes()[4..6].try_into().unwrap()),
+        110 - damage
+    );
     assert_eq!(stored_arrows(&pool).await, Some(1));
+}
+
+#[sqlx::test]
+async fn an_arrow_cannot_hurt_a_level_five_target_or_leave_the_quiver(pool: PgPool) {
+    let (_running, mut archer, mut watcher) = versus_archer(&pool, true, (5, 110.0)).await;
+    attack(&mut archer, watcher.key).await;
+    assert_eq!(&next(&mut watcher.client, 0x18).await.as_bytes()[3..5], &archer.key);
+    archer.client.expect_silence(Duration::from_millis(150)).await;
+    assert_eq!(stored_arrows(&pool).await, Some(2));
+}
+
+#[sqlx::test]
+async fn an_arrow_cannot_hurt_a_party_member_or_leave_the_quiver(pool: PgPool) {
+    let (_running, mut archer, mut watcher) = versus_archer(&pool, true, (6, 110.0)).await;
+    archer
+        .client
+        .send(Packet::encrypted_short(0x40, &watcher.key).unwrap())
+        .await;
+    let invited = next(&mut watcher.client, 0x40).await;
+    assert_eq!(&invited.as_bytes()[3..5], &archer.key);
+    let [high, low] = archer.key;
+    watcher
+        .client
+        .send(Packet::encrypted_short(0x41, &[1, high, low]).unwrap())
+        .await;
+    next(&mut archer.client, 0x42).await;
+    attack(&mut archer, watcher.key).await;
+    assert_eq!(&next(&mut watcher.client, 0x18).await.as_bytes()[3..5], &archer.key);
+    archer.client.expect_silence(Duration::from_millis(150)).await;
+    assert_eq!(stored_arrows(&pool).await, Some(2));
+}
+
+#[sqlx::test]
+async fn an_arrow_can_kill_a_disconnected_player_during_grace(pool: PgPool) {
+    let (_running, mut archer, watcher) = versus_archer(&pool, true, (6, 1.0)).await;
+    let target = watcher.key;
+    drop(watcher);
+
+    attack(&mut archer, target).await;
+
+    assert_eq!(next_item(&mut archer).await, [0xc1, 6, 0x2a, ARROW_HAND, 1, 0]);
+    let death = next(&mut archer.client, 0x17).await;
+    assert_eq!(&death.as_bytes()[3..], &target);
 }
