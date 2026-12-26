@@ -205,6 +205,26 @@ impl Arena {
         self.world.walk(player, path, millis(self.now), &mut Vec::new());
     }
 
+    /// The next pulse with a swing: who saw it, the facing and, to realign, the attacker's cell.
+    fn next_swing(&mut self) -> Vec<(PlayerId, Direction, Option<Cell>)> {
+        for _ in 0..20 {
+            let seen: Vec<_> = self
+                .pulse()
+                .iter()
+                .filter_map(|fact| match *fact {
+                    Fact::MonsterAttacked {
+                        to, facing, align_at, ..
+                    } => Some((to, facing, align_at)),
+                    _ => None,
+                })
+                .collect();
+            if !seen.is_empty() {
+                return seen;
+            }
+        }
+        panic!("the monster never swung");
+    }
+
     /// The cells the monster stands on after each pulse up to `until`.
     fn trail(&mut self, viewer: PlayerId, until: u64) -> Vec<Cell> {
         let mut cells = Vec::new();
@@ -289,7 +309,9 @@ fn a_teleport_does_not_delay_a_monsters_strike() {
     let swing = Fact::MonsterAttacked {
         to: player,
         key,
+        number: 0,
         facing: Direction::East,
+        align_at: Some(DEN),
     };
     assert!(facts.contains(&swing), "{facts:?}");
 }
@@ -308,7 +330,9 @@ fn everyone_watching_sees_the_monster_turn_and_swing() {
         let swing = Fact::MonsterAttacked {
             to,
             key,
+            number: 0,
             facing: Direction::West,
+            align_at: Some(DEN),
         };
         assert!(facts.contains(&swing), "{to:?} did not see the swing: {facts:?}");
     }
@@ -318,6 +342,59 @@ fn everyone_watching_sees_the_monster_turn_and_swing() {
     };
     assert!(facts.contains(&order));
     assert_eq!(arena.world.monster_sightings(victim)[0].facing, 7);
+}
+
+#[test]
+fn a_monster_that_marched_tells_everyone_where_it_turns_to_strike() {
+    let ahead = Cell { x: 104, y: 100 };
+    let mut arena = Arena::new(&[]);
+    let victim = arena.enter("Alice", Cell { x: 105, y: 100 });
+    let witness = arena.enter("Bobby", Cell { x: 101, y: 108 });
+    let shown = |facing, align_at| [(victim, facing, align_at), (witness, facing, align_at)];
+    // Its first blow after marching realigns even though it arrived facing its quarry.
+    assert_eq!(arena.next_swing(), shown(Direction::East, Some(ahead)));
+    assert_eq!(arena.next_swing(), shown(Direction::East, None));
+    assert_eq!(arena.monster(victim).2, ahead);
+
+    arena.step_to(victim, Direction::NorthWest);
+
+    assert_eq!(arena.next_swing(), shown(Direction::North, Some(ahead)));
+    assert_eq!(arena.next_swing(), shown(Direction::North, None));
+    assert_eq!(arena.monster(victim).2, ahead);
+}
+
+#[test]
+fn somebody_who_arrives_mid_march_is_told_where_the_monster_strikes_from() {
+    let ahead = Cell { x: 104, y: 100 };
+    let mut arena = Arena::new(&[]);
+    let victim = arena.enter("Alice", Cell { x: 105, y: 100 });
+    for _ in 0..6 {
+        if arena.monster(victim).2 != DEN {
+            break;
+        }
+        arena.pulse();
+    }
+    let joined_at = arena.monster(victim).2;
+    assert!(joined_at != DEN && joined_at != ahead, "not mid march: {joined_at:?}");
+    let witness = arena.enter("Bobby", Cell { x: 101, y: 108 });
+    let shown = |align_at| {
+        [
+            (victim, Direction::East, align_at),
+            (witness, Direction::East, align_at),
+        ]
+    };
+
+    assert_eq!(arena.next_swing(), shown(Some(ahead)));
+    assert_eq!(arena.next_swing(), shown(None));
+}
+
+#[test]
+fn a_monster_faces_north_west_at_a_quarry_on_its_own_cell() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", DEN);
+
+    // It was born facing north west, so there is nothing to turn.
+    assert_eq!(arena.next_swing(), [(player, Direction::NorthWest, None)]);
 }
 
 #[test]

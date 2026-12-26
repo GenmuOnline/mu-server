@@ -79,7 +79,7 @@ fn result(key: u16, hit: Hit) -> AttackResult {
 
 #[cfg(test)]
 mod tests {
-    use game::Direction;
+    use game::{Cell, Direction};
 
     use super::*;
 
@@ -135,9 +135,61 @@ mod tests {
         let fact = Fact::MonsterAttacked {
             to: PlayerId::default(),
             key: 7,
+            number: 0,
             facing: Direction::East,
+            align_at: None,
         };
         assert_eq!(wires(&fact), [vec![0xc1, 7, 0x18, 0, 7, 3, 0x78]]);
+    }
+
+    #[test]
+    fn a_monster_to_realign_is_moved_onto_its_own_cell_before_it_swings() {
+        assert_eq!(
+            wires(&aligned_swing(0)),
+            [
+                vec![0xc1, 8, 0xd3, 0, 7, 104, 100, 0x10],
+                vec![0xc1, 7, 0x18, 0, 7, 1, 0x78],
+            ]
+        );
+    }
+
+    /// The client's memory of one monster: a walk left pending restores the direction of the last move.
+    #[test]
+    fn a_walk_the_client_finishes_late_leaves_the_monster_facing_its_swing() {
+        let marched_east = vec![0xc1, 8, 0xd3, 0, 7, 104, 100, 0x30];
+        let (mut remembered, mut shown) = (0, 0);
+        for wire in std::iter::once(marched_east).chain(wires(&aligned_swing(0))) {
+            match wire[2] {
+                0xd3 => remembered = wire[7] >> 4,
+                _ => shown = wire[5],
+            }
+        }
+        assert_eq!(shown, 1);
+
+        shown = remembered;
+
+        assert_eq!(shown, 1);
+    }
+
+    #[test]
+    fn a_monster_the_client_would_make_jump_is_only_shown_swinging() {
+        for number in [71, 74, 301] {
+            assert_eq!(
+                wires(&aligned_swing(number)),
+                [vec![0xc1, 7, 0x18, 0, 7, 1, 0x78]],
+                "monster {number}"
+            );
+        }
+    }
+
+    fn aligned_swing(number: u16) -> Fact {
+        Fact::MonsterAttacked {
+            to: PlayerId::default(),
+            key: 7,
+            number,
+            facing: Direction::North,
+            align_at: Some(Cell { x: 104, y: 100 }),
+        }
     }
 
     #[test]

@@ -59,8 +59,12 @@ pub enum Fact {
         to: PlayerId,
         /// Object number of the attacking monster.
         key: u16,
-        /// Direction the monster turned to.
+        /// Which monster it is, as the data numbers them.
+        number: u16,
+        /// Direction the monster swings in.
         facing: Direction,
+        /// Cell it stands on, given when clients may hold another facing: this swing turned it, or it marched.
+        align_at: Option<Cell>,
     },
     /// A monster's blow is due. It addresses no player: the game resolves it with `World::monster_strike`.
     MonsterStrike {

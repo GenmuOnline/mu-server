@@ -333,9 +333,15 @@ impl Map {
         };
         let facing = toward(sighting.cell, target);
         sighting.facing = facing.number();
-        let id = sighting.monster;
+        let (id, number) = (sighting.monster, sighting.number);
         for to in self.monster_watchers(key) {
-            turn.facts.push(Fact::MonsterAttacked { to, key, facing });
+            turn.facts.push(Fact::MonsterAttacked {
+                to,
+                key,
+                number,
+                facing,
+                align_at: None,
+            });
         }
         match victim {
             Quarry::Player(player) => turn.facts.push(Fact::MonsterStrike { monster: id, player }),
