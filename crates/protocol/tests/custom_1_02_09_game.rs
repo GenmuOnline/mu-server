@@ -2164,6 +2164,31 @@ fn party_life_example_2_writes_as_its_bytes() {
 }
 
 #[test]
+fn party_life_example_3_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x06, 0x44, 0x02, 0x0a, 0x15]).unwrap();
+    assert_eq!(
+        PartyLife::read(&packet),
+        Ok(Some(PartyLife {
+            members: vec![
+                PartyLifeMember { slot_and_life: 10 },
+                PartyLifeMember { slot_and_life: 21 }
+            ]
+        }))
+    );
+}
+
+#[test]
+fn party_life_example_3_writes_as_its_bytes() {
+    let value = PartyLife {
+        members: vec![
+            PartyLifeMember { slot_and_life: 10 },
+            PartyLifeMember { slot_and_life: 21 },
+        ],
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x44, 0x02, 0x0a, 0x15]);
+}
+
+#[test]
 fn party_list_request_example_1_reads_as_its_value() {
     let packet = packet_of(&[0xc1, 0x03, 0x42]).unwrap();
     assert_eq!(PartyListRequest::read(&packet), Ok(Some(PartyListRequest)));
