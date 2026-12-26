@@ -333,7 +333,7 @@ fn a_new_life_records_its_own_final_blow() {
 }
 
 #[test]
-fn every_viewer_hears_the_death_once_and_stops_seeing_the_monster() {
+fn every_viewer_hears_the_death_once_without_a_removal_that_would_cut_it_short() {
     let (mut world, player, monster) = duel(1);
     let (watcher, _) = enter(&mut world, cell(95, 100));
     let (distant, _) = enter(&mut world, cell(200, 200));
@@ -348,16 +348,7 @@ fn every_viewer_hears_the_death_once_and_stops_seeing_the_monster() {
                 matches!(fact, Fact::MonsterDied { to, .. } | Fact::MonstersDisappeared { to, .. } if *to == viewer)
             })
             .collect();
-        assert_eq!(
-            heard,
-            [
-                &Fact::MonsterDied { to: viewer, key },
-                &Fact::MonstersDisappeared {
-                    to: viewer,
-                    keys: vec![key]
-                },
-            ]
-        );
+        assert_eq!(heard, [&Fact::MonsterDied { to: viewer, key }]);
         assert!(world.monster_sightings(viewer).is_empty());
     }
     assert!(
@@ -378,13 +369,19 @@ fn a_death_frees_a_view_slot_for_a_monster_that_did_not_fit() {
     let (player, _) = enter(&mut world, HOME);
     let seen = world.monster_sightings(player);
     assert_eq!(seen.len(), 75);
-    let target = world.monster_at(player, seen[0].index).expect("alive");
+    let dead = seen[0].index;
+    let target = world.monster_at(player, dead).expect("alive");
     let facts = hit(&mut world, target, strike(player, 1), secs(1));
-    assert!(
-        facts
-            .iter()
-            .any(|fact| matches!(fact, Fact::MonstersAppeared { to, .. } if *to == player))
-    );
+    let [
+        Fact::MonsterKilled(_),
+        Fact::MonsterDied { key, .. },
+        Fact::MonstersAppeared { monsters, .. },
+    ] = &facts[..]
+    else {
+        panic!("{facts:?}");
+    };
+    let entered: Vec<_> = monsters.iter().map(|monster| monster.index).collect();
+    assert_eq!((*key, entered), (dead, vec![76]));
     assert_eq!(world.monster_sightings(player).len(), 75);
 }
 

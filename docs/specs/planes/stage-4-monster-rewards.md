@@ -2,7 +2,7 @@
 
 El [plan general de la etapa 4](2026-12-22-etapa-4-combate.md) ordena estas tareas junto con las de monstruos, combate, habilidades y grupos.
 
-**Estado del juego individual.** El mundo registra una baja por vida del monstruo. Al resolver la propuesta de MUna, entrega XP y coloca el Zen sorteado. Una baja con base 24, Zen ×2500 y sin bono de dinero deja 60.007 de Zen si sale el montón ordinario, aunque la XP que recibe el personaje esté limitada por su nivel. Ver el [recorrido desde el golpe hasta la recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs). Las listas de equipo siguen vacías hasta [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).
+**Estado del juego individual.** El mundo registra una baja por vida del monstruo. Al resolver la propuesta de MUna, entrega XP y coloca el Zen sorteado. Una baja con base 24, Zen ×2500 y sin bono de dinero deja [60.007 de Zen en el suelo](../evidencia/zen-en-el-suelo.md) si sale el montón ordinario, aunque la XP que recibe el personaje esté limitada por su nivel. Ver el [recorrido desde el golpe hasta la recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs). Las listas de equipo siguen vacías hasta [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).
 
 El servidor fija el contexto, el instante y la configuración al confirmar una muerte. Cada muerte tiene una sola resolución de XP y botín ordinario. La etapa 4 incorpora esas recompensas con tasas fijas configurables. La [etapa 5 de sistemas y eventos](../2026-12-15-servidor-rust-design.md#etapas) incorpora ventanas de tasas y condiciones de MUna.
 

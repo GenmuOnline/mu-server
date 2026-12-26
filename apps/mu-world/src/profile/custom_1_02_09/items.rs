@@ -47,8 +47,8 @@ pub fn inventory_bytes(item: Item<'_>) -> Result<[u8; 7], ItemWireError> {
 pub fn zen_floor_bytes(amount: u32) -> [u8; 7] {
     // The client reads 24 bits: a larger pile shows that much and still pays what it holds.
     let [_, high, middle, low] = amount.min(0x00ff_ffff).to_be_bytes();
-    // Item 15 of group 14.
-    [0xcf, high, middle, 0x80, low, 0, 0]
+    // Item 15 of group 14, in the converted entry the client reads; byte 5 carries the group.
+    [0x0f, high, middle, 0, low, 0xe0, 0]
 }
 
 fn legacy_item_bytes(item: Item<'_>) -> Result<[u8; 4], ItemWireError> {
