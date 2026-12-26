@@ -408,18 +408,20 @@ fn levels_are_checked_again_on_acceptance() {
 }
 
 #[test]
-fn a_member_who_leaves_leaves_a_gap_that_the_next_one_fills() {
-    let [leader, second, third, fourth] = players();
-    let mut parties = party_of([leader, second, third]);
-    let remaining = slots([Some(leader), None, Some(third)]);
+fn those_behind_a_leaver_move_up_and_the_next_one_joins_last() {
+    let [leader, second, third, fourth, fifth] = players();
+    let mut parties = party_of([leader, second, third, fourth]);
+    let remaining = slots([Some(leader), Some(third), Some(fourth)]);
 
     assert_eq!(parties.leave(second), Ok(Departure::Left { remaining }));
-    assert_eq!(parties.slots_of(third), Some(remaining));
+    for member in [leader, third, fourth] {
+        assert_eq!(parties.slots_of(member), Some(remaining));
+    }
     assert_eq!(parties.slots_of(second), None);
 
-    join(&mut parties, leader, fourth);
-    let filled = slots([Some(leader), Some(fourth), Some(third)]);
-    assert_eq!(parties.slots_of(leader), Some(filled));
+    join(&mut parties, leader, fifth);
+    let joined = slots([Some(leader), Some(third), Some(fourth), Some(fifth)]);
+    assert_eq!(parties.slots_of(leader), Some(joined));
 }
 
 #[test]
@@ -475,7 +477,7 @@ fn an_invitation_stays_open_while_the_party_goes_on() {
     parties.leave(second).unwrap();
 
     assert_eq!(parties.invitation_of(newcomer), Some(between(leader, newcomer)));
-    let joined = slots([Some(leader), Some(newcomer), Some(third)]);
+    let joined = slots([Some(leader), Some(third), Some(newcomer)]);
     assert_eq!(accept(&mut parties, leader, newcomer), Ok(Answered::Joined(joined)));
 }
 
@@ -483,9 +485,10 @@ fn an_invitation_stays_open_while_the_party_goes_on() {
 fn the_leader_can_expel_a_member() {
     let [leader, second, third] = players();
     let mut parties = party_of([leader, second, third]);
-    let remaining = slots([Some(leader), None, Some(third)]);
+    let remaining = slots([Some(leader), Some(third)]);
 
     assert_eq!(parties.expel(leader, second), Ok(Departure::Left { remaining }));
+    assert_eq!(parties.slots_of(third), Some(remaining));
     assert_eq!(parties.slots_of(second), None);
 }
 

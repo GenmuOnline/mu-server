@@ -214,19 +214,55 @@ async fn a_member_without_life_left_is_told_with_none() {
     assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x10])]);
 }
 
-#[tokio::test]
-async fn members_keep_their_places_after_another_leaves() {
-    let (mut stage, mut anna, bruno) = pair().await;
+/// Anna leads Bruno, Carla and Dario, in that order.
+async fn four() -> (Stage, Member, [Member; 3]) {
+    let (mut stage, anna, bruno) = pair().await;
     let carla = stage.join("Carla", THIRD, Cell { x: 143, y: 74 }).await;
+    let dario = stage.join("Dario", FOURTH, Cell { x: 140, y: 74 }).await;
     set_life(&mut stage.sim, &carla, 55.0, 110.0);
+    set_life(&mut stage.sim, &dario, 22.0, 110.0);
     form(&mut stage.sim, (&anna, LEADER), (&carla, THIRD));
-    let at = stage.sim.party_epoch;
-    let sim = &mut stage.sim;
-    sim.handle_party((bruno.player, GUEST, &bruno.outbox), PartyAction::Leave(1), at);
+    form(&mut stage.sim, (&anna, LEADER), (&dario, FOURTH));
+    (stage, anna, [bruno, carla, dario])
+}
 
-    sim.turn(SECOND);
+fn leave_place(sim: &mut Simulation, (member, index): (&Member, u16), place: u8) {
+    let at = sim.party_epoch;
+    let leave = PartyAction::Leave(place);
+    sim.handle_party((member.player, index, &member.outbox), leave, at);
+}
 
-    assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x25])]);
+#[tokio::test]
+async fn those_behind_a_leaver_move_up_a_place() {
+    let (mut stage, mut anna, [bruno, _carla, _dario]) = four().await;
+    leave_place(&mut stage.sim, (&bruno, GUEST), 1);
+
+    stage.sim.turn(SECOND);
+
+    assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x15, 0x22])]);
+}
+
+#[tokio::test]
+async fn a_newcomer_takes_the_last_place() {
+    let (mut stage, mut anna, [bruno, _carla, _dario]) = four().await;
+    leave_place(&mut stage.sim, (&bruno, GUEST), 1);
+    set_life(&mut stage.sim, &bruno, 55.0, 110.0);
+    form(&mut stage.sim, (&anna, LEADER), (&bruno, GUEST));
+
+    stage.sim.turn(SECOND);
+
+    assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x15, 0x22, 0x35])]);
+}
+
+#[tokio::test]
+async fn the_leader_expels_whoever_is_now_shown_in_a_place() {
+    let (mut stage, mut anna, [bruno, _carla, _dario]) = four().await;
+    leave_place(&mut stage.sim, (&bruno, GUEST), 1);
+    leave_place(&mut stage.sim, (&anna, LEADER), 1);
+
+    stage.sim.turn(SECOND);
+
+    assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x12])]);
 }
 
 #[tokio::test]
