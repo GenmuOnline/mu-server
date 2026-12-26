@@ -290,7 +290,7 @@ impl Map {
         match action {
             Action::Rest => self.idle_turn(key, monster, turn),
             Action::Hold | Action::KeepWalking => {}
-            Action::Strike(victim) => self.swing_at(key, victim, turn),
+            Action::Strike(victim) => self.swing_at(key, &mut monster.routine, victim, turn),
             Action::Chase(goal) | Action::Flee(goal) => {
                 self.set_off(key, &mut monster.routine, (goal, SafeGround::Avoided), turn);
             }
@@ -324,7 +324,7 @@ impl Map {
     }
 
     /// Turns to the victim, shows the swing and orders the blow.
-    fn swing_at(&mut self, key: u16, victim: Quarry, turn: &mut Turn<'_>) {
+    fn swing_at(&mut self, key: u16, routine: &mut Routine, victim: Quarry, turn: &mut Turn<'_>) {
         let Some(target) = self.candidate(victim).map(|victim| victim.cell) else {
             return;
         };
@@ -332,6 +332,9 @@ impl Map {
             return;
         };
         let facing = toward(sighting.cell, target);
+        // Somebody who saw it appear mid march holds another facing, even if this swing does not turn it.
+        let marched = std::mem::take(&mut routine.marched);
+        let align_at = (marched || sighting.facing != facing.number()).then_some(sighting.cell);
         sighting.facing = facing.number();
         let (id, number) = (sighting.monster, sighting.number);
         for to in self.monster_watchers(key) {
@@ -340,7 +343,7 @@ impl Map {
                 key,
                 number,
                 facing,
-                align_at: None,
+                align_at,
             });
         }
         match victim {
@@ -532,6 +535,8 @@ fn toward(from: Cell, to: Cell) -> Direction {
         (Greater, Greater) => Direction::SouthEast,
         (Equal, Greater) => Direction::South,
         (Less, Greater) => Direction::SouthWest,
-        (Less | Equal, Equal) => Direction::West,
+        (Less, Equal) => Direction::West,
+        // A quarry on its own cell gets direction zero, as in 1.02i.
+        (Equal, Equal) => Direction::NorthWest,
     }
 }

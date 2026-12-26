@@ -1,11 +1,11 @@
 //! What the client is told about a basic attack.
 
-use game::{Fact, Hit, PlayerId};
+use game::{Cell, Direction, Fact, Hit, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{ActionShown, AttackResult};
 
-use super::direction_byte;
+use super::{direction_byte, moved};
 
 const NORMAL: u8 = 0;
 const DEFENSE_IGNORED: u8 = 1;
@@ -14,6 +14,8 @@ const CRITICAL: u8 = 3;
 const MISSED: u8 = 4;
 /// The action 1.02i sends for any monster attack, once its hook has rewritten it.
 const MONSTER_SWING: u8 = 0x78;
+/// The client draws these with its jumping model, which leaps on any move, even onto its own cell.
+const JUMPING_MONSTERS: [u16; 3] = [71, 74, 301];
 
 /// The swing for observers or the result of a blow; any other fact gives nothing.
 pub(super) fn packets(
@@ -35,14 +37,16 @@ pub(super) fn packets(
             .into_iter()
             .collect(),
         Fact::AttackResult { target, hit, .. } => vec![result(target, hit).write()],
-        Fact::MonsterAttacked { key, facing, .. } => vec![
-            ActionShown {
-                key,
-                facing: direction_byte(facing),
-                action: MONSTER_SWING,
-            }
-            .write(),
-        ],
+        Fact::MonsterAttacked {
+            key,
+            number,
+            facing,
+            align_at,
+            ..
+        } => {
+            let align_at = align_at.filter(|_| !JUMPING_MONSTERS.contains(&number));
+            monster_swing(key, facing, align_at)
+        }
         // The blow is told to the victim alone, under their own object number.
         Fact::PlayerDamaged { to, hit } => appearance(to)
             .map(|(key, _)| result(key, hit).write())
@@ -50,6 +54,17 @@ pub(super) fn packets(
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// A walk the client has yet to finish ends facing its last move, so a realignment is also sent as one.
+fn monster_swing(key: u16, facing: Direction, align_at: Option<Cell>) -> Vec<Result<Packet, WriteError>> {
+    let align = align_at.and_then(|at| moved(Some(key), at, facing));
+    let swing = ActionShown {
+        key,
+        facing: direction_byte(facing),
+        action: MONSTER_SWING,
+    };
+    align.into_iter().chain([swing.write()]).collect()
 }
 
 fn result(key: u16, hit: Hit) -> AttackResult {
@@ -79,8 +94,6 @@ fn result(key: u16, hit: Hit) -> AttackResult {
 
 #[cfg(test)]
 mod tests {
-    use game::{Cell, Direction};
-
     use super::*;
 
     fn wire(hit: Hit) -> Vec<u8> {

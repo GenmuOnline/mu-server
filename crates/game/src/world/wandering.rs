@@ -95,6 +95,8 @@ pub(super) struct Routine {
     pub(super) path: VecDeque<Direction>,
     /// When the path was prepared or last walked.
     path_time: Duration,
+    /// Whether it has set off on a route since its last swing.
+    pub(super) marched: bool,
 }
 
 impl Routine {
@@ -111,6 +113,7 @@ impl Routine {
             wait: Duration::ZERO,
             path: VecDeque::new(),
             path_time: Duration::ZERO,
+            marched: false,
         }
     }
 
@@ -119,6 +122,7 @@ impl Routine {
         self.roaming.birthplace = birthplace;
         self.wait = Duration::ZERO;
         self.path.clear();
+        self.marched = false;
     }
 
     pub(super) fn birthplace(&self) -> Cell {
@@ -236,6 +240,7 @@ impl Map {
             .fold(at, |cell, &direction| cell.step(direction).unwrap_or(cell));
         routine.path = route.steps.into();
         routine.path_time = turn.now;
+        routine.marched = true;
         self.walking.insert(key);
         if let Some(monster) = self.monsters.get_mut(&key) {
             monster.target = target;
