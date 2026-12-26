@@ -13,6 +13,7 @@ lifetime_seconds = 60
 [loot.zen]
 priority_seconds = 0
 lifetime_seconds = 30
+drop_delay_milliseconds = 800 # Minimum time from death until the pile can appear.
 
 [loot.monsters] # The draws of the 1.02i; the item lists arrive with the equipment that can be worn.
 common_threshold = 70 # Over the ItemRate of the species, before the common chance rate.
