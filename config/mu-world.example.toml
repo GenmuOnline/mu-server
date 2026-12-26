@@ -10,6 +10,8 @@ generation = "../generations/season-1" # relative to this file
 game_profile = "repack-1.02i"    # selects the game rules in the generation's profiles/<name>.toml
 # content_settings = "season-1-settings.toml" # optional overrides, also relative to this file
 
+# In the content settings file, set refuse_full = true under [recovery] to keep a potion when its resource is full.
+
 # vip_profile = "vip.toml"       # optional [vip] catalog overrides, relative to this file
 
 # required_vip = "gold"         # optional package required for admission
