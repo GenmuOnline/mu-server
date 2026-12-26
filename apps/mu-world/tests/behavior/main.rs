@@ -39,6 +39,8 @@ mod monsters;
 #[cfg(test)]
 mod npc;
 #[cfg(test)]
+mod party;
+#[cfg(test)]
 mod potions;
 #[cfg(test)]
 mod presence;

@@ -1,0 +1,14 @@
+message   = "PartyListRequest"
+direction = "client-to-server"
+header    = "C1"
+code      = 0x42
+exact_length = true
+status    = "inferred"
+sent_when = "El cliente pide la lista del grupo. Viaja en claro."
+effect    = "El servidor responde con `PartyList`."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P33", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h:19-94 y Party.cpp:28-133", "GameServer 1.02i reconstruido (7253ea15), protocol.cpp:4286-4296"]
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 03 42"
+value  = {}

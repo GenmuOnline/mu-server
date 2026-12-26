@@ -30,6 +30,7 @@ mod loot;
 mod monster_strikes;
 mod monsters;
 mod movement;
+mod party;
 pub(crate) mod reload;
 mod relocation;
 pub(crate) mod shop;
@@ -56,6 +57,7 @@ pub use consume::{ConsumeRequest, Readiness};
 pub use death::DamageOutcome;
 use delivery::Deliveries;
 pub(crate) use experience::{Experience, ExperienceStats};
+use game::party::{Parties, PartyRules};
 use game::recovery::Vitals;
 use game::skills::SkillCatalog;
 pub use ground::{
@@ -64,6 +66,7 @@ pub use ground::{
 };
 pub(crate) use loot::MonsterLoot;
 use movement::{Movement, MovementSlots};
+pub use party::PartyAction;
 pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
@@ -181,6 +184,12 @@ pub enum ToWorld {
     },
     Ground(GroundCommand),
     Trade(TradeCommand),
+    Party {
+        player: PlayerId,
+        index: u16,
+        outbox: Outbox,
+        action: PartyAction,
+    },
     Npc(NpcRequest),
     Shop(ShopCommand),
     /// A revision that replaces the one in force at the start of the next turn.
@@ -269,6 +278,7 @@ impl ToWorld {
             Self::CombatValues { .. } => "combat values",
             Self::Ground(_) => "ground interaction",
             Self::Trade(_) => "trade",
+            Self::Party { .. } => "party",
             Self::Npc(_) => "npc interaction",
             Self::Shop(_) => "shop transaction",
             Self::Publish(_) => "rule publication",
@@ -602,6 +612,8 @@ pub(crate) struct Features {
     pub(crate) experience: Option<Experience>,
     /// Absent when the game profile declares no `[loot.monsters]`.
     pub(crate) monster_loot: Option<MonsterLoot>,
+    /// Absent when the game profile declares no `[party]`.
+    pub(crate) party: Option<PartyRules>,
 }
 
 pub(crate) fn spawn_world_with(
@@ -668,6 +680,8 @@ fn simulation(
         trades: game::trade::TradeBook::new(),
         trade_reservations: BTreeMap::new(),
         trade_invitations: BTreeMap::new(),
+        parties: features.party.map(Parties::new),
+        party_epoch: Instant::now(),
         next_ground_hold: 0,
         next_death: 0,
         pending: BTreeMap::new(),
@@ -1005,6 +1019,9 @@ struct Simulation {
     trades: game::trade::TradeBook<PlayerId, u128, TradeItemSnapshot>,
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
     trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
+    parties: Option<Parties>,
+    /// Where the time of the parties starts, read from the clock as each request is handled.
+    party_epoch: Instant,
     next_ground_hold: u64,
     next_death: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
@@ -1202,6 +1219,12 @@ impl Simulation {
             ToWorld::AddStatPoint(request) => self.handle_stat_point(request),
             ToWorld::Ground(command) => self.handle_ground(command),
             ToWorld::Trade(command) => self.handle_trade(command),
+            ToWorld::Party {
+                player,
+                index,
+                outbox,
+                action,
+            } => self.handle_party((player, index, &outbox), action, Instant::now()),
             ToWorld::Npc(request) => self.npc_command(request.player, request.player_index, request.command),
             ToWorld::Shop(ShopCommand::Reserve {
                 player,
@@ -1260,6 +1283,8 @@ impl Simulation {
     }
 
     fn handle_vault_message(&mut self, message: ToWorld) {
+        // A lapsed invitation keeps nobody busy, even before the next turn.
+        self.expire_party_invitations(Instant::now());
         match message {
             ToWorld::TalkToNpc {
                 player,
@@ -1307,9 +1332,9 @@ impl Simulation {
         }
     }
 
-    /// A trading or fallen player opens nothing.
+    /// A trading, fallen or party-invited player opens nothing.
     fn occupied(&self, player: PlayerId) -> bool {
-        self.trades.participants(player).is_some() || self.is_dead(player)
+        self.trades.participants(player).is_some() || self.is_dead(player) || self.party_pending(player)
     }
 
     fn has_open_vault(&self, player: PlayerId) -> bool {
@@ -1737,6 +1762,7 @@ impl Simulation {
 
     fn detach(&mut self, player: PlayerId) -> Option<bool> {
         self.cancel_trade(player);
+        self.cancel_party_invitation(player);
         self.clients.get_mut(&player)?.take_connection();
         self.world.set_connected(player, false);
         self.stop_walking(player);
@@ -1746,6 +1772,7 @@ impl Simulation {
 
     fn stop_for_exit(&mut self, player: PlayerId) -> Option<PlayerPosition> {
         self.cancel_trade(player);
+        self.cancel_party_invitation(player);
         // A character never leaves fallen: the saved position is the respawn one.
         self.stand_up(player, None);
         let client = self.clients.get_mut(&player)?;
@@ -1805,6 +1832,7 @@ impl Simulation {
         if client.fallen.is_some() {
             self.show_own_death(player);
         }
+        self.restore_party_list(player);
         self.send_facts(
             vec![
                 Fact::GroundAppeared {
@@ -1843,6 +1871,8 @@ impl Simulation {
     }
 
     fn finish_exit(&mut self, player: PlayerId, response: Packet, ended: oneshot::Sender<bool>) {
+        // The client has to hear that its party ended before it hears that it left.
+        self.quit_party(player);
         let connection = self.clients.get_mut(&player).and_then(Client::take_connection);
         // The connection receives its exit result before observers see it leave.
         let sent = connection.is_some_and(|connection| connection.outbox.push(response).is_ok());
@@ -1859,6 +1889,7 @@ impl Simulation {
 
     fn remove_player(&mut self, player: PlayerId) {
         self.cancel_trade(player);
+        self.quit_party(player);
         self.ground_holds.remove(&player);
         let mut facts = Vec::new();
         self.world.leave(player, &mut facts);
@@ -1893,6 +1924,7 @@ impl Simulation {
                 self.trade_result(players, 3);
             }
         }
+        self.expire_party_invitations(started);
         // Before anything that levels up, fights or recovers, so that an ended support counts no more.
         self.expire_aid(self.now);
         self.settle_experience();

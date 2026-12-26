@@ -1,0 +1,20 @@
+message   = "PartyRequest"
+direction = "client-to-server"
+header    = "C1"
+code      = 0x40
+exact_length = true
+encrypted = true
+status    = "inferred"
+sent_when = "Un jugador invita a otro a su grupo, desde el menú o con `/party`."
+effect    = "El servidor valida al destino por su clave y le manda la invitación, o responde con `PartyResult`."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P29", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h:19-94 y Party.cpp:28-133", "GameServer 1.02i reconstruido (7253ea15), protocol.cpp:4101-4204"]
+
+[[field]]
+at   = 3
+type = "u16-be"
+name = "target"
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 05 40 12 34"
+value  = { target = 0x1234 }

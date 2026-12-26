@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::PlayerId;
 use runtime::Outbox;
@@ -252,6 +252,7 @@ impl WorldHandle {
 
 impl Simulation {
     pub(super) fn handle_trade(&mut self, command: TradeCommand) {
+        self.expire_party_invitations(Instant::now());
         match command {
             command @ (TradeCommand::MoveOffered { .. }
             | TradeCommand::AddItem { .. }
@@ -475,7 +476,7 @@ impl Simulation {
         }
     }
 
-    fn trade_connection_matches(&self, player: PlayerId, index: u16, outbox: &Outbox) -> bool {
+    pub(super) fn trade_connection_matches(&self, player: PlayerId, index: u16, outbox: &Outbox) -> bool {
         self.clients.get(&player).is_some_and(|client| {
             matches!(&client.attachment, Attachment::Online(connection)
                 if connection.index == index && !connection.outbox.is_closed()
@@ -483,7 +484,7 @@ impl Simulation {
         })
     }
 
-    fn trade_busy(&self, player: PlayerId) -> bool {
+    pub(super) fn trade_busy(&self, player: PlayerId) -> bool {
         self.trades.participants(player).is_some()
             || self.clients.get(&player).is_some_and(|client| {
                 matches!(&client.attachment, Attachment::Online(connection) if connection.interaction.is_some())
@@ -491,9 +492,10 @@ impl Simulation {
     }
 
     fn reply_trade_busy(&self, player: PlayerId, peer: PlayerId, outbox: &Outbox) -> bool {
-        let result = if self.trade_busy(player) {
+        let busy = |player| self.trade_busy(player) || self.party_pending(player);
+        let result = if busy(player) {
             3
-        } else if self.trade_busy(peer) {
+        } else if busy(peer) {
             2
         } else {
             return false;
@@ -687,6 +689,8 @@ impl Simulation {
         if !self.available_for_trade(from, from_index)
             || !self.available_for_trade(to, to_index)
             || !self.nearby(from, to)
+            || self.party_pending(from)
+            || self.party_pending(to)
         {
             return false;
         }

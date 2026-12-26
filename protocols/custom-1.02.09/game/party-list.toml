@@ -1,0 +1,78 @@
+message   = "PartyList"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x42
+status    = "inferred"
+sent_when = "El cliente pidió la lista con `PartyListRequest` o el grupo cambió."
+effect    = "El cliente reemplaza la lista del grupo. `result` vale 0 sin grupo y 1 con grupo. Cada registro ocupa 24 bytes y `slot` es el lugar real del miembro, de 0 a 4."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P34", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h:19-94 y Party.cpp:28-133", "GameServer 1.02i reconstruido (7253ea15), gs_protocol.h:738-749 y protocol.cpp:4286-4378"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "result"
+
+[[field]]
+at   = 4
+type = "u8"
+name = "count"
+
+[[field]]
+at     = 5
+type   = "list"
+name   = "members"
+count  = "count"
+stride = 24
+
+  [[field.each]]
+  at         = 0
+  type       = "text"
+  name       = "name"
+  charset    = "client"
+  length     = 10
+  terminated = false
+
+  [[field.each]]
+  at   = 10
+  type = "u8"
+  name = "slot"
+
+  [[field.each]]
+  at   = 11
+  type = "u8"
+  name = "map"
+
+  [[field.each]]
+  at   = 12
+  type = "u8"
+  name = "x"
+
+  [[field.each]]
+  at   = 13
+  type = "u8"
+  name = "y"
+
+  [[field.each]]
+  at     = 14
+  type   = "hole"
+  length = 2
+
+  [[field.each]]
+  at   = 16
+  type = "u32-le"
+  name = "life"
+
+  [[field.each]]
+  at   = 20
+  type = "u32-le"
+  name = "maximum_life"
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 05 42 00 00"
+value  = { result = 0, members = [] }
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 35 42 01 02 41 6C 69 63 65 00 00 00 00 00 00 00 7D 6E 00 00 2C 01 00 00 90 01 00 00 42 6F 62 00 00 00 00 00 00 00 03 02 64 65 00 00 A0 86 01 00 A1 86 01 00"
+value  = { result = 1, members = [{ name = "Alice", slot = 0, map = 0, x = 125, y = 110, life = 300, maximum_life = 400 }, { name = "Bob", slot = 3, map = 2, x = 100, y = 101, life = 100000, maximum_life = 100001 }] }

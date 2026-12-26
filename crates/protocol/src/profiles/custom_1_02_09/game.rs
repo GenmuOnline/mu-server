@@ -1764,6 +1764,237 @@ fn read_objects_disappear_object(reader: &Reader, base: usize) -> Result<Objects
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyAnswer {
+    pub answer: u8,
+    pub inviter: u16,
+}
+
+impl PartyAnswer {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PartyAnswer", Kind::C3, 6, 0x41, None);
+        writer.u8(3, self.answer);
+        writer.u16_be(4, self.inviter);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x41, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "PartyAnswer", 6)?;
+        let answer = reader.u8(3);
+        let inviter = reader.u16_be(4);
+        Ok(Some(Self { answer, inviter }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyEnded;
+
+impl PartyEnded {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("PartyEnded", Kind::C1, 3, 0x43, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x43, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "PartyEnded", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyInvitation {
+    pub inviter: u16,
+}
+
+impl PartyInvitation {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PartyInvitation", Kind::C1, 5, 0x40, None);
+        writer.u16_be(3, self.inviter);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x40, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "PartyInvitation", 5)?;
+        let inviter = reader.u16_be(3);
+        Ok(Some(Self { inviter }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyLeave {
+    pub slot: u8,
+}
+
+impl PartyLeave {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PartyLeave", Kind::C1, 4, 0x43, None);
+        writer.u8(3, self.slot);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x43, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "PartyLeave", 4)?;
+        let slot = reader.u8(3);
+        Ok(Some(Self { slot }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyListRequest;
+
+impl PartyListRequest {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let writer = Writer::new("PartyListRequest", Kind::C1, 3, 0x42, None);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x42, None) {
+            return Ok(None);
+        }
+        let _reader = Reader::exact(packet, "PartyListRequest", 3)?;
+        Ok(Some(Self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyList {
+    pub result: u8,
+    pub members: Vec<PartyListMember>,
+}
+
+impl PartyList {
+    pub fn write(&self, client_encoding: TextEncoding) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PartyList", Kind::C1, 5 + self.members.len() * 24, 0x42, None);
+        writer.u8(3, self.result);
+        writer.u8(4, wire::count("PartyList", "members", self.members.len())?);
+        for (index, entry) in self.members.iter().enumerate() {
+            write_party_list_member(&mut writer, 5 + index * 24, entry, client_encoding)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet, client_encoding: TextEncoding) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x42, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "PartyList", 5)?;
+        let result = reader.u8(3);
+        let count = usize::from(reader.u8(4));
+        reader.check_list("members", count, 5, 24)?;
+        let members = (0..count)
+            .map(|index| read_party_list_member(&reader, 5 + index * 24, client_encoding))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { result, members }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyListMember {
+    pub name: String,
+    pub slot: u8,
+    pub map: u8,
+    pub x: u8,
+    pub y: u8,
+    pub life: u32,
+    pub maximum_life: u32,
+}
+
+fn write_party_list_member(
+    writer: &mut Writer,
+    base: usize,
+    entry: &PartyListMember,
+    client_encoding: TextEncoding,
+) -> Result<(), WriteError> {
+    writer.text(base, 10, "name", &writer.encode("name", &entry.name, client_encoding)?)?;
+    writer.u8(base + 10, entry.slot);
+    writer.u8(base + 11, entry.map);
+    writer.u8(base + 12, entry.x);
+    writer.u8(base + 13, entry.y);
+    writer.u32_le(base + 16, entry.life);
+    writer.u32_le(base + 20, entry.maximum_life);
+    Ok(())
+}
+
+fn read_party_list_member(
+    reader: &Reader,
+    base: usize,
+    client_encoding: TextEncoding,
+) -> Result<PartyListMember, ReadError> {
+    let name = reader.text(base, 10, "name", client_encoding)?;
+    let slot = reader.u8(base + 10);
+    let map = reader.u8(base + 11);
+    let x = reader.u8(base + 12);
+    let y = reader.u8(base + 13);
+    let life = reader.u32_le(base + 16);
+    let maximum_life = reader.u32_le(base + 20);
+    Ok(PartyListMember {
+        name,
+        slot,
+        map,
+        x,
+        y,
+        life,
+        maximum_life,
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyRequest {
+    pub target: u16,
+}
+
+impl PartyRequest {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PartyRequest", Kind::C3, 5, 0x40, None);
+        writer.u16_be(3, self.target);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C3, 0x40, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "PartyRequest", 5)?;
+        let target = reader.u16_be(3);
+        Ok(Some(Self { target }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyResult {
+    pub result: u8,
+}
+
+impl PartyResult {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PartyResult", Kind::C1, 4, 0x41, None);
+        writer.u8(3, self.result);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x41, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "PartyResult", 4)?;
+        let result = reader.u8(3);
+        Ok(Some(Self { result }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickUpItem {
     pub index: u16,
 }
@@ -2874,6 +3105,10 @@ pub enum ClientMessage {
     Keepalive(Keepalive),
     Login(Login),
     MoveItem(MoveItem),
+    PartyAnswer(PartyAnswer),
+    PartyLeave(PartyLeave),
+    PartyListRequest(PartyListRequest),
+    PartyRequest(PartyRequest),
     PickUpItem(PickUpItem),
     PingReply(PingReply),
     QuestStateRequest(QuestStateRequest),
@@ -2897,7 +3132,7 @@ pub enum ClientMessage {
 
 type ClientReader = fn(&Packet, TextEncoding) -> Result<Option<ClientMessage>, ReadError>;
 
-const CLIENT_READERS: [ClientReader; 36] = [
+const CLIENT_READERS: [ClientReader; 40] = [
     |packet, _| Ok(ActionRequest::read(packet)?.map(ClientMessage::ActionRequest)),
     |packet, _| Ok(AddStatPoint::read(packet)?.map(ClientMessage::AddStatPoint)),
     |packet, _| Ok(AreaSkillHits::read(packet)?.map(ClientMessage::AreaSkillHits)),
@@ -2920,6 +3155,10 @@ const CLIENT_READERS: [ClientReader; 36] = [
     |packet, _| Ok(Keepalive::read(packet)?.map(ClientMessage::Keepalive)),
     |packet, client_encoding| Ok(Login::read(packet, client_encoding)?.map(ClientMessage::Login)),
     |packet, _| Ok(MoveItem::read(packet)?.map(ClientMessage::MoveItem)),
+    |packet, _| Ok(PartyAnswer::read(packet)?.map(ClientMessage::PartyAnswer)),
+    |packet, _| Ok(PartyLeave::read(packet)?.map(ClientMessage::PartyLeave)),
+    |packet, _| Ok(PartyListRequest::read(packet)?.map(ClientMessage::PartyListRequest)),
+    |packet, _| Ok(PartyRequest::read(packet)?.map(ClientMessage::PartyRequest)),
     |packet, _| Ok(PickUpItem::read(packet)?.map(ClientMessage::PickUpItem)),
     |packet, _| Ok(PingReply::read(packet)?.map(ClientMessage::PingReply)),
     |packet, _| Ok(QuestStateRequest::read(packet)?.map(ClientMessage::QuestStateRequest)),

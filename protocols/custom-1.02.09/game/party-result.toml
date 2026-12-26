@@ -1,0 +1,19 @@
+message   = "PartyResult"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x41
+exact_length = true
+status    = "inferred"
+sent_when = "Una invitación o su respuesta no puede completarse."
+effect    = "El cliente muestra el motivo: 0 ocupado o vencido, 1 rechazo o invitaciones desactivadas, 2 sin cupo, 3 destino no disponible, 4 ya tiene grupo, 5 diferencia de nivel."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P32 y F72", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h:19-94 y Party.cpp:28-133", "GameServer 1.02i reconstruido (7253ea15), protocol.cpp:4113-4183 y 4221-4260"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "result"
+
+[[example]]
+source = "Ejemplo construido a mano; no es una captura."
+bytes  = "C1 04 41 05"
+value  = { result = 5 }
