@@ -443,7 +443,7 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Interfaz.** `GameRules.recovery` lleva los porcentajes e intervalos de vida, maná y AG de la evidencia. El mundo valida el uso y espera que se confirme el consumo antes de aplicar el efecto. La última unidad se destruye con `InventoryOperation::spend_last_unit`.
 
-**Pociones con el recurso lleno.** Emanuel decidió el 26 de diciembre de 2026 que `[recovery].refuse_full` sea un booleano. Cada capa puede fijarlo: primero la generación, después el perfil y al final los ajustes de contenido del mundo. Si ninguna lo declara, vale `false`. El perfil `repack-1.02i` lo declara apagado.
+**Pociones con el recurso lleno.** Emanuel decidió el 26 de diciembre de 2026 que `[recovery].refuse_full` sea un booleano. Cada capa puede fijarlo: primero la generación, después el perfil y al final los ajustes de contenido del mundo. Cuando se configura la recuperación, al menos una capa debe declarar la clave. El perfil `repack-1.02i` lo declara apagado.
 
 Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máximo total, y una de maná si el maná ya alcanzó el suyo. El pedido no inicia una operación de inventario ni gasta una unidad. La respuesta `26 FD` repite la vida de la lectura usada para decidir. Un golpe posterior a un rechazo puede obligar a pulsar otra vez. Si el recurso se llena después de la lectura, el pedido aceptado todavía puede gastar la unidad. El cliente puede reproducir el sonido al pulsar la tecla. Si se agrega una poción que restaura varios recursos, solo se rechazará cuando estén llenos todos los que restaure.
 
