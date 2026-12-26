@@ -199,6 +199,35 @@ fn a_heal_is_paid_and_shown_to_the_elf_and_those_who_see_her() {
     assert_eq!(facts, shown);
 }
 
+#[test]
+fn a_receiver_who_cannot_see_the_elf_is_still_told_the_cast_succeeded() {
+    let mut scene = Scene::new(105);
+    let caster_at = |map| Location {
+        map,
+        cell: Cell { x: 100, y: 100 },
+        facing: Direction::South,
+    };
+    scene
+        .world
+        .relocate(scene.elf, caster_at(AWAY), &mut Vec::new())
+        .expect("caster leaves");
+    for index in 3..=77 {
+        enter(&mut scene.world, index, 109);
+    }
+    scene
+        .world
+        .relocate(scene.elf, caster_at(MAP), &mut Vec::new())
+        .expect("caster returns");
+
+    assert!(!scene.world.player_observers(scene.elf).contains(&scene.friend));
+    let (outcome, facts) = scene.cast(scene.aim(2), &mut Turns(1));
+    outcome.expect("accepted");
+    assert_eq!(
+        facts,
+        [scene.elf, scene.friend].map(|to| shown(to, scene.elf, scene.friend))
+    );
+}
+
 /// The refused cast shows nothing and leaves the only attack turn for the next one.
 fn assert_refused_without_cost(scene: &mut Scene, target: PlayerTarget, refusal: CastRefusal) {
     let mut turns = Turns(1);
