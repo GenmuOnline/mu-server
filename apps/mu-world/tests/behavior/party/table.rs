@@ -224,14 +224,23 @@ pub(super) fn list_of(members: &[(u8, Who)]) -> Vec<u8> {
 
 /// The list of knights with 110 life out of the maximum given for each.
 pub(super) fn list_with_maximums(members: &[(u8, Who, u32)]) -> Vec<u8> {
+    let members: Vec<_> = members
+        .iter()
+        .map(|&(place, person, maximum)| (place, person, 110, maximum))
+        .collect();
+    list_with_life(&members)
+}
+
+/// The list of knights with the current and maximum life given for each.
+pub(super) fn list_with_life(members: &[(u8, Who, u32, u32)]) -> Vec<u8> {
     let count = u8::try_from(members.len()).unwrap();
     let mut list = vec![0xc1, 5 + 24 * count, 0x42, u8::from(count > 0), count];
-    for &(place, person, maximum) in members {
+    for &(place, person, current, maximum) in members {
         let mut name = [0; 10];
         name[..person.name.len()].copy_from_slice(person.name.as_bytes());
         list.extend(name);
         list.extend([place, 0, person.cell[0], person.cell[1], 0, 0]);
-        list.extend(110_u32.to_le_bytes());
+        list.extend(current.to_le_bytes());
         list.extend(maximum.to_le_bytes());
     }
     list
