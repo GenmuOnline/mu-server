@@ -989,7 +989,7 @@ impl Connection {
 struct Moved {
     struck: Vec<(PlayerId, Struck)>,
     closed_interactions: Vec<PlayerId>,
-    kills: Vec<game::Kill>,
+    deaths: Vec<experience::ConfirmedDeath>,
     expired: Vec<Fact>,
     paid: Vec<(PlayerId, Vitals)>,
     jumps: Vec<(PlayerId, Jump)>,
@@ -1950,9 +1950,10 @@ impl Simulation {
             self.teleport(player, jump);
         }
         self.count_expired_experience(&moved.expired);
-        self.request_experience(moved.kills);
+        self.offer_experience(moved.deaths);
         self.drop_zen();
         self.release_exits();
+        self.show_party_life();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
         self.completion.send_replace((finished, Some(finished - started)));
@@ -2015,7 +2016,7 @@ impl Simulation {
                 .closed_interactions
                 .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
             moved.struck.extend(struck.into_iter().map(|struck| (player, struck)));
-            moved.kills.extend(experience::kills_in(&facts));
+            moved.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
             moved.expired.extend(experience::expired_in(&facts));
             collect_npc_losses(&facts, lost_npcs);
             tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));

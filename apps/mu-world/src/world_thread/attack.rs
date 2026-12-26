@@ -339,7 +339,7 @@ pub(super) fn attacker(life: f32, attributes: &CombatAttributes, reach: AttackRe
         level: attributes.level,
         attack_rating: attributes.attack_rating,
         reach: reach.of(attributes.reach),
-        // Parties do not exist yet, so every kill is divided by damage.
+        // Provisional: the division is decided when the death is confirmed.
         share: ShareMode::Individual,
         spellcasting: None,
         substitutions: attributes.substitutions,

@@ -103,14 +103,14 @@ impl Simulation {
                 summon,
                 target,
                 level,
-                // Parties do not exist yet, so every kill is divided by damage.
+                // Provisional: the division is decided when the death is confirmed.
                 mode: ShareMode::Individual,
                 now: self.now,
             };
             self.world.summon_strike(blow, &mut self.dice, &mut facts);
         }
         let mut felled = Moved::default();
-        felled.kills.extend(experience::kills_in(&facts));
+        felled.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
         felled.expired.extend(experience::expired_in(&facts));
         self.send_facts(facts, None);
         felled

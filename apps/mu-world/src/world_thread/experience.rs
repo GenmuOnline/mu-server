@@ -21,10 +21,13 @@ use crate::monster_experience::{
     spawn_worker,
 };
 
+mod capture;
 #[cfg(test)]
 mod load;
 #[cfg(test)]
 mod tests;
+
+pub(super) use capture::ConfirmedDeath;
 
 /// Why a kill was closed without experience.
 #[derive(Debug, Error)]
@@ -98,7 +101,7 @@ struct Pending {
     kill: Kill,
     /// The revision this death is judged with.
     rule: Arc<MonsterExperienceRule>,
-    /// Level and bonus of each contributor as they were at the death.
+    /// Level and bonus of who may be paid, as they were at the death.
     recipients: Vec<Recipient>,
     /// Drawn at the death, priced with the proposal.
     zen: Option<ZenDraw>,
@@ -197,8 +200,9 @@ impl Experience {
         self.stats.proposals += 1;
         #[cfg(test)]
         self.note(proposal.kill, Step::Accepted);
+        let party = players_of(&pending.recipients);
         let answer = ExperienceAnswer {
-            party: &[],
+            party: &party,
             proposal: &proposal,
             recipients: &pending.recipients,
         };
@@ -219,8 +223,8 @@ impl Experience {
 
     /// The players a reply read now could pay.
     fn awaited_players(&self) -> Vec<PlayerId> {
-        let recipients = self.pending.values().flat_map(|pending| &pending.recipients);
-        recipients.map(|recipient| recipient.player).collect()
+        let waiting = self.pending.values();
+        waiting.flat_map(|pending| players_of(&pending.recipients)).collect()
     }
 
     pub(super) fn owes(&self, player: PlayerId) -> bool {
@@ -243,17 +247,16 @@ impl Experience {
         }
     }
 
-    fn request(
-        &mut self,
-        world: &mut World,
-        (kill, zen): (Kill, Option<ZenDraw>),
-        (people, recipients): (Vec<Participant>, Vec<Recipient>),
-    ) {
+    fn request(&mut self, world: &mut World, (death, zen): (ConfirmedDeath, Option<ZenDraw>)) {
+        let ConfirmedDeath {
+            kill,
+            people,
+            recipients,
+        } = death;
         if !world.awaits_experience(kill.id) {
             return self.close(&kill, zen, &Cause::Crowded);
         }
-        // No party exists yet, so none of its members is eligible.
-        let request = match ExperienceRequest::new(&kill, &people, &[]) {
+        let request = match ExperienceRequest::new(&kill, &people, &players_of(&recipients)) {
             Ok(request) => request,
             Err(error) => return self.give_up(world, &kill, zen, &error.into()),
         };
@@ -308,6 +311,11 @@ impl Experience {
             ..self.stats
         }
     }
+}
+
+// In a party death these are the eligible members; an individual one ignores them.
+fn players_of(recipients: &[Recipient]) -> Vec<PlayerId> {
+    recipients.iter().map(|recipient| recipient.player).collect()
 }
 
 /// The deaths that stopped waiting while a new one was taken in.
@@ -388,23 +396,24 @@ impl Simulation {
         }
     }
 
-    /// Called in the turn of the death, while its contributors are still as they were.
-    pub(super) fn request_experience(&mut self, kills: Vec<Kill>) {
+    /// Draws the Zen of each death and asks for its experience.
+    pub(super) fn offer_experience(&mut self, deaths: Vec<ConfirmedDeath>) {
         #[cfg(test)]
-        let kills = self.with_injected(kills);
-        for kill in kills {
-            let contributors = kill.contributions.iter().map(|contribution| contribution.player);
-            let people: Vec<_> = contributors
-                .clone()
-                .filter_map(|player| self.participant(player))
-                .collect();
-            let recipients: Vec<_> = contributors.filter_map(|player| self.recipient(player)).collect();
-            let zen = self.draw_zen(&kill);
+        let deaths = self.with_injected(deaths);
+        for death in deaths {
+            let zen = self.draw_zen(&death.kill);
             match (&mut self.experience, zen) {
-                (Some(experience), zen) => experience.request(&mut self.world, (kill, zen), (people, recipients)),
+                (Some(experience), zen) => experience.request(&mut self.world, (death, zen)),
                 (None, zen) => self.go_without_experience(zen),
             }
         }
+    }
+
+    /// For deaths a test confirms by hand, outside a turn.
+    #[cfg(test)]
+    pub(super) fn request_experience(&mut self, kills: Vec<Kill>) {
+        let deaths = self.confirm_deaths(kills);
+        self.offer_experience(deaths);
     }
 
     // No worker keeps the count, so the published figures do.
@@ -418,11 +427,12 @@ impl Simulation {
     }
 
     #[cfg(test)]
-    fn with_injected(&mut self, mut kills: Vec<Kill>) -> Vec<Kill> {
+    fn with_injected(&mut self, mut deaths: Vec<ConfirmedDeath>) -> Vec<ConfirmedDeath> {
         if let Some(experience) = &mut self.experience {
-            kills.append(&mut experience.injected);
+            let injected = std::mem::take(&mut experience.injected);
+            deaths.extend(self.confirm_deaths(injected));
         }
-        kills
+        deaths
     }
 
     pub(super) fn publish_experience(&self) {

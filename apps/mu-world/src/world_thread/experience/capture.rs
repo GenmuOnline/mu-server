@@ -1,0 +1,59 @@
+//! What one death fixes at the instant of its lethal blow.
+
+use game::party::Parties;
+use game::{Kill, PlayerId, Recipient, ShareMode};
+
+use crate::monster_experience::Participant;
+use crate::world_thread::{Attachment, Simulation};
+
+/// A death with what its experience is judged with, never read again from the world.
+pub(in crate::world_thread) struct ConfirmedDeath {
+    /// Its mode is the finisher's at the blow.
+    pub(super) kill: Kill,
+    /// Contributors and eligible members, as the rule is lent them.
+    pub(super) people: Vec<Participant>,
+    /// Who may be paid: the eligible members of a party death, else the contributors.
+    pub(super) recipients: Vec<Recipient>,
+}
+
+impl Simulation {
+    /// To be called before anything else moves, so that places are those of the blow.
+    pub(in crate::world_thread) fn confirm_deaths(&self, kills: impl IntoIterator<Item = Kill>) -> Vec<ConfirmedDeath> {
+        kills.into_iter().map(|kill| self.confirm_death(kill)).collect()
+    }
+
+    fn confirm_death(&self, mut kill: Kill) -> ConfirmedDeath {
+        let parties = self.parties.as_ref();
+        let party = parties.and_then(|parties| Some((parties, parties.slots_of(kill.finisher.player)?)));
+        let contributors: Vec<_> = kill.contributions.iter().map(|entry| entry.player).collect();
+        let (mode, paid) = match party {
+            Some((parties, slots)) => {
+                let members = slots.into_iter().flatten();
+                let eligible = members.filter(|&member| self.shares_in(parties, member, &kill));
+                (ShareMode::Party, eligible.collect())
+            }
+            None => (ShareMode::Individual, contributors.clone()),
+        };
+        kill.mode = mode;
+        let outsiders = paid.iter().filter(|player| !contributors.contains(player));
+        let lent = contributors.iter().chain(outsiders);
+        ConfirmedDeath {
+            people: lent.filter_map(|&player| self.participant(player)).collect(),
+            recipients: paid.iter().filter_map(|&player| self.recipient(player)).collect(),
+            kill,
+        }
+    }
+
+    /// Online, dead or alive, near enough to the monster and with a character to pay.
+    fn shares_in(&self, parties: &Parties, member: PlayerId, kill: &Kill) -> bool {
+        let online = matches!(
+            self.clients.get(&member).map(|client| &client.attachment),
+            Some(Attachment::Online(connection)) if !connection.outbox.is_closed()
+        );
+        let near = self
+            .world
+            .where_is(member)
+            .is_some_and(|(map, cell)| map == kill.map && parties.in_experience_range(cell, kill.cell));
+        online && near && self.level_of(member).is_some()
+    }
+}
