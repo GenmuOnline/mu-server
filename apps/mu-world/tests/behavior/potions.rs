@@ -108,6 +108,73 @@ async fn a_mana_potion_tells_the_new_mana_at_once(pool: PgPool) {
     assert_eq!(next_item_or_life(&mut player).await, [0xc1, 6, 0x2a, FIRST_CELL, 1, 1]);
 }
 
+async fn refusing_full(pool: &PgPool, label: &str) -> (Running, Player) {
+    let generation = Generation::copy(label);
+    generation.write(
+        "refuse-full.toml",
+        &format!("[recovery]\nrefuse_full = true\n{}", crate::support::DELAYED_RESOURCES),
+    );
+    let settings = generation.path("refuse-full.toml");
+    let running = start(pool, label, "", |config| {
+        config.replacen(
+            "[world]",
+            &format!("[world]\ncontent_settings = '{}'", settings.display()),
+            1,
+        )
+    })
+    .await;
+    let player = enter(&running).await;
+    (running, player)
+}
+
+#[sqlx::test]
+async fn a_world_can_refuse_a_life_potion_at_full_life_without_spending_it(pool: PgPool) {
+    seed_stack(&pool, "large_healing_potion", 2).await;
+    sqlx::query("UPDATE characters SET current_health = 110")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_running, mut player) = refusing_full(&pool, "refuse-full-life").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 7, 0x26, 0xfd, 0, 110, 0]);
+    assert_eq!(stored_units(&pool).await, Some(2));
+    assert_eq!(history(&pool, "modified").await, 0);
+}
+
+#[sqlx::test]
+async fn a_world_can_refuse_a_mana_potion_at_full_mana_without_spending_it(pool: PgPool) {
+    seed_stack(&pool, "large_mana_potion", 2).await;
+    sqlx::query("UPDATE characters SET current_mana = 20")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_running, mut player) = refusing_full(&pool, "refuse-full-mana").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, NOTHING_USED);
+    assert_eq!(stored_units(&pool).await, Some(2));
+    assert_eq!(history(&pool, "modified").await, 0);
+}
+
+#[sqlx::test]
+async fn the_bundled_profile_still_spends_a_potion_at_full_life(pool: PgPool) {
+    seed_stack(&pool, "large_healing_potion", 2).await;
+    sqlx::query("UPDATE characters SET current_health = 110")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_running, mut player) = playing(&pool, "drink-at-full").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 6, 0x2a, FIRST_CELL, 1, 1]);
+    assert_eq!(stored_units(&pool).await, Some(1));
+    assert_eq!(history(&pool, "modified").await, 1);
+}
+
 #[sqlx::test]
 async fn the_last_unit_takes_the_item_away_for_good(pool: PgPool) {
     seed_stack(&pool, "large_healing_potion", 1).await;

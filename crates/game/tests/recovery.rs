@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use game::items::ItemKey;
 use game::recovery::{
-    Amount, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, ResourceRules, RestRules, Shortage, Stack,
-    Surroundings, UseRefusal, UseState, Vitals, plan_use,
+    Amount, FullResources, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, ResourceRules, RestRules, Shortage,
+    Stack, Surroundings, UseRefusal, UseState, Vitals, plan_use,
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -42,6 +42,7 @@ fn rules() -> RecoveryRules {
         },
         equipment_every_pulses: 7,
         potion_pulse_percent: 30,
+        refuse_full: false,
         potions: BTreeMap::from([(ItemKey("large_healing_potion".to_owned()), large_healing())]),
     }
 }
@@ -235,6 +236,7 @@ const READY: UseState = UseState {
     alive: true,
     locked: false,
     reserved: false,
+    full: FullResources::Neither,
 };
 
 fn large_healing_key() -> ItemKey {
@@ -281,6 +283,44 @@ fn use_is_refused_without_a_usable_item_or_while_it_cannot_change() {
     ];
     for (item, state, refusal) in cases {
         assert_eq!(plan_use(item, state, &rules()), Err(refusal));
+    }
+}
+
+#[test]
+fn the_optional_rule_refuses_only_the_potion_whose_resource_is_full() {
+    let life = large_healing_key();
+    let mana = ItemKey("large_mana_potion".to_owned());
+    let mut rules = RecoveryRules {
+        refuse_full: true,
+        ..rules()
+    };
+    rules.potions.insert(mana.clone(), large_mana());
+    for (key, exact, other) in [
+        (
+            &life,
+            UseState {
+                full: FullResources::Life,
+                ..READY
+            },
+            UseState {
+                full: FullResources::Mana,
+                ..READY
+            },
+        ),
+        (
+            &mana,
+            UseState {
+                full: FullResources::Mana,
+                ..READY
+            },
+            UseState {
+                full: FullResources::Life,
+                ..READY
+            },
+        ),
+    ] {
+        assert_eq!(plan_use(stack(key, 3), exact, &rules), Err(UseRefusal::Full));
+        assert_eq!(plan_use(stack(key, 3), other, &rules).unwrap().remaining, 2);
     }
 }
 

@@ -74,6 +74,7 @@ experience_range = 10
 
 
 [recovery]
+refuse_full = false
 pulse_milliseconds = 1000
 equipment_every_pulses = 7
 potion_pulse_percent = 30

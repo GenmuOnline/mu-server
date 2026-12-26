@@ -16,6 +16,7 @@ pub(crate) struct RecoveryLayer {
     pulse_milliseconds: Option<Spanned<u64>>,
     equipment_every_pulses: Option<Spanned<u32>>,
     potion_pulse_percent: Option<Spanned<u32>>,
+    refuse_full: Option<bool>,
     resources: Option<Table<ResourceLayer>>,
     rest: Option<Table<RestLayer>>,
     #[serde(default)]
@@ -62,6 +63,7 @@ pub(super) struct RecoveryDraft {
     pulse: Option<u64>,
     equipment_every: Option<u32>,
     potion_pulse_percent: Option<u32>,
+    refuse_full: Option<bool>,
     resources: ResourceLayer,
     rest: RestLayer,
     potions: BTreeMap<ItemKey, PotionLayer>,
@@ -100,6 +102,7 @@ impl RecoveryDraft {
         replace(&mut self.equipment_every, every);
         let percent = positive(source, layer.potion_pulse_percent, "recovery.potion_pulse_percent")?;
         replace(&mut self.potion_pulse_percent, percent);
+        replace(&mut self.refuse_full, layer.refuse_full);
         if let Some(Table(resources)) = layer.resources {
             self.apply_resources(source, resources)?;
         }
@@ -185,6 +188,7 @@ impl RecoveryDraft {
             rest,
             equipment_every_pulses: need(self.equipment_every, "recovery.equipment_every_pulses")?,
             potion_pulse_percent: need(self.potion_pulse_percent, "recovery.potion_pulse_percent")?,
+            refuse_full: self.refuse_full.unwrap_or_default(),
             potions: potions(profile, self.potions)?,
         }))
     }

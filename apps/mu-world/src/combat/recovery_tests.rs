@@ -39,6 +39,7 @@ fn rules() -> Arc<RecoveryRules> {
         },
         equipment_every_pulses: 7,
         potion_pulse_percent: 30,
+        refuse_full: false,
         potions: BTreeMap::new(),
     })
 }

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use game::recovery::{PotionUse, RecoveryRules, Stack, UseState, plan_use};
+use game::recovery::{FullResources, PotionUse, RecoveryRules, Stack, UseRefusal, UseState, plan_use};
 use game::skills::SkillCatalog;
 use protocol::Packet;
 use protocol::profiles::custom_1_02_09::game::{ItemDurability, ItemRemoved, Life, UseItem};
@@ -144,7 +144,7 @@ impl Presence {
             Ok(None) => return Flow::Ignore,
             Err(_) => return refused(0),
         };
-        let request = drink.request;
+        let request = &drink.request;
         let usable = drink.open && !played.progress.stale.is_completed() && request.slot != request.target;
         if !usable {
             return refused(ready.life);
@@ -153,6 +153,9 @@ impl Presence {
         let Some(_hold) = played.inventory.try_hold() else {
             return refused(ready.life);
         };
+        if refuses_full_potion(played, &drink, ready) {
+            return refused(ready.life);
+        }
         // Unsaved wear would make the rows differ from memory, and the spend would end the connection.
         let _wear = match self.flush_wear_or_why(played, token).await {
             Ok(hold) => hold,
@@ -327,6 +330,21 @@ fn take_unit(state: &mut CharacterInventory, id: OperationId, unit: &Unit) -> Op
     Some(())
 }
 
+fn refuses_full_potion(played: &Played, drink: &Drink, ready: Readiness) -> bool {
+    let Some(rules) = drink.rules.recovery.as_deref().filter(|rules| rules.refuse_full) else {
+        return false;
+    };
+    if ready.full == FullResources::Neither {
+        return false;
+    }
+    played.inventory.state.lock().is_ok_and(|state| {
+        matches!(
+            plan_potion(&state, drink.request.slot, rules, ready, false),
+            Err(UseRefusal::Full)
+        )
+    })
+}
+
 /// Decides and reserves under one lock, so that nothing else can take the stack in between.
 fn reserve_potion(
     played: &Played,
@@ -337,28 +355,41 @@ fn reserve_potion(
 ) -> Option<(InventoryOperation, Unit, PotionUse)> {
     let mut state = played.inventory.state.lock().ok()?;
     let reserved = ready.busy || inventory_reserved(played, &state);
+    let (item, used) = plan_potion(&state, slot, rules, ready, reserved).ok()?;
+    let unit = Unit {
+        slot,
+        remaining: used.remaining,
+    };
+    let operation = spend_operation(id, played, item, &unit)?;
+    state.pending = Some(operation.clone());
+    Some((operation, unit, used))
+}
+
+fn plan_potion<'a>(
+    state: &'a CharacterInventory,
+    slot: u8,
+    rules: &RecoveryRules,
+    ready: Readiness,
+    reserved: bool,
+) -> Result<(&'a CharacterItem, PotionUse), UseRefusal> {
     let item = (BACKPACK..PLACES)
         .contains(&slot)
         .then(|| state.slots.get(&slot))
-        .flatten();
-    let stack = item.map(|item| Stack {
+        .flatten()
+        .ok_or(UseRefusal::EmptySlot)?;
+    let stack = Stack {
         definition: &item.instance.definition,
         units: item.instance.durability,
-    });
+    };
     let allowed = UseState {
         alive: ready.alive,
         // Storage refuses a locked account itself, with the current flag.
         locked: false,
         reserved,
+        full: ready.full,
     };
-    let used = plan_use(stack, allowed, rules).ok()?;
-    let unit = Unit {
-        slot,
-        remaining: used.remaining,
-    };
-    let operation = spend_operation(id, played, item?, &unit)?;
-    state.pending = Some(operation.clone());
-    Some((operation, unit, used))
+    let used = plan_use(Some(stack), allowed, rules)?;
+    Ok((item, used))
 }
 
 /// Check while holding the playing lock and the same state lock that will set the pending operation.
