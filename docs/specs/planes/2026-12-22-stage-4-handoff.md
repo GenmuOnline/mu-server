@@ -4,7 +4,7 @@
 
 ## Por dónde seguir
 
-**Actualización del 26 de diciembre de 2026.** [#213](https://github.com/GenmuOnline/mu-server/commit/dd523743713570c938e17e0baadc5617117d90af) permite formar grupos. La [tarea 27](2026-12-22-etapa-4-combate.md#27-compartir-la-vida-y-la-xp-del-grupo) incorpora la vida periódica y la XP compartida. También cambia el orden que dejaba #213. Cuando sale alguien del medio, los que siguen suben en la lista y se renumeran, incluso si esperan reconectarse. Los nuevos entran al final ([decisión 36](../errores-del-1.02i.md#d-se-notan-al-jugar)). Falta la [prioridad de grupo al recoger botín](2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo). Después siguen la pelea entre jugadores y la reputación (29 a 34), los controles de velocidad, la carga y la paridad con el original (35 a 37). La tabla indica qué llegó a `main`. Las casillas del plan registran por separado qué se comprobó.
+**Actualización del 26 de diciembre de 2026.** [#213](https://github.com/GenmuOnline/mu-server/commit/dd523743713570c938e17e0baadc5617117d90af) permite formar grupos. La [tarea 27](2026-12-22-etapa-4-combate.md#27-compartir-la-vida-y-la-xp-del-grupo) incorpora la vida periódica y la XP compartida. También cambia el orden que dejaba #213. Cuando sale alguien del medio, los que siguen suben en la lista y se renumeran, incluso si esperan reconectarse. Los nuevos entran al final ([decisión 36](../errores-del-1.02i.md#d-se-notan-al-jugar)). La [tarea 28](2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo) aplica la prioridad de recogida a los miembros actuales del grupo. Siguen la pelea entre jugadores y la reputación (29 a 34), los controles de velocidad, la carga y la paridad con el original (35 a 37). La tabla indica qué llegó a `main`. Las casillas del plan registran por separado qué se comprobó.
 
 | Tareas | Qué se integró | PR |
 |---|---|---|
@@ -13,6 +13,12 @@
 | 20 a 22 | Lista de habilidades, aprendizaje y primeras habilidades contra un monstruo | [#190](https://github.com/GenmuOnline/mu-server/pull/190), [#191](https://github.com/GenmuOnline/mu-server/pull/191), [#192](https://github.com/GenmuOnline/mu-server/pull/192) |
 | 23 a 25 | Área y munición, curación y mejoras, Teleport e invocaciones. También se conservaron pruebas de integración con las recompensas | [#193](https://github.com/GenmuOnline/mu-server/pull/193), [#194](https://github.com/GenmuOnline/mu-server/pull/194), [#195](https://github.com/GenmuOnline/mu-server/pull/195), [#196](https://github.com/GenmuOnline/mu-server/pull/196), [#207](https://github.com/GenmuOnline/mu-server/pull/207), [#209](https://github.com/GenmuOnline/mu-server/pull/209), [#210](https://github.com/GenmuOnline/mu-server/pull/210), [#211](https://github.com/GenmuOnline/mu-server/pull/211) |
 | 26 | Invitación, aceptación, lista, salida, expulsión y conservación del lugar al reconectar | [#213](https://github.com/GenmuOnline/mu-server/pull/213) |
+| 27 | Avisos periódicos de vida del grupo y reparto de la XP de monstruos | [#214](https://github.com/GenmuOnline/mu-server/pull/214) |
+| Combate | Vista de la muerte del monstruo hasta que el cliente termina su animación | [#215](https://github.com/GenmuOnline/mu-server/pull/215) |
+| Combate | Orientación del monstruo hacia el blanco antes del golpe | [#217](https://github.com/GenmuOnline/mu-server/pull/217) |
+| Zen | Demora configurable de aparición del Zen y plazos a partir de su aparición | [#218](https://github.com/GenmuOnline/mu-server/pull/218) |
+| Operación | Registros globales del juego y trazas de protocolo por sesión | [#219](https://github.com/GenmuOnline/mu-server/pull/219) |
+| 28 | Prioridad de recogida según los miembros del grupo al reservar el botín | [#220](https://github.com/GenmuOnline/mu-server/pull/220) |
 
 Antes de cerrar, revisar los [defectos conocidos de la entrega de XP](#defectos-conocidos-de-la-entrega-de-xp), el [alcance del catálogo](#ítems-y-habilidades-qué-queda-abierto) y las pruebas de paridad.
 
