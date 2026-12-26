@@ -10,4 +10,8 @@ El cliente [reconstruye el tipo](https://github.com/EmaNLJN/mu-server-repack-res
 
 OpenMU (`45f0e430`) también usa el [grupo 14 y el número 15](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/Network/Packets/ServerToClient/ConnectionExtensions.cs#L1508) y sitúa los [tres bytes del importe](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/Network/Packets/ServerToClient/MoneyDropped.cs#L14-L29) en las mismas posiciones. El perfil local conserva el límite visual y el saldo real por separado.
 
+## Caída y recogida
+
+La muerte [coloca Zen en el mapa](../../../apps/mu-world/src/world_thread/loot.rs) si hay un montón que entregar. La mochila conserva su saldo hasta que el cliente pide la [recogida](../../../protocols/custom-1.02.09/game/pick-up-item.toml) y el servidor [confirma el abono](../../../apps/mu-world/src/presence/ground_loot.rs). En la prueba, el personaje tiene 1.000 antes y después de la caída. Pasa a 61.007 tras recoger y conserva ese saldo si repite el pedido. Otro personaje que llega después de la caída recibe el mismo tipo e importe sin la marca de caída nueva.
+
 **Prueba en el cliente.** Falta ver el montón en pantalla al caer y al entrar después en la zona, y recogerlo. La corrección solo afecta a montones que el mundo llegó a generar.
