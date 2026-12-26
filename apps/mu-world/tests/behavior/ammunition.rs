@@ -3,14 +3,18 @@
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::{EnterWorld, Mana};
 use sqlx::PgPool;
 
-use crate::attack::{next, still_monster};
+use crate::attack::{arrivals, next, still_monster};
+use crate::characters::Generation;
 use crate::login::start;
 use crate::program::Running;
+use crate::support::delay_resources;
 use crate::world::{OPEN_CELL, Player, seed};
 
 const ARROW_HAND: u8 = 0;
+const ICE_ARROW: u8 = 51;
 /// An object number that names no monster.
 const NOBODY: [u8; 2] = [0x70, 0];
 
@@ -169,8 +173,8 @@ async fn versus_archer(pool: &PgPool, pvp: bool, victim: (i16, f32)) -> (Running
     let mut watcher = Player::login(&running, "Second", false).await;
     enter_archer(&mut archer).await;
     watcher.enter("Watcher", beside).await;
-    crate::attack::arrivals(&mut archer.client).await;
-    crate::attack::arrivals(&mut watcher.client).await;
+    arrivals(&mut archer.client).await;
+    arrivals(&mut watcher.client).await;
     (running, archer, watcher)
 }
 
@@ -219,18 +223,7 @@ async fn an_arrow_cannot_hurt_a_level_five_target_or_leave_the_quiver(pool: PgPo
 #[sqlx::test]
 async fn an_arrow_cannot_hurt_a_party_member_or_leave_the_quiver(pool: PgPool) {
     let (_running, mut archer, mut watcher) = versus_archer(&pool, true, (6, 110.0)).await;
-    archer
-        .client
-        .send(Packet::encrypted_short(0x40, &watcher.key).unwrap())
-        .await;
-    let invited = next(&mut watcher.client, 0x40).await;
-    assert_eq!(&invited.as_bytes()[3..5], &archer.key);
-    let [high, low] = archer.key;
-    watcher
-        .client
-        .send(Packet::encrypted_short(0x41, &[1, high, low]).unwrap())
-        .await;
-    next(&mut archer.client, 0x42).await;
+    join_party(&mut archer, &mut watcher).await;
     attack(&mut archer, watcher.key).await;
     assert_eq!(&next(&mut watcher.client, 0x18).await.as_bytes()[3..5], &archer.key);
     archer.client.expect_silence(Duration::from_millis(150)).await;
@@ -248,4 +241,161 @@ async fn an_arrow_can_kill_a_disconnected_player_during_grace(pool: PgPool) {
     assert_eq!(next_item(&mut archer).await, [0xc1, 6, 0x2a, ARROW_HAND, 1, 0]);
     let death = next(&mut archer.client, 0x17).await;
     assert_eq!(&death.as_bytes()[3..], &target);
+}
+
+async fn join_party(archer: &mut Player, watcher: &mut Player) {
+    archer
+        .client
+        .send(Packet::encrypted_short(0x40, &watcher.key).unwrap())
+        .await;
+    let invited = next(&mut watcher.client, 0x40).await;
+    assert_eq!(&invited.as_bytes()[3..5], &archer.key);
+    let [high, low] = archer.key;
+    watcher
+        .client
+        .send(Packet::encrypted_short(0x41, &[1, high, low]).unwrap())
+        .await;
+    next(&mut archer.client, 0x42).await;
+}
+
+#[sqlx::test]
+async fn a_level_five_target_costs_neither_resources_nor_arrows(pool: PgPool) {
+    let mut scene = ice_arrow_scene(&pool, "pvp-skill-level", 5).await;
+    assert_refused_costs(&pool, &mut scene).await;
+}
+
+#[sqlx::test]
+async fn a_party_member_costs_neither_resources_nor_arrows(pool: PgPool) {
+    let mut scene = ice_arrow_scene(&pool, "pvp-skill-party", 6).await;
+    join_party(&mut scene.archer, &mut scene.watcher).await;
+    assert_refused_costs(&pool, &mut scene).await;
+}
+
+struct IceArrowScene {
+    _running: Running,
+    archer: Player,
+    watcher: Player,
+    entry: EnterWorld,
+    monster: [u8; 2],
+}
+
+async fn ice_arrow_scene(pool: &PgPool, label: &str, level: i16) -> IceArrowScene {
+    let beside = [OPEN_CELL[0], OPEN_CELL[1] + 1];
+    seed_versus_archer(pool, beside, (level, 110.0)).await;
+    sqlx::query(
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 0, 'ice_arrow', 0 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let generation = accessible_ice_arrow(label);
+    let running = start(pool, label, "", |config| {
+        generation.apply(delay_resources(config.replace("pvp = false", "pvp = true")))
+    })
+    .await;
+    enter_ice_arrow_scene(running, beside).await
+}
+
+async fn enter_ice_arrow_scene(running: Running, beside: [u8; 2]) -> IceArrowScene {
+    let mut archer = Player::login(&running, "Player", false).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
+    let entry = read_ice_arrow_entry(&mut archer).await;
+    watcher.enter("Watcher", beside).await;
+    let monster = seen_monster(&mut archer, &mut watcher).await;
+    IceArrowScene {
+        _running: running,
+        archer,
+        watcher,
+        entry,
+        monster,
+    }
+}
+
+async fn seen_monster(archer: &mut Player, watcher: &mut Player) -> [u8; 2] {
+    let monster = arrivals(&mut archer.client).await;
+    arrivals(&mut watcher.client).await;
+    monster
+}
+
+async fn assert_refused_costs(pool: &PgPool, scene: &mut IceArrowScene) {
+    attack(&mut scene.archer, scene.watcher.key).await;
+    assert_eq!(
+        &next(&mut scene.watcher.client, 0x18).await.as_bytes()[3..5],
+        &scene.archer.key
+    );
+    expect_refused_ice_arrow(&mut scene.archer, &mut scene.watcher).await;
+    assert_eq!(stored_arrows(pool).await, Some(2));
+    expect_one_ice_arrow_payment(pool, scene).await;
+}
+
+async fn expect_refused_ice_arrow(archer: &mut Player, watcher: &mut Player) {
+    ice_arrow(archer, watcher.key).await;
+    let echo = next(&mut watcher.client, 0x19).await;
+    let [source_high, source_low] = archer.key;
+    let [target_high, target_low] = watcher.key;
+    assert_eq!(
+        echo.as_bytes(),
+        [
+            0xc3,
+            8,
+            0x19,
+            ICE_ARROW,
+            source_high,
+            source_low,
+            target_high,
+            target_low
+        ]
+    );
+    loop {
+        let packet = archer.client.receive().await;
+        assert!(
+            !matches!(packet.code(), 0x27 | 0x2a),
+            "the refused attack spent resources"
+        );
+        if packet.code() == 0x19 {
+            assert_eq!(packet.as_bytes(), echo.as_bytes());
+            break;
+        }
+    }
+}
+
+async fn expect_one_ice_arrow_payment(pool: &PgPool, scene: &mut IceArrowScene) {
+    // The next admitted cast must have both full initial balances available to spend once.
+    ice_arrow(&mut scene.archer, scene.monster).await;
+    let paid = next(&mut scene.archer.client, 0x27).await;
+    let paid = Mana::read(&paid).unwrap().expect("a resource update");
+    assert_eq!(
+        (paid.kind, paid.mana, paid.ag),
+        (0xff, scene.entry.mana - 10, scene.entry.bp - 12)
+    );
+    assert_eq!(stored_arrows(pool).await, Some(1));
+}
+
+async fn read_ice_arrow_entry(archer: &mut Player) -> EnterWorld {
+    archer.select("Knight").await;
+    let packet = archer.client.receive().await;
+    let entry = EnterWorld::read(&packet).unwrap().expect("the archer entered");
+    archer.client.receive().await;
+    let skills = archer.client.receive().await;
+    assert_eq!(&skills.as_bytes()[..7], &[0xc1, 8, 0xf3, 0x11, 1, 0, ICE_ARROW]);
+    entry
+}
+
+fn accessible_ice_arrow(label: &str) -> Generation {
+    let generation = Generation::copy(label);
+    let skills = include_str!("../../../../generations/season-1/content/skills.toml");
+    let (before, ice) = skills.split_once("[skills.ice_arrow]").unwrap();
+    let ice = ice
+        .replacen("classes = [\"muse_elf\"]", "classes = [\"fairy_elf\"]", 1)
+        .replacen("requires = { agility = 646 }", "requires = { agility = 80 }", 1);
+    generation.write("content/skills.toml", &format!("{before}[skills.ice_arrow]{ice}"));
+    generation
+}
+
+async fn ice_arrow(archer: &mut Player, [high, low]: [u8; 2]) {
+    archer
+        .client
+        .send(Packet::encrypted_short(0x19, &[ICE_ARROW, high, low]).unwrap())
+        .await;
 }

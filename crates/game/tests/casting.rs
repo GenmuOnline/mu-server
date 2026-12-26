@@ -1637,6 +1637,7 @@ fn a_pvp_refusal_still_shows_the_targeted_skill_without_charging() {
         let game::Target::Player(opponent) = target else {
             panic!("player target");
         };
+        check_costly_targeted_refusal(&mut duel, target, opponents, refusal);
         let skills = catalog();
         let caster = bow_caster(&duel.attacker, &duel.book, &skills);
         let skill = skill_key(BOW_SHOT);
@@ -1669,4 +1670,39 @@ fn a_pvp_refusal_still_shows_the_targeted_skill_without_charging() {
             Ok(None)
         );
     }
+}
+
+fn check_costly_targeted_refusal(
+    duel: &mut Duel,
+    target: game::Target,
+    opponents: &dyn game::Combatants,
+    refusal: AttackRefusal,
+) {
+    let skills = catalog();
+    let caster = Caster {
+        shot: Ok(None),
+        ..bow_caster(&duel.attacker, &duel.book, &skills)
+    };
+    let skill = skill_key(DEATH_STAB);
+    let cast = Cast {
+        player: duel.player,
+        skill: &skill,
+        target,
+        now: Duration::ZERO,
+    };
+    let mut facts = Vec::new();
+    let judges = AttackJudges {
+        dice: &mut Scripted::new([]),
+        pace: &mut Verdict(Pace::OnTime),
+        combatants: opponents,
+    };
+
+    // Without a successful direct cast the host receives no new mana or AG balance.
+    assert_eq!(duel.world.cast(cast, &caster, judges, &mut facts), Err(refusal.into()));
+    assert!(!facts.is_empty());
+    assert!(
+        facts
+            .iter()
+            .all(|fact| matches!(fact, Fact::SkillCast { succeeded: false, .. }))
+    );
 }
