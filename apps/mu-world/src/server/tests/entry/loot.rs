@@ -7,7 +7,9 @@ use std::time::Duration;
 use game::items::{ItemInstance, ItemKey, OptionKind};
 use game::{Attribute, Cell, MapNumber, PlacedLoot, PlayerId, Spawn, SpawnFacing};
 use protocol::Packet;
-use protocol::profiles::custom_1_02_09::game::GroundItemsAppear;
+use protocol::profiles::custom_1_02_09::game::{
+    GroundItemsAppear, PartyAnswer, PartyInvitation, PartyLeave, PartyRequest,
+};
 use sqlx::PgPool;
 use tokio::sync::{oneshot, watch};
 
@@ -455,6 +457,40 @@ async fn only_the_owner_takes_it_during_the_priority_even_after_reconnecting(poo
     world.reconnect().await?;
     assert_eq!(world.pick_up(loot).await?[3], 12);
     drop(other);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn party_loot_checks_membership_and_the_priority_at_pickup(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut squire = world.second_player(&pool, 0).await?;
+    let owner = world.player("Knight").await?;
+    let (_, squire_index, _) = world
+        .server
+        .presence
+        .trade_connection_for_test("Squire")
+        .await
+        .ok_or("expected Squire in the world")?;
+    let first = world.kris(Some(owner)).await?;
+    let second = world.kris(Some(owner)).await?;
+
+    world.clock(APPEARS * 1_000 + 29_999)?;
+    assert_eq!(pick_up(&mut squire, first).await?, REFUSED);
+    send(&mut world.knight, PartyRequest { target: squire_index }.write()?).await;
+    let invite = receive_code(&mut squire, 0x40).await;
+    let PartyInvitation { inviter } = PartyInvitation::read(&invite)?.ok_or("expected the invitation")?;
+    send(&mut squire, PartyAnswer { answer: 1, inviter }.write()?).await;
+    receive_code(&mut squire, 0x42).await;
+
+    assert_eq!(pick_up(&mut squire, first).await?[4..], KRIS);
+    send(&mut squire, PartyLeave { slot: 1 }.write()?).await;
+    receive_code(&mut squire, 0x43).await;
+    assert_eq!(pick_up(&mut squire, second).await?, REFUSED);
+    world.clock(APPEARS * 1_000 + 30_000)?;
+    assert_eq!(pick_up(&mut squire, second).await?[4..], KRIS);
+    assert_eq!(krises(&pool).await?, 2);
+    drop(squire);
     world.stop().await;
     Ok(())
 }
