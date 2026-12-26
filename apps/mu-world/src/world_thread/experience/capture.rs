@@ -8,7 +8,7 @@ use crate::world_thread::{Attachment, Simulation};
 
 /// A death with what its experience is judged with, never read again from the world.
 pub(in crate::world_thread) struct ConfirmedDeath {
-    /// Its mode is the finisher's at the blow.
+    /// Its mode and finisher level are those at the blow.
     pub(super) kill: Kill,
     /// Contributors and eligible members, as the rule is lent them.
     pub(super) people: Vec<Participant>,
@@ -30,6 +30,8 @@ impl Simulation {
         } else {
             ShareMode::Individual
         };
+        // A held shot carries the level of its announcement.
+        kill.finisher.level = self.level_of(kill.finisher.player).unwrap_or(kill.finisher.level);
         let contributors = kill.contributions.iter().map(|entry| entry.player);
         let lent = contributors.clone().filter_map(|player| self.participant(player));
         let mut people: Vec<_> = lent.collect();
