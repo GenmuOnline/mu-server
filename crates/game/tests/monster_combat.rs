@@ -103,6 +103,7 @@ fn bull_fighter() -> MonsterKind {
 }
 
 struct Arena {
+    map: MapNumber,
     world: World,
     now: u64,
     dice: Quiet,
@@ -118,6 +119,10 @@ impl Arena {
     }
 
     fn with_view(cells: &[(u8, u8, u8)], kind: MonsterKind, view_cells: u8) -> Self {
+        Self::on_map(MAP, cells, kind, view_cells)
+    }
+
+    fn on_map(number: MapNumber, cells: &[(u8, u8, u8)], kind: MonsterKind, view_cells: u8) -> Self {
         let mut terrain: Box<[u8; 65_536]> = Box::new([0; 65_536]);
         for &(x, y, attribute) in cells {
             terrain[usize::from(y) * 256 + usize::from(x)] = attribute;
@@ -132,7 +137,7 @@ impl Arena {
         let spawn = Spawn {
             id: None,
             monster: "bull_fighter".into(),
-            map: MAP,
+            map: number,
             start: DEN,
             end: DEN,
             distance: 5,
@@ -141,13 +146,14 @@ impl Arena {
             life: None,
             respawn: None,
         };
-        let mut world = World::new(BTreeMap::from([(MAP, map)]));
+        let mut world = World::new(BTreeMap::from([(number, map)]));
         assert_eq!(
             world.set_monsters(&[kind], &[spawn], &mut Quiet::default()),
             Ok(Vec::new())
         );
         world.set_monster_rules(rules());
         Self {
+            map: number,
             world,
             now: 0,
             dice: Quiet::default(),
@@ -158,7 +164,7 @@ impl Arena {
         let arrival = Arrival {
             name: name.into(),
             class: ClassKey("dark_knight".into()),
-            map: MAP,
+            map: self.map,
             cell,
             facing: Direction::North,
         };
@@ -310,8 +316,9 @@ fn a_teleport_does_not_delay_a_monsters_strike() {
         to: player,
         key,
         number: 0,
+        map: MAP,
         facing: Direction::East,
-        align_at: Some(DEN),
+        align_at: None,
     };
     assert!(facts.contains(&swing), "{facts:?}");
 }
@@ -331,8 +338,9 @@ fn everyone_watching_sees_the_monster_turn_and_swing() {
             to,
             key,
             number: 0,
+            map: MAP,
             facing: Direction::West,
-            align_at: Some(DEN),
+            align_at: None,
         };
         assert!(facts.contains(&swing), "{to:?} did not see the swing: {facts:?}");
     }
@@ -345,7 +353,7 @@ fn everyone_watching_sees_the_monster_turn_and_swing() {
 }
 
 #[test]
-fn a_monster_that_marched_tells_everyone_where_it_turns_to_strike() {
+fn a_monster_realigns_everyone_on_its_first_blow_after_a_march_only() {
     let ahead = Cell { x: 104, y: 100 };
     let mut arena = Arena::new(&[]);
     let victim = arena.enter("Alice", Cell { x: 105, y: 100 });
@@ -358,7 +366,7 @@ fn a_monster_that_marched_tells_everyone_where_it_turns_to_strike() {
 
     arena.step_to(victim, Direction::NorthWest);
 
-    assert_eq!(arena.next_swing(), shown(Direction::North, Some(ahead)));
+    // Turning where it stands leaves no walk for the client to finish.
     assert_eq!(arena.next_swing(), shown(Direction::North, None));
     assert_eq!(arena.monster(victim).2, ahead);
 }
@@ -386,6 +394,23 @@ fn somebody_who_arrives_mid_march_is_told_where_the_monster_strikes_from() {
 
     assert_eq!(arena.next_swing(), shown(Some(ahead)));
     assert_eq!(arena.next_swing(), shown(None));
+}
+
+#[test]
+fn a_swing_names_the_map_it_happens_on() {
+    let dungeon = MapNumber(18);
+    let mut arena = Arena::on_map(dungeon, &[], bull_fighter(), 15);
+    arena.enter("Alice", BESIDE);
+    arena.pulse();
+
+    let facts = arena.pulse();
+
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterAttacked { map, .. } if *map == dungeon)),
+        "{facts:?}"
+    );
 }
 
 #[test]

@@ -1716,6 +1716,34 @@ impl ObjectDied {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectPosition {
+    pub key: u16,
+    pub x: u8,
+    pub y: u8,
+}
+
+impl ObjectPosition {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ObjectPosition", Kind::C1, 7, 0xdf, None);
+        writer.u16_be(3, self.key);
+        writer.u8(5, self.x);
+        writer.u8(6, self.y);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xdf, None) {
+            return Ok(None);
+        }
+        let reader = Reader::exact(packet, "ObjectPosition", 7)?;
+        let key = reader.u16_be(3);
+        let x = reader.u8(5);
+        let y = reader.u8(6);
+        Ok(Some(Self { key, x, y }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObjectsDisappear {
     pub objects: Vec<ObjectsDisappearObject>,
 }

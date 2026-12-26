@@ -61,9 +61,11 @@ pub enum Fact {
         key: u16,
         /// Which monster it is, as the data numbers them.
         number: u16,
+        /// Map it swings on.
+        map: crate::MapNumber,
         /// Direction the monster swings in.
         facing: Direction,
-        /// Cell it stands on, given when clients may hold another facing: this swing turned it, or it marched.
+        /// Cell it stands on, given with its first swing after a march so clients can stop it there.
         align_at: Option<Cell>,
     },
     /// A monster's blow is due. It addresses no player: the game resolves it with `World::monster_strike`.

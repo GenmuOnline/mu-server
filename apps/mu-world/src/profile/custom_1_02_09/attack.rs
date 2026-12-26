@@ -1,11 +1,13 @@
 //! What the client is told about a basic attack.
 
-use game::{Cell, Direction, Fact, Hit, PlayerId};
+use std::ops::RangeInclusive;
+
+use game::{Cell, Direction, Fact, Hit, MapNumber, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
-use protocol::profiles::custom_1_02_09::game::{ActionShown, AttackResult};
+use protocol::profiles::custom_1_02_09::game::{ActionShown, AttackResult, ObjectPosition};
 
-use super::{direction_byte, moved};
+use super::direction_byte;
 
 const NORMAL: u8 = 0;
 const DEFENSE_IGNORED: u8 = 1;
@@ -14,8 +16,11 @@ const CRITICAL: u8 = 3;
 const MISSED: u8 = 4;
 /// The action 1.02i sends for any monster attack, once its hook has rewritten it.
 const MONSTER_SWING: u8 = 0x78;
-/// The client draws these with its jumping model, which leaps on any move, even onto its own cell.
-const JUMPING_MONSTERS: [u16; 3] = [71, 74, 301];
+/// On a position update the client makes these jump (71, 74, 301) or slides them as pushed (200).
+const MOVED_BY_POSITION: [u16; 4] = [71, 74, 200, 301];
+/// The bits of the class that an appearance carries to the client.
+const SHOWN_CLASS: u16 = 0x3ff;
+const CHAOS_CASTLES: RangeInclusive<u8> = 18..=23;
 
 /// The swing for observers or the result of a blow; any other fact gives nothing.
 pub(super) fn packets(
@@ -40,11 +45,12 @@ pub(super) fn packets(
         Fact::MonsterAttacked {
             key,
             number,
+            map,
             facing,
             align_at,
             ..
         } => {
-            let align_at = align_at.filter(|_| !JUMPING_MONSTERS.contains(&number));
+            let align_at = align_at.filter(|_| takes_position(number, map));
             monster_swing(key, facing, align_at)
         }
         // The blow is told to the victim alone, under their own object number.
@@ -56,9 +62,13 @@ pub(super) fn packets(
     }
 }
 
-/// A walk the client has yet to finish ends facing its last move, so a realignment is also sent as one.
+fn takes_position(number: u16, map: MapNumber) -> bool {
+    !MOVED_BY_POSITION.contains(&(number & SHOWN_CLASS)) && !CHAOS_CASTLES.contains(&map.0)
+}
+
+/// A client still walking there would face its last move again, so it is first put on the cell.
 fn monster_swing(key: u16, facing: Direction, align_at: Option<Cell>) -> Vec<Result<Packet, WriteError>> {
-    let align = align_at.and_then(|at| moved(Some(key), at, facing));
+    let align = align_at.map(|at| ObjectPosition { key, x: at.x, y: at.y }.write());
     let swing = ActionShown {
         key,
         facing: direction_byte(facing),
@@ -149,6 +159,7 @@ mod tests {
             to: PlayerId::default(),
             key: 7,
             number: 0,
+            map: MapNumber(0),
             facing: Direction::East,
             align_at: None,
         };
@@ -156,50 +167,55 @@ mod tests {
     }
 
     #[test]
-    fn a_monster_to_realign_is_moved_onto_its_own_cell_before_it_swings() {
+    fn a_monster_to_realign_is_put_on_its_cell_before_it_swings() {
         assert_eq!(
-            wires(&aligned_swing(0)),
-            [
-                vec![0xc1, 8, 0xd3, 0, 7, 104, 100, 0x10],
-                vec![0xc1, 7, 0x18, 0, 7, 1, 0x78],
-            ]
+            wires(&aligned_swing(0, 0)),
+            [vec![0xc1, 7, 0xdf, 0, 7, 104, 100], vec![0xc1, 7, 0x18, 0, 7, 1, 0x78],]
         );
     }
 
-    /// The client's memory of one monster: a walk left pending restores the direction of the last move.
+    /// The client's memory of one monster: it walks again whenever its cell is short of its destination.
     #[test]
-    fn a_walk_the_client_finishes_late_leaves_the_monster_facing_its_swing() {
-        let marched_east = vec![0xc1, 8, 0xd3, 0, 7, 104, 100, 0x30];
-        let (mut remembered, mut shown) = (0, 0);
-        for wire in std::iter::once(marched_east).chain(wires(&aligned_swing(0))) {
+    fn a_client_running_behind_has_no_walk_left_to_resume_after_the_first_swing() {
+        let (mut cell, mut destination, mut walking) = ((101, 100), (104, 100), true);
+        let mut facing = 0;
+        for wire in wires(&aligned_swing(0, 0)) {
             match wire[2] {
-                0xd3 => remembered = wire[7] >> 4,
-                _ => shown = wire[5],
+                0xdf => (cell, destination) = ((wire[5], wire[6]), (wire[5], wire[6])),
+                _ => (facing, walking) = (wire[5], false),
             }
         }
-        assert_eq!(shown, 1);
 
-        shown = remembered;
+        walking |= cell != destination;
 
-        assert_eq!(shown, 1);
+        assert_eq!((facing, walking, cell), (1, false, (104, 100)));
     }
 
     #[test]
-    fn a_monster_the_client_would_make_jump_is_only_shown_swinging() {
-        for number in [71, 74, 301] {
+    fn a_monster_the_client_would_make_jump_or_push_is_only_shown_swinging() {
+        // The appearance packet keeps ten bits of the class, so higher numbers look the same.
+        for number in [71, 74, 200, 301, 71 + 1024, 74 + 1024, 200 + 1024, 301 + 1024] {
             assert_eq!(
-                wires(&aligned_swing(number)),
+                wires(&aligned_swing(number, 0)),
                 [vec![0xc1, 7, 0x18, 0, 7, 1, 0x78]],
                 "monster {number}"
             );
         }
     }
 
-    fn aligned_swing(number: u16) -> Fact {
+    #[test]
+    fn a_chaos_castle_monster_is_only_shown_swinging() {
+        for (map, packets) in [(17, 2), (18, 1), (23, 1), (24, 2)] {
+            assert_eq!(wires(&aligned_swing(0, map)).len(), packets, "map {map}");
+        }
+    }
+
+    fn aligned_swing(number: u16, map: u8) -> Fact {
         Fact::MonsterAttacked {
             to: PlayerId::default(),
             key: 7,
             number,
+            map: MapNumber(map),
             facing: Direction::North,
             align_at: Some(Cell { x: 104, y: 100 }),
         }

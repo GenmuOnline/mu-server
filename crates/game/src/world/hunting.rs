@@ -290,7 +290,7 @@ impl Map {
         match action {
             Action::Rest => self.idle_turn(key, monster, turn),
             Action::Hold | Action::KeepWalking => {}
-            Action::Strike(victim) => self.swing_at(key, &mut monster.routine, victim, turn),
+            Action::Strike(victim) => self.swing_at(key, monster, victim, turn),
             Action::Chase(goal) | Action::Flee(goal) => {
                 self.set_off(key, &mut monster.routine, (goal, SafeGround::Avoided), turn);
             }
@@ -324,7 +324,7 @@ impl Map {
     }
 
     /// Turns to the victim, shows the swing and orders the blow.
-    fn swing_at(&mut self, key: u16, routine: &mut Routine, victim: Quarry, turn: &mut Turn<'_>) {
+    fn swing_at(&mut self, key: u16, monster: &mut Monster, victim: Quarry, turn: &mut Turn<'_>) {
         let Some(target) = self.candidate(victim).map(|victim| victim.cell) else {
             return;
         };
@@ -332,9 +332,8 @@ impl Map {
             return;
         };
         let facing = toward(sighting.cell, target);
-        // Somebody who saw it appear mid march holds another facing, even if this swing does not turn it.
-        let marched = std::mem::take(&mut routine.marched);
-        let align_at = (marched || sighting.facing != facing.number()).then_some(sighting.cell);
+        // A client may still be short of the end of the march, even one that saw it appear on the way.
+        let align_at = std::mem::take(&mut monster.routine.marched).then_some(sighting.cell);
         sighting.facing = facing.number();
         let (id, number) = (sighting.monster, sighting.number);
         for to in self.monster_watchers(key) {
@@ -342,6 +341,7 @@ impl Map {
                 to,
                 key,
                 number,
+                map: monster.map,
                 facing,
                 align_at,
             });
