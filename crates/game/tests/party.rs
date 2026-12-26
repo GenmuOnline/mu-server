@@ -574,7 +574,10 @@ fn a_disbanded_party_is_never_due() {
 const MONSTER: Cell = Cell { x: 100, y: 100 };
 
 fn sharing_within(range: u8) -> Parties {
-    Parties::new(PartyRules::new(5, 130, TIMEOUT, LIFE, range).unwrap())
+    match PartyRules::new(5, 130, TIMEOUT, LIFE, range) {
+        Ok(rules) => Parties::new(rules),
+        Err(error) => panic!("a range of {range} must be valid: {error}"),
+    }
 }
 
 #[test]
