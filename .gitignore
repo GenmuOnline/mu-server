@@ -3,6 +3,7 @@
 .env
 .env.*
 *.log
+mu-world-trace-*.tsv
 config/*.toml
 !config/*.example.toml
 *.history

@@ -26,9 +26,11 @@ files_kept = 14         # un archivo por día; 0 los guarda todos
 waiting_lines = 128000  # líneas que pueden esperar al archivo; no puede ser 0
 ```
 
-`[log.targets]` permite ajustar el nivel por prefijo de módulo. Por ejemplo,
-`"mu_world::world_thread::loot" = "debug"` habilita el detalle de botín para consola y archivo.
-Los módulos sin una coincidencia usan `[log] level`.
+`[log] level = "debug"` aumenta el detalle de todo el proceso. `[log.targets]` permite ajustarlo
+por prefijo de módulo. Por ejemplo, `"mu_world::world_thread" = "debug"` habilita en consola y
+archivo las muertes de monstruos, la aplicación de XP y la colocación de Zen en el piso. Los
+módulos sin una coincidencia usan el nivel general. Los eventos de muerte y colocación incluyen
+el mapa, la celda, el tiempo del mundo y las claves que ayudan a encontrarlos en una traza.
 
 Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arrancar (un archivo de configuración roto, un puerto ocupado) sale solo por la consola: el registro empieza después.
 
