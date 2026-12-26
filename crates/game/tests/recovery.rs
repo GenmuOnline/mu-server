@@ -324,6 +324,32 @@ fn the_optional_rule_refuses_only_the_potion_whose_resource_is_full() {
     }
 }
 
+#[test]
+fn fullness_uses_total_resources_and_can_refuse_both_potion_kinds() {
+    let life_max = Amount::from_units(135);
+    let mana_max = Amount::from_units(26);
+    assert_eq!(
+        FullResources::from_vitals(Vitals::new(133, 26, 0), life_max, mana_max),
+        FullResources::Mana
+    );
+    let full = FullResources::from_vitals(Vitals::new(135, 26, 0), life_max, mana_max);
+    assert_eq!(full, FullResources::Both);
+
+    let life = large_healing_key();
+    let mana = ItemKey("large_mana_potion".to_owned());
+    let mut rules = RecoveryRules {
+        refuse_full: true,
+        ..rules()
+    };
+    rules.potions.insert(mana.clone(), large_mana());
+    for key in [&life, &mana] {
+        assert_eq!(
+            plan_use(stack(key, 1), UseState { full, ..READY }, &rules),
+            Err(UseRefusal::Full)
+        );
+    }
+}
+
 const EQUIPPED_ELF: Surroundings = Surroundings {
     posture: Posture::Standing { equipment_percent: 4 },
     ..OPEN_ELF
