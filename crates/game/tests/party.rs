@@ -2,13 +2,14 @@
 
 use std::time::Duration;
 
-use game::PlayerId;
 use game::party::{Answer, Answered, Departure, Invitation, Parties, PartyRefusal, PartyRules, PartySlots, Reach};
+use game::{Cell, PlayerId};
 use slotmap::SlotMap;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const NOW: Duration = Duration::from_secs(100);
 const LIFE: Duration = Duration::from_secs(1);
+const RANGE: u8 = 10;
 
 fn players<const N: usize>() -> [PlayerId; N] {
     let mut ids = SlotMap::<PlayerId, ()>::with_key();
@@ -16,7 +17,7 @@ fn players<const N: usize>() -> [PlayerId; N] {
 }
 
 fn parties() -> Parties {
-    match PartyRules::new(5, 130, TIMEOUT, LIFE) {
+    match PartyRules::new(5, 130, TIMEOUT, LIFE, RANGE) {
         Ok(rules) => Parties::new(rules),
         Err(error) => panic!("the usual party rules must be valid: {error}"),
     }
@@ -60,7 +61,7 @@ fn slots<const N: usize>(members: [Option<PlayerId>; N]) -> PartySlots {
 
 #[test]
 fn rules_keep_the_configured_limits() {
-    let rules = PartyRules::new(5, 130, TIMEOUT, LIFE).unwrap();
+    let rules = PartyRules::new(5, 130, TIMEOUT, LIFE, RANGE).unwrap();
 
     assert_eq!(rules.max_members(), 5);
     assert_eq!(rules.max_level_difference(), 130);
@@ -69,14 +70,14 @@ fn rules_keep_the_configured_limits() {
 
 #[test]
 fn rules_accept_the_smallest_party_of_equal_levels() {
-    assert!(PartyRules::new(2, 0, TIMEOUT, LIFE).is_ok());
+    assert!(PartyRules::new(2, 0, TIMEOUT, LIFE, RANGE).is_ok());
 }
 
 #[test]
 fn rules_reject_limits_no_party_can_use() {
-    assert!(PartyRules::new(1, 130, TIMEOUT, LIFE).is_err());
-    assert!(PartyRules::new(6, 130, TIMEOUT, LIFE).is_err());
-    assert!(PartyRules::new(5, 130, Duration::ZERO, LIFE).is_err());
+    assert!(PartyRules::new(1, 130, TIMEOUT, LIFE, RANGE).is_err());
+    assert!(PartyRules::new(6, 130, TIMEOUT, LIFE, RANGE).is_err());
+    assert!(PartyRules::new(5, 130, Duration::ZERO, LIFE, RANGE).is_err());
 }
 
 #[test]
@@ -346,7 +347,7 @@ fn the_sixth_member_is_refused_on_acceptance() {
 #[test]
 fn the_configured_member_limit_applies() {
     let [leader, friend, third] = players();
-    let mut parties = Parties::new(PartyRules::new(2, 130, TIMEOUT, LIFE).unwrap());
+    let mut parties = Parties::new(PartyRules::new(2, 130, TIMEOUT, LIFE, RANGE).unwrap());
     join(&mut parties, leader, friend);
     invite(&mut parties, leader, third).unwrap();
 
@@ -520,14 +521,14 @@ fn a_player_without_a_party_has_nothing_to_leave() {
 #[test]
 fn rules_keep_the_configured_life_interval() {
     let interval = Duration::from_millis(250);
-    let rules = PartyRules::new(5, 130, TIMEOUT, interval).unwrap();
+    let rules = PartyRules::new(5, 130, TIMEOUT, interval, RANGE).unwrap();
 
     assert_eq!(rules.life_interval(), interval);
 }
 
 #[test]
 fn a_life_interval_of_zero_is_refused() {
-    assert!(PartyRules::new(5, 130, TIMEOUT, Duration::ZERO).is_err());
+    assert!(PartyRules::new(5, 130, TIMEOUT, Duration::ZERO, RANGE).is_err());
 }
 
 #[test]
@@ -568,4 +569,48 @@ fn a_disbanded_party_is_never_due() {
     parties.leave(friend).unwrap();
 
     assert_eq!(parties.due_for_life(LIFE), []);
+}
+
+const MONSTER: Cell = Cell { x: 100, y: 100 };
+
+fn sharing_within(range: u8) -> Parties {
+    Parties::new(PartyRules::new(5, 130, TIMEOUT, LIFE, range).unwrap())
+}
+
+#[test]
+fn rules_keep_the_configured_experience_range() {
+    let rules = PartyRules::new(5, 130, TIMEOUT, LIFE, 4).unwrap();
+
+    assert_eq!(rules.experience_range(), 4);
+}
+
+#[test]
+fn an_experience_range_of_zero_is_refused() {
+    assert!(PartyRules::new(5, 130, TIMEOUT, LIFE, 0).is_err());
+}
+
+#[test]
+fn a_member_shares_only_strictly_closer_than_the_range_in_a_straight_line() {
+    let parties = sharing_within(10);
+
+    for (x, y, shares) in [
+        (100, 100, true),
+        (109, 100, true),
+        (91, 100, true),
+        (110, 100, false),
+        (100, 90, false),
+        (107, 107, true),
+        (108, 106, false),
+    ] {
+        let member = Cell { x, y };
+        assert_eq!(parties.in_experience_range(member, MONSTER), shares, "{member:?}");
+    }
+}
+
+#[test]
+fn the_configured_experience_range_applies() {
+    let parties = sharing_within(3);
+
+    assert!(parties.in_experience_range(Cell { x: 102, y: 102 }, MONSTER));
+    assert!(!parties.in_experience_range(Cell { x: 103, y: 100 }, MONSTER));
 }

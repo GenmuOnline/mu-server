@@ -46,6 +46,7 @@ fn without_party(text: &str) -> String {
         "max_level_difference",
         "invitation_seconds",
         "life_interval_milliseconds",
+        "experience_range",
     ];
     let kept: Vec<_> = text
         .lines()
@@ -234,6 +235,53 @@ fn party_life_told_without_pause_is_refused() -> io::Result<()> {
 fn a_life_interval_alone_does_not_declare_a_party() -> io::Result<()> {
     let directory = altered(without_party)?;
     let (_world, settings) = world("life_interval_milliseconds = 250")?;
+    let error = load(directory.path(), Some(&settings)).expect_err("part of the rules");
+    assert!(
+        error.to_string().ends_with("no value configured for party.max_members"),
+        "{error}"
+    );
+    Ok(())
+}
+
+fn experience_range(generation: &Generation) -> Option<u8> {
+    let rules = generation.game_rules().party.as_ref()?;
+    Some(rules.experience_range())
+}
+
+#[test]
+fn the_real_profile_shares_experience_closer_than_ten_cells() {
+    let generation = load(&season_one(), None).expect("season one");
+    assert_eq!(experience_range(&generation), Some(10));
+}
+
+#[test]
+fn a_world_file_can_change_how_close_experience_is_shared() -> io::Result<()> {
+    let (_directory, settings) = world("experience_range = 4")?;
+    let generation = load(&season_one(), Some(&settings)).expect("a shorter range");
+    assert_eq!(experience_range(&generation), Some(4));
+    Ok(())
+}
+
+#[test]
+fn a_party_table_from_before_the_experience_range_keeps_ten_cells() -> io::Result<()> {
+    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\n";
+    let directory = altered(|text| format!("{}\n{table}", without_party(text)))?;
+    let generation = load(directory.path(), None).expect("an older table");
+    assert_eq!(experience_range(&generation), Some(10));
+    Ok(())
+}
+
+#[test]
+fn an_experience_range_nobody_can_be_within_is_refused() -> io::Result<()> {
+    let error = world_rejection("experience_range = 0")?;
+    assert!(error.contains("party.experience_range must be positive"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn an_experience_range_alone_does_not_declare_a_party() -> io::Result<()> {
+    let directory = altered(without_party)?;
+    let (_world, settings) = world("experience_range = 4")?;
     let error = load(directory.path(), Some(&settings)).expect_err("part of the rules");
     assert!(
         error.to_string().ends_with("no value configured for party.max_members"),
