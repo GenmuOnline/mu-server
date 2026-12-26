@@ -198,6 +198,7 @@ fn pile(amount: u32) -> LootDrop {
         map: MAP,
         cell: HERO,
         owner: None,
+        access: content::LootAccess::Public,
         priority: Duration::ZERO,
         lifetime: LIFE,
         goods: LootGoods::Zen(NonZeroU32::new(amount).expect("a pile holds something")),

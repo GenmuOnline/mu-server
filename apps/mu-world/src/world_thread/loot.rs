@@ -188,6 +188,7 @@ impl Simulation {
                     map: draw.map,
                     cell,
                     owner: draw.owner,
+                    access: rule.access(),
                     priority: rule.priority(),
                     lifetime: rule.lifetime(),
                     goods: LootGoods::Zen(amount),

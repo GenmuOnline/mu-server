@@ -4,6 +4,7 @@ use std::net::SocketAddr;
 use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
+use content::LootAccess;
 use game::items::{ItemInstance, ItemKey, OptionKind};
 use game::{Attribute, Cell, MapNumber, PlacedLoot, PlayerId, Spawn, SpawnFacing};
 use protocol::Packet;
@@ -472,8 +473,8 @@ async fn party_loot_checks_membership_and_the_priority_at_pickup(pool: PgPool) -
         .trade_connection_for_test("Squire")
         .await
         .ok_or("expected Squire in the world")?;
-    let first = world.kris(Some(owner)).await?;
-    let second = world.kris(Some(owner)).await?;
+    let first = world.kris_with_access(Some(owner), LootAccess::Group).await?;
+    let second = world.kris_with_access(Some(owner), LootAccess::Group).await?;
 
     world.clock(APPEARS * 1_000 + 29_999)?;
     assert_eq!(pick_up(&mut squire, first).await?, REFUSED);
@@ -601,6 +602,7 @@ async fn a_delayed_pickup_never_takes_what_later_uses_its_key(pool: PgPool) -> T
         map: MapNumber(0),
         cell: PILE,
         owner: None,
+        access: LootAccess::Public,
         priority: Duration::ZERO,
         lifetime: Duration::from_secs(30),
         goods: LootGoods::Zen(NonZeroU32::new(100).ok_or("a pile holds something")?),
@@ -956,10 +958,14 @@ impl TestWorld {
 
     async fn zen(&mut self, amount: u32, priority: u64, lifetime: u64) -> TestResult<PlacedLoot> {
         let goods = LootGoods::Zen(NonZeroU32::new(amount).ok_or("a pile holds something")?);
-        self.place(None, goods, (priority, lifetime)).await
+        self.place(None, goods, LootAccess::Public, (priority, lifetime)).await
     }
 
     async fn kris(&mut self, owner: Option<PlayerId>) -> TestResult<PlacedLoot> {
+        self.kris_with_access(owner, LootAccess::Individual).await
+    }
+
+    async fn kris_with_access(&mut self, owner: Option<PlayerId>, access: LootAccess) -> TestResult<PlacedLoot> {
         let item = ItemInstance {
             definition: ItemKey("kris".to_owned()),
             level: 0,
@@ -970,7 +976,7 @@ impl TestWorld {
             instance: item,
             bytes: KRIS,
         };
-        self.place(owner, goods, (30, 60)).await
+        self.place(owner, goods, access, (30, 60)).await
     }
 
     /// Puts the clock at the instant of appearance and waits until the knight sees the drop.
@@ -978,6 +984,7 @@ impl TestWorld {
         &mut self,
         owner: Option<PlayerId>,
         goods: LootGoods,
+        access: LootAccess,
         (priority, lifetime): (u64, u64),
     ) -> TestResult<PlacedLoot> {
         self.clock(APPEARS * 1_000)?;
@@ -985,6 +992,7 @@ impl TestWorld {
             map: MapNumber(0),
             cell: PILE,
             owner,
+            access,
             priority: Duration::from_secs(priority),
             lifetime: Duration::from_secs(lifetime),
             goods,
