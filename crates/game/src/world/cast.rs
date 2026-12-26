@@ -176,7 +176,7 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<CastOutcome, CastRefusal> {
-        let admitted = self.admit_cast(cast, caster, (judges.pace, judges.combatants))?;
+        let admitted = self.admit_cast(cast, caster, (judges.pace, judges.combatants), facts)?;
         self.perform_cast(cast, admitted, caster.attacker, (judges.dice, facts))
     }
 
@@ -218,7 +218,7 @@ impl World {
                 pace: charge.pace,
                 ..AttackOutcome::missed(attacker)
             };
-            self.show_cast(cast, aim.index(), &attack, facts);
+            self.show_cast(cast, aim.index(), Some(&attack), facts);
             return Ok(outcome(attack));
         }
         let mut attack = match aim {
@@ -232,11 +232,11 @@ impl World {
         // The original reports a missed blow before it echoes the skill.
         let missed = matches!(attack.hit, Hit::Missed);
         if !missed {
-            self.show_cast(cast, aim.index(), &attack, facts);
+            self.show_cast(cast, aim.index(), Some(&attack), facts);
         }
         self.settle_cast(cast, aim, (attacker, &attack), facts)?;
         if missed {
-            self.show_cast(cast, aim.index(), &attack, facts);
+            self.show_cast(cast, aim.index(), Some(&attack), facts);
         }
         Ok(outcome(attack))
     }
@@ -300,6 +300,7 @@ impl World {
         cast: Cast<'_>,
         caster: &Caster<'_>,
         (pace, combatants): (&mut dyn SwingPace, &dyn Combatants),
+        facts: &mut Vec<Fact>,
     ) -> Result<Admitted, CastRefusal> {
         if !caster.attacker.alive || !self.can_fight(cast.player) {
             return Err(AttackRefusal::AttackerDead.into());
@@ -314,7 +315,16 @@ impl World {
             _ => return Err(CastRefusal::NotTargeted),
         };
         let reach = skill.range.saturating_mul(TENTHS_PER_CELL);
-        let aim = self.aim_cast(cast, caster.attacker.level, reach, combatants)?;
+        let aim = self
+            .aim_cast(cast, caster.attacker.level, reach, combatants)
+            .inspect_err(|refusal| {
+                if matches!(
+                    refusal,
+                    AttackRefusal::PvpDisabled | AttackRefusal::LevelTooLow | AttackRefusal::SameParty
+                ) {
+                    self.show_cast(cast, 0, None, facts);
+                }
+            })?;
         let (_, map) = self.map_of_player(cast.player)?;
         let force = caster.force(damage, map.class_for(cast.player, skill)?);
         caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
@@ -339,10 +349,12 @@ impl World {
         }
     }
 
-    fn show_cast(&self, cast: Cast<'_>, target: u16, attack: &AttackOutcome, facts: &mut Vec<Fact>) {
+    fn show_cast(&self, cast: Cast<'_>, target: u16, attack: Option<&AttackOutcome>, facts: &mut Vec<Fact>) {
         // The original shows the skill that replaced the one asked for.
-        let skill = attack.spell.map_or_else(|| cast.skill.clone(), Spell::key);
-        let succeeded = attack.spell.is_none() || attack.ailment.is_some();
+        let skill = attack
+            .and_then(|attack| attack.spell)
+            .map_or_else(|| cast.skill.clone(), Spell::key);
+        let succeeded = attack.is_some_and(|attack| attack.spell.is_none() || attack.ailment.is_some());
         let observers = self.player_observers(cast.player);
         for to in std::iter::once(cast.player).chain(observers) {
             facts.push(Fact::SkillCast {

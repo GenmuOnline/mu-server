@@ -1609,3 +1609,59 @@ fn bow_caster<'a>(attacker: &'a Attacker, book: &'a SkillBook, skills: &'a Skill
         shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
     }
 }
+
+#[test]
+fn a_pvp_refusal_still_shows_the_targeted_skill_without_charging() {
+    for refusal in [
+        AttackRefusal::PvpDisabled,
+        AttackRefusal::LevelTooLow,
+        AttackRefusal::SameParty,
+    ] {
+        let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
+        let opponents: &dyn game::Combatants = match refusal {
+            AttackRefusal::PvpDisabled => {
+                duel.world.set_versus_rules(None);
+                &KnightOpponent
+            }
+            AttackRefusal::LevelTooLow => {
+                duel.attacker.level = 5;
+                &KnightOpponent
+            }
+            _ => &PartyMate,
+        };
+        let game::Target::Player(opponent) = target else {
+            panic!("player target");
+        };
+        let skills = catalog();
+        let caster = bow_caster(&duel.attacker, &duel.book, &skills);
+        let skill = skill_key(BOW_SHOT);
+        let cast = Cast {
+            player: duel.player,
+            skill: &skill,
+            target,
+            now: Duration::ZERO,
+        };
+        let mut facts = Vec::new();
+        let mut dice = Scripted::new([]);
+        let judges = AttackJudges {
+            dice: &mut dice,
+            pace: &mut Verdict(Pace::OnTime),
+            combatants: opponents,
+        };
+        assert_eq!(
+            duel.world.hold_cast(cast, &caster, judges, &mut facts),
+            Err(refusal.into())
+        );
+        assert!(facts.iter().any(|fact| matches!(fact, Fact::SkillCast { to, target: CastTarget::Player(player), succeeded: false, .. } if *to == opponent.player && *player == opponent.player)));
+        assert!(facts.iter().all(|fact| matches!(fact, Fact::SkillCast { .. })));
+        assert_eq!(
+            duel.world.release(
+                duel.player,
+                (duel.vitals, Duration::ZERO),
+                (&mut dice, opponents),
+                &mut facts
+            ),
+            Ok(None)
+        );
+    }
+}

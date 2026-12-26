@@ -147,7 +147,7 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<Option<super::CastOutcome>, CastRefusal> {
-        let admitted = self.admit_cast(cast, caster, (judges.pace, judges.combatants))?;
+        let admitted = self.admit_cast(cast, caster, (judges.pace, judges.combatants), facts)?;
         if !admitted.charge.spends_ammunition() {
             let outcome = self.perform_cast(cast, admitted, caster.attacker, (judges.dice, facts))?;
             return Ok(Some(outcome));
