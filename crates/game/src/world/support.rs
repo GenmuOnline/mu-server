@@ -253,7 +253,10 @@ impl World {
     }
 
     fn show_support(&self, order: SupportOrder<'_>, receiver: PlayerId, facts: &mut Vec<Fact>) {
-        let observers = self.player_observers(order.player);
+        let mut observers = self.player_observers(order.player);
+        if receiver != order.player && !observers.contains(&receiver) {
+            observers.push(receiver);
+        }
         for to in std::iter::once(order.player).chain(observers) {
             facts.push(Fact::SkillCast {
                 to,
