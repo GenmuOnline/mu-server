@@ -39,7 +39,7 @@ fn numbers(extra_piles: bool) -> MonsterDropNumbers {
     }
 }
 
-fn drop_loot(arena: &mut Arena, extra_piles: bool) {
+pub(super) fn drop_loot(arena: &mut Arena, extra_piles: bool) {
     let rules = MonsterDropRules::new(numbers(extra_piles)).expect("valid numbers");
     let generation = generation();
     let zen = generation.game_rules().loot.for_zen();
@@ -55,7 +55,7 @@ fn dropping(experience: u32, extra_piles: bool) -> (Arena, Worker) {
 }
 
 /// The piles on the floor, in the order they appeared.
-fn piles(arena: &Arena) -> Vec<u32> {
+pub(super) fn piles(arena: &Arena) -> Vec<u32> {
     let floor = arena.sim.loot.values();
     floor
         .filter_map(|loot| match &loot.goods {
@@ -71,7 +71,7 @@ fn answer_at(arena: &mut Arena, worker: &mut Worker, milliseconds: u64) {
     arena.turn(milliseconds);
 }
 
-fn losses(arena: &Arena) -> (u64, u64) {
+pub(super) fn losses(arena: &Arena) -> (u64, u64) {
     let stats = arena.handle.experience();
     (stats.zen_unpaid, stats.drops_lost)
 }

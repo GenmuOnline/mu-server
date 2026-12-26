@@ -34,6 +34,7 @@ use crate::world_thread::{
 };
 
 mod bow_lists;
+mod party;
 mod zen;
 
 const MAP: MapNumber = MapNumber(0);
