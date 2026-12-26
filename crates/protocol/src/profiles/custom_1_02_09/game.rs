@@ -1851,6 +1851,50 @@ impl PartyLeave {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyLife {
+    pub members: Vec<PartyLifeMember>,
+}
+
+impl PartyLife {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("PartyLife", Kind::C1, 4 + self.members.len() * 1, 0x44, None);
+        writer.u8(3, wire::count("PartyLife", "members", self.members.len())?);
+        for (index, entry) in self.members.iter().enumerate() {
+            write_party_life_member(&mut writer, 4 + index * 1, entry)?;
+        }
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0x44, None) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "PartyLife", 4)?;
+        let count = usize::from(reader.u8(3));
+        reader.check_list("members", count, 4, 1)?;
+        let members = (0..count)
+            .map(|index| read_party_life_member(&reader, 4 + index * 1))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Some(Self { members }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartyLifeMember {
+    pub slot_and_life: u8,
+}
+
+fn write_party_life_member(writer: &mut Writer, base: usize, entry: &PartyLifeMember) -> Result<(), WriteError> {
+    writer.u8(base, entry.slot_and_life);
+    Ok(())
+}
+
+fn read_party_life_member(reader: &Reader, base: usize) -> Result<PartyLifeMember, ReadError> {
+    let slot_and_life = reader.u8(base);
+    Ok(PartyLifeMember { slot_and_life })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PartyListRequest;
 
 impl PartyListRequest {

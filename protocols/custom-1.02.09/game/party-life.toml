@@ -1,0 +1,35 @@
+message   = "PartyLife"
+direction = "server-to-client"
+header    = "C1"
+code      = 0x44
+status    = "inferred"
+sent_when = "En cada pasada de un segundo, por cada personaje agrupado; un grupo puede recibirlo más de una vez por pasada."
+effect    = "El cliente actualiza la vida de cada miembro. Cada byte lleva el lugar (0 a 4) en los 4 bits altos y la vida en décimos, truncada (0 a 10), en los 4 bajos: `trunc(vida / (máximo / 10,0))`, con el máximo más la vida adicional. Lleva a todos los miembros, incluido quien lo recibe."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P37 y F74", "MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h y Party.cpp, ReadPartyLife", "GameServer 1.02i reconstruido (7253ea15), Party.cpp, PartyClass::PartyMemberLifeSend"]
+
+[[field]]
+at   = 3
+type = "u8"
+name = "count"
+
+[[field]]
+at     = 4
+type   = "list"
+name   = "members"
+count  = "count"
+stride = 1
+
+  [[field.each]]
+  at   = 0
+  type = "u8"
+  name = "slot_and_life"
+
+[[example]]
+source = "Ejemplo construido a mano a partir de F74; no es una captura."
+bytes  = "C1 05 44 01 25"
+value  = { members = [{ slot_and_life = 0x25 }] }
+
+[[example]]
+source = "Ejemplo construido a mano a partir de F74; no es una captura."
+bytes  = "C1 06 44 02 0A 30"
+value  = { members = [{ slot_and_life = 0x0A }, { slot_and_life = 0x30 }] }

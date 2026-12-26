@@ -1,0 +1,38 @@
+# PartyLife
+
+> Generado por `protocol-gen` desde `protocols/custom-1.02.09/game/party-life.toml`. No se edita a mano: se cambia el archivo y se vuelve a generar.
+
+| | |
+|---|---|
+| Sentido | servidor a cliente |
+| Cabecera y código | `C1 44` |
+| Estado | deducido |
+| Se manda cuando | En cada pasada de un segundo, por cada personaje agrupado; un grupo puede recibirlo más de una vez por pasada. |
+| Qué provoca | El cliente actualiza la vida de cada miembro. Cada byte lleva el lugar (0 a 4) en los 4 bits altos y la vida en décimos, truncada (0 a 10), en los 4 bajos: `trunc(vida / (máximo / 10,0))`, con el máximo más la vida adicional. Lleva a todos los miembros, incluido quien lo recibe. |
+| Evidencia | `docs/specs/evidencia/etapa-4.md, P37 y F74`, `MuRet e4b5ed16, Client/src/game/Protocol/Party/Party.h y Party.cpp, ReadPartyLife`, `GameServer 1.02i reconstruido (7253ea15), Party.cpp, PartyClass::PartyMemberLifeSend` |
+
+## Campos
+
+La posición cuenta desde el primer byte del paquete.
+
+| Posición | Tipo | Nombre | Detalle |
+|---|---|---|---|
+| 3 | u8 | `count` |  |
+| 4 | list | `members` | cuenta en `count`, 1 bytes por entrada |
+| cada entrada, 0 | u8 | `slot_and_life` |  |
+
+## Ejemplo 1
+
+Bytes sin cifrar, de `Ejemplo construido a mano a partir de F74; no es una captura.`:
+
+```text
+C1 05 44 01 25
+```
+
+## Ejemplo 2
+
+Bytes sin cifrar, de `Ejemplo construido a mano a partir de F74; no es una captura.`:
+
+```text
+C1 06 44 02 0A 30
+```

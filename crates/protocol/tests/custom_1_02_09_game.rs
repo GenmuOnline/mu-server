@@ -13,13 +13,13 @@ use protocol::profiles::custom_1_02_09::game::{
     GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
     Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow,
     NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PartyAnswer, PartyEnded,
-    PartyInvitation, PartyLeave, PartyList, PartyListMember, PartyListRequest, PartyRequest, PartyResult, PickUpItem,
-    Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult,
-    Respawn, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillCancelled,
-    SkillShown, SummonLife, SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult,
-    TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove,
-    TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult,
-    VaultZenRequest, VaultZenResult, Walk, read,
+    PartyInvitation, PartyLeave, PartyLife, PartyLifeMember, PartyList, PartyListMember, PartyListRequest,
+    PartyRequest, PartyResult, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
+    QuestStateRequest, RepairItem, RepairResult, Respawn, SaveClientSettings, SelectCharacter, SellItem,
+    SellItemResult, ShopTax, SkillAttack, SkillCancelled, SkillShown, SummonLife, SummonsAppear, SummonsAppearSummon,
+    TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation,
+    TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem,
+    VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -2117,6 +2117,50 @@ fn party_leave_example_1_is_found_by_its_code() {
         read(&packet, TextEncoding::Ascii),
         Ok(Some(ClientMessage::PartyLeave(PartyLeave { slot: 3 })))
     );
+}
+
+#[test]
+fn party_life_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x05, 0x44, 0x01, 0x25]).unwrap();
+    assert_eq!(
+        PartyLife::read(&packet),
+        Ok(Some(PartyLife {
+            members: vec![PartyLifeMember { slot_and_life: 37 }]
+        }))
+    );
+}
+
+#[test]
+fn party_life_example_1_writes_as_its_bytes() {
+    let value = PartyLife {
+        members: vec![PartyLifeMember { slot_and_life: 37 }],
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x44, 0x01, 0x25]);
+}
+
+#[test]
+fn party_life_example_2_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x06, 0x44, 0x02, 0x0a, 0x30]).unwrap();
+    assert_eq!(
+        PartyLife::read(&packet),
+        Ok(Some(PartyLife {
+            members: vec![
+                PartyLifeMember { slot_and_life: 10 },
+                PartyLifeMember { slot_and_life: 48 }
+            ]
+        }))
+    );
+}
+
+#[test]
+fn party_life_example_2_writes_as_its_bytes() {
+    let value = PartyLife {
+        members: vec![
+            PartyLifeMember { slot_and_life: 10 },
+            PartyLifeMember { slot_and_life: 48 },
+        ],
+    };
+    assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x06, 0x44, 0x02, 0x0a, 0x30]);
 }
 
 #[test]
