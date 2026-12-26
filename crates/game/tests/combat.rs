@@ -889,6 +889,9 @@ fn level_six_players_can_hit_using_their_dodge_and_defense() {
     assert_eq!(landed.unwrap().hit, hit);
     assert!(facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { attacker, target, index: 4800, hit: shown, .. } if *attacker == player && target.player == opponent && *shown == hit)));
     assert!(!facts.iter().any(|fact| matches!(fact, Fact::MonsterKilled(_))));
+    let mut dice = Scripted::new([(67, 3), (4, 0), (4, 3)]);
+    let (upper, _) = versus_swing(&mut world, player, target, levels(), &mut dice);
+    assert!(matches!(upper.unwrap().hit, Hit::Damaged { amount: 4, .. }));
 }
 
 #[test]

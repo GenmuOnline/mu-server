@@ -1370,6 +1370,8 @@ fn a_listed_area_skill_uses_the_player_target_and_charges_only_the_announcement(
     let (hits, _) = evil_spirit_list(&KnightOpponent, 1, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].attack.hit, hit_for(66));
+    let (hits, _) = evil_spirit_list(&KnightOpponent, 1, &mut Scripted::new([(61, 3), (1, 0), (54, 53)]));
+    assert_eq!(hits[0].attack.hit, hit_for(119));
 }
 
 struct WoundedKnight;
