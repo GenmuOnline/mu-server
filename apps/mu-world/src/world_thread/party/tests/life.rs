@@ -155,6 +155,17 @@ async fn life_is_told_in_whole_tenths_of_the_maximum_rounding_down() {
     }
 }
 
+// One thousandth short of 90 percent, which single precision division rounds up to it.
+#[tokio::test]
+async fn life_a_thousandth_short_of_the_next_tenth_is_not_rounded_up_to_it() {
+    let (mut stage, mut anna, bruno) = pair().await;
+    set_life(&mut stage.sim, &bruno, 8_195.399, 9_106.0);
+
+    stage.sim.turn(SECOND);
+
+    assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x18])]);
+}
+
 #[tokio::test]
 async fn a_maximum_raised_after_entering_is_the_one_measured_against() {
     let (mut stage, mut anna, bruno) = pair().await;
