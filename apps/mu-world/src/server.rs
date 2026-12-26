@@ -13,10 +13,12 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info};
 
 use crate::config::{Config, countdown_notice};
+use crate::protocol_trace;
 use crate::session::{Clients, Services};
 
 pub(super) struct Server {
     clients: Clients,
+    trace: Option<protocol_trace::Console>,
     pub(super) presence: crate::presence::Presence,
     accepting: CancellationToken,
     shutdown: CancellationToken,
@@ -41,7 +43,8 @@ fn listen(address: SocketAddr, backlog: NonZeroU32) -> std::io::Result<TcpListen
 impl Server {
     pub(super) fn start(config: &Config, services: Services, stats: Stats) -> std::io::Result<Self> {
         let socket = listen(config.client.listen, config.limits.listen_backlog)?;
-        let clients = Clients::new();
+        let trace = protocol_trace::Console::new(config);
+        let clients = Clients::new(trace.is_some());
         let accepting = services.accepting.clone();
         let shutdown = CancellationToken::new();
         let services = Arc::new(services);
@@ -69,6 +72,7 @@ impl Server {
         );
         Ok(Self {
             clients,
+            trace,
             presence,
             accepting,
             shutdown,
@@ -77,6 +81,13 @@ impl Server {
             write_timeout: Duration::from_secs(config.limits.write_seconds),
             database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
         })
+    }
+
+    pub(super) async fn trace(&mut self, order: protocol_trace::Command) -> String {
+        match &mut self.trace {
+            Some(console) => console.execute(order, &self.clients).await,
+            None => "protocol trace is disabled; configure [protocol_trace] and restart".to_owned(),
+        }
     }
 
     pub(super) async fn stop_accepting(&mut self) {
@@ -118,6 +129,15 @@ impl Server {
             }
         }
         self.presence.shutdown().await;
+        self.close_trace().await;
+    }
+
+    async fn close_trace(&self) {
+        if let Some(trace) = &self.trace
+            && tokio::time::timeout(self.write_timeout, trace.close()).await.is_err()
+        {
+            tracing::warn!("protocol trace did not flush before shutdown");
+        }
     }
 }
 

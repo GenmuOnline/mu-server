@@ -597,6 +597,10 @@ impl Program<'_> {
             Command::Panel => Reply::Panel(WorldPanel::new(self)),
             Command::Players => Reply::Answer(self.players()),
             Command::Reload => self.reloads.request().map_or(Reply::Continue, Reply::Answer),
+            Command::Trace(order) => match &mut self.server {
+                Some(server) => Reply::Answer(server.trace(order).await),
+                None => Reply::Answer("the world is not accepting connections yet".to_owned()),
+            },
             command @ (Command::VipStatus { .. } | Command::VipGrant { .. }) => {
                 if self.vip_job.is_some() {
                     return Reply::Answer("a VIP operation is already pending".to_owned());

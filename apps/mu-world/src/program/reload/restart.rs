@@ -64,6 +64,7 @@ fn section_changes(start: &Snapshot, read: &Snapshot) -> Vec<&'static str> {
         ("stat_points_module", points_budgets_changed(before, after)),
         ("commands", commands_changed(start, read)),
         ("log", after.log != before.log),
+        ("protocol_trace", after.protocol_trace != before.protocol_trace),
         ("console", after.console != before.console),
         ("database", after.database != before.database),
     ]

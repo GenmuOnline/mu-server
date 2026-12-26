@@ -514,6 +514,12 @@ impl Simulation {
         let mut facts = Vec::new();
         let placed = self.world.place_loot(drop.map, drop.cell, claim, &mut facts)?;
         self.ground_items.insert(placed.identity, drop.goods.floor_bytes());
+        if let LootGoods::Zen(amount) = &drop.goods {
+            tracing::debug!(
+                map = drop.map.0, ground_key = placed.key, zen = amount.get(),
+                x = drop.cell.x, y = drop.cell.y, world_ms = %self.now.as_millis(), "Zen placed"
+            );
+        }
         let loot = FloorLoot {
             placed_at: self.advance_ground_revision(),
             goods: drop.goods,

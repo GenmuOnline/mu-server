@@ -13,7 +13,7 @@ use tracing::{debug, warn};
 
 use crate::limits::Limits;
 use crate::outbox::{OutboxDrain, Ready};
-use crate::serve::{Flow, Session, Transport};
+use crate::serve::{Flow, ObserveOutput, Session, Transport};
 use crate::stats::CloseReason;
 
 const RATE_WINDOW: Duration = Duration::from_secs(1);
@@ -52,9 +52,11 @@ impl<S: Session> Connection<S> {
     ) -> Self {
         let (stream, output) = stream.into_split();
         let inbox = Inbox::new(&transport, limits);
+        let mut output = Output::new(output, transport, limits.write);
+        output.observer = session.output_observer();
         Self {
             stream,
-            output: Output::new(output, transport, limits.write),
+            output,
             session,
             inbox,
             outbox,
@@ -286,6 +288,7 @@ struct Output<W> {
     cipher: Option<Outbound>,
     layer: Arc<dyn ClientLayer>,
     write_timeout: Duration,
+    observer: Option<Arc<dyn ObserveOutput>>,
 }
 
 impl<W: AsyncWrite + Unpin> Output<W> {
@@ -295,6 +298,7 @@ impl<W: AsyncWrite + Unpin> Output<W> {
             cipher: transport.encrypted.then(Outbound::new),
             layer: transport.layer,
             write_timeout,
+            observer: None,
         }
     }
 
@@ -346,6 +350,15 @@ impl<W: AsyncWrite + Unpin> Output<W> {
         if packets.is_empty() {
             return Ok(());
         }
+        let report = self.observer.as_ref().and_then(|observer| observer.writing(&packets));
+        let result = self.write_packets(packets, outbox).await;
+        if let Some(report) = report {
+            report(result);
+        }
+        result
+    }
+
+    async fn write_packets(&mut self, packets: Vec<Packet>, outbox: &OutboxDrain) -> Result<(), CloseReason> {
         let mut bytes = Vec::new();
         for packet in packets {
             let packet = self.seal(packet)?;

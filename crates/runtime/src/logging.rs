@@ -1,10 +1,11 @@
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use tracing::Level;
 use tracing_appender::non_blocking::{ErrorCounter, NonBlocking, NonBlockingBuilder, WorkerGuard};
 use tracing_appender::rolling::{InitError, RollingFileAppender, Rotation};
-use tracing_subscriber::filter::LevelFilter;
+use tracing_subscriber::filter::Targets;
 use tracing_subscriber::fmt;
 use tracing_subscriber::fmt::writer::BoxMakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -15,6 +16,7 @@ use crate::console::{LogSink, colors_wanted};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogSettings {
     pub level: Level,
+    pub targets: BTreeMap<String, Level>,
     /// Where to keep one file a day, besides the console.
     pub directory: Option<PathBuf>,
     /// 0 keeps them all.
@@ -73,8 +75,11 @@ pub fn start_logging(program: &str, settings: &LogSettings, console: &LogSink) -
         BoxMakeWriter::new(guard.background(stderr))
     };
     let console = fmt::layer().with_writer(writer).with_ansi(colors_wanted());
+    let levels = Targets::new()
+        .with_default(settings.level)
+        .with_targets(settings.targets.clone());
     tracing_subscriber::registry()
-        .with(LevelFilter::from_level(settings.level))
+        .with(levels)
         .with(console)
         .with(file_layer)
         .try_init()?;

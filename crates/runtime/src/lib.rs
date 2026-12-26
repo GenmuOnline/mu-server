@@ -22,6 +22,6 @@ pub use logging::{LogError, LogGuard, LogSettings, start_logging};
 pub use outbox::{Outbox, OutboxBatch, PushRefused};
 #[cfg(feature = "screen")]
 pub use screen::Panel;
-pub use serve::{Connections, Flow, Service, Session, Transport, accept_until, serve};
+pub use serve::{Connections, Flow, ObserveOutput, Service, Session, Transport, WriteReport, accept_until, serve};
 pub use shutdown::termination_requested;
 pub use stats::{CloseReason, Stats};

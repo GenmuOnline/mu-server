@@ -119,6 +119,7 @@ impl<'a> Deliveries<'a> {
         let skills = Arc::clone(&self.skills);
         let mut previous = None;
         for fact in facts {
+            log_monster_death(&fact);
             // A kill is resolved by the game; no client is told about that fact itself.
             let Some(to) = addressee(&fact) else {
                 continue;
@@ -176,6 +177,16 @@ fn fallen_in_view(fact: &Fact, clients: &BTreeMap<PlayerId, Client>) -> Vec<Resu
             .write()
         })
         .collect()
+}
+
+fn log_monster_death(fact: &Fact) {
+    let Fact::MonsterKilled(kill) = fact else {
+        return;
+    };
+    tracing::debug!(
+        kill = ?kill.id, map = kill.map.0, monster = kill.number, object = kill.object_index,
+        x = kill.cell.x, y = kill.cell.y, world_ms = %kill.at.as_millis(), "monster killed"
+    );
 }
 
 fn addressee(fact: &Fact) -> Option<PlayerId> {

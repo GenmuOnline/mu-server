@@ -20,11 +20,27 @@ fn logs_to_the_console_only_by_default() {
     let file = parse("").expect("an empty file");
     let expected = LogConfig {
         level: LogLevel::Info,
+        targets: BTreeMap::new(),
         directory: None,
         files_kept: 14,
         waiting_lines: NonZeroUsize::new(128_000).expect("not zero"),
     };
     assert_eq!(file.log, expected);
+}
+
+#[test]
+fn accepts_loglevels_for_individual_targets() {
+    let file = parse(
+        r#"[log.targets]
+"mu_world::world_thread::loot" = "debug"
+"runtime::connection" = "warn"
+"#,
+    )
+    .unwrap();
+    let settings = runtime::LogSettings::from(&file.log);
+    assert_eq!(settings.level, tracing::Level::INFO);
+    assert_eq!(settings.targets["mu_world::world_thread::loot"], tracing::Level::DEBUG);
+    assert_eq!(settings.targets["runtime::connection"], tracing::Level::WARN);
 }
 
 #[test]

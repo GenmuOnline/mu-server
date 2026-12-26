@@ -81,6 +81,8 @@ pub struct Config {
     #[serde(default)]
     pub log: LogConfig,
     #[serde(default)]
+    pub(crate) protocol_trace: Option<crate::protocol_trace::Settings>,
+    #[serde(default)]
     pub console: ConsoleConfig,
     #[serde(default)]
     pub database: DatabaseConfig,
@@ -419,6 +421,9 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
         config.world.vip_profile = config.world.vip_profile.map(|profile| directory.join(profile));
         config.commands.resolve_paths(directory);
+        if let Some(trace) = &mut config.protocol_trace {
+            trace.directory = directory.join(&trace.directory);
+        }
         config.vaults.resolve_paths(directory);
         if let Some(rule) = &mut config.death_zen_module {
             rule.path = directory.join(&rule.path);

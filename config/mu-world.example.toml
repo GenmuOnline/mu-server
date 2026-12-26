@@ -116,6 +116,8 @@ level = "info"                   # "error", "warn", "info", "debug" or "trace"
 files_kept = 14                  # 0 keeps them all
 waiting_lines = 128000           # lines that may wait for the file; the next ones are lost
 
+# See docs/specs/registro.md for log target overrides and the optional protocol trace.
+
 [console]
 theme = "jade"                   # "jade", "violet", "amber" or "mono" (no color)
 interactive = true               # false keeps plain lines even on a terminal (history, Tab and colors need one)
