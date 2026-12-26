@@ -3,13 +3,13 @@
 use std::time::Duration;
 
 use super::area::Announced;
-use super::cast::{Admitted, Charge};
+use super::cast::{Admitted, CastAim, Charge};
 use super::{AreaBlow, AreaCast, AreaOutcome, AttackJudges, AttackOrder, AttackRefusal, Cast, CastRefusal, Caster};
 use super::{PlayerId, Target, World};
-use crate::Combatants;
 use crate::recovery::{Amount, Vitals};
 use crate::skills::SkillKey;
 use crate::{Attacker, Cell, Dice, Fact, Pace};
+use crate::{Combatants, PlayerCombatTarget, PlayerDefense};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -88,12 +88,7 @@ impl World {
         let Target::Player(target) = held.order.target else {
             return Err(AttackRefusal::TargetDead);
         };
-        let (index, defense) = self.check_opponent(
-            (held.order.player, held.attacker.level),
-            target,
-            held.attacker.reach,
-            combatants,
-        )?;
+        let (index, _, defense) = self.release_opponent(held.order.player, target, held.attacker.reach, combatants)?;
         held.order.now = now;
         held.attacker.life = vitals.life.to_single();
         let attack =
@@ -240,7 +235,18 @@ impl World {
         (dice, combatants, facts): (&mut dyn Dice, &dyn Combatants, &mut Vec<Fact>),
     ) -> Result<AreaBlow, CastRefusal> {
         let reach = range.saturating_mul(TENTHS_PER_CELL);
-        let aim = self.aim_cast(cast, attacker.level, reach, combatants)?;
+        let aim = match cast.target {
+            Target::Monster(_) => self.aim_cast(cast, attacker.level, reach, combatants)?,
+            Target::Player(target) => {
+                let (index, center, defense) = self.release_opponent(cast.player, target, reach, combatants)?;
+                CastAim::Player {
+                    player: target.player,
+                    index,
+                    center,
+                    defense,
+                }
+            }
+        };
         admitted.aim = aim;
         let (index, defense) = (aim.index(), aim.for_wear(self, cast.target, admitted.force));
         let outcome = self.perform_cast(cast, admitted, attacker, (dice, facts))?;
@@ -250,6 +256,22 @@ impl World {
             defense,
             stroke: outcome.stroke,
         })
+    }
+
+    fn release_opponent(
+        &self,
+        player: PlayerId,
+        target: PlayerCombatTarget,
+        reach: u8,
+        combatants: &dyn Combatants,
+    ) -> Result<(u16, Cell, PlayerDefense), AttackRefusal> {
+        let (_, index, center) = self.visible_opponent(player, target)?;
+        let (_, from) = self.where_is(player).ok_or(AttackRefusal::AttackerDead)?;
+        if !center.within_tenths(from, reach) {
+            return Err(AttackRefusal::OutOfRange);
+        }
+        let defense = combatants.defense(target.player).ok_or(AttackRefusal::TargetDead)?;
+        Ok((index, center, defense))
     }
 
     fn hold(&mut self, player: PlayerId, held: Held) {

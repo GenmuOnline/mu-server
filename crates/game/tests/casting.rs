@@ -1519,3 +1519,93 @@ fn automatic_areas_select_players_only_when_the_policy_includes_them() {
         assert_eq!(indexes, expected);
     }
 }
+
+struct PartyMate;
+
+impl game::Combatants for PartyMate {
+    fn defense(&self, player: PlayerId) -> Option<game::PlayerDefense> {
+        game::Combatants::defense(&KnightOpponent, player)
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_held_bow_skill_lands_after_the_target_joins_the_party() {
+    let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
+    let skills = catalog();
+    let caster = bow_caster(&duel.attacker, &duel.book, &skills);
+    let skill = skill_key(BOW_SHOT);
+    let cast = Cast {
+        player: duel.player,
+        skill: &skill,
+        target,
+        now: Duration::ZERO,
+    };
+    let mut facts = Vec::new();
+    let mut dice = Scripted::new([(61, 3), (4, 0), (4, 0)]);
+    let judges = AttackJudges {
+        dice: &mut dice,
+        pace: &mut Verdict(Pace::OnTime),
+        combatants: &KnightOpponent,
+    };
+    assert_eq!(duel.world.hold_cast(cast, &caster, judges, &mut facts), Ok(None));
+
+    let released = duel.world.release(
+        duel.player,
+        (duel.vitals, Duration::ZERO),
+        (&mut dice, &PartyMate),
+        &mut facts,
+    );
+    let shot = released
+        .expect("an admitted shot keeps its eligibility")
+        .expect("one held shot");
+    assert_eq!(shot.blows[0].attack.hit, hit_for(1));
+    assert_eq!(shot.mana, Amount::from_units(55));
+}
+
+#[test]
+fn a_held_basic_shot_lands_after_the_target_joins_the_party() {
+    let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
+    let order = game::AttackOrder {
+        player: duel.player,
+        target,
+        action: 0x78,
+        facing: Direction::East,
+        now: Duration::ZERO,
+    };
+    let mut dice = Scripted::new([(61, 3), (4, 0), (4, 0)]);
+    let mut facts = Vec::new();
+    let judges = AttackJudges {
+        dice: &mut dice,
+        pace: &mut Verdict(Pace::OnTime),
+        combatants: &KnightOpponent,
+    };
+    assert_eq!(duel.world.hold_swing(order, &duel.attacker, judges, &mut facts), Ok(()));
+
+    let released = duel.world.release(
+        duel.player,
+        (duel.vitals, Duration::ZERO),
+        (&mut dice, &PartyMate),
+        &mut facts,
+    );
+    let shot = released
+        .expect("an admitted shot keeps its eligibility")
+        .expect("one held shot");
+    assert_eq!(shot.blows[0].attack.hit, hit_for(1));
+}
+
+fn bow_caster<'a>(attacker: &'a Attacker, book: &'a SkillBook, skills: &'a SkillCatalog) -> Caster<'a> {
+    Caster {
+        attacker,
+        wizardry: None,
+        energy: 30,
+        vitals: Vitals::new(60, 60, 20),
+        book,
+        skills,
+        limits: AREA_LIMITS,
+        shot: Ok(Some(Shot { slot: 0, remaining: 3 })),
+    }
+}
