@@ -110,6 +110,11 @@ struct Sweep<'a> {
     attacker: &'a Attacker,
 }
 
+enum SweepTarget {
+    Chosen(MonsterTarget, Aim),
+    Listed(u16),
+}
+
 impl World {
     /// Pays an area skill once and shows it; a skill the server aims also hits its monsters now.
     pub fn cast_area(
@@ -152,9 +157,13 @@ impl World {
                 force,
                 attacker,
             };
-            let (_, map) = self.map_of_player(cast.player)?;
-            let everyone: Vec<u16> = map.monsters.keys().copied().collect();
-            self.sweep(&sweep, &everyone, dice, facts)?
+            let targets: Vec<_> = self
+                .monster_sightings(cast.player)
+                .into_iter()
+                .filter_map(|monster| self.area_target(&sweep, monster.index))
+                .map(|(target, aim)| SweepTarget::Chosen(target, aim))
+                .collect();
+            self.sweep(&sweep, targets, dice, facts)?
         } else {
             Vec::new()
         };
@@ -194,7 +203,8 @@ impl World {
             attacker: caster.attacker,
         };
         let read = list.targets.len().min(caster.limits.targets_per_list.into());
-        self.sweep(&sweep, &list.targets[..read], dice, facts)
+        let targets = list.targets[..read].iter().copied().map(SweepTarget::Listed);
+        self.sweep(&sweep, targets, dice, facts)
     }
 
     /// Checks skill, place, speed and resources, without using the dice.
@@ -275,16 +285,21 @@ impl World {
     fn sweep(
         &mut self,
         sweep: &Sweep<'_>,
-        indexes: &[u16],
+        targets: impl IntoIterator<Item = SweepTarget>,
         dice: &mut dyn Dice,
         facts: &mut Vec<Fact>,
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
         let mut attacker = sweep.attacker.clone();
         let mut blows = Vec::new();
-        for &index in indexes {
-            let Some((target, aim)) = self.area_target(sweep, index) else {
+        for target in targets {
+            let aimed = match target {
+                SweepTarget::Chosen(target, aim) => Some((target, aim)),
+                SweepTarget::Listed(index) => self.area_target(sweep, index),
+            };
+            let Some((target, aim)) = aimed else {
                 continue;
             };
+            let index = aim.index;
             self.point_summon(sweep.player, target);
             let defense = self.blow_defense(target, sweep.force);
             let attack = resolve_skill_hit(&attacker, sweep.force, aim.defender, dice)?;
