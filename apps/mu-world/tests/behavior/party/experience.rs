@@ -37,7 +37,8 @@ async fn a_member_who_never_struck_is_paid_as_much_as_the_one_who_killed(pool: P
     told(&mut knight).await;
     told(&mut bruno).await;
 
-    hunt(&mut knight, monster).await;
+    let death = tokio::time::timeout(WAIT, hunt(&mut knight, monster));
+    death.await.expect("the monster dies");
 
     let (killer, companion) = (paid(&mut knight).await, paid(&mut bruno).await);
     assert!(killer.experience > 0, "{killer:?}");
