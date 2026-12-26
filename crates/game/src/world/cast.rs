@@ -251,7 +251,13 @@ impl World {
         let index = aim.index();
         let Target::Monster(target) = cast.target else {
             if let Target::Player(target) = cast.target {
-                player_blow(cast.player, target, index, attack.hit, facts);
+                player_blow(
+                    (cast.player, attacker.damage.minimum()),
+                    target,
+                    index,
+                    attack.hit,
+                    facts,
+                );
             }
             return Ok(());
         };

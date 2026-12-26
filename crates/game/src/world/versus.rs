@@ -130,9 +130,16 @@ impl World {
     }
 }
 
-pub(super) fn player_blow(attacker: PlayerId, target: PlayerCombatTarget, index: u16, hit: Hit, facts: &mut Vec<Fact>) {
+pub(super) fn player_blow(
+    (attacker, attacker_min_damage): (PlayerId, u32),
+    target: PlayerCombatTarget,
+    index: u16,
+    hit: Hit,
+    facts: &mut Vec<Fact>,
+) {
     facts.push(Fact::PlayerBlow {
         attacker,
+        attacker_min_damage,
         target,
         index,
         hit,

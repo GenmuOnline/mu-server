@@ -887,7 +887,7 @@ fn level_six_players_can_hit_using_their_dodge_and_defense() {
         ignored_defense: false,
     };
     assert_eq!(landed.unwrap().hit, hit);
-    assert!(facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { attacker, target, index: 4800, hit: shown } if *attacker == player && target.player == opponent && *shown == hit)));
+    assert!(facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { attacker, target, index: 4800, hit: shown, .. } if *attacker == player && target.player == opponent && *shown == hit)));
     assert!(!facts.iter().any(|fact| matches!(fact, Fact::MonsterKilled(_))));
 }
 

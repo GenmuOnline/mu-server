@@ -38,6 +38,16 @@ pub struct PhysicalDamage {
     pub excellent_rate: u8,
 }
 
+impl PhysicalDamage {
+    pub(crate) fn minimum(&self) -> u32 {
+        match self.counted {
+            CountedHands::Right => self.right.min,
+            CountedHands::Left => self.left.min,
+            CountedHands::Both => self.right.min.saturating_add(self.left.min),
+        }
+    }
+}
+
 /// Which range of an attacker could not be rolled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DamageSource {

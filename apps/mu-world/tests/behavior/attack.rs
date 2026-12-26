@@ -446,3 +446,59 @@ async fn blows_that_take_no_life_leave_the_armor_alone(pool: PgPool) {
         }
     }
 }
+
+#[sqlx::test]
+async fn a_positive_player_blow_can_wear_the_victims_shield(pool: PgPool) {
+    let generation = Generation::copy("pvp-shield-wear");
+    pvp_shield(&pool, &generation).await;
+    let running = start(&pool, "pvp-shield-wear", "", |config| {
+        generation.apply(config.replace("pvp = false", "pvp = true"))
+    })
+    .await;
+    let mut attacker = Player::login(&running, "Player", false).await;
+    let mut victim = Player::login(&running, "Second", false).await;
+    attacker.enter("Knight", OPEN_CELL).await;
+    victim.select("Watcher").await;
+    arrivals(&mut attacker.client).await;
+    arrivals(&mut victim.client).await;
+
+    for _ in 0..64 {
+        attacker.client.send(attack(0xd7, victim.key, ACTION, EAST)).await;
+        loop {
+            let packet = victim.client.receive().await;
+            match packet.code() {
+                0x2a => {
+                    assert_eq!(packet.as_bytes(), [0xc1, 6, 0x2a, 1, 21, 0]);
+                    return;
+                }
+                0x26 if packet.as_bytes()[3] == 0xff => break,
+                _ => {}
+            }
+        }
+    }
+    panic!("64 damaging blows left the shield unworn");
+}
+
+async fn pvp_shield(pool: &PgPool, generation: &Generation) {
+    seed_fight(pool).await;
+    sqlx::query("UPDATE characters SET level = 6, agility = 0, strength = 140, vitality = 1000, current_health = 3000")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 1, 'small_shield', 0, 22 FROM characters WHERE name = 'Watcher'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let items = include_str!("../../../../generations/season-1/content/items.toml");
+    let (before, shield) = items.split_once("key = \"small_shield\"").unwrap();
+    let shield = shield.replacen("blocking = 3", "blocking = 0", 1);
+    generation.write("content/items.toml", &format!("{before}key = \"small_shield\"{shield}"));
+    let wear = include_str!("../../../../generations/season-1/content/wear.toml");
+    generation.write(
+        "content/wear.toml",
+        &wear.replacen("armor_limit = 69", "armor_limit = 0", 1),
+    );
+}

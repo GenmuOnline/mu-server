@@ -387,7 +387,13 @@ impl World {
                 self.settle(blow, attack, facts)
             }
             Target::Player(target) => {
-                player_blow(sweep.player, target, index, attack.hit, facts);
+                player_blow(
+                    (sweep.player, attacker.damage.minimum()),
+                    target,
+                    index,
+                    attack.hit,
+                    facts,
+                );
                 Ok(())
             }
         }

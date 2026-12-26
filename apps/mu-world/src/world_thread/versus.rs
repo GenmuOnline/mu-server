@@ -75,13 +75,14 @@ impl Simulation {
         for fact in facts {
             if let Fact::PlayerBlow {
                 attacker,
+                attacker_min_damage,
                 target,
                 index,
                 hit,
             } = fact
             {
                 self.send_facts(std::mem::take(&mut pending), None);
-                self.land_player_blow((attacker, index), target.player, hit);
+                self.land_player_blow((attacker, index, attacker_min_damage), target.player, hit);
             } else {
                 pending.push(fact);
             }
@@ -110,7 +111,12 @@ impl Simulation {
         }
     }
 
-    pub(super) fn land_player_blow(&mut self, (attacker, index): (PlayerId, u16), victim: PlayerId, hit: Hit) {
+    pub(super) fn land_player_blow(
+        &mut self,
+        (attacker, index, attacker_min_damage): (PlayerId, u16, u32),
+        victim: PlayerId,
+        hit: Hit,
+    ) {
         if Fighters::new(&self.clients, self.parties.as_ref())
             .defense(victim)
             .is_none()
@@ -138,6 +144,9 @@ impl Simulation {
         );
         if let Some(blow) = softened {
             self.take_blow(victim, blow, DeathCause::Player(attacker));
+            if blow.amount > 0 {
+                self.wear_received_hit(victim, attacker_min_damage);
+            }
         }
     }
 }

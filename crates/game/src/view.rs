@@ -90,6 +90,8 @@ pub enum Fact {
         target: crate::PlayerCombatTarget,
         /// Object number shown to the attacker.
         index: u16,
+        /// Attacker’s physical damage minimum for armor wear.
+        attacker_min_damage: u32,
         /// Result before the host applies the life change.
         hit: Hit,
     },

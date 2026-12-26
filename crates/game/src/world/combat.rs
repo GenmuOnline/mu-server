@@ -196,7 +196,13 @@ impl World {
         self.point_summon(order.player, order.target);
         let mut outcome = resolve_player_hit(attacker, (defense, self.buffs(target.player)), dice)?;
         outcome.pace = pace;
-        player_blow(order.player, target, index, outcome.hit, facts);
+        player_blow(
+            (order.player, attacker.damage.minimum()),
+            target,
+            index,
+            outcome.hit,
+            facts,
+        );
         Ok(outcome)
     }
 

@@ -102,11 +102,12 @@ impl Simulation {
                 continue;
             };
             let combatants = super::versus::Fighters::new(&self.clients, self.parties.as_ref());
-            if let Some((owner, index, hit)) =
-                self.world
-                    .summon_player_strike((summon, target), (level, &combatants), &mut self.dice)
+            if let Some(minimum) = self.world.monster_min_damage(summon)
+                && let Some((owner, index, hit)) =
+                    self.world
+                        .summon_player_strike((summon, target), (level, &combatants), &mut self.dice)
             {
-                self.land_player_blow((owner, index), target.player, hit);
+                self.land_player_blow((owner, index, minimum), target.player, hit);
             }
         }
     }
