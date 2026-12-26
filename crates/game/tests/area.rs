@@ -296,6 +296,11 @@ struct Field {
 impl Field {
     /// A knight at (100, 100) who sees `view` cells, with a Bull Fighter on each cell.
     fn viewing(view: u8, monsters: &[Cell], safe: &[Cell]) -> Self {
+        let spawns: Vec<Spawn> = monsters.iter().map(|&at| spawn(at)).collect();
+        Self::with_spawns(view, &spawns, safe)
+    }
+
+    fn with_spawns(view: u8, spawns: &[Spawn], safe: &[Cell]) -> Self {
         let mut cells = Box::new([0; 65_536]);
         for cell in safe {
             cells[usize::from(cell.y) * 256 + usize::from(cell.x)] = SAFE;
@@ -311,8 +316,7 @@ impl Field {
             (MAP, rules(cells)),
             (OTHER_MAP, rules(Box::new([0; 65_536]))),
         ]));
-        let spawns: Vec<Spawn> = monsters.iter().map(|&at| spawn(at)).collect();
-        let omitted = world.set_monsters(&[bull_fighter()], &spawns, &mut Max);
+        let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max);
         assert_eq!(omitted, Ok(Vec::new()));
         let arrival = Arrival {
             name: "Caster".into(),
@@ -517,6 +521,29 @@ fn twisting_slash_hits_without_a_list_and_charges_once() {
         );
     }
     assert_eq!(paid(field.vitals), (Amount::from_units(50), Amount::from_units(50)));
+}
+
+#[test]
+fn twisting_slash_spares_the_monster_that_enters_view_during_the_cast() {
+    let crowd = Spawn {
+        count: NonZeroU16::new(76).expect("spawn count"),
+        life: Some(NonZeroU32::MIN),
+        ..spawn(cell(100, 100))
+    };
+    let mut field = Field::with_spawns(15, &[crowd], &[]);
+    let sightings = |field: &Field| -> Vec<_> {
+        field
+            .world
+            .monster_sightings(field.player)
+            .iter()
+            .map(|monster| monster.index)
+            .collect()
+    };
+    assert_eq!(sightings(&field), (1..=75).collect::<Vec<_>>());
+
+    field.announce(TWISTING_SLASH, 0).expect("cast");
+
+    assert_eq!(sightings(&field), [76]);
 }
 
 #[test]

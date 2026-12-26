@@ -240,13 +240,13 @@ Set `life_interval_milliseconds` to a positive interval. Each connected member g
 
 When a monster dies, the world checks the party of the player who finished it, or the owner of the summon that did. Members share experience if they are connected, on the monster's map and strictly closer than `experience_range` cells (1 to 255). With the range shown above, a fallen member nine cells away counts. A member ten cells away does not. Moving, leaving the party or briefly disconnecting after the kill cannot change the shares.
 
-The [Season 1 rule](generations/season-1/scripts/monster_experience.luau) divides experience by level and rewards a party with a Dark Wizard, Dark Knight and Fairy Elf. Zen uses the total before sharing and its own rate. Party priority for picking up items is a [separate task](docs/specs/planes/2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo).
+The [Season 1 rule](generations/season-1/scripts/monster_experience.luau) divides experience by level and rewards a party with a Dark Wizard, Dark Knight and Fairy Elf. Zen uses the total before sharing and its own rate. When a drop gives the party priority, the owner and their current party members can pick it up during the priority period. The world checks membership when the pickup is reserved.
 
 #### Upgrade a customized generation for combat
 
 Check each class for `[class.combat]` and supply `[attack_speed]` and `[attack_reach]` in the generation or gameplay profile. Use the [Season 1 profile](generations/season-1/profiles/repack-1.02i.toml) as a reference for recovery and death rules. Adapt potion keys and respawn maps to your catalog.
 
-The Season 1 profile sets three limits for skills that accept target lists. Each world can override individual limits. Supply all three positive values across the configuration layers or omit all three to disable lists. A repeated monster uses one entry for each hit attempt. These limits apply in the combat model. Live sessions currently ignore area announcements and target lists.
+The Season 1 profile sets three limits for skills that accept target lists. Each world can override individual limits. Supply all three positive values across the configuration layers or omit all three to disable lists. A repeated monster uses one entry for each hit attempt. Live sessions process area announcements and apply these limits to client-supplied target lists.
 
 ```toml
 [skills.area]

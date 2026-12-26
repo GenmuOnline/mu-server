@@ -115,6 +115,19 @@ struct Sweep<'a> {
     attacker: &'a Attacker,
 }
 
+enum SweepTarget {
+    Chosen(Target, CastAim),
+    Listed(Target),
+}
+
+impl SweepTarget {
+    fn target(&self) -> Target {
+        match *self {
+            Self::Chosen(target, _) | Self::Listed(target) => target,
+        }
+    }
+}
+
 impl World {
     /// Pays an area skill once and shows it; a skill the server aims also hits its monsters now.
     pub fn cast_area(
@@ -162,8 +175,16 @@ impl World {
                 force,
                 attacker,
             };
-            let targets = self.automatic_targets(cast.player);
-            self.sweep(&sweep, &targets, (dice, combatants), facts)?
+            let targets = self
+                .automatic_targets(cast.player)
+                .into_iter()
+                .flatten()
+                .filter_map(|target| {
+                    self.area_target(&sweep, target, combatants)
+                        .map(|aim| SweepTarget::Chosen(target, aim))
+                })
+                .collect::<Vec<_>>();
+            self.sweep(&sweep, targets, (dice, combatants), facts)?
         } else {
             Vec::new()
         };
@@ -203,7 +224,8 @@ impl World {
             attacker: caster.attacker,
         };
         let read = list.targets.len().min(caster.limits.targets_per_list.into());
-        self.sweep(&sweep, &list.targets[..read], (dice, combatants), facts)
+        let targets = list.targets[..read].iter().copied().flatten().map(SweepTarget::Listed);
+        self.sweep(&sweep, targets, (dice, combatants), facts)
     }
 
     /// Checks skill, place, speed and resources, without using the dice.
@@ -317,14 +339,15 @@ impl World {
     fn sweep(
         &mut self,
         sweep: &Sweep<'_>,
-        targets: &[Option<Target>],
+        targets: impl IntoIterator<Item = SweepTarget>,
         (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
         let mut attacker = sweep.attacker.clone();
         let mut blows = Vec::new();
         let mut victims = BTreeMap::new();
-        for &target in targets.iter().flatten() {
+        for entry in targets {
+            let target = entry.target();
             if let Target::Player(target) = target
                 && victims
                     .get(&target.player)
@@ -332,7 +355,11 @@ impl World {
             {
                 continue;
             }
-            let Some(aim) = self.area_target(sweep, target, combatants) else {
+            let aim = match entry {
+                SweepTarget::Chosen(_, aim) => Some(aim),
+                SweepTarget::Listed(_) => self.area_target(sweep, target, combatants),
+            };
+            let Some(aim) = aim else {
                 continue;
             };
             let defense = aim.for_wear(self, target, sweep.force);

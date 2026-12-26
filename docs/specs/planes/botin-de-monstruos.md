@@ -4,7 +4,9 @@
 
 **Zen de monstruos.** Al morir el monstruo, el mundo sortea el montón ordinario y los cuatro extras. Los importes se calculan cuando llega una propuesta válida de experiencia. Los plazos corren desde que aparece cada montón. La [prueba de recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs) sigue una baja de Bull Fighter hasta el saldo guardado y el rechazo de un segundo pedido sobre el mismo montón.
 
-**Pendiente.** El equipo empieza a caer con [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems). Hasta que existan los grupos, la prioridad de grupo funciona como la individual. Las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) cubren ambos tipos de botín.
+**Pendiente.** El equipo empieza a caer con [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).
+
+La prioridad de grupo se comprueba al reservar la recogida. Durante ese plazo pueden levantar la caída su dueño y quienes compartan grupo con él en ese momento. Las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) cubren ambos tipos de botín.
 
 El campo `drop_delay_milliseconds` de `[loot.zen]` mide la espera mínima desde la muerte. La generación puede fijar el valor inicial, el perfil ajustarlo para su versión y el mundo ajustarlo para su instalación. Si ninguna capa lo declara, vale `0`. El perfil `repack-1.02i` usa `800`, el plazo ordinario del mensaje de botín en el GameServer decompilado. En el original también inciden los barridos de la cola y de visibilidad. OpenMU `45f0e430` espera 1000 ms por defecto tras procesar la muerte y la XP. [GameServer, F115–F117](../evidencia/etapa-4.md#del-golpe-al-piso), [OpenMU](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/AttackableNpcBase.cs#L354-L388).
 
@@ -86,6 +88,6 @@ Si el ítem vence sin recogida o el mundo se reinicia, la caída generada se des
 - [ ] **Aplicar los dos plazos.** Con un reloj controlado, comprobar a 29,999 s, 30 s, 59,999 s y 60 s qué ocurre con el personaje premiado, su grupo y un tercero. Probar los tres modos, al personaje sin grupo y prioridad igual a vida total. Comprobar que el vencimiento retira la caída y que los observadores ven su desaparición.
   La [tarea 28](2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo) cubre los plazos y el
   acceso por grupo con equipo inyectado. La activación del catálogo de botín se comprueba en E10.
-  La recarga en caliente de los plazos sigue pendiente.
+  Cambiar los plazos de botín requiere reiniciar el mundo.
 - [ ] **Confirmar una sola recogida.** Probar dos pedidos sobre la misma caída, una recogida reservada antes del vencimiento y un pedido nuevo al cumplirse. Cortar el mundo antes de confirmar y comprobar que la caída generada queda fuera del inventario. Cortarlo después y comprobar que el ejemplar con sus opciones ya está guardado, que el reintento devuelve el resultado original y que un vencimiento atrasado no retira un ítem recogido.
   Los dos cortes del mundo se prueban con el enganche del sorteo; hoy los cubren una escritura que falla, un commit tardío y una desconexión.
