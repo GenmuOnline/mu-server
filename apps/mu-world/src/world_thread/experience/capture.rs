@@ -78,9 +78,10 @@ impl Simulation {
 
     /// Online, dead or alive, near enough to the monster and with a character to pay.
     fn shares_in(&self, parties: &Parties, member: PlayerId, kill: &Kill) -> bool {
+        // Not the socket: it may close mid turn, and only the next turn takes the member offline.
         let online = matches!(
             self.clients.get(&member).map(|client| &client.attachment),
-            Some(Attachment::Online(connection)) if !connection.outbox.is_closed()
+            Some(Attachment::Online(_))
         );
         let near = self
             .world
