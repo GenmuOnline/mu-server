@@ -380,6 +380,7 @@ impl Field {
         };
         let mut verdict = Verdict(judges.1);
         let judges = AttackJudges {
+            combatants: &(),
             dice: judges.0,
             pace: &mut verdict,
         };
@@ -1129,6 +1130,7 @@ fn a_targeted_cast_with_an_empty_quiver_is_paid_and_hurts_nobody() {
     };
     let (mut dice, mut pace) = (no_dice(), Verdict(Pace::OnTime));
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut dice,
         pace: &mut pace,
     };
@@ -1185,6 +1187,7 @@ fn a_targeted_cast_of_cometfall_opens_a_window_around_the_monster() {
     };
     let (mut dice, mut pace) = (Max, Verdict(Pace::OnTime));
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut dice,
         pace: &mut pace,
     };
@@ -1221,6 +1224,7 @@ fn a_targeted_skill_without_a_list_leaves_the_window_alone() {
     };
     let (mut dice, mut pace) = (Max, Verdict(Pace::OnTime));
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut dice,
         pace: &mut pace,
     };
@@ -1254,6 +1258,7 @@ fn a_targeted_skill_that_shoots_is_refused_without_a_bow() {
     };
     let (mut dice, mut pace) = (no_dice(), Verdict(Pace::OnTime));
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut dice,
         pace: &mut pace,
     };
@@ -1339,6 +1344,7 @@ fn hold_triple_shot(field: &mut Field, facts: &mut Vec<Fact>) {
     };
     let mut verdict = Verdict(Pace::OnTime);
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut no_dice(),
         pace: &mut verdict,
     };
@@ -1400,6 +1406,7 @@ fn hold_shot(field: &mut Field, skill: &str, target: Option<u16>) {
     let skill = key(skill);
     let (mut dice, mut verdict) = (no_dice(), Verdict(Pace::OnTime));
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut dice,
         pace: &mut verdict,
     };

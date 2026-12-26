@@ -91,6 +91,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     // Read first: a killing blow removes the monster.
     let defenses = (world.monster_defense(target), world.monster_magic_defense(target));
     let judges = AttackJudges {
+        combatants: &(),
         dice: actor.dice,
         pace: &mut paced,
     };

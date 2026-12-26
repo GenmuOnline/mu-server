@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use game::{
     AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedRules,
-    AttackVerdict, Attacker, CombatAttributes, DamageRange, Dice, Direction, Fact, MonsterTarget, Pace, PhysicalDamage,
-    PlayerId, ShareMode, SwingPace, Target, World,
+    AttackVerdict, Attacker, CombatAttributes, Combatants, DamageRange, Dice, Direction, Fact, MonsterTarget, Pace,
+    PhysicalDamage, PlayerId, ShareMode, SwingPace, Target, World,
 };
 
 use game::durability::Stroke;
@@ -268,6 +268,7 @@ pub(super) struct Actor<'a> {
     /// Absent for a player who entered without a character session.
     pub combat: Option<&'a PlayerCombat>,
     pub dice: &'a mut dyn Dice,
+    pub combatants: &'a dyn Combatants,
     pub attacks: &'a mut Attacks,
     /// Filled when a blow beat the target's defense, which wears the weapon.
     pub struck: &'a mut Vec<Struck>,
@@ -279,8 +280,7 @@ pub(super) struct Actor<'a> {
 
 /// The world decides whether the swing lands; a refusal tells the client nothing more.
 pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: &mut Vec<Fact>) {
-    let (Some(Target::Monster(target)), Some(combat), Some(rules)) = (swing.target, actor.combat, &actor.attacks.rules)
-    else {
+    let (Some(target), Some(combat), Some(rules)) = (swing.target, actor.combat, &actor.attacks.rules) else {
         return;
     };
     let (speed, reach) = (rules.speed, rules.reach);
@@ -296,11 +296,18 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     let worn = attributes.attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, swing.received);
     let judges = AttackJudges {
+        combatants: actor.combatants,
         dice: actor.dice,
         pace: &mut paced,
     };
     // Read first: a killing blow removes the monster.
-    let defense = world.monster_defense(target);
+    let defense = match target {
+        Target::Monster(monster) => world.monster_defense(monster),
+        Target::Player(player) => actor
+            .combatants
+            .defense(player.player)
+            .map(|defense| defense.defender.defense),
+    };
     let attacker = attacker(combat.life(), &attributes, reach);
     let result = world.attack(order, &attacker, judges, facts);
     actor.struck.extend(judged(result).and(defense).map(|defense| Struck {

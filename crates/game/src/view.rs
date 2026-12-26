@@ -82,6 +82,17 @@ pub enum Fact {
         /// How the blow ended.
         hit: Hit,
     },
+    /// A player attack resolved and awaits settlement on the named life.
+    PlayerBlow {
+        /// The player who gets credit for the blow.
+        attacker: PlayerId,
+        /// The life that was attacked.
+        target: crate::PlayerCombatTarget,
+        /// Object number shown to the attacker.
+        index: u16,
+        /// Result before the host applies the life change.
+        hit: Hit,
+    },
     /// A player in view swung at something.
     Attacked {
         /// Recipient of the change.

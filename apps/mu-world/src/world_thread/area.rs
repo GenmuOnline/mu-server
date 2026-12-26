@@ -133,6 +133,7 @@ fn announce(
     let worn = actor.combat?.attributes().attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, received);
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut *actor.dice,
         pace: &mut paced,
     };

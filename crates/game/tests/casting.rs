@@ -550,7 +550,16 @@ impl Duel {
             target: self.target,
             now: Duration::from_millis(millis),
         };
-        self.world.cast(cast, &caster, AttackJudges { dice, pace }, facts)
+        self.world.cast(
+            cast,
+            &caster,
+            AttackJudges {
+                combatants: &(),
+                dice,
+                pace,
+            },
+            facts,
+        )
     }
 
     fn cast(&mut self, skill: u8, dice: &mut Scripted) -> Result<CastOutcome, CastRefusal> {
@@ -773,6 +782,7 @@ fn an_announced_area_skill_ends_the_shield_defense() {
         now: Duration::ZERO,
     };
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut Scripted::new([(42, 2)]),
         pace: &mut Verdict(Pace::OnTime),
     };

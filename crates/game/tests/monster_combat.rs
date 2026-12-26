@@ -246,7 +246,7 @@ impl Arena {
         let (_, index, _) = self.monster(player);
         let order = AttackOrder {
             player,
-            target: self.world.monster_at(player, index).expect("alive"),
+            target: game::Target::Monster(self.world.monster_at(player, index).expect("alive")),
             action: 0x78,
             facing: Direction::West,
             now: millis(at),
@@ -278,6 +278,7 @@ impl Arena {
         };
         let mut dice = Quiet::script([(42, 3), (1, 0), (1, 0), (26, provocation)]);
         let judges = AttackJudges {
+            combatants: &(),
             dice: &mut dice,
             pace: &mut Unmeasured,
         };

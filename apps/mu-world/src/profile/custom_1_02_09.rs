@@ -67,6 +67,7 @@ pub(crate) fn packets(
         | Fact::MonstersAppeared { .. }
         | Fact::MonsterKilled(_)
         | Fact::MonsterStrike { .. }
+        | Fact::PlayerBlow { .. }
         | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }

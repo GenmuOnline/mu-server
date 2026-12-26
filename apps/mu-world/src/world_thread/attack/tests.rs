@@ -274,6 +274,7 @@ impl Duel {
             now: Duration::from_secs(20),
             combat,
             dice: &mut dice,
+            combatants: &(),
             attacks: &mut self.attacks,
             struck: &mut struck,
             purse: None,
@@ -507,6 +508,18 @@ fn a_request_names_a_different_player_life_after_death() {
 
     let revived = duel.admit(OPPONENT).target.expect("bind the revived target");
     assert_ne!(revived, initial);
+}
+
+#[test]
+fn a_request_shows_the_swing_when_pvp_is_disabled() {
+    let mut duel = duel();
+    add_opponent(&mut duel);
+    let queued = duel.admit(OPPONENT);
+
+    let facts = duel.resolve(queued, Some(&combat(knight())), Scripted::new([]));
+
+    assert!(facts.contains(&duel.swung()));
+    assert!(facts.iter().all(|fact| matches!(fact, Fact::Attacked { .. })));
 }
 
 #[test]

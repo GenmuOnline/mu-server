@@ -120,6 +120,7 @@ pub(super) struct Landing {
     pub(super) replaced: bool,
     pub(super) defense: u32,
     pub(super) reduced: bool,
+    pub(super) reduction: u32,
 }
 
 /// What the dice gave before defense.
@@ -181,6 +182,7 @@ impl Attacker {
         if landing.reduced {
             damage = damage * REDUCED_PERCENT / 100;
         }
+        damage -= damage * i64::from(landing.reduction.min(100)) / 100;
         let damage = floored(damage, self.level);
         let (amount, life_left) = self.damage.boosted(damage, self.life, landing.replaced)?;
         let amount = scaled(amount.into(), landing.percent)?;

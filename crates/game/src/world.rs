@@ -40,7 +40,7 @@ pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
 pub use support::{Aid, Aided, Bearer, PlayerTarget, SupportCast, SupportOrder, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
-pub use versus::{PlayerCombatTarget, Target};
+pub use versus::{Combatants, PlayerCombatTarget, PlayerDefense, Target};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -196,6 +196,7 @@ pub struct World {
     next_loot: u64,
     experience: Option<experience::Ledger>,
     maximum_stat_value: Option<u16>,
+    versus: Option<crate::VersusRules>,
 }
 
 impl World {
@@ -225,6 +226,7 @@ impl World {
             next_loot: 0,
             experience: None,
             maximum_stat_value: None,
+            versus: None,
         }
     }
 

@@ -27,7 +27,9 @@ async fn a_monster_death_takes_the_share_of_the_level_once() {
 async fn a_death_by_a_player_keeps_the_experience() {
     let mut arena = Arena::new().await;
     let hero = arena.hero("Alice", 1).await;
-    arena.sim.damage_player(hero.player, 500, DeathCause::Player);
+    arena
+        .sim
+        .damage_player(hero.player, 500, DeathCause::Player(game::PlayerId::default()));
     assert_eq!(experience(&mut arena, hero.player), Some(MIDWAY));
 }
 

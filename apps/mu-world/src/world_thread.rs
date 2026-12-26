@@ -40,6 +40,7 @@ mod summons;
 mod teleport;
 mod trade;
 mod trade_offers;
+mod versus;
 pub(crate) mod wear;
 pub use crate::combat::PlayerCombat;
 pub use crate::death::{DeathCause, DeathHandle};
@@ -1980,8 +1981,6 @@ impl Simulation {
 
     fn play_movements(&mut self, mut moved: Moved, lost_npcs: &mut Vec<(PlayerId, Vec<u16>)>) -> Moved {
         let shares = self.take_shares(&mut moved.jumps);
-        let (encoding, skills) = (self.limits.text_encoding, self.skills());
-        let mut deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
         // What the casts of a player's share have left, until it is kept.
         let mut purse: Option<(PlayerId, Vitals)> = None;
         for (player, movement) in shares {
@@ -1990,12 +1989,10 @@ impl Simulation {
                 && self.is_aid(queued)
             {
                 // A support tells and changes values at once, after what is queued and paid so far.
-                drop(deliveries);
                 moved.paid.extend(purse.take());
                 self.keep_payments(std::mem::take(&mut moved.paid));
                 let (facts, paid) = self.cast_aid(player, queued);
-                deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
-                tell(&mut deliveries, &self.world, facts, (player, paid, false));
+                self.tell_movement(facts, (player, paid, false));
                 continue;
             }
             let mut facts = Vec::new();
@@ -2007,6 +2004,7 @@ impl Simulation {
                 now: self.now,
                 combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
                 dice: &mut self.dice,
+                combatants: &versus::Fighters::new(&self.clients, self.parties.as_ref()),
                 attacks: &mut self.attacks,
                 struck: &mut struck,
                 purse: purse.map(|(_, left)| left),
@@ -2019,7 +2017,10 @@ impl Simulation {
             moved.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
             moved.expired.extend(experience::expired_in(&facts));
             collect_npc_losses(&facts, lost_npcs);
-            tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
+            if facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { .. })) {
+                self.keep_payments(std::mem::take(&mut moved.paid));
+            }
+            self.tell_movement(facts, (player, paid, cost_first));
             purse = paid.map(|left| (player, left)).or(purse);
         }
         moved.paid.extend(purse);

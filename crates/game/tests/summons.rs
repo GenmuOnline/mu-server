@@ -358,12 +358,13 @@ impl Arena {
         let target = self.world.monster_at(self.elf, index).expect("installed");
         let order = AttackOrder {
             player: self.elf,
-            target,
+            target: game::Target::Monster(target),
             action: 120,
             facing: Direction::South,
             now: millis(self.now),
         };
         let judges = AttackJudges {
+            combatants: &(),
             dice: &mut Lowest,
             pace: &mut Timing(Pace::OnTime),
         };
@@ -400,6 +401,7 @@ impl Arena {
             now: millis(self.now),
         };
         let judges = AttackJudges {
+            combatants: &(),
             dice: &mut Lowest,
             pace: &mut Timing(Pace::OnTime),
         };
@@ -837,12 +839,13 @@ fn nobody_attacks_a_summon() {
         let target = arena.world.monster_at(player, index).expect("installed");
         let order = AttackOrder {
             player,
-            target,
+            target: game::Target::Monster(target),
             action: 120,
             facing: Direction::South,
             now: millis(arena.now),
         };
         let judges = AttackJudges {
+            combatants: &(),
             dice: &mut Lowest,
             pace: &mut Timing(Pace::OnTime),
         };
@@ -988,6 +991,7 @@ fn a_summon_skill_is_neither_cast_on_a_target_nor_announced_on_a_cell() {
         cast,
         &caster,
         AttackJudges {
+            combatants: &(),
             dice: &mut Lowest,
             pace: &mut pace,
         },
@@ -997,6 +1001,7 @@ fn a_summon_skill_is_neither_cast_on_a_target_nor_announced_on_a_cell() {
         announced,
         &caster,
         AttackJudges {
+            combatants: &(),
             dice: &mut Lowest,
             pace: &mut pace,
         },

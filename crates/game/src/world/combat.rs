@@ -3,14 +3,18 @@ use std::time::Duration;
 use thiserror::Error;
 
 use super::hunting::Message;
+use super::versus::{Combatants, PlayerCombatTarget, Target, player_blow};
 use super::viewport::Subject;
 use super::wandering;
 use super::{Map, MapNumber, MonsterId, MonsterTarget, PlayerId, Strike, World};
+use crate::combat::resolve_player_hit;
 use crate::engagement::Quarry;
 use crate::{
     AttackOutcome, Attacker, Cell, DamageError, Defender, Dice, Direction, Fact, Hit, Pace, ShareMode, Terrain,
     resolve_hit,
 };
+
+use crate::PlayerDefense;
 
 /// Monster species the original never lets anyone attack.
 pub(super) const UNTARGETABLE: std::ops::RangeInclusive<u16> = 100..=110;
@@ -41,8 +45,8 @@ pub(super) struct Blow {
 pub struct AttackOrder {
     /// Attacking player.
     pub player: PlayerId,
-    /// Attacked monster.
-    pub target: MonsterTarget,
+    /// Attacked life.
+    pub target: Target,
     /// Animation the client asked for, shown to observers unchanged.
     pub action: u8,
     /// Direction the attacker turns to.
@@ -63,6 +67,8 @@ pub struct AttackJudges<'a> {
     pub dice: &'a mut dyn Dice,
     /// Timing policy.
     pub pace: &'a mut dyn SwingPace,
+    /// Current player defenses and party membership.
+    pub combatants: &'a dyn Combatants,
 }
 
 /// Why an attack did nothing.
@@ -80,6 +86,15 @@ pub enum AttackRefusal {
     /// The attacker or the target stands in a safe zone.
     #[error("no attack crosses a safe zone")]
     SafeZone,
+    /// The world forbids combat between players.
+    #[error("player combat is disabled")]
+    PvpDisabled,
+    /// At least one player is below the minimum level.
+    #[error("a player is below the minimum combat level")]
+    LevelTooLow,
+    /// The target belongs to the attacker's party.
+    #[error("party members cannot attack each other")]
+    SameParty,
     /// The target is farther than the weapon reaches.
     #[error("the target is out of reach")]
     OutOfRange,
@@ -103,21 +118,77 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<AttackOutcome, AttackRefusal> {
-        let aim = self.admit_swing(order, attacker, judges.pace, facts)?;
-        self.point_summon(order.player, order.target);
+        if !attacker.alive || !self.can_fight(order.player) {
+            return Err(AttackRefusal::AttackerDead);
+        }
+        let Target::Monster(target) = order.target else {
+            return self.attack_opponent(order, attacker, judges, facts);
+        };
+        let aim = self.admit_swing((order, target), attacker, judges.pace, facts)?;
+        self.point_summon(order.player, target);
         let mut outcome = resolve_hit(attacker, aim.defender, judges.dice)?;
         outcome.pace = aim.pace;
         let blow = Blow {
             player: order.player,
             level: attacker.level,
             share: attacker.share,
-            target: order.target,
+            target,
             index: aim.index,
             now: order.now,
             zen_bonus_percent: attacker.zen_bonus_percent,
         };
         self.settle(blow, &outcome, facts)?;
         Ok(outcome)
+    }
+
+    fn attack_opponent(
+        &mut self,
+        order: AttackOrder,
+        attacker: &Attacker,
+        judges: AttackJudges<'_>,
+        facts: &mut Vec<Fact>,
+    ) -> Result<AttackOutcome, AttackRefusal> {
+        let Target::Player(target) = order.target else {
+            return Err(AttackRefusal::TargetDead);
+        };
+        attacker.check_damage()?;
+        let aim = self.check_opponent(
+            (order.player, attacker.level),
+            target,
+            attacker.reach,
+            judges.combatants,
+        );
+        let (_, map) = self.map_of_player(order.player)?;
+        let (index, defense) = aim.inspect_err(|refusal| {
+            if *refusal != AttackRefusal::TargetDead {
+                map.swing(order, facts);
+            }
+        })?;
+        let pace = judges.pace.admit(order.player, order.now);
+        if pace == Pace::Refused {
+            return Err(AttackRefusal::TooFast);
+        }
+        map.swing(order, facts);
+        let mut outcome = resolve_player_hit(attacker, defense, judges.dice)?;
+        outcome.pace = pace;
+        player_blow(order.player, target, index, outcome.hit, facts);
+        Ok(outcome)
+    }
+
+    pub(super) fn check_opponent(
+        &self,
+        (player, level): (PlayerId, u16),
+        target: PlayerCombatTarget,
+        reach: u8,
+        combatants: &dyn Combatants,
+    ) -> Result<(u16, PlayerDefense), AttackRefusal> {
+        let (_, index, cell) = self.visible_opponent(player, target)?;
+        let defense = self.opponent_defense((player, level), target, combatants)?;
+        let (_, from) = self.where_is(player).ok_or(AttackRefusal::AttackerDead)?;
+        if !cell.within_tenths(from, reach) {
+            return Err(AttackRefusal::OutOfRange);
+        }
+        Ok((index, defense))
     }
 
     /// Takes the damage from the monster and tells the attacker, unless the blow killed it.
@@ -172,15 +243,12 @@ impl World {
     /// Checks that the swing can reach and may be made, and shows it, without using the dice.
     fn admit_swing(
         &mut self,
-        order: AttackOrder,
+        (order, target): (AttackOrder, MonsterTarget),
         attacker: &Attacker,
         pace: &mut dyn SwingPace,
         facts: &mut Vec<Fact>,
     ) -> Result<Aim, AttackRefusal> {
-        if !attacker.alive {
-            return Err(AttackRefusal::AttackerDead);
-        }
-        let (at, aim) = self.aim_at(order.target)?;
+        let (at, aim) = self.aim_at(target)?;
         attacker.check_damage()?;
         let (number, map) = self.map_of_player(order.player)?;
         let reached = map.check_aim(number == at, order.player, aim, attacker.reach);

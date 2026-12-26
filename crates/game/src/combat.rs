@@ -20,7 +20,7 @@ pub use magic::Wizardry;
 pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};
 pub use versus::{AutomaticAreaTargets, VersusRules};
 
-use crate::{Dice, ShareMode};
+use crate::{Dice, PlayerDefense, ShareMode};
 
 /// The monster reacts to one in this many hits worth reacting to.
 const PROVOCATION_SIDES: NonZeroU32 = NonZeroU32::MIN.saturating_add(25);
@@ -117,6 +117,24 @@ pub struct AttackOutcome {
 
 /// Validates the attack before rolling substitutions, accuracy, damage and the target's reaction in order.
 pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice) -> Result<AttackOutcome, DamageError> {
+    resolve_swing(attacker, defender, None, dice)
+}
+
+/// A player resists the same blow without the monster's interruption roll.
+pub(crate) fn resolve_player_hit(
+    attacker: &Attacker,
+    player: PlayerDefense,
+    dice: &mut dyn Dice,
+) -> Result<AttackOutcome, DamageError> {
+    resolve_swing(attacker, player.defender, Some(player.reduction), dice)
+}
+
+fn resolve_swing(
+    attacker: &Attacker,
+    defender: Defender,
+    reduction: Option<u32>,
+    dice: &mut dyn Dice,
+) -> Result<AttackOutcome, DamageError> {
     attacker.check_damage()?;
     let (spell, ailment) = attacker
         .substitutions
@@ -127,13 +145,20 @@ pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice)
         percent: 100,
         defense: defender.defense,
         reduced: false,
+        reduction: reduction.unwrap_or_default(),
     };
     let unresolved = AttackOutcome {
         spell,
         ailment,
         ..AttackOutcome::missed(attacker)
     };
-    strike(attacker, defender.evasion, landing, unresolved, dice)
+    strike(
+        attacker,
+        defender.evasion,
+        (landing, reduction.is_none()),
+        unresolved,
+        dice,
+    )
 }
 
 /// What a cast skill hits with.
@@ -179,20 +204,21 @@ pub(crate) fn resolve_skill_hit(
         replaced: true,
         defense: defender.defense,
         reduced: false,
+        reduction: 0,
     };
     let unresolved = AttackOutcome {
         spell,
         ailment,
         ..AttackOutcome::missed(attacker)
     };
-    strike(attacker, defender.evasion, landing, unresolved, dice)
+    strike(attacker, defender.evasion, (landing, true), unresolved, dice)
 }
 
 /// Accuracy, damage and the target's reaction, in that order.
 fn strike(
     attacker: &Attacker,
     evasion: u32,
-    mut landing: Landing,
+    (mut landing, monster): (Landing, bool),
     mut outcome: AttackOutcome,
     dice: &mut dyn Dice,
 ) -> Result<AttackOutcome, DamageError> {
@@ -202,7 +228,7 @@ fn strike(
         Accuracy::Reduced => true,
     };
     (outcome.hit, outcome.base_damaged, outcome.life_left) = attacker.land(landing, dice)?;
-    outcome.provokes = provokes(outcome.hit, dice);
+    outcome.provokes = monster && provokes(outcome.hit, dice);
     Ok(outcome)
 }
 
