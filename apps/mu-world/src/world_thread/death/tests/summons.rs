@@ -57,6 +57,60 @@ async fn a_death_tells_the_owner_and_observers_at_once_that_the_summon_left() {
     observer.expects(&[0xc1, 6, 0x14, 1, 0, 1]).await;
 }
 
+#[tokio::test]
+async fn a_summoned_goblin_damages_a_player_in_the_world_turn() {
+    use crate::world_thread::AttackRequest;
+
+    let (mut arena, owner, _hero) = summoner().await;
+    let victim = arena.hero("Bobby", 2).await;
+    arena.sim.world.set_monster_rules(super::strikes::rules());
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: std::num::NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    for player in [owner, victim.player] {
+        let combat = arena
+            .sim
+            .clients
+            .get_mut(&player)
+            .expect("joined")
+            .combat
+            .as_mut()
+            .expect("combat");
+        let mut attributes = *combat.attributes();
+        attributes.level = 6;
+        // The owner's swing points the summon without damaging the victim.
+        attributes.attack_rating = 0;
+        attributes.dodge = 0;
+        attributes.defense = 3;
+        combat.refit(attributes).expect("eligible fighters");
+    }
+    arena.sim.handle(ToWorld::Attack(AttackRequest {
+        player: owner,
+        player_index: 1,
+        target: 2,
+        action: 0x78,
+        facing: game::Direction::East,
+        received: Instant::now(),
+        aimed: None,
+        hold: None,
+        emptied: None,
+    }));
+    for tick in 51..200 {
+        arena.sim.turn(Duration::from_millis(20 * tick));
+        let life = arena.sim.clients[&victim.player]
+            .combat
+            .as_ref()
+            .expect("combat")
+            .life();
+        if life < 110.0 {
+            assert_eq!(life, 104.0, "the goblin rolls 9 against defense 3");
+            return;
+        }
+    }
+    panic!("the summoned goblin did not land a blow");
+}
+
 fn detach(arena: &mut Arena, player: PlayerId) {
     let (safe, _detached) = oneshot::channel();
     arena.sim.handle(ToWorld::Detach { player, safe });
@@ -124,7 +178,7 @@ fn summon_key() -> SkillKey {
     SkillKey("summon_goblin".into())
 }
 
-fn rules() -> AttackRules {
+pub(super) fn rules() -> AttackRules {
     let tenths = |value| NonZeroU8::new(value).expect("a positive reach");
     let ms = Duration::from_millis;
     let speed = AttackSpeedRules::new(
@@ -179,8 +233,8 @@ fn goblin() -> MonsterKind {
         attribute: Attribute(2),
         level: 3,
         life: NonZeroU32::MIN,
-        min_damage: 1,
-        max_damage: 2,
+        min_damage: 9,
+        max_damage: 9,
         defense: 0,
         magic_defense: 0,
         accuracy: 1,

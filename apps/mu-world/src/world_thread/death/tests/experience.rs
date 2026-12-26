@@ -86,18 +86,34 @@ async fn a_player_blow_kills_a_detached_character_without_reward_or_loss() {
     let mut arena = Arena::new().await;
     let killer = arena.hero("Alice", 1).await;
     let victim = arena.hero("Bobby", 2).await;
+    arena.sim.attacks.rules = Some(super::summons::rules());
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: std::num::NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    for id in [killer.player, victim.player] {
+        let combat = arena.sim.clients.get_mut(&id).unwrap().combat.as_mut().unwrap();
+        let mut attributes = *combat.attributes();
+        attributes.level = 6;
+        attributes.dodge = 0;
+        combat.refit(attributes).unwrap();
+    }
+    assert_eq!(arena.hit(victim.player, 109), super::DamageOutcome::Hurt { life: 1 });
     arena.sim.detach(victim.player).expect("the victim stays in the world");
 
-    arena.sim.land_player_blow(
-        (killer.player, 2),
-        victim.player,
-        game::Hit::Damaged {
-            amount: 500,
-            critical: false,
-            excellent: false,
-            ignored_defense: false,
-        },
-    );
+    use crate::world_thread::{AttackRequest, ToWorld};
+    arena.sim.handle(ToWorld::Attack(AttackRequest {
+        player: killer.player,
+        player_index: 1,
+        target: 2,
+        action: 0x78,
+        facing: game::Direction::East,
+        received: std::time::Instant::now(),
+        aimed: None,
+        hold: None,
+        emptied: None,
+    }));
+    arena.sim.turn(Duration::from_millis(20));
 
     assert_eq!(
         victim.handle.inbox.pop().unwrap().cause,

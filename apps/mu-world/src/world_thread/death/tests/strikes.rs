@@ -8,7 +8,7 @@ use crate::test_monsters::bull_fighter;
 
 const MAP: MapNumber = MapNumber(0);
 
-fn rules() -> MonsterRules {
+pub(super) fn rules() -> MonsterRules {
     let millis = Duration::from_millis;
     MonsterRules {
         summon: SummonRules {
