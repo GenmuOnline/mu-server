@@ -365,6 +365,22 @@ Cada fila F identifica una regla o un ejemplo calculado. Se cuentan por fila, si
 | F70 Guardias y servicios | R `gObjMonster.cpp:761–803`, I `gObjMonster.cpp:2066–2073`, `NpcTalk.cpp:23–24,159–210,339–343`, R `user.cpp:12832–12855`, `GMMng.cpp:400–403`. El guardia busca grado >4 fuera de zona segura, al más cercano estrictamente dentro de su vista. G 406000:15–28, E 407fd0:71–76, G 45c370:60–62, I `user.h:395` y `user.cpp:1188–1189`. Descarta al elegido si la palabra `Class + 256 × DbClass` es ≥248. Fasi (254, G 487f00:20–55 y 47bea0:9–31) rechaza ambos grados. Primero avisa minutos restantes, 360 para grado 5 o `(cuenta − 3) × 60 + 540` para grado 6, menos `progreso / 60`. Al insistir sortea 462–464. El tiempo cambia el mensaje. En grado 6 falla además el traslado por comando (465). I `protocol.cpp:2925–2938,2951–2956,2977–2981`, G 4885f0:3–7 y 41b4e0:54–81,108–113,136–140. Para tiendas <11 con existencias rechaza grado > `PKBuy` (8 en G, 4 en M `mx_config.ini:174` y A:50489–50491). El baúl (11) va por otra rama. **Deducido.** Ni la atención variable de L170 ni el veto general al baúl de L562 quedan acreditados. | **Leído** |
 | F71 Duelo | Búsqueda de `duel` sin coincidencias en los .cpp y .h de R. I `user.cpp:5845` consulta `duel_kill`. M `features/duel_setup/mx_duel_setup.c:38–50,103` y `features/duel/mx_duel_kill.c:21–45` contemplan rival y marcador. G 464150:8–14 y 468571:103–108 llaman al enlace `07312F2C`. M `contracts/ENTRY_MANIFEST.md:79,210–212` y M original 1002cfa2:10–17, 1001d28e:26–38 vinculan el estado de duelo con el control de muerte y la solicitud `AC`. En el cliente X 4e2b10:1084–1128, 4dac90:10–24 y 5a6cc0:18–51, `AC` guarda rival y abre el diálogo, `AA` con éxito activa el duelo, `AD` actualiza el marcador de ambos y `AB` desactiva el estado. **Deducido.** El repack tiene duelo aunque R no lo describa. **Cable.** En C no hay duelo confirmado. | **Leído** |
 
+
+#### Valores esperados para el combate entre jugadores
+
+Los valores de daño de esta tabla se deducen antes de ejecutar las pruebas. Los personajes no llevan equipo ni tienen mejoras, reducciones ni estados, salvo donde se indique.
+
+| Caso | Resultado esperado | Cuenta |
+|---|---|---|
+| Golpe básico de DK de nivel 6 contra otro DK de nivel 6 | Puntería 67, esquive 6, defensa 3. El dado bruto 2 falla y el 3 acierta. La mano izquierda de 4–7 hace 1–4 de daño. | F14, F20–F24: `5 × 6 + 3 × 20 / 2 + 28 / 4 = 67`, `20 / 3 = 6`, y `6 × 10 / 20 = 3`. |
+| Energy Ball de DW con energía 30 contra el mismo DK | 3–8 de daño al acertar, antes de efectos. | F26–F27: 6–11 de daño mágico menos 3 de defensa. |
+| Evil Spirit de DW con energía 220 contra el mismo DK | 66–119 de daño por entrada válida al acertar. | F26 y el catálogo inicial: `45 + 220 / 9 − 3 = 66` y `45 + 45 / 2 + 220 / 4 − 3 = 119`. |
+| Goblin invocado contra el mismo DK | El dado bruto 3 acierta con puntería 15. Con el mínimo de 9 hace 6 de daño. | F21, F24, F102 y el catálogo inicial de monstruos. |
+| Un jugador mata a otro | La víctima no pierde experiencia ni Zen. | F59. |
+| Nivel, zona y grupo | Ambos jugadores efectivos deben tener al menos nivel 6. Se veta al compañero de grupo. El plan protege ambos extremos en zona segura. | F64 y la tarea 29. |
+
+**Pendiente.** R `ObjAttack.cpp:731–769` distingue la interrupción de un monstruo de una marca de reacción del jugador. Para un jugador que recibe al menos 5 de daño, la marca tiene una tirada de 1 sobre 4 salvo si monta Uniria. Su efecto queda sin verificar.
+
 ### Grupo
 
 | Regla | Cuenta y fuente | Marca |
