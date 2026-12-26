@@ -913,10 +913,9 @@ fn a_world_without_pvp_still_requires_versus_rules() {
         scratch.0.join("generation.toml"),
     )
     .unwrap();
-    let without_versus = profile
-        .split_once("\n[versus]")
-        .map_or(profile.as_str(), |(before, _)| before);
-    scratch.write("profiles/repack-1.02i.toml", without_versus);
+    let (before, versus) = profile.split_once("\n[versus]").expect("the versus table");
+    let (_, after) = versus.split_once("\n[").expect("the next profile table");
+    scratch.write("profiles/repack-1.02i.toml", &format!("{before}\n[{after}"));
     config.world.generation = scratch.0.clone();
     let error = config.load_generation().expect_err("missing versus rules").to_string();
     assert!(error.contains("[versus]"), "{error}");
