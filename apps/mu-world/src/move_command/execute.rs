@@ -229,7 +229,7 @@ impl MoveService {
             .presence
             .move_staff(
                 destination,
-                move |grants| rules.staff.as_ref().is_some_and(|roles| roles.may_move(grants)),
+                move |role| rules.staff.as_ref().is_some_and(|roles| roles.may_move(role)),
                 move |result| {
                     if let Some(mut audit) = audit {
                         audit.outcome = match result {

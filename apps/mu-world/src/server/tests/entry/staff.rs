@@ -1,4 +1,4 @@
-//! A staff account on the wire: monsters leave the game master alone, and only that role.
+//! A staff character on the wire: monsters leave the game master alone, and only that role.
 
 use std::net::SocketAddr;
 use std::num::NonZeroU16;
@@ -17,19 +17,15 @@ use super::{Presence, Server, Simulation, WAIT, example, login, receive, receive
 const ATTACK_RESULT: u8 = 0xd7;
 /// Covers several decision pulses and more than one attack interval of the monster.
 const QUIET: Duration = Duration::from_secs(3);
-const GRANT_GLOBAL: &str = "INSERT INTO account_roles (account_id, role, granted_by)
-     SELECT id, $1, 'console' FROM accounts WHERE login_name = 'Player'";
-const GRANT_HERE: &str = "INSERT INTO account_roles (account_id, world_id, role, granted_by)
-     SELECT accounts.id, worlds.id, $1, 'console' FROM accounts, worlds WHERE login_name = 'Player'";
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 #[sqlx::test]
 async fn a_moderator_is_struck_like_any_player(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address, _) = start_beside_a_monster(&pool).await?;
-    grant(&pool, GRANT_GLOBAL, "moderator").await?;
-
-    let mut client = first_entry(&pool, address).await?;
+    let mut client = create_knight(&pool, address).await?;
+    set_knight_role(&pool, Some("moderator")).await?;
+    select_knight(&mut client).await?;
 
     receive_code(&mut client, ATTACK_RESULT).await;
     drop(client);
@@ -38,11 +34,11 @@ async fn a_moderator_is_struck_like_any_player(pool: PgPool) -> TestResult<()> {
 }
 
 #[sqlx::test]
-async fn a_game_master_of_this_world_is_left_alone(pool: PgPool) -> TestResult<()> {
+async fn a_game_master_character_is_left_alone(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address, _) = start_beside_a_monster(&pool).await?;
-    grant(&pool, GRANT_HERE, "game_master").await?;
-
-    let mut client = first_entry(&pool, address).await?;
+    let mut client = create_knight(&pool, address).await?;
+    set_knight_role(&pool, Some("game_master")).await?;
+    select_knight(&mut client).await?;
 
     assert_left_alone(&mut client).await;
     drop(client);
@@ -53,18 +49,19 @@ async fn a_game_master_of_this_world_is_left_alone(pool: PgPool) -> TestResult<(
 #[sqlx::test]
 async fn a_return_reads_the_role_again(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address, account) = start_beside_a_monster(&pool).await?;
-    let mut client = first_entry(&pool, address).await?;
+    let mut client = create_knight(&pool, address).await?;
+    select_knight(&mut client).await?;
     receive_code(&mut client, ATTACK_RESULT).await;
     drop(client);
     reservation(&server, account).await;
 
-    grant(&pool, GRANT_GLOBAL, "game_master").await?;
+    set_knight_role(&pool, Some("game_master")).await?;
     let mut client = return_to_the_knight(address).await?;
     assert_left_alone(&mut client).await;
     drop(client);
     reservation(&server, account).await;
 
-    sqlx::query("DELETE FROM account_roles").execute(&pool).await?;
+    set_knight_role(&pool, None).await?;
     let mut client = return_to_the_knight(address).await?;
     receive_code(&mut client, ATTACK_RESULT).await;
     drop(client);
@@ -100,21 +97,23 @@ async fn start_beside_a_monster(pool: &PgPool) -> TestResult<(Server, Simulation
     .await
 }
 
-async fn grant(pool: &PgPool, statement: &'static str, role: &str) -> Result<(), sqlx::Error> {
-    let granted = sqlx::query(statement).bind(role).execute(pool).await?;
-    assert_eq!(granted.rows_affected(), 1);
+async fn set_knight_role(pool: &PgPool, role: Option<&str>) -> Result<(), sqlx::Error> {
+    let updated = sqlx::query("UPDATE characters SET staff_role = $1 WHERE name = 'Knight'")
+        .bind(role)
+        .execute(pool)
+        .await?;
+    assert_eq!(updated.rows_affected(), 1);
     Ok(())
 }
 
-/// Creates the knight outside the town, beside the monster, and enters with it.
-async fn first_entry(pool: &PgPool, address: SocketAddr) -> TestResult<Wire> {
+/// Creates the knight outside the town, beside the monster.
+async fn create_knight(pool: &PgPool, address: SocketAddr) -> TestResult<Wire> {
     let mut client = login(address, "Player", 1).await;
     send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
     sqlx::query("UPDATE characters SET map_number = 0, position_x = 180, position_y = 127 WHERE name = 'Knight'")
         .execute(pool)
         .await?;
-    select_knight(&mut client).await?;
     Ok(client)
 }
 

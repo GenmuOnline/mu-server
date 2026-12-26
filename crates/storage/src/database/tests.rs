@@ -7,7 +7,7 @@ use crate::characters::tests::{account, create};
 use crate::{Database, SchemaState};
 
 // SQLx refuses to start an existing installation if a released migration changes.
-const RELEASED: [(i64, &str); 12] = [
+const RELEASED: [(i64, &str); 13] = [
     (
         1,
         "2c3cfb59c96bfcd2b79a1a489f61fbf912521cc5afa14689a276e1468223275f6d65338eb3e36ae50bd9cc36c6c62173",
@@ -56,6 +56,10 @@ const RELEASED: [(i64, &str); 12] = [
         12,
         "ddf797529d179a369d060b9820891130f31e9288ce37c8f3c6b4893c8a8eeccba1f88c8bc52765c59a30513fb378be44",
     ),
+    (
+        13,
+        "59cf998305c05817386a5f882e7c44329ecc31261f5f0261f579e7ccf915253d6928054cfc31cb757bd735830c445d5c",
+    ),
 ];
 
 #[test]
@@ -83,6 +87,20 @@ fn an_unsupported_server_names_both_postgresql_versions_before_migrations() {
     assert!(super::require_supported_version(Some(180_000)).is_ok());
     assert!(super::require_supported_version(Some(190_001)).is_ok());
     assert!(super::require_supported_version(None).is_err());
+}
+
+#[sqlx::test]
+async fn an_unknown_character_staff_role_is_rejected(pool: PgPool) {
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let character = create(&database, owner, "Anna", 5).await;
+
+    let error = sqlx::query("UPDATE characters SET staff_role = 'operator' WHERE id = $1")
+        .bind(character.id.0)
+        .execute(&database.pool)
+        .await
+        .unwrap_err();
+    assert_eq!(error.as_database_error().unwrap().code().as_deref(), Some("23514"));
 }
 
 #[sqlx::test(migrations = false)]

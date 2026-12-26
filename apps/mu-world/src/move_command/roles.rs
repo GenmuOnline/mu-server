@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use serde::Deserialize;
-use storage::AccountRole;
+use storage::CharacterRole;
 
 pub(super) const MOVE_PERMISSION: &str = "player.move";
 
@@ -54,12 +54,13 @@ impl Roles {
         &self.source
     }
 
-    pub(super) fn may_move(&self, grants: &[AccountRole]) -> bool {
-        grants.iter().any(|grant| match grant {
-            AccountRole::Moderator => self.moderator,
-            AccountRole::GameMaster => self.game_master,
-            AccountRole::Administrator => self.administrator,
-        })
+    pub(super) fn may_move(&self, role: Option<CharacterRole>) -> bool {
+        match role {
+            Some(CharacterRole::Moderator) => self.moderator,
+            Some(CharacterRole::GameMaster) => self.game_master,
+            Some(CharacterRole::Administrator) => self.administrator,
+            None => false,
+        }
     }
 
     fn parse(source: &str) -> Result<Self, String> {
@@ -108,7 +109,7 @@ impl Role {
 #[cfg(test)]
 mod tests {
     use super::Roles;
-    use storage::AccountRole::{Administrator, GameMaster, Moderator};
+    use storage::CharacterRole::{Administrator, GameMaster, Moderator};
 
     #[test]
     fn only_explicit_permissions_and_configured_inheritance_grant_move() {
@@ -122,11 +123,11 @@ inherits = "game_master"
         )
         .unwrap();
 
-        assert!(!roles.may_move(&[]));
-        assert!(!roles.may_move(&[Moderator]));
-        assert!(roles.may_move(&[Moderator, GameMaster]));
-        assert!(roles.may_move(&[Administrator]));
-        assert!(!Roles::parse("").unwrap().may_move(&[Administrator]));
+        assert!(!roles.may_move(None));
+        assert!(!roles.may_move(Some(Moderator)));
+        assert!(roles.may_move(Some(GameMaster)));
+        assert!(roles.may_move(Some(Administrator)));
+        assert!(!Roles::parse("").unwrap().may_move(Some(Administrator)));
     }
 
     fn rejected_role_file(case: &str, text: &str) -> (String, String) {

@@ -192,7 +192,7 @@ mod tests {
     use std::time::Duration;
 
     use game::{Cell, MapNumber, MapRules, Terrain};
-    use storage::AccountRole;
+    use storage::CharacterRole;
 
     use super::{Destinations, MoveRules};
     use crate::config::{MoveConfig, TravelConfig};
@@ -259,7 +259,7 @@ mod tests {
             MoveRules::prepare(&config, &Scripts::of(&directory), &maps(), &map_keys(), &[]).expect("valid move rules");
         assert!(rules.registry.resolve("/travel 0").unwrap().has_filter());
         assert!(rules.travel_enabled);
-        assert!(rules.staff.unwrap().may_move(&[AccountRole::GameMaster]));
+        assert!(rules.staff.unwrap().may_move(Some(CharacterRole::GameMaster)));
         assert_eq!(rules.budget.start().unwrap().memory_bytes, config.memory_bytes);
         assert!(rules.routes.resolve("0").is_some());
         fs::remove_dir_all(directory).unwrap();

@@ -38,7 +38,7 @@ use protocol::Packet;
 use protocol::profiles::custom_1_02_09::game::{ClientSettings, Ping};
 use runtime::{CloseReason, Outbox};
 use storage::{
-    AccountId, AccountRole, AfterSave, CharacterId, Database, Opening, RunId, Selection, SessionObservation,
+    AccountId, AfterSave, CharacterId, CharacterRole, Database, Opening, RunId, Selection, SessionObservation,
     SessionToken, StorageError, StoredCharacter, Takeover, WorldId,
 };
 use tokio::sync::{Semaphore, watch};
@@ -1123,21 +1123,22 @@ impl PresenceSession {
         self.presence.0.run
     }
 
-    pub(crate) async fn move_roles(&self) -> Result<Option<Vec<AccountRole>>, StorageError> {
+    pub(crate) async fn staff_role(&self) -> Result<Option<CharacterRole>, StorageError> {
         let world = &self.presence.0;
         database_deadline(
             world.limits.database_timeout,
-            "read move permissions",
+            "read character staff role",
             world
                 .database
-                .active_session_roles(self.account_id(), world.world_id, world.run, self.token),
+                .active_session_role(self.account_id(), world.world_id, world.run, self.token),
         )
         .await
+        .map(Option::flatten)
     }
 
-    /// Whether monsters must ignore this account here. Read on entry and on return, never in a tick.
+    /// Whether monsters must ignore the selected character. Read on entry and on return, never in a tick.
     pub(crate) async fn is_game_master(&self) -> bool {
-        game_master(self.move_roles().await)
+        game_master(self.staff_role().await)
     }
 
     pub(crate) async fn write_character<T: Send + 'static>(
@@ -1497,12 +1498,12 @@ async fn exit_result(task: tokio::task::JoinHandle<Result<bool, StorageError>>) 
     }
 }
 
-/// Only the `GameMaster` role hides a player; an unreadable role leaves an ordinary one.
-fn game_master(roles: Result<Option<Vec<AccountRole>>, StorageError>) -> bool {
-    match roles {
-        Ok(roles) => roles.is_some_and(|roles| roles.contains(&AccountRole::GameMaster)),
+/// Only characters with the `GameMaster` role are ignored by monsters.
+fn game_master(role: Result<Option<CharacterRole>, StorageError>) -> bool {
+    match role {
+        Ok(role) => role == Some(CharacterRole::GameMaster),
         Err(problem) => {
-            warn!(%problem, "cannot read account roles; the player enters as an ordinary one");
+            warn!(%problem, "cannot read character staff role; the player enters as an ordinary one");
             false
         }
     }

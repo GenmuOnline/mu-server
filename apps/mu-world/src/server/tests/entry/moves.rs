@@ -333,8 +333,8 @@ async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_re
 #[sqlx::test]
 async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address) = start_moves(&pool).await?;
-    let staff_account = grant_game_master(&pool).await?;
     let (mut staff, _) = enter(address).await?;
+    let staff_character = grant_game_master(&pool).await?;
     let mut target = enter_target(address).await?;
     let target_key = seen_player(&mut staff, "Second").await?;
     seen_player(&mut target, "Knight").await?;
@@ -356,8 +356,8 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
     let removed = ObjectsDisappear::read(&receive(&mut staff).await)?.ok_or("expected the target to leave the view")?;
     assert_eq!(removed.objects, [ObjectsDisappearObject { key: target_key }]);
 
-    sqlx::query("DELETE FROM account_roles WHERE account_id = $1")
-        .bind(staff_account)
+    sqlx::query("UPDATE characters SET staff_role = NULL WHERE id = $1")
+        .bind(staff_character)
         .execute(&pool)
         .await?;
     command(&mut staff, KNIGHT_SENDER, "/move Second lorencia 133 127").await?;
@@ -367,6 +367,29 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
     assert_eq!(saved_character(&pool, "Knight").await?, (0, 133, 127, 0));
 
     drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_sibling_cannot_enable_staff_moves(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut client, _) = enter(address).await?;
+    grant_game_master(&pool).await?;
+    command(&mut client, KNIGHT_SENDER, "/gm on").await?;
+    expect_notice(&mut client, "GM mode enabled.").await?;
+
+    return_to_selection(&mut client).await?;
+    create_target(&mut client).await?;
+    select_target(&mut client).await?;
+
+    command(&mut client, b"Second\0\0\0\0", "/gm on").await?;
+    expect_notice(&mut client, GM_REQUIRED).await?;
+    command(&mut client, b"Second\0\0\0\0", "/move Second noria 175 112").await?;
+    expect_notice(&mut client, GM_REQUIRED).await?;
+
+    drop(client);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
     Ok(())
@@ -419,12 +442,17 @@ fn open_registry() -> watch::Sender<Presence> {
 async fn enter_target(address: SocketAddr) -> Result<Wire, protocol::PacketError> {
     let mut client = login(address, "Other", 1).await;
     create_target(&mut client).await?;
-    send(&mut client, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
-    assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
-    assert_eq!(&receive(&mut client).await.as_bytes()[3..5], &[0xf3, 0x10]);
-    super::reentry::expect_no_skills(&mut client).await;
-    expect_lumen(&mut client).await;
+    select_target(&mut client).await?;
     Ok(client)
+}
+
+async fn select_target(client: &mut Wire) -> Result<(), protocol::PacketError> {
+    send(client, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
+    assert_eq!(&receive(client).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(client).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    super::reentry::expect_no_skills(client).await;
+    expect_lumen(client).await;
+    Ok(())
 }
 
 async fn create_target(client: &mut Wire) -> Result<(), protocol::PacketError> {
@@ -471,13 +499,9 @@ async fn return_to_selection(client: &mut Wire) -> TestResult<()> {
 }
 
 async fn grant_game_master(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "INSERT INTO account_roles (account_id, role, granted_by)
-         SELECT id, 'game_master', 'console' FROM accounts WHERE login_name = 'Player'
-         RETURNING account_id",
-    )
-    .fetch_one(pool)
-    .await
+    sqlx::query_scalar("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Knight' RETURNING id")
+        .fetch_one(pool)
+        .await
 }
 
 async fn qualify_for_travel(pool: &PgPool, zen: i64) -> Result<(), sqlx::Error> {

@@ -243,11 +243,11 @@ impl MoveService {
         let Some(roles) = &self.rules.staff else {
             return Ok(false);
         };
-        let grants = actor.presence.move_roles().await.map_err(|problem| {
+        let role = actor.presence.staff_role().await.map_err(|problem| {
             warn!(?problem, "cannot read movement permissions");
             UNAVAILABLE
         })?;
-        let permitted = grants.is_some_and(|grants| roles.may_move(&grants));
+        let permitted = roles.may_move(role);
         if !permitted {
             *actor.gm_active = false;
         }

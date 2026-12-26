@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT characters.staff_role FROM account_sessions\n             JOIN worlds ON worlds.id = account_sessions.world_id\n             LEFT JOIN characters ON characters.id = account_sessions.character_id AND characters.deleted_at IS NULL\n             WHERE account_sessions.account_id = $1 AND account_sessions.world_id = $2\n               AND worlds.run_id = $3 AND worlds.last_seen_at IS NOT NULL AND account_sessions.token = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "staff_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "staff_role"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8",
+        "Int2",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "f4966ccc8984be8d4e0de5f7938ab9ac40db05321c431c465e7aee59c3406af6"
+}
