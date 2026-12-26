@@ -202,6 +202,46 @@ fn three_members_of_only_two_classes_take_the_ordinary_bonus() {
     assert_eq!(band.paid(), [12, 12, 12]);
 }
 
+/// The rule of the repository with the five classes of the season.
+fn season_one_of_five_classes() -> MonsterExperienceRule {
+    let generation = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let classes = [
+        "dark_wizard",
+        "dark_knight",
+        "fairy_elf",
+        "magic_gladiator",
+        "dark_lord",
+    ];
+    let classes = classes.map(String::from).into();
+    MonsterExperienceRule::load(&generation, &budget(4), classes).expect("the rule of the repository")
+}
+
+#[test]
+fn a_dark_lord_does_not_stand_in_for_the_wizard_of_the_trio() {
+    let group = [("dark_lord", 10), KNIGHT, ("fairy_elf", 10)];
+    let mut band = Band::of(season_one_of_five_classes(), &group);
+
+    band.hunt();
+
+    assert_eq!(band.paid(), [12, 12, 12]);
+}
+
+#[test]
+fn a_party_of_all_five_classes_takes_the_trio_bonus_for_five() {
+    let group = [
+        KNIGHT,
+        ("dark_wizard", 10),
+        ("fairy_elf", 10),
+        ("magic_gladiator", 10),
+        ("dark_lord", 10),
+    ];
+    let mut band = Band::of(season_one_of_five_classes(), &group);
+
+    band.hunt();
+
+    assert_eq!(band.paid(), [12, 12, 12, 12, 12]);
+}
+
 #[test]
 fn the_trio_splits_its_total_by_level() {
     let trio = [KNIGHT, ("dark_wizard", 15), ("fairy_elf", 20)];
