@@ -16,6 +16,7 @@ const SHOPPER: Who = ANNA.at([116, 141]);
 const FRIEND: Who = BRUNO.at([116, 141]);
 const THIRD: Who = CARLA.at([116, 141]);
 const SHOP: u16 = 1;
+const VAULT: u16 = 2;
 const TRADE_INVITATION: u8 = 0x36;
 const NPC_ANSWER: u8 = 0x30;
 
@@ -36,9 +37,13 @@ fn keep_the_shops(generation: &Generation) {
     generation.write("content/shops.toml", shops);
 }
 
-async fn talk_to_shop(player: &mut Player) {
-    let talk = Packet::encrypted_short(0x30, &SHOP.to_be_bytes()).unwrap();
+async fn talk_to(player: &mut Player, npc: u16) {
+    let talk = Packet::encrypted_short(0x30, &npc.to_be_bytes()).unwrap();
     player.client.send(talk).await;
+}
+
+async fn talk_to_shop(player: &mut Player) {
+    talk_to(player, SHOP).await;
 }
 
 async fn close_shop(player: &mut Player) {
@@ -231,4 +236,48 @@ async fn an_invitation_cannot_be_accepted_while_leaving_but_can_be_declined(pool
     // Had the acceptance counted, the leader would hear of the party before any refusal.
     assert_eq!(told(&mut anna).await.as_bytes(), result(1));
     expect_party(&mut anna, &[]).await;
+}
+
+/// Neither may invite the other while `holder` has a window open.
+async fn can_neither_invite_nor_be_invited(holder: &mut Player, other: &mut Player) {
+    invite(holder, other.key).await;
+    assert_eq!(told(holder).await.as_bytes(), result(0));
+    expect_party(other, &[]).await;
+    invite(other, holder.key).await;
+    assert_eq!(told(other).await.as_bytes(), result(0));
+    expect_party(holder, &[]).await;
+}
+
+#[sqlx::test]
+async fn an_open_shop_keeps_its_customer_out_of_invitations_until_it_closes(pool: PgPool) {
+    seed_all(&pool, &[SHOPPER, FRIEND]).await;
+    let (_generation, running) = patient_world(&pool, "party-open-shop", "").await;
+    let [mut shopper, mut friend] = gather(&running, [SHOPPER, FRIEND]).await;
+    talk_to_shop(&mut shopper).await;
+    next_of(&mut shopper, NPC_ANSWER).await;
+
+    can_neither_invite_nor_be_invited(&mut shopper, &mut friend).await;
+
+    close_shop(&mut shopper).await;
+    // Answered after the closing, so the other cannot invite ahead of it.
+    expect_party(&mut shopper, &[]).await;
+    is_free_to_be_invited(&mut friend, &mut shopper).await;
+}
+
+#[sqlx::test]
+async fn an_open_vault_keeps_its_owner_out_of_invitations_until_it_closes(pool: PgPool) {
+    let owner = ANNA.at([147, 145]);
+    let neighbor = BRUNO.at([148, 145]);
+    seed_all(&pool, &[owner, neighbor]).await;
+    let (_generation, running) = patient_world(&pool, "party-open-vault", "").await;
+    let [mut owner, mut neighbor] = gather(&running, [owner, neighbor]).await;
+    talk_to(&mut owner, VAULT).await;
+    // The last packet of an opening vault.
+    next_of(&mut owner, 0x83).await;
+
+    can_neither_invite_nor_be_invited(&mut owner, &mut neighbor).await;
+
+    owner.client.send(Packet::short(0x82, &[]).unwrap()).await;
+    next_of(&mut owner, 0x82).await;
+    is_free_to_be_invited(&mut neighbor, &mut owner).await;
 }

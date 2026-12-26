@@ -8,6 +8,7 @@ use super::table::{
     expect_told, gather, invitation_from, invite, join, joined_notice, list_of, list_with_maximums, refuse, result,
     run, run_with_short_invitations, seed_all, told,
 };
+use crate::program::Running;
 use crate::world::Player;
 
 async fn set_level(pool: &PgPool, name: &str, level: i32) {
@@ -253,4 +254,40 @@ async fn a_new_party_names_the_other_player_in_a_notice_before_the_list(pool: Pg
         assert_eq!(player.client.receive().await.as_bytes(), joined_notice(other));
         assert_eq!(player.client.receive().await.as_bytes(), party);
     }
+}
+
+/// Anna has invited Bruno, who has answered with something that is neither yes nor no.
+async fn answered_with_two(pool: &PgPool, label: &str) -> (Running, [Player; 2]) {
+    seed_all(pool, &[ANNA, BRUNO]).await;
+    let running = run(pool, label).await;
+    let [mut anna, mut bruno] = gather(&running, [ANNA, BRUNO]).await;
+    invite(&mut anna, bruno.key).await;
+    expect_invitation(&mut bruno, anna.key).await;
+    let [high, low] = anna.key;
+    let answer = Packet::encrypted_short(0x41, &[2, high, low]).unwrap();
+    bruno.client.send(answer).await;
+    expect_party(&mut bruno, &[]).await;
+    expect_party(&mut anna, &[]).await;
+    (running, [anna, bruno])
+}
+
+#[sqlx::test]
+async fn an_answer_of_two_leaves_the_invitation_to_be_accepted(pool: PgPool) {
+    let (_running, [mut anna, mut bruno]) = answered_with_two(&pool, "party-two-then-yes").await;
+
+    accept(&mut bruno, anna.key).await;
+
+    let party = [(0, ANNA), (1, BRUNO)];
+    expect_told(&mut anna, &party).await;
+    expect_told(&mut bruno, &party).await;
+}
+
+#[sqlx::test]
+async fn an_answer_of_two_leaves_the_invitation_to_be_refused(pool: PgPool) {
+    let (_running, [mut anna, mut bruno]) = answered_with_two(&pool, "party-two-then-no").await;
+
+    refuse(&mut bruno, anna.key).await;
+
+    expect_result(&mut anna, 1).await;
+    expect_party(&mut bruno, &[]).await;
 }
