@@ -131,6 +131,8 @@ async fn a_kill_raises_a_level_that_is_told_saved_at_once_and_kept_on_return(poo
     assert_eq!(level.max_ability_points, entry.max_bp);
     // The object number travels with its high bit clear.
     assert_eq!(gained.key.to_be_bytes(), monster);
+    // A removal would take the corpse off the screen before its animation ends.
+    assert!(before.iter().all(|packet| packet.code() != 0x14), "{before:?}");
     // The current life of the new base follows the level.
     let current_life = |packet: &Packet| packet.code() == 0x26 && packet.as_bytes()[3] == 0xff;
     assert!(before.iter().any(current_life), "{before:?}");

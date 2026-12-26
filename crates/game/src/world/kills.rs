@@ -431,7 +431,7 @@ impl Map {
         }
     }
 
-    /// Tells every viewer of the death and then takes the monster out of their views.
+    /// Reports the death without a removal, which would cut the animation short on screen.
     pub(super) fn kill_monster(&mut self, dead: MonsterSighting, facts: &mut Vec<Fact>) {
         let viewers = self.monster_watchers(dead.index);
         self.walking.remove(&dead.index);
@@ -439,6 +439,7 @@ impl Map {
         self.monster_grid.remove(dead.cell, dead.index);
         for &to in &viewers {
             facts.push(Fact::MonsterDied { to, key: dead.index });
+            self.release_slot(to, Subject::Monster(dead.index));
         }
         for to in viewers {
             self.refresh_view(to, None, facts);
