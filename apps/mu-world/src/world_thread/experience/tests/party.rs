@@ -11,6 +11,7 @@ use super::*;
 use crate::death::{DeathCause, DeathHandle};
 
 mod after_death;
+mod area;
 mod eligibility;
 mod held;
 mod line;
