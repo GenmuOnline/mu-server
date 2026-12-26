@@ -5,7 +5,7 @@ use game::ammunition::Shot;
 use game::skills::SkillDamage;
 
 use super::*;
-use crate::world_thread::Arming;
+use crate::world_thread::{Arming, EquipmentChange};
 
 const ELF: Member = ("fairy_elf", 10);
 
@@ -29,6 +29,29 @@ fn arrow() -> SkillKind {
     }
 }
 
+/// The values of the leader with a bow, and the Zen their excellent armor adds.
+fn archer(zen_bonus_percent: u32) -> CombatAttributes {
+    CombatAttributes {
+        level: ELF.1,
+        reach: WeaponReach::Bow,
+        zen_bonus_percent,
+        ..knight()
+    }
+}
+
+/// The leader changes armor, as the session tells the world.
+fn wear_zen_armor(arena: &mut Arena, percent: u32) {
+    arena.sim.handle(ToWorld::EquipmentChanged {
+        player: arena.hero,
+        change: EquipmentChange {
+            equipment: crate::profile::EMPTY_APPEARANCE,
+            changes: Vec::new(),
+            attributes: archer(percent),
+            skills: Vec::new(),
+        },
+    });
+}
+
 /// Gives the leader a bow and a skill that shoots at one monster.
 fn arm(arena: &mut Arena) {
     let key = arrow().key;
@@ -37,12 +60,7 @@ fn arm(arena: &mut Arena) {
     let catalog = Arc::new(catalog);
     let mut book = SkillBook::new(20, BTreeSet::from([key.clone()]));
     assert!(book.learn(&key, 0).is_some());
-    let attributes = CombatAttributes {
-        level: ELF.1,
-        reach: WeaponReach::Bow,
-        ..knight()
-    };
-    let combat = PlayerCombat::entering(attributes, 110.0, 20.0)
+    let combat = PlayerCombat::entering(archer(0), 110.0, 20.0)
         .with_experience(0)
         .of_class(ELF.0)
         .with_skills(book, catalog.clone());
@@ -99,4 +117,31 @@ fn a_held_shot_is_judged_with_the_finishers_level_when_it_kills() {
 
     assert_eq!(band.paid(), [889, 808]);
     assert_eq!(piles(&band.arena), [1_422]);
+}
+
+/// The Zen left by a shot announced with one bonus and landed with another.
+fn zen_of_a_shot_across_an_armor_change(announced: u32, landing: u32) -> Vec<u32> {
+    let mut band = Band::of(season_one(), &[ELF, KNIGHT]);
+    arm(&mut band.arena);
+    wear_zen_armor(&mut band.arena, announced);
+    hold_shot(&mut band.arena);
+    wear_zen_armor(&mut band.arena, landing);
+    push(&mut band.arena, Movement::Loose { announced: false });
+    band.arena.turn(1_100);
+    // Changing back while the experience is awaited no longer counts.
+    wear_zen_armor(&mut band.arena, announced);
+
+    band.answer(1_150);
+
+    piles(&band.arena)
+}
+
+#[test]
+fn a_held_shot_drops_zen_with_the_bonus_worn_when_it_kills() {
+    assert_eq!(zen_of_a_shot_across_an_armor_change(0, 40), [40]);
+}
+
+#[test]
+fn a_held_shot_loses_the_zen_bonus_taken_off_before_it_kills() {
+    assert_eq!(zen_of_a_shot_across_an_armor_change(40, 0), [31]);
 }
