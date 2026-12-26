@@ -1,0 +1,102 @@
+//! A shot held for its ammunition kills with the level its owner has by then.
+
+use game::Progress;
+use game::ammunition::Shot;
+use game::skills::SkillDamage;
+
+use super::*;
+use crate::world_thread::Arming;
+
+const ELF: Member = ("fairy_elf", 10);
+
+fn arrow() -> SkillKind {
+    SkillKind {
+        key: SkillKey("test_arrow".into()),
+        client: ClientSkill { number: 24 },
+        classes: vec![ClassRequirement {
+            key: ClassKey("fairy_elf".into()),
+            promoted: false,
+        }],
+        requires: Default::default(),
+        mana: 0,
+        ag: 0,
+        range: 6,
+        target: SkillTarget::Enemy,
+        action: SkillAction::Damage(SkillDamage::Bow {
+            percent: 100,
+            element: None,
+        }),
+    }
+}
+
+/// Gives the leader a bow and a skill that shoots at one monster.
+fn arm(arena: &mut Arena) {
+    let key = arrow().key;
+    let mut catalog = SkillCatalog::default();
+    catalog.insert(arrow()).expect("one skill");
+    let catalog = Arc::new(catalog);
+    let mut book = SkillBook::new(20, BTreeSet::from([key.clone()]));
+    assert!(book.learn(&key, 0).is_some());
+    let attributes = CombatAttributes {
+        level: ELF.1,
+        reach: WeaponReach::Bow,
+        ..knight()
+    };
+    let combat = PlayerCombat::entering(attributes, 110.0, 20.0)
+        .with_experience(0)
+        .of_class(ELF.0)
+        .with_skills(book, catalog.clone());
+    let client = arena.sim.clients.get_mut(&arena.hero).expect("the hero's client");
+    client.combat = Some(combat);
+    arena.sim.attacks.rules.as_mut().expect("attack rules").skills = catalog;
+}
+
+/// Announces the shot, which then waits for its arrow.
+fn hold_shot(arena: &mut Arena) {
+    let (held, mut accepted) = oneshot::channel();
+    let request = CastRequest {
+        player: arena.hero,
+        player_index: 1,
+        skill: Some(arrow().key),
+        target: 1,
+        received: Instant::now(),
+    };
+    let arming = Arming {
+        shot: Ok(Some(Shot { slot: 0, remaining: 0 })),
+        held: Some(held),
+    };
+    let cast = QueuedCast::admit(&arena.sim.world, request).armed(arming);
+    push(arena, Movement::Cast(cast));
+    arena.turn(1_000);
+    assert_eq!(accepted.try_recv(), Ok(()), "the shot waits for its arrow");
+}
+
+fn push(arena: &mut Arena, movement: Movement) {
+    arena.sim.pending.entry(arena.hero).or_default().push_back(movement);
+}
+
+fn reach_level(arena: &mut Arena, level: u16) {
+    let progress = Progress {
+        level,
+        experience: 0,
+        unspent_stat_points: 0,
+    };
+    assert!(arena.sim.world.set_progress(arena.hero, progress));
+}
+
+#[test]
+fn a_held_shot_is_judged_with_the_finishers_level_when_it_kills() {
+    let strong = MonsterKind { level: 65, ..monster() };
+    let mut band = Band::facing(season_one(), strong, &[ELF, KNIGHT]);
+    arm(&mut band.arena);
+    hold_shot(&mut band.arena);
+    reach_level(&mut band.arena, 11);
+    push(&mut band.arena, Movement::Loose { announced: false });
+    band.arena.turn(1_100);
+    reach_level(&mut band.arena, 20);
+
+    band.answer(1_150);
+
+    assert_eq!(band.paid(), [889, 808]);
+    assert_eq!(piles(&band.arena), [1_422]);
+}

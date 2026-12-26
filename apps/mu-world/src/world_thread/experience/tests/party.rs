@@ -12,6 +12,7 @@ use crate::death::{DeathCause, DeathHandle};
 
 mod after_death;
 mod eligibility;
+mod held;
 mod line;
 mod rejection;
 
