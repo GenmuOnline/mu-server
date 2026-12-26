@@ -1283,6 +1283,8 @@ impl Simulation {
     }
 
     fn handle_vault_message(&mut self, message: ToWorld) {
+        // A lapsed invitation keeps nobody busy, even before the next turn.
+        self.expire_party_invitations(Instant::now());
         match message {
             ToWorld::TalkToNpc {
                 player,

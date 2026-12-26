@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use game::PlayerId;
 use runtime::Outbox;
@@ -252,6 +252,7 @@ impl WorldHandle {
 
 impl Simulation {
     pub(super) fn handle_trade(&mut self, command: TradeCommand) {
+        self.expire_party_invitations(Instant::now());
         match command {
             command @ (TradeCommand::MoveOffered { .. }
             | TradeCommand::AddItem { .. }
