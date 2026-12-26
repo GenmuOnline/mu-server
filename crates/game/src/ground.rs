@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use crate::party::Parties;
 use crate::{Cell, PlayerId};
 
 /// What a floor entry stands for.
@@ -12,27 +13,51 @@ pub enum GroundIdentity {
     Loot(u64),
 }
 
+/// Who can collect a drop while its priority period is active.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LootPriority {
+    /// Only the awarded character.
+    Individual(PlayerId),
+    /// The awarded character and their current party.
+    Group(PlayerId),
+    /// Anyone who can reach the drop.
+    Public,
+}
+
 /// Who may take a drop, and until when, on the clock of the simulation.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct GroundClaim {
-    owner: Option<PlayerId>,
+    access: LootPriority,
     shared_from: Duration,
     expires_at: Duration,
 }
 
 impl GroundClaim {
     /// Periods count from `appeared`. Configuration has already checked that they fit the clock.
-    pub fn new(owner: Option<PlayerId>, appeared: Duration, priority: Duration, lifetime: Duration) -> Self {
+    pub fn new(access: LootPriority, appeared: Duration, priority: Duration, lifetime: Duration) -> Self {
         Self {
-            owner,
+            access,
             shared_from: appeared.saturating_add(priority),
             expires_at: appeared.saturating_add(lifetime),
         }
     }
 
-    /// Both deadlines are over on reaching them. A drop born without an owner is for anyone.
-    pub fn allows(self, player: PlayerId, now: Duration) -> bool {
-        !self.expired(now) && (now >= self.shared_from || self.owner.is_none_or(|owner| owner == player))
+    /// Both deadlines are over on reaching them. Group access uses the roster at pickup.
+    pub(crate) fn allows(self, player: PlayerId, now: Duration, parties: Option<&Parties>) -> bool {
+        !self.expired(now) && (now >= self.shared_from || self.has_priority(player, parties))
+    }
+
+    fn has_priority(self, player: PlayerId, parties: Option<&Parties>) -> bool {
+        match self.access {
+            LootPriority::Individual(owner) => player == owner,
+            LootPriority::Group(owner) => {
+                player == owner
+                    || parties
+                        .and_then(|parties| parties.slots_of(owner))
+                        .is_some_and(|members| members.contains(&Some(player)))
+            }
+            LootPriority::Public => true,
+        }
     }
 
     fn expired(self, now: Duration) -> bool {

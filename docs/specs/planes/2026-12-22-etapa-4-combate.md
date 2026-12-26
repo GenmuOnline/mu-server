@@ -918,13 +918,18 @@ Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/summons.rs) parte
 
 ### 28. Compartir el botín del grupo
 
-**Archivos.** `crates/game/src/ground.rs` y `party.rs`.
+**Archivos.** `crates/game/src/ground.rs` y `apps/mu-world/src/world_thread/ground.rs`.
 
-**Interfaz.** Con acceso de grupo, la prioridad alcanza a quienes pertenecen al grupo del dueño en el momento de intentar la recogida.
+**Interfaz.** El acceso y los plazos se fijan al aparecer. Con acceso de grupo, el hilo
+del mundo lee la lista actual del grupo del dueño al reservar la recogida. Una reserva
+aceptada conserva su derecho a terminar la operación.
 
-- [ ] Para equipo, las comprobaciones de grupo de «Aplicar los dos plazos» del plan de botín: a los 29,999 s puede levantar un compañero y no un tercero. A los 30 s puede cualquiera. El Zen del repack es público desde que aparece.
-- [ ] Quien dejó el grupo antes de intentar ya no tiene prioridad. Quien entró después de la caída sí.
-- [ ] Un personaje sin grupo tiene prioridad individual en el modo de grupo.
+- [x] A los 29,999 s el dueño y su compañero pueden recoger el equipo y un tercero tiene que esperar. A los 30 s puede cualquiera, a los 59,999 s sigue disponible y a los 60 s vence. El Zen del repack es público desde que aparece. [Pruebas de los plazos](../../../crates/game/tests/loot_ground.rs).
+- [x] Quien entró después de la caída obtiene prioridad y quien salió antes de pedirla la pierde. Se comprobó por TCP con dos personajes y equipo inyectado en el piso. [Prueba de recogida](../../../apps/mu-world/src/server/tests/entry/loot.rs).
+- [x] Si el dueño está sin grupo, la prioridad es individual. [Prueba sin grupo](../../../crates/game/tests/loot_ground.rs).
+
+Las pruebas inyectan equipo para cubrir la recogida. El sorteo de equipo con el catálogo
+del mundo jugable se habilita con [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).
 
 ## H. Pelea entre jugadores
 

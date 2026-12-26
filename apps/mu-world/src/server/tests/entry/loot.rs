@@ -4,10 +4,13 @@ use std::net::SocketAddr;
 use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::time::Duration;
 
+use content::LootAccess;
 use game::items::{ItemInstance, ItemKey, OptionKind};
 use game::{Attribute, Cell, MapNumber, PlacedLoot, PlayerId, Spawn, SpawnFacing};
 use protocol::Packet;
-use protocol::profiles::custom_1_02_09::game::GroundItemsAppear;
+use protocol::profiles::custom_1_02_09::game::{
+    GroundItemsAppear, PartyAnswer, PartyInvitation, PartyLeave, PartyRequest,
+};
 use sqlx::PgPool;
 use tokio::sync::{oneshot, watch};
 
@@ -460,6 +463,40 @@ async fn only_the_owner_takes_it_during_the_priority_even_after_reconnecting(poo
 }
 
 #[sqlx::test]
+async fn party_loot_checks_membership_and_the_priority_at_pickup(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool, 0).await?;
+    let mut squire = world.second_player(&pool, 0).await?;
+    let owner = world.player("Knight").await?;
+    let (_, squire_index, _) = world
+        .server
+        .presence
+        .trade_connection_for_test("Squire")
+        .await
+        .ok_or("expected Squire in the world")?;
+    let first = world.kris_with_access(Some(owner), LootAccess::Group).await?;
+    let second = world.kris_with_access(Some(owner), LootAccess::Group).await?;
+
+    world.clock(APPEARS * 1_000 + 29_999)?;
+    assert_eq!(pick_up(&mut squire, first).await?, REFUSED);
+    send(&mut world.knight, PartyRequest { target: squire_index }.write()?).await;
+    let invite = receive_code(&mut squire, 0x40).await;
+    let PartyInvitation { inviter } = PartyInvitation::read(&invite)?.ok_or("expected the invitation")?;
+    send(&mut squire, PartyAnswer { answer: 1, inviter }.write()?).await;
+    receive_code(&mut squire, 0x42).await;
+
+    assert_eq!(pick_up(&mut squire, first).await?[4..], KRIS);
+    send(&mut squire, PartyLeave { slot: 1 }.write()?).await;
+    receive_code(&mut squire, 0x43).await;
+    assert_eq!(pick_up(&mut squire, second).await?, REFUSED);
+    world.clock(APPEARS * 1_000 + 30_000)?;
+    assert_eq!(pick_up(&mut squire, second).await?[4..], KRIS);
+    assert_eq!(krises(&pool).await?, 2);
+    drop(squire);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_write_that_fails_before_committing_leaves_no_item_and_the_drop_on_the_floor(pool: PgPool) -> TestResult {
     let mut world = TestWorld::start(&pool, 0).await?;
     sqlx::raw_sql(
@@ -565,6 +602,7 @@ async fn a_delayed_pickup_never_takes_what_later_uses_its_key(pool: PgPool) -> T
         map: MapNumber(0),
         cell: PILE,
         owner: None,
+        access: LootAccess::Public,
         priority: Duration::ZERO,
         lifetime: Duration::from_secs(30),
         goods: LootGoods::Zen(NonZeroU32::new(100).ok_or("a pile holds something")?),
@@ -920,10 +958,14 @@ impl TestWorld {
 
     async fn zen(&mut self, amount: u32, priority: u64, lifetime: u64) -> TestResult<PlacedLoot> {
         let goods = LootGoods::Zen(NonZeroU32::new(amount).ok_or("a pile holds something")?);
-        self.place(None, goods, (priority, lifetime)).await
+        self.place(None, goods, LootAccess::Public, (priority, lifetime)).await
     }
 
     async fn kris(&mut self, owner: Option<PlayerId>) -> TestResult<PlacedLoot> {
+        self.kris_with_access(owner, LootAccess::Individual).await
+    }
+
+    async fn kris_with_access(&mut self, owner: Option<PlayerId>, access: LootAccess) -> TestResult<PlacedLoot> {
         let item = ItemInstance {
             definition: ItemKey("kris".to_owned()),
             level: 0,
@@ -934,7 +976,7 @@ impl TestWorld {
             instance: item,
             bytes: KRIS,
         };
-        self.place(owner, goods, (30, 60)).await
+        self.place(owner, goods, access, (30, 60)).await
     }
 
     /// Puts the clock at the instant of appearance and waits until the knight sees the drop.
@@ -942,6 +984,7 @@ impl TestWorld {
         &mut self,
         owner: Option<PlayerId>,
         goods: LootGoods,
+        access: LootAccess,
         (priority, lifetime): (u64, u64),
     ) -> TestResult<PlacedLoot> {
         self.clock(APPEARS * 1_000)?;
@@ -949,6 +992,7 @@ impl TestWorld {
             map: MapNumber(0),
             cell: PILE,
             owner,
+            access,
             priority: Duration::from_secs(priority),
             lifetime: Duration::from_secs(lifetime),
             goods,

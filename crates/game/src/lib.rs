@@ -50,7 +50,7 @@ pub use decimal::ExactDecimal;
 pub use dice::Dice;
 pub use experience::{ExperienceError, Progress, Recipient, experience_to_leave};
 pub use experience_proposal::{ExperienceProposal, ExperienceShare};
-pub use ground::{GroundClaim, GroundIdentity, GroundIndex};
+pub use ground::{GroundClaim, GroundIdentity, GroundIndex, LootPriority};
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
     Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing, SummonRules,

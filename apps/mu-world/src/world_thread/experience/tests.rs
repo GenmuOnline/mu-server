@@ -772,6 +772,7 @@ fn kris_of(arena: &mut Arena, owner: PlayerId) -> u16 {
         map: MAP,
         cell: Cell { x: 100, y: 101 },
         owner: Some(owner),
+        access: content::LootAccess::Group,
         priority: Duration::from_secs(30),
         lifetime: Duration::from_secs(60),
         goods: LootGoods::Item {
@@ -784,7 +785,9 @@ fn kris_of(arena: &mut Arena, owner: PlayerId) -> u16 {
 
 fn may_reserve(arena: &mut Arena, player: PlayerId, key: u16) -> bool {
     let world = &mut arena.sim.world;
-    world.reserve_ground_pickup(player, key, arena.sim.now).is_some()
+    world
+        .reserve_ground_pickup(player, key, arena.sim.now, arena.sim.parties.as_ref())
+        .is_some()
 }
 
 #[test]
