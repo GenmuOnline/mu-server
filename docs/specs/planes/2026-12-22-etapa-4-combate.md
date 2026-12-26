@@ -939,12 +939,18 @@ Emanuel sumó este bloque el 2026-12-22. **El 1.02i no tiene duelo:** ninguna fu
 
 **Archivos.** `crates/game/src/combat/{hit.rs,versus.rs}`. `apps/mu-world/src/config.rs` y `config/mu-world.example.toml`. `crates/content/src/profile.rs`.
 
-**Interfaz.** `[world] pvp` es obligatorio. El blanco de `World::attack`, de `Cast` y de `AreaHits` pasa a ser `Target::Monster(MonsterId)` o `Target::Player(PlayerId)`. `AttackRefusal` suma `PvpDisabled` y `LevelTooLow`. `GameRules.versus` lleva el nivel mínimo para pelear, que es 6.
+**Interfaz.** `[world] pvp` es obligatorio y no tiene valor por defecto. El blanco de `World::attack`, de `Cast` y de cada entrada de `AreaList` pasa a ser `Target::Monster(MonsterTarget)` o `Target::Player(PlayerCombatTarget)`. Ambos identifican una vida. El vínculo del jugador vence al morir y sigue vigente durante un corte de conexión. Al resolver se vuelven a comprobar mapa y alcance. `AttackRefusal` suma `PvpDisabled`, `LevelTooLow` y `SameParty`. `[versus]` se exige y se valida en todos los mundos y se resuelve aplicando generación, perfil y ajustes del mundo en ese orden. Fija el nivel mínimo en 6 en el perfil inicial. El servidor apunta las áreas a monstruos por defecto y puede incluir jugadores elegibles. Las listas del cliente pueden nombrar jugadores.
 
 - [ ] Las filas de mapa común de la tabla de [`openmu-pvp-apagado.md`](../evidencia/openmu-pvp-apagado.md#qué-se-hace-acá): sin PvP no hay daño entre jugadores ni de una invocación a un jugador, los monstruos pegan igual, y con PvP sí hay daño. Las filas de Blood Castle, Chaos Castle y asedio llegan con esos mapas.
 - [ ] Un personaje de nivel 5 no puede atacar a otro ni ser atacado. Uno de nivel 6 sí. No hay golpe desde una zona segura ni hacia ella.
 - [ ] El acierto y el daño entre dos jugadores usan la cuenta de la evidencia, con golpe básico, habilidad con blanco y habilidad de área.
 - [ ] Una invocación sigue la regla de su dueño. A un personaje sin conexión se le puede pegar durante sus 60 s.
+
+Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, el golpe se muestra y no consume flechas, maná ni AG. Una muerte por otro jugador conserva la identidad del matador y no cobra experiencia ni Zen. La tirada de reacción del jugador sigue pendiente de interpretación.
+
+### 29b. Atacar una invocación ajena
+
+- [ ] Un jugador puede atacar y matar la invocación ajena según las reglas de PvP que rigen a su dueño. Contrastar la baja y lo que reciben ambos clientes.
 
 ### 30. Morir a manos de otro jugador
 
