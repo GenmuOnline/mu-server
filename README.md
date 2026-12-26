@@ -224,13 +224,19 @@ The [Season 1 profile](generations/season-1/profiles/repack-1.02i.toml) enables 
 max_members = 5
 max_level_difference = 130
 invitation_seconds = 5
+life_interval_milliseconds = 1000
+experience_range = 10
 ```
 
-Each value comes from the world's content settings, then the gameplay profile, then the generation manifest. Leave all three absent to disable invitations. Otherwise supply all three across those files and restart the world after changes.
+The world looks up each value in its content settings, then the gameplay profile, then the generation manifest. Supply all five keys across those files to enable parties. Omit all five to disable them. If you use a custom profile with the first three keys, add `life_interval_milliseconds` and `experience_range` before upgrading. A missing key stops startup and the error names it. Restart the world after changing these settings.
 
 Choose 2 to 5 members including the leader. A newcomer must be within the level limit of every member, both when invited and when accepting. Set the timeout to a positive number of seconds. Disconnecting cancels an invitation. An existing member keeps their place during the reconnection grace period. Leaving the world releases it. A party ends when the leader leaves or only one member would remain.
 
-This implements membership and the party list. Periodic life updates, shared experience and party loot rules are separate [combat tasks](docs/specs/planes/2026-12-22-etapa-4-combate.md#g-grupos).
+Set `life_interval_milliseconds` to a positive interval. Each connected member gets one update for the whole party per interval. The client shows life in tenths of the current maximum. A member waiting to reconnect still occupies a place in the list.
+
+When a monster dies, the world checks the party of the player who finished it, or the owner of the summon that did. Members share experience if they are connected, on the monster's map and strictly closer than `experience_range` cells (1 to 255). With the range shown above, a fallen member nine cells away counts. A member ten cells away does not. Moving, leaving the party or briefly disconnecting after the kill cannot change the shares.
+
+The [Season 1 rule](generations/season-1/scripts/monster_experience.luau) divides experience by level and rewards a party with a Dark Wizard, Dark Knight and Fairy Elf. Zen uses the total before sharing and its own rate. Party priority for picking up items is a [separate task](docs/specs/planes/2026-12-22-etapa-4-combate.md#28-compartir-el-botín-del-grupo).
 
 #### Upgrade a customized generation for combat
 
