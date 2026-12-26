@@ -230,7 +230,9 @@ fn a_party_with_nobody_near_is_settled_with_nothing() {
     band.answer(1_050);
 
     assert_eq!(band.paid(), [0, 0]);
-    assert_eq!(piles(&band.arena), Vec::<u32>::new());
     assert_eq!(counts(&band.arena), (1, 0, 0));
     assert_eq!(losses(&band.arena), (0, 0));
+
+    band.wait_for_zen(1_000);
+    assert_eq!(piles(&band.arena), Vec::<u32>::new());
 }
