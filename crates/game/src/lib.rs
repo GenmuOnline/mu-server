@@ -38,8 +38,9 @@ pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
 pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
-    Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
-    Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
+    Accuracy, Ailment, Ailments, AttackOutcome, Attacker, AutomaticAreaTargets, Boost, DamageError, DamageRange,
+    DamageSource, Defender, Hit, Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, VersusRules,
+    Wizardry, resolve_hit, roll_accuracy,
 };
 pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{

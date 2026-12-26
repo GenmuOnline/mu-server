@@ -17,7 +17,7 @@ use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::muna::{MunaSection, MunaSettings};
 use crate::profile::{
     self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
-    PartyLayer, ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table,
+    PartyLayer, ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table, VersusLayer,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
@@ -96,6 +96,7 @@ struct Manifest {
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
     party: Option<Table<PartyLayer>>,
+    versus: Option<Table<VersusLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
     progression: Option<Table<ProgressionLayer>>,
@@ -119,6 +120,7 @@ struct ServerSettings {
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
     party: Option<Table<PartyLayer>>,
+    versus: Option<Table<VersusLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     death: Option<Table<DeathLayer>>,
     muna: Option<MunaSection>,
@@ -238,6 +240,7 @@ fn generation_rules(
     rules.apply_attack_reach(manifest.attack_reach);
     rules.apply_skills(manifest.skills);
     rules.apply_party(source, manifest.party)?;
+    rules.apply_versus(source, manifest.versus)?;
     rules.apply_recovery(source, manifest.recovery, items)?;
     rules.apply_death(source, manifest.death)?;
     rules.apply_progression(source, manifest.progression, classes)?;
@@ -276,6 +279,7 @@ impl ServerSettings {
         rules.apply_attack_reach(settings.attack_reach.take());
         rules.apply_skills(settings.skills.take());
         rules.apply_party(&source, settings.party.take())?;
+        rules.apply_versus(&source, settings.versus.take())?;
         rules.apply_monsters(&source, settings.monsters.take())?;
         rules.apply_recovery(&source, settings.recovery.take(), items)?;
         rules.apply_death(&source, settings.death.take())?;

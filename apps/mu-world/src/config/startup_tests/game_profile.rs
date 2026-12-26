@@ -851,3 +851,26 @@ fn item(key: &str, excellent: bool) -> ItemInstance {
     }
     item
 }
+
+#[test]
+fn versus_rules_inherit_each_field_from_the_preceding_layer() {
+    use game::AutomaticAreaTargets::{MonstersAndPlayers, MonstersOnly};
+
+    let scratch = Scratch::new("versus-layers");
+    let mut world = generation_copy(&scratch);
+    let config = world.load_generation().expect("initial rules");
+    let rules = config.game_rules().versus.expect("versus rules");
+    assert_eq!(rules.minimum_level.get(), 6);
+    assert_eq!(rules.automatic_area_targets, MonstersOnly);
+
+    scratch.write(PROFILE, "versus.minimum_level = 7");
+    world = with_settings(
+        world,
+        &scratch,
+        "versus.automatic_area_targets = 'monsters_and_players'",
+    );
+    let config = world.load_generation().expect("layered rules");
+    let rules = config.game_rules().versus.expect("versus rules");
+    assert_eq!(rules.minimum_level.get(), 7);
+    assert_eq!(rules.automatic_area_targets, MonstersAndPlayers);
+}

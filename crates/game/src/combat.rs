@@ -9,6 +9,7 @@ mod magic;
 mod substitution;
 #[cfg(test)]
 mod tests;
+mod versus;
 
 use crate::CountedHands;
 use damage::Landing;
@@ -17,6 +18,7 @@ pub use damage::{Boost, DamageError, DamageRange, DamageSource, PhysicalDamage, 
 pub use hit::{Accuracy, roll_accuracy};
 pub use magic::Wizardry;
 pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};
+pub use versus::{AutomaticAreaTargets, VersusRules};
 
 use crate::{Dice, ShareMode};
 

@@ -37,6 +37,7 @@ name = "Main"
 host = "192.0.2.10"
 max_players = 100
 listed = true
+pvp = false
 generation = "{generation}"
 game_profile = "repack-1.02i"
 

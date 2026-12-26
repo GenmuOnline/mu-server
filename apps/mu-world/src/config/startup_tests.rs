@@ -617,7 +617,8 @@ const PROGRESSION: &str = "[progression]\nmaximum_level = 400\nmaximum_stat_valu
 
 const ATTACK_TABLES: &str = "attack_speed = { mode = 'observe', credits = 2, base_interval_milliseconds = 800, \
     milliseconds_per_speed = 5.33, minimum_interval_milliseconds = 200 }\n\
-    attack_reach = { hand_tenths = 18, spear_tenths = 22, bow_tenths = 60 }\n";
+    attack_reach = { hand_tenths = 18, spear_tenths = 22, bow_tenths = 60 }\n\
+    versus = { minimum_level = 6, automatic_area_targets = 'monsters_only' }\n";
 
 const FEE_PATH: &str = "scripts/vault_fee.luau";
 
@@ -890,3 +891,46 @@ mod move_filter;
 mod muna;
 mod scripts;
 mod stat_points;
+
+#[test]
+fn rejects_a_world_that_does_not_declare_pvp() {
+    let scratch = Scratch::new("missing-pvp");
+    let text = without_obfuscation().replace("pvp = false\n", "");
+    scratch.write("world.toml", &text);
+    let error = load(&scratch.0.join("world.toml")).unwrap_err().to_string();
+    assert!(error.contains("world.toml") && error.contains("pvp"), "{error}");
+}
+
+#[test]
+fn a_world_without_pvp_still_requires_versus_rules() {
+    let scratch = Scratch::new("missing-versus");
+    let mut config = example_config();
+    scratch.copy_generation(&config.world.generation);
+    let path = scratch.0.join("profiles/repack-1.02i.toml");
+    let profile = std::fs::read_to_string(&path).unwrap();
+    std::fs::copy(
+        config.world.generation.join("generation.toml"),
+        scratch.0.join("generation.toml"),
+    )
+    .unwrap();
+    let without_versus = profile
+        .split_once("\n[versus]")
+        .map_or(profile.as_str(), |(before, _)| before);
+    scratch.write("profiles/repack-1.02i.toml", without_versus);
+    config.world.generation = scratch.0.clone();
+    let error = config.load_generation().expect_err("missing versus rules").to_string();
+    assert!(error.contains("[versus]"), "{error}");
+}
+
+#[test]
+fn a_world_without_pvp_rejects_an_unknown_automatic_area_policy() {
+    let scratch = Scratch::new("invalid-versus");
+    let mut config = example_config();
+    scratch.write("world-rules.toml", "versus.automatic_area_targets = 'everyone'");
+    config.world.content_settings = Some(scratch.0.join("world-rules.toml"));
+    let error = config.load_generation().expect_err("invalid area policy").to_string();
+    assert!(
+        error.contains("world-rules.toml") && error.contains("monsters_only"),
+        "{error}"
+    );
+}

@@ -311,9 +311,10 @@ fn check_combat_data(generation: &Generation, path: &Path) -> Result<(), Generat
 /// Without these tables no swing could be timed or reach anything.
 fn check_attack_rules(generation: &Generation, path: &Path) -> Result<(), GenerationError> {
     let rules = generation.game_rules();
-    let missing = match (rules.attack_speed, rules.attack_reach) {
-        (None, _) => "attack_speed",
-        (_, None) => "attack_reach",
+    let missing = match (rules.attack_speed, rules.attack_reach, rules.versus) {
+        (None, _, _) => "attack_speed",
+        (_, None, _) => "attack_reach",
+        (_, _, None) => "versus",
         _ => return Ok(()),
     };
     Err(GenerationError::Incompatible {

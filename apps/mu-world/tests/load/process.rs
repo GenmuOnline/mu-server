@@ -180,6 +180,7 @@ name = "Load fixture"
 host = "127.0.0.1"
 max_players = {clients}
 listed = true
+pvp = false
 generation = "{GENERATION}"
 game_profile = "repack-1.02i"
 
