@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::PlayerId;
+use crate::{Cell, PlayerId};
 use invitations::Invitations;
 use roster::Roster;
 
@@ -22,6 +22,8 @@ pub struct PartyRules {
     max_members: u8,
     max_level_difference: u16,
     invitation_timeout: Duration,
+    life_interval: Duration,
+    experience_range: u8,
 }
 
 /// Limits no party could work with.
@@ -33,6 +35,12 @@ pub enum PartyRulesError {
     /// Invitations would expire as they are sent.
     #[error("the invitation timeout must be longer than zero")]
     InvitationTimeout,
+    /// Life would be told without pause.
+    #[error("the life interval must be longer than zero")]
+    LifeInterval,
+    /// No member could be close enough to share.
+    #[error("the experience range must be longer than zero")]
+    ExperienceRange,
 }
 
 impl PartyRules {
@@ -41,6 +49,8 @@ impl PartyRules {
         max_members: u8,
         max_level_difference: u16,
         invitation_timeout: Duration,
+        life_interval: Duration,
+        experience_range: u8,
     ) -> Result<Self, PartyRulesError> {
         if !(2..=MOST_MEMBERS).contains(&max_members) {
             return Err(PartyRulesError::MemberLimit(max_members));
@@ -48,10 +58,18 @@ impl PartyRules {
         if invitation_timeout.is_zero() {
             return Err(PartyRulesError::InvitationTimeout);
         }
+        if life_interval.is_zero() {
+            return Err(PartyRulesError::LifeInterval);
+        }
+        if experience_range == 0 {
+            return Err(PartyRulesError::ExperienceRange);
+        }
         Ok(Self {
             max_members,
             max_level_difference,
             invitation_timeout,
+            life_interval,
+            experience_range,
         })
     }
 
@@ -68,6 +86,16 @@ impl PartyRules {
     /// Time an invitation waits for its answer.
     pub fn invitation_timeout(self) -> Duration {
         self.invitation_timeout
+    }
+
+    /// Time between two rounds telling each party the life of its members.
+    pub fn life_interval(self) -> Duration {
+        self.life_interval
+    }
+
+    /// Cells in a straight line from which a member no longer shares experience.
+    pub fn experience_range(self) -> u8 {
+        self.experience_range
     }
 }
 
@@ -172,6 +200,7 @@ pub struct Parties {
     rules: PartyRules,
     roster: Roster,
     invitations: Invitations,
+    next_life: Duration,
 }
 
 impl Parties {
@@ -181,6 +210,7 @@ impl Parties {
             rules,
             roster: Roster::default(),
             invitations: Invitations::default(),
+            next_life: rules.life_interval,
         }
     }
 
@@ -254,6 +284,28 @@ impl Parties {
     /// The party a player belongs to.
     pub fn slots_of(&self, player: PlayerId) -> Option<PartySlots> {
         self.roster.slots_of(player)
+    }
+
+    /// Every party when a round of life is due, and none until the next one.
+    pub fn due_for_life(&mut self, now: Duration) -> Vec<PartySlots> {
+        if now < self.next_life {
+            return Vec::new();
+        }
+        let interval = self.rules.life_interval;
+        let following = self.next_life.saturating_add(interval);
+        // A stalled world sends one round, not the ones it missed.
+        self.next_life = if following > now {
+            following
+        } else {
+            now.saturating_add(interval)
+        };
+        self.roster.parties().collect()
+    }
+
+    /// Whether a member is strictly closer to the monster than the range, which is excluded.
+    pub fn in_experience_range(&self, member_cell: Cell, monster_cell: Cell) -> bool {
+        let range = u32::from(self.rules.experience_range);
+        member_cell.distance_squared(monster_cell) < range * range
     }
 
     /// Takes a member out of their party.

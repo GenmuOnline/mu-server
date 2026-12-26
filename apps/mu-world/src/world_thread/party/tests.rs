@@ -110,7 +110,7 @@ impl Stage {
             trade_invite_duration: Duration::from_secs(30),
         };
         let features = Features {
-            party: Some(PartyRules::new(5, 130, TIMEOUT).expect("valid rules")),
+            party: Some(PartyRules::new(5, 130, TIMEOUT, TURN, 10).expect("valid rules")),
             ..Features::default()
         };
         let dice = SystemDice::from_system().expect("dice");

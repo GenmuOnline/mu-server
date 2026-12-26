@@ -5,7 +5,7 @@ use game::party::{Invitation, PartySlots};
 use game::recovery::Amount;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{
-    Notice, PartyEnded, PartyInvitation, PartyList, PartyListMember, PartyResult,
+    Notice, PartyEnded, PartyInvitation, PartyLife, PartyLifeMember, PartyList, PartyListMember, PartyResult,
 };
 use protocol::{Packet, TextEncoding};
 use tracing::warn;
@@ -43,6 +43,26 @@ impl Simulation {
 
     pub(super) fn party_ended(&self, player: PlayerId) {
         self.tell_party(player, PartyEnded.write());
+    }
+
+    /// One packet with the whole party for each of its members, itself included.
+    pub(super) fn party_life(&self, slots: PartySlots) {
+        let members = (0_u8..)
+            .zip(slots)
+            .filter_map(|(slot, member)| self.life_entry(slot, member?))
+            .collect();
+        let life = PartyLife { members };
+        for member in slots.into_iter().flatten() {
+            self.tell_party(member, life.write());
+        }
+    }
+
+    fn life_entry(&self, slot: u8, member: PlayerId) -> Option<PartyLifeMember> {
+        let combat = self.clients.get(&member)?.combat.as_ref();
+        let tenths = combat.map_or(0, |combat| life_tenths(combat.life(), combat.attributes().max_health));
+        Some(PartyLifeMember {
+            slot_and_life: (slot << 4) | tenths,
+        })
     }
 
     /// Tells both players of an accepted invitation who they are now in a party with.
@@ -104,4 +124,13 @@ fn fitting_name(name: &str, encoding: TextEncoding) -> &str {
         end = name.floor_char_boundary(end - 1);
     }
     &name[..end]
+}
+
+/// Whole tenths of the maximum, rounded down.
+fn life_tenths(life: f32, maximum: f32) -> u8 {
+    let tenth = maximum / 10.0;
+    (1..=10)
+        .rev()
+        .find(|&tenths| life / tenth >= f32::from(tenths))
+        .unwrap_or(0)
 }

@@ -21,6 +21,10 @@ impl Roster {
         self.parties.get(&self.leader_of(player)?).copied()
     }
 
+    pub(super) fn parties(&self) -> impl Iterator<Item = PartySlots> {
+        self.parties.values().copied()
+    }
+
     /// Fills the first free place, forming the party if needed, unless it is full.
     pub(super) fn join(&mut self, leader: PlayerId, member: PlayerId, max_members: u8) -> Option<PartySlots> {
         let mut slots = self
