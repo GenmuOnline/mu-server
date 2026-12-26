@@ -1,5 +1,6 @@
 //! The sections every program reads, `[log]`, `[console]` and `[database]`, and what they become.
 
+use std::collections::BTreeMap;
 use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,6 +16,7 @@ pub use schema_update::{SchemaUpdateError, When, bring_up_to_date};
 #[serde(default, deny_unknown_fields)]
 pub struct LogConfig {
     pub level: LogLevel,
+    pub targets: BTreeMap<String, LogLevel>,
     pub directory: Option<PathBuf>,
     pub files_kept: usize,
     pub waiting_lines: NonZeroUsize,
@@ -30,6 +32,7 @@ impl Default for LogConfig {
     fn default() -> Self {
         Self {
             level: LogLevel::Info,
+            targets: BTreeMap::new(),
             directory: None,
             files_kept: 14,
             waiting_lines: WAITING_LINES,
@@ -146,17 +149,27 @@ pub enum LogLevel {
     Trace,
 }
 
-impl From<&LogConfig> for runtime::LogSettings {
-    fn from(config: &LogConfig) -> Self {
-        let level = match config.level {
+impl From<LogLevel> for tracing::Level {
+    fn from(level: LogLevel) -> Self {
+        match level {
             LogLevel::Error => tracing::Level::ERROR,
             LogLevel::Warn => tracing::Level::WARN,
             LogLevel::Info => tracing::Level::INFO,
             LogLevel::Debug => tracing::Level::DEBUG,
             LogLevel::Trace => tracing::Level::TRACE,
-        };
+        }
+    }
+}
+
+impl From<&LogConfig> for runtime::LogSettings {
+    fn from(config: &LogConfig) -> Self {
         Self {
-            level,
+            level: config.level.into(),
+            targets: config
+                .targets
+                .iter()
+                .map(|(name, level)| (name.clone(), (*level).into()))
+                .collect(),
             directory: config.directory.clone(),
             files_kept: config.files_kept,
             waiting_lines: config.waiting_lines,

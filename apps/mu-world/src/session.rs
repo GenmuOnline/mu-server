@@ -8,6 +8,7 @@ use crate::luau_module::Scripts;
 use crate::monster_experience::MonsterExperienceRule;
 use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{Candidate, Cut, OpenPresence, Presence, PresenceSession, VaultPlayerUnavailable};
+use crate::protocol_trace::Peer;
 use crate::registry::Presence as RegistryPresence;
 use ::game::{KillRates, ProgressionRules};
 use std::path::PathBuf;
@@ -30,7 +31,7 @@ use tokio_util::task::AbortOnDropHandle;
 use ::game::Stat;
 use protocol::profiles::custom_1_02_09::game::{self, ClientMessage, Hello, LoginResult};
 use protocol::{Kind, Packet, TextEncoding};
-use runtime::{CloseReason, Flow, Outbox, Session};
+use runtime::{CloseReason, Flow, ObserveOutput, Outbox, Session};
 use tracing::error;
 
 mod exit;
@@ -292,28 +293,44 @@ impl Services {
 
 struct Slots {
     available: Vec<u16>,
-    connected: BTreeMap<u16, Outbox>,
+    connected: BTreeMap<u16, Client>,
+    tracing_enabled: bool,
+}
+
+struct Client {
+    outbox: Outbox,
+    trace: Option<Arc<Peer>>,
 }
 
 #[derive(Clone)]
 pub(super) struct Clients(Arc<Mutex<Slots>>);
 
 impl Clients {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(tracing_enabled: bool) -> Self {
         Self(Arc::new(Mutex::new(Slots {
             available: (FIRST_PLAYER..=LAST_PLAYER)
                 .rev()
                 .filter_map(|index| u16::try_from(index).ok())
                 .collect(),
             connected: BTreeMap::new(),
+            tracing_enabled,
         })))
     }
 
     pub(super) fn connect(&self, address: IpAddr, outbox: Outbox, services: Arc<Services>) -> GameSession {
         let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let index = slots.available.pop();
+        let trace = index
+            .filter(|_| slots.tracing_enabled)
+            .map(|_| Arc::new(Peer::default()));
         if let Some(index) = index {
-            slots.connected.insert(index, outbox.clone());
+            slots.connected.insert(
+                index,
+                Client {
+                    outbox: outbox.clone(),
+                    trace: trace.clone(),
+                },
+            );
         } else {
             outbox.close();
         }
@@ -335,6 +352,7 @@ impl Clients {
             services,
             address,
             last_message: None,
+            trace,
             listed: ListedLevels::default(),
             exit: exit::Exit::None,
             state: State::Greeted {
@@ -347,14 +365,23 @@ impl Clients {
 
     fn disconnect(&self, index: u16) {
         let mut slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(outbox) = slots.connected.remove(&index) {
-            outbox.close();
+        if let Some(client) = slots.connected.remove(&index) {
+            client.outbox.close();
         }
     }
 
     pub(super) fn outboxes(&self) -> Vec<Outbox> {
         let slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        slots.connected.values().cloned().collect()
+        slots.connected.values().map(|client| client.outbox.clone()).collect()
+    }
+
+    pub(super) fn trace_target(&self, name: &str) -> Option<(Arc<Peer>, u64)> {
+        let slots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        slots
+            .connected
+            .values()
+            .filter_map(|client| client.trace.as_ref())
+            .find_map(|peer| peer.entry_for(name).map(|entry| (Arc::clone(peer), entry)))
     }
 }
 
@@ -386,6 +413,7 @@ pub(super) struct GameSession {
     address: IpAddr,
     services: Arc<Services>,
     last_message: Option<u8>,
+    trace: Option<Arc<Peer>>,
     listed: ListedLevels,
     state: State,
     exit: exit::Exit,
@@ -407,6 +435,9 @@ enum State {
 
 impl Drop for GameSession {
     fn drop(&mut self) {
+        if let Some(peer) = &self.trace {
+            peer.left("connection dropped");
+        }
         if let Some(slot) = &self.slot {
             slot.0.clients.disconnect(slot.index());
         }
@@ -414,6 +445,10 @@ impl Drop for GameSession {
 }
 
 impl Session for GameSession {
+    fn output_observer(&self) -> Option<Arc<dyn ObserveOutput>> {
+        self.trace.clone().map(|peer| -> Arc<dyn ObserveOutput> { peer })
+    }
+
     fn greeting(&mut self) -> Vec<Packet> {
         let Some(player_index) = self.slot.as_ref().map(PlayerSlot::index) else {
             return Vec::new();
@@ -449,6 +484,9 @@ impl Session for GameSession {
     }
 
     fn disconnected(&mut self, reason: CloseReason) {
+        if let Some(peer) = &self.trace {
+            peer.left(reason.name());
+        }
         let cut = Cut::Transport {
             reason,
             last_message: self.last_message,
@@ -497,10 +535,24 @@ impl GameSession {
         let discard_bad_chat =
             packet.kind() == Kind::C1 && packet.code() == 0x00 && matches!(self.state, State::LoggedIn(_, _, Some(_)));
         match game::read(packet, self.services.encoding) {
-            Ok(Some(message)) if !self.exit.in_flight(&message) => self.dispatch_game_message(message, seen).await,
-            Ok(_) => Flow::Ignore,
+            Ok(Some(message)) => {
+                let ignored = self.exit.in_flight(&message);
+                if let Some(peer) = &self.trace {
+                    peer.received(packet, &message, ignored);
+                }
+                if ignored {
+                    return Flow::Ignore;
+                }
+                self.dispatch_game_message(message, seen).await
+            }
+            Ok(None) => Flow::Ignore,
             Err(_) if discard_bad_chat => Flow::Ignore,
-            Err(_) => Flow::Close(CloseReason::BadPacket),
+            Err(_) => {
+                if let Some(peer) = &self.trace {
+                    peer.read_error(packet);
+                }
+                Flow::Close(CloseReason::BadPacket)
+            }
         }
     }
 
@@ -1197,6 +1249,9 @@ impl GameSession {
                 self.exit = exit::Exit::None;
                 self.listed.forget(name);
                 *playing = Some(player);
+                if let Some(peer) = &self.trace {
+                    peer.entered(name);
+                }
                 Flow::Reply(Vec::new())
             }
             Err(flow) => flow,

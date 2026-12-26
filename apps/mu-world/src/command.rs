@@ -5,12 +5,15 @@ use std::time::Duration;
 
 use runtime::CommandSpec;
 
+pub use crate::protocol_trace::Command as TraceCommand;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Status,
     Panel,
     Players,
     Reload,
+    Trace(TraceCommand),
     VipStatus {
         account: String,
     },
@@ -43,6 +46,8 @@ pub enum CommandError {
     PanelUsage,
     #[error("usage: reload")]
     ReloadUsage,
+    #[error("usage: trace start <character> | trace status | trace stop")]
+    TraceUsage,
 }
 
 const SHUTDOWN: CommandSpec = CommandSpec {
@@ -76,6 +81,12 @@ pub const COMMANDS: &[CommandSpec] = &[
         arguments: "",
         summary: "Read the configuration and the MUna modules again; apply the reward rates and the rules.",
         example: "reload",
+    },
+    CommandSpec {
+        name: "trace",
+        arguments: "start <character> | status | stop",
+        summary: "Record play messages for one connected character.",
+        example: "trace status",
     },
     SHUTDOWN,
     CommandSpec {
@@ -117,11 +128,22 @@ pub fn parse_command(line: &str) -> Option<Result<Command, CommandError>> {
         "reload" if arguments.is_empty() => Ok(Command::Reload),
         "reload" => Err(CommandError::ReloadUsage),
         "shutdown" => parse_shutdown(&arguments),
+        "trace" => parse_trace(&arguments),
         "vip" => parse_vip(&arguments),
         "help" => Ok(Command::Help),
         "quit" => Ok(Command::Quit),
         _ => Err(CommandError::Unknown(word.to_owned())),
     })
+}
+
+fn parse_trace(arguments: &[&str]) -> Result<Command, CommandError> {
+    let order = match arguments {
+        ["start", name] => TraceCommand::Start((*name).to_owned()),
+        ["status"] => TraceCommand::Status,
+        ["stop"] => TraceCommand::Stop,
+        _ => return Err(CommandError::TraceUsage),
+    };
+    Ok(Command::Trace(order))
 }
 
 fn parse_vip(arguments: &[&str]) -> Result<Command, CommandError> {
@@ -207,6 +229,15 @@ mod tests {
     fn players_is_in_the_catalog_and_the_parser() {
         assert!(COMMANDS.iter().any(|command| command.name == "players"));
         assert_eq!(parsed("players"), Ok(Command::Players));
+    }
+
+    #[test]
+    fn trace_commands_select_one_character_or_control_the_capture() {
+        assert!(parsed("trace start TestKnight").is_ok());
+        assert!(parsed("trace status").is_ok());
+        assert!(parsed("trace stop").is_ok());
+        assert!(parsed("trace start").is_err());
+        assert!(parsed("trace stop now").is_err());
     }
 
     #[test]

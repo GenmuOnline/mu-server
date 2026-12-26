@@ -77,6 +77,65 @@ async fn the_ordinary_zen_of_a_killed_monster_is_picked_up_and_credited(pool: Pg
     Ok(())
 }
 
+#[sqlx::test]
+async fn a_trace_follows_an_attack_through_death_drop_and_pickup(pool: PgPool) -> TestResult {
+    use crate::command::TraceCommand;
+
+    let generation = GenerationCopy::of_the_packaged("protocol-trace")?;
+    std::fs::write(generation.0.join("scripts/monster_experience.luau"), FIXED_BASE)?;
+    let traces = generation.0.join("traces");
+    let mut config = example()?;
+    config.world.generation.clone_from(&generation.0);
+    config.limits.monster_experience.proposal_milliseconds = 2_000.try_into()?;
+    config.protocol_trace = Some(crate::protocol_trace::Settings {
+        directory: traces.clone(),
+        seconds: 30.try_into()?,
+        max_bytes: 64_000.try_into()?,
+        waiting_lines: 256.try_into()?,
+    });
+    let (mut server, simulation, address) = start_with_a_still_bull_fighter(&pool, config).await?;
+    let mut knight = enter_beside_the_den(&pool, address, 1_000).await?;
+    let start = server.trace(TraceCommand::Start("Knight".into())).await;
+    assert!(start.contains("recording"), "{start}");
+
+    kill_the_monster(&mut knight).await?;
+    let pile = ordinary_pile(&mut knight).await?;
+    let reply = pick_up_once_free(&mut knight, pile).await?;
+    assert_eq!(reply, [0xc3, 9, 0x22, 0xfe, 0, 0, 0xee, 0x4f, 0]);
+
+    let _ = server.trace(TraceCommand::Stop).await;
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    let path = std::fs::read_dir(traces)?.next().ok_or("trace file missing")??.path();
+    let log = std::fs::read_to_string(path)?;
+    assert_follows_one_kill(&log, pile)
+}
+
+fn assert_follows_one_kill(log: &str, pile: u16) -> TestResult {
+    let attack_line = "\trx\treceived\tC1\tD7\t7\tAttack\ttarget=";
+    let attack = log.find(attack_line).ok_or("the attack is missing")?;
+    let target = log[attack + attack_line.len()..]
+        .split_whitespace()
+        .next()
+        .ok_or("the target is missing")?;
+    let later = [
+        format!("\tC1\t17\t5\tObjectDied\tobject={target}\n"),
+        format!("\tGroundItemsAppear\tground_key={pile} new=true cell=179,116 zen=60007"),
+        format!("\tPickUpItem\tground_key={pile}\n"),
+        "\tZenBalance\tbalance=61007\n".to_owned(),
+    ];
+    let [Some(death), Some(ground), Some(picked_up), Some(balance)] = later.map(|entry| log.find(&entry)) else {
+        return Err(format!("a death or loot event is missing:\n{log}").into());
+    };
+    assert!(
+        attack < death && death < ground && ground < picked_up && picked_up < balance,
+        "{log}"
+    );
+    assert!(!log.contains("Knight") && !log.contains("Player"), "{log}");
+    Ok(())
+}
+
 /// One Bull Fighter that neither moves nor strikes; its money divisor of 1 always leaves the ordinary pile.
 async fn start_with_a_still_bull_fighter(
     pool: &PgPool,

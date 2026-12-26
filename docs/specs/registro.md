@@ -26,6 +26,10 @@ files_kept = 14         # un archivo por día; 0 los guarda todos
 waiting_lines = 128000  # líneas que pueden esperar al archivo; no puede ser 0
 ```
 
+`[log.targets]` permite ajustar el nivel por prefijo de módulo. Por ejemplo,
+`"mu_world::world_thread::loot" = "debug"` habilita el detalle de botín para consola y archivo.
+Los módulos sin una coincidencia usan `[log] level`.
+
 Cambiar `[log]` pide reinicio, y `reload` lo avisa. Un error que no deja arrancar (un archivo de configuración roto, un puerto ocupado) sale solo por la consola: el registro empieza después.
 
 ## Qué se registra
@@ -52,6 +56,42 @@ Lo que no pudo mandar el servidor se cuenta aparte en `status` (`cannot send`), 
 - **La dirección completa de un jugador:** solo su red, `192.0.2.0/24` en IPv4 y los primeros 48 bits en IPv6. La del servidor sí.
 - **El contenido de los paquetes.** De un paquete malo se anota el error: el encabezado, el código o los largos, nunca el resto.
 
+## Traza de juego por sesión
+
+En `mu-world`, la sección opcional `[protocol_trace]` habilita el comando de consola `trace`.
+
+```toml
+[protocol_trace]
+directory = "traces"
+seconds = 300
+max_bytes = 8388608
+waiting_lines = 1024
+```
+
+La ruta es relativa al archivo de configuración. Cada traza usa el tiempo y los bytes indicados.
+El directorio debe ser accesible para `mu-world` y para el operador que exporta la traza.
+
+`trace start <character>` elige el personaje que ya entró al mundo. Solo puede haber una traza
+activa. Cambiar la sección requiere reiniciar. `trace status` muestra el archivo, el estado y las líneas perdidas. `trace stop` cierra
+la traza y deja que el escritor termine. Salir del mundo o desconectarse cierra esa sesión.
+
+El archivo `.tsv` vive en el directorio configurado y se crea con un nombre único. El encabezado
+identifica el perfil, la versión anunciada al cliente y el mundo. La revisión de la compilación figura
+si se definió `MU_BUILD_REVISION` al compilar. En los demás casos figura la versión del programa. Cada fila incluye el tiempo
+monotónico desde el comienzo de la traza, la dirección, el tipo de mensaje, su código, su largo y
+los campos seleccionados. La salida indica el resultado de escritura del lote al socket. La recepción
+y la animación en el cliente se verifican del lado del cliente.
+
+La primera lista cubre movimiento, ataque, daño, muerte, experiencia, aparición de botín y recogida.
+Se usan los lectores del perfil de protocolo. Los nombres de personajes sirven para seleccionar la
+sesión en la consola. Las filas guardan identificadores del juego, coordenadas y valores de combate
+y Zen. El ingreso, el chat, los PIN, los ajustes del cliente y los cuerpos de mensajes quedan fuera.
+
+Las trazas se escriben en segundo plano y tienen un límite de tiempo, de bytes y de cola. La cola
+descarta y cuenta líneas cuando se llena. El archivo queda disponible para exportarlo después de la
+prueba. El registro operativo sigue en consola y JSONL, y la auditoría de operaciones de juego queda
+en sus tablas de PostgreSQL.
+
 ## Lo que no frena al servidor
 Los archivos y la salida de errores sin editor tienen cada uno su propio hilo y su propia cola de `[log] waiting_lines`. Si el disco se atrasa, hasta `waiting_lines` líneas esperan en memoria (128.000 por defecto, el valor de la librería) y las que siguen se pierden antes que demorar a un jugador. `status` dice cuántas se perdieron.
 
@@ -64,7 +104,7 @@ Medido antes de agregar una línea por pedido de lista, el 2026-12-16 con 5.000 
 
 | Servidor | Cuándo empieza otro archivo | Cuántos guarda | Comprime |
 |---|---|---|---|
-| OpenMU | Serilog, configurable desde su panel; no confirmé con qué archivos. El de archivos de Serilog, por defecto, deja de escribir a 1 GB | 31, el de Serilog | No; hay un agregado aparte con gzip |
+| OpenMU | Serilog rota `logs/log.txt` por día o al llegar a 4 MiB | 48 | No en la configuración revisada |
 | TrinityCore | Por tamaño (`MaxFileSize`, hasta 4 GB), con fecha en el nombre | No encontré opción | No |
 | AzerothCore | Al arrancar: agrega o sobrescribe, con copia opcional del anterior. También puede escribir en la base | No encontré opción | No |
 | Minecraft (log4j2, en Sponge) | Al arrancar o a los 200 MB | 5 | Sí, `.log.gz` |
@@ -72,7 +112,7 @@ Medido antes de agregar una línea por pedido de lista, el 2026-12-16 con 5.000 
 | Docker, driver `json-file` (el de siempre) | Nunca, salvo que se configure | Sin límite | No |
 | `mu-login` | Por día (UTC) | `files_kept`, 14 | No, por ahora |
 
-Fuentes: [AzerothCore](https://www.azerothcore.org/wiki/logging-configuration), [TrinityCore](https://dduarte.github.io/tc_335_wiki/worldserver.conf_1704044.html), [OpenMU #1235](https://github.com/MUnique/OpenMU/pull/1235), [Serilog.Sinks.File](https://libraries.io/nuget/Serilog.Sinks.File), [Sponge](https://docs.spongepowered.org/7.4.0/de/server/spongineer/logs.html), Docker [`local`](https://docs.docker.com/engine/logging/drivers/local.md) y [`json-file`](https://docs.docker.com/engine/logging/drivers/json-file.md).
+Fuentes: [AzerothCore](https://www.azerothcore.org/wiki/logging-configuration), [TrinityCore](https://dduarte.github.io/tc_335_wiki/worldserver.conf_1704044.html), [OpenMU, configuración de registro](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/Startup/appsettings.json#L7-L38), [Serilog.Sinks.File](https://libraries.io/nuget/Serilog.Sinks.File), [Sponge](https://docs.spongepowered.org/7.4.0/de/server/spongineer/logs.html), Docker [`local`](https://docs.docker.com/engine/logging/drivers/local.md) y [`json-file`](https://docs.docker.com/engine/logging/drivers/json-file.md).
 
 **Decidido por el usuario (2026-12-16): no se comprime por ahora.** Se vuelve a ver si debug queda prendido mucho tiempo o si no se usa Grafana.
 
