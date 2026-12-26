@@ -14,7 +14,10 @@ use crate::engagement::{
 };
 use crate::monster::behavior::{Draw, Idle, wander};
 use crate::path::SafeGround;
-use crate::{Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, path, resolve_monster_hit};
+use crate::{
+    Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, PlayerCombatTarget, path,
+    resolve_monster_hit,
+};
 
 /// Messages a monster can hold while their delay runs, as many as the original's object queue.
 const PENDING_MESSAGES: usize = 10;
@@ -79,6 +82,12 @@ impl Refuge {
 impl Hunt {
     pub(super) fn take(&mut self, quarry: Quarry) {
         self.mind.take(quarry);
+    }
+
+    pub(super) fn drop_opponent(&mut self, target: PlayerCombatTarget) {
+        if self.mind.target() == Some(Quarry::Opponent(target)) {
+            self.mind.lose_target();
+        }
     }
 
     pub(super) fn kind(&self) -> &MonsterKind {
@@ -264,7 +273,8 @@ impl Map {
         };
         let fled = match quarry {
             Quarry::Player(player) => monster.hunt.refuge.fled(player, self.in_safety(player)),
-            Quarry::Monster(_) | Quarry::Opponent(_) => false,
+            Quarry::Opponent(target) => !self.owner_can_pursue_opponent(key, target.player),
+            Quarry::Monster(_) => false,
         };
         if fled {
             monster.hunt.mind.lose_target();
@@ -272,6 +282,15 @@ impl Map {
         } else if self.heads_into_safety(key, &monster.routine) {
             self.halt(key, monster, facts);
         }
+    }
+
+    fn owner_can_pursue_opponent(&self, key: u16, target: PlayerId) -> bool {
+        let Some(owner) = self.summons.get(&key).and_then(|&owner| self.players.get(owner)) else {
+            return false;
+        };
+        owner.view.contains(Subject::Player(target))
+            && !self.in_safety(target)
+            && !self.rules.terrain.is_safe(owner.cell)
     }
 
     fn in_safety(&self, player: PlayerId) -> bool {

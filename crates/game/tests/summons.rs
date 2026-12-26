@@ -1351,13 +1351,13 @@ impl Dice for GoblinRolls {
     }
 }
 
-fn fighting_summon() -> (Arena, MonsterId, PlayerCombatTarget) {
+fn fighting_summon(marks: &[(Cell, u8)]) -> (Arena, MonsterId, PlayerCombatTarget) {
     let mut kinds = species();
     kinds[0].min_damage = 9;
     kinds[0].max_damage = 11;
     kinds[0].accuracy = 15;
     kinds[0].level = 3;
-    let mut arena = Arena::new(&[], &[], kinds);
+    let mut arena = Arena::new(marks, &[], kinds);
     let summon = arena.call();
     let arrival = Arrival {
         name: "Opponent".into(),
@@ -1387,7 +1387,7 @@ fn enable_pvp(arena: &mut Arena) {
 
 #[test]
 fn a_summon_needs_pvp_and_an_owner_of_level_six_to_hit_a_player() {
-    let (mut arena, summon, named) = fighting_summon();
+    let (mut arena, summon, named) = fighting_summon(&[]);
     let mut empty = GoblinRolls(Vec::new());
     assert_eq!(
         arena
@@ -1404,14 +1404,10 @@ fn a_summon_needs_pvp_and_an_owner_of_level_six_to_hit_a_player() {
     );
 }
 
-#[test]
-fn a_summon_follows_its_owners_player_target_and_strikes_with_its_own_damage() {
-    let (mut arena, summon, named) = fighting_summon();
-    enable_pvp(&mut arena);
-    let target = Target::Player(named);
+fn point_at_opponent(arena: &mut Arena, named: PlayerCombatTarget) {
     let order = AttackOrder {
         player: arena.elf,
-        target,
+        target: Target::Player(named),
         action: 0x78,
         facing: Direction::North,
         now: Duration::ZERO,
@@ -1433,7 +1429,14 @@ fn a_summon_follows_its_owners_player_target_and_strikes_with_its_own_damage() {
             },
             &mut arena.facts,
         )
-        .unwrap();
+        .expect("the owner points at an eligible target");
+}
+
+#[test]
+fn a_summon_follows_its_owners_player_target_and_strikes_with_its_own_damage() {
+    let (mut arena, summon, named) = fighting_summon(&[]);
+    enable_pvp(&mut arena);
+    point_at_opponent(&mut arena, named);
     arena.run(3_000);
     assert!(arena.facts.iter().any(
         |fact| matches!(fact, Fact::SummonPlayerStrike { summon: who, target } if *who == summon && *target == named)
@@ -1447,4 +1450,75 @@ fn a_summon_follows_its_owners_player_target_and_strikes_with_its_own_damage() {
     assert!(dice.0.is_empty());
     assert_eq!((owner, index), (arena.elf, 4800));
     assert!(matches!(hit, Hit::Damaged { amount: 6, .. }));
+}
+
+struct SameParty;
+
+impl Combatants for SameParty {
+    fn defense(&self, player: PlayerId) -> Option<PlayerDefense> {
+        Opponent.defense(player)
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_summon_stops_attacking_a_player_who_joins_the_owners_party() {
+    let (mut arena, summon, target) = fighting_summon(&[]);
+    enable_pvp(&mut arena);
+    point_at_opponent(&mut arena, target);
+    arena.run(3_000);
+    assert!(arena.facts.iter().any(
+        |fact| matches!(fact, Fact::SummonPlayerStrike { summon: who, target: aimed } if *who == summon && *aimed == target)
+    ));
+
+    assert_eq!(
+        arena
+            .world
+            .summon_player_strike((summon, target), (6, &SameParty), &mut GoblinRolls(Vec::new()),),
+        None
+    );
+    arena.facts.clear();
+    arena.run(7_000);
+    assert!(
+        !arena
+            .facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::SummonPlayerStrike { .. } | Fact::MonsterAttacked { .. }))
+    );
+}
+
+#[test]
+fn a_summon_drops_a_player_who_enters_safety_or_leaves_the_owners_view() {
+    let safe = cell(HOME.x, HOME.y - 1);
+    for refuge in [safe, cell(HOME.x + 20, HOME.y)] {
+        let (mut arena, summon, opponent) = fighting_summon(&[(safe, SAFE)]);
+        enable_pvp(&mut arena);
+        let open = arena.seen(summon).expect("summon in view").cell;
+        point_at_opponent(&mut arena, opponent);
+        for position in [refuge, open] {
+            let location = Location {
+                map: MAP,
+                cell: position,
+                facing: Direction::North,
+            };
+            arena
+                .world
+                .relocate(opponent.player, location, &mut arena.facts)
+                .expect("opponent moves");
+            arena.run(2_000);
+        }
+
+        arena.facts.clear();
+        arena.run(5_000);
+        assert!(
+            !arena
+                .facts
+                .iter()
+                .any(|fact| matches!(fact, Fact::SummonPlayerStrike { .. } | Fact::MonsterAttacked { .. })),
+            "the summon kept the opponent after it moved to {refuge:?}"
+        );
+    }
 }
