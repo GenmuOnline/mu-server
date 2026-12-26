@@ -343,15 +343,14 @@ impl World {
                     resolve_player_skill_hit(&attacker, sweep.force, (defense, self.buffs(player)), dice)?
                 }
             };
-            if let (Target::Player(target), crate::Hit::Damaged { amount, .. }) = (target, attack.hit) {
-                let entry = victims.entry(target.player);
-                if let Some(vitals) = projected_vitals(entry, combatants) {
-                    let (amount, mana) = self
-                        .buffs(target.player)
-                        .map_or((amount, vitals.mana), |buffs| buffs.barrier(amount, vitals.mana));
-                    vitals.mana = mana;
-                    vitals.take_damage(amount);
-                }
+            if let (Target::Player(target), crate::Hit::Damaged { amount, .. }) = (target, attack.hit)
+                && let Some(vitals) = projected_vitals(victims.entry(target.player), combatants)
+            {
+                let (amount, mana) = self
+                    .buffs(target.player)
+                    .map_or((amount, vitals.mana), |buffs| buffs.barrier(amount, vitals.mana));
+                vitals.mana = mana;
+                vitals.take_damage(amount);
             }
             attacker.life = attack.life_left;
             self.settle_area(sweep, (target, index), (&attacker, &attack), facts)?;

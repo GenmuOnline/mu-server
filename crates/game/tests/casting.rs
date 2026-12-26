@@ -1414,7 +1414,7 @@ fn evil_spirit_list(
     let spell = kind("evil_spirit", 9, 45, [90, 0], SkillTarget::Listed { radius: 8 });
     let skill = spell.key.clone();
     let mut skills = SkillCatalog::default();
-    skills.insert(spell).unwrap();
+    skills.insert(spell).expect("the fixture has one skill");
     let mut book = SkillBook::new(20, BTreeSet::from([skill.clone()]));
     assert_eq!(
         book.restore(SkillPlace {
@@ -1451,7 +1451,10 @@ fn evil_spirit_list(
         pace: &mut Verdict(Pace::OnTime),
         combatants: &KnightOpponent,
     };
-    let announcement = duel.world.cast_area(cast, &caster, judges, &mut facts).unwrap();
+    let announcement = duel
+        .world
+        .cast_area(cast, &caster, judges, &mut facts)
+        .expect("the caster can afford Evil Spirit");
     assert_eq!(announcement.mana, Amount::from_units(10));
     assert!(announcement.blows.is_empty());
 
@@ -1464,7 +1467,7 @@ fn evil_spirit_list(
     let hits = duel
         .world
         .area_hits(list, &caster, (dice, opponent), &mut facts)
-        .unwrap();
+        .expect("the list belongs to the announced Evil Spirit");
     (hits, facts)
 }
 
