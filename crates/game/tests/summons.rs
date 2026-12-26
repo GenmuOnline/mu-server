@@ -1297,11 +1297,18 @@ fn a_dead_summon_leaves_nothing_and_never_returns() {
         kinds,
     );
     let summon = arena.call();
+    let key = arena.seen(summon).expect("in view").index;
     arena.facts.clear();
 
     // The wild monster answers the summon that strikes it, until the summon falls.
     arena.fight_until(|arena| arena.world.summon_of(arena.elf).is_none());
 
+    assert!(arena.facts.contains(&Fact::MonsterDied { to: arena.elf, key }));
+    let removed = arena
+        .facts
+        .iter()
+        .any(|fact| matches!(fact, Fact::MonstersDisappeared { keys, .. } if keys.contains(&key)));
+    assert!(!removed, "the screen plays the death: {:?}", arena.facts);
     assert_eq!(arena.life_reports().last(), Some(&0));
     assert!(!arena.facts.iter().any(|fact| matches!(fact, Fact::MonsterKilled(_))));
     arena.run(30_000);

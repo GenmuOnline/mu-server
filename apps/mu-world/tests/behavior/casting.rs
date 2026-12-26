@@ -154,7 +154,8 @@ async fn a_monster_felled_by_a_skill_costs_one_cast_and_gives_one_reward(pool: P
     };
     assert_eq!(level.level, 2);
     let count = |code: u8| before.iter().filter(|packet| packet.code() == code).count();
-    assert_eq!((count(0x19), count(0x17)), (1, 1), "{before:?}");
+    // A removal would take the corpse off the screen before its animation ends.
+    assert_eq!((count(0x19), count(0x17), count(0x14)), (1, 1, 0), "{before:?}");
     // Counted from the echo, past whatever the entry still had to tell.
     let echo = before.iter().position(|packet| packet.code() == 0x19).expect("an echo");
     assert_eq!(mana_told(&before[echo..]), [399, level.max_mana]);
@@ -162,7 +163,7 @@ async fn a_monster_felled_by_a_skill_costs_one_cast_and_gives_one_reward(pool: P
     scene
         .caster
         .client
-        .expect_none_of(&[0x16, 0x17, 0x19, 0x27, 0xf3], Duration::from_millis(400))
+        .expect_none_of(&[0x14, 0x16, 0x17, 0x19, 0x27, 0xf3], Duration::from_millis(400))
         .await;
 }
 
