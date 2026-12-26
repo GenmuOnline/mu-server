@@ -4,7 +4,7 @@ header       = "C1"
 code         = 0x17
 exact_length = true
 status       = "verified"
-sent_when    = "Muere un monstruo que el jugador tiene en su vista."
+sent_when    = "Muere un monstruo que el jugador tiene en su vista. También informa la muerte de un jugador a su cliente y a quienes lo ven."
 effect       = "El cliente muestra la muerte del objeto de esa clave."
 # El cliente también lee `pkt[5]` como habilidad; el GameServer manda solo estos 5 bytes, así que no se agrega.
 evidence     = ["GameServer GCDiePlayerSend 0x425bb0, protocol.cpp:6695-6704", "main.exe 0x4d0a30, L04:714-717", "docs/specs/evidencia/etapa-4.md P06-P07"]

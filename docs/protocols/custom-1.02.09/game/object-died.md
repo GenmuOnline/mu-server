@@ -7,7 +7,7 @@
 | Sentido | servidor a cliente |
 | Cabecera y código | `C1 17` |
 | Estado | comprobado |
-| Se manda cuando | Muere un monstruo que el jugador tiene en su vista. |
+| Se manda cuando | Muere un monstruo que el jugador tiene en su vista. También informa la muerte de un jugador a su cliente y a quienes lo ven. |
 | Qué provoca | El cliente muestra la muerte del objeto de esa clave. |
 | Evidencia | `GameServer GCDiePlayerSend 0x425bb0, protocol.cpp:6695-6704`, `main.exe 0x4d0a30, L04:714-717`, `docs/specs/evidencia/etapa-4.md P06-P07` |
 
