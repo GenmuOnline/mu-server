@@ -1437,6 +1437,19 @@ fn a_summon_follows_its_owners_player_target_and_strikes_with_its_own_damage() {
     let (mut arena, summon, named) = fighting_summon(&[]);
     enable_pvp(&mut arena);
     point_at_opponent(&mut arena, named);
+    assert_goblin_hits_player(arena, summon, named);
+}
+
+#[test]
+fn a_summon_can_damage_a_visible_game_master_pointed_out_by_its_owner() {
+    let (mut arena, summon, target) = fighting_summon(&[]);
+    enable_pvp(&mut arena);
+    arena.world.set_game_master(target.player, true);
+    point_at_opponent(&mut arena, target);
+    assert_goblin_hits_player(arena, summon, target);
+}
+
+fn assert_goblin_hits_player(mut arena: Arena, summon: MonsterId, named: PlayerCombatTarget) {
     arena.run(3_000);
     assert!(arena.facts.iter().any(
         |fact| matches!(fact, Fact::SummonPlayerStrike { summon: who, target } if *who == summon && *target == named)
@@ -1445,7 +1458,7 @@ fn a_summon_follows_its_owners_player_target_and_strikes_with_its_own_damage() {
     let (owner, index, hit) = arena
         .world
         .summon_player_strike((summon, named), (6, &Opponent), &mut dice)
-        .unwrap();
+        .expect("the goblin strikes the named player");
 
     assert!(dice.0.is_empty());
     assert_eq!((owner, index), (arena.elf, 4800));

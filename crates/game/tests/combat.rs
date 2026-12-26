@@ -895,6 +895,36 @@ fn level_six_players_can_hit_using_their_dodge_and_defense() {
 }
 
 #[test]
+fn a_player_can_damage_a_visible_game_master() {
+    let (mut world, player, game_master, target) = players_at((cell(100, 100), cell(101, 100)), &[]);
+    world.set_game_master(game_master, true);
+    let levels = (
+        6,
+        Players {
+            opponent_level: 6,
+            together: false,
+        },
+    );
+
+    let (hit, facts) = versus_swing(
+        &mut world,
+        player,
+        target,
+        levels,
+        &mut Scripted::new([(67, 3), (4, 3), (4, 0)]),
+    );
+
+    assert!(matches!(
+        hit.expect("the visible GM can be hit").hit,
+        Hit::Damaged { amount: 1, .. }
+    ));
+    assert!(facts.iter().any(|fact| matches!(
+        fact, Fact::PlayerBlow { target, hit: Hit::Damaged { amount: 1, .. }, .. }
+            if target.player == game_master
+    )));
+}
+
+#[test]
 fn both_players_must_reach_level_six() {
     let (mut world, player, _, target) = players_at((cell(100, 100), cell(101, 100)), &[]);
 
