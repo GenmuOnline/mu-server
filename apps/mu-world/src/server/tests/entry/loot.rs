@@ -115,6 +115,62 @@ async fn a_trace_follows_an_attack_through_death_drop_and_pickup(pool: PgPool) -
     assert_follows_one_kill(&log, pile)
 }
 
+#[sqlx::test]
+async fn a_session_trace_names_a_player_blow_by_object_number(pool: PgPool) -> TestResult {
+    use crate::command::TraceCommand;
+
+    let generation = GenerationCopy::of_the_packaged("pvp-trace")?;
+    let traces = generation.0.join("traces");
+    let mut config = example()?;
+    config.world.pvp = true;
+    config.protocol_trace = Some(crate::protocol_trace::Settings {
+        directory: traces.clone(),
+        seconds: 30.try_into()?,
+        max_bytes: 64_000.try_into()?,
+        waiting_lines: 256.try_into()?,
+    });
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let (mut server, simulation, address, _) = start_arranged(pool.clone(), 65_536, config, registry, |world| {
+        world.spawns.clear();
+    })
+    .await?;
+    let mut knight = login(address, "Player", 1).await;
+    let mut squire = login(address, "Other", 1).await;
+    create(&mut knight, &pool, "Knight", 1000).await?;
+    create(&mut squire, &pool, "Squire", 1000).await?;
+    sqlx::query("UPDATE characters SET level = 6, agility = 0, current_health = 1, position_x = 178, position_y = 116")
+        .execute(&pool)
+        .await?;
+    select_knight(&mut knight).await?;
+    send(&mut squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
+    assert_eq!(&receive(&mut squire).await.as_bytes()[2..4], &[0xf3, 3]);
+    let player = tokio::time::timeout(WAIT, receive_code(&mut knight, 0x12)).await?;
+    let target = [player.as_bytes()[5] & 0x7f, player.as_bytes()[6]];
+    let start = server.trace(TraceCommand::Start("Knight".into())).await;
+    assert!(start.contains("recording"), "{start}");
+
+    send(&mut knight, Packet::short(0xd7, &[target[0], target[1], 0x78, 3])?).await;
+    let death = tokio::time::timeout(WAIT, receive_code(&mut knight, 0x17)).await?;
+    assert_eq!(&death.as_bytes()[3..], &target);
+
+    let _ = server.trace(TraceCommand::Stop).await;
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    let path = std::fs::read_dir(traces)?.next().ok_or("trace file missing")??.path();
+    let log = std::fs::read_to_string(path)?;
+    let target = u16::from_be_bytes(target);
+    assert!(log.contains(&format!("Attack\ttarget={target}")), "{log}");
+    assert!(log.contains(&format!("AttackResult\tobject={target} damage=")), "{log}");
+    assert!(log.contains(&format!("ObjectDied\tobject={target}")), "{log}");
+    assert!(!log.contains("ExperienceGained") && !log.contains("monster="), "{log}");
+    Ok(())
+}
+
 fn assert_follows_one_kill(log: &str, pile: u16) -> TestResult {
     let attack_line = "\trx\treceived\tC1\tD7\t7\tAttack\ttarget=";
     let attack = log.find(attack_line).ok_or("the attack is missing")?;
