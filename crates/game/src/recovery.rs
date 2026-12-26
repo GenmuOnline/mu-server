@@ -59,6 +59,12 @@ impl Amount {
         f32::from(high) * 65_536.0 + f32::from(low) + f32::from(part) / 1000.0
     }
 
+    /// Whole tenths of `whole` that this amount covers, rounded down and at most 10; none of nothing.
+    pub fn tenths_of(self, whole: Self) -> u8 {
+        let tenths = (u128::from(self.0) * 10).checked_div(u128::from(whole.0));
+        tenths.map_or(0, |tenths| u8::try_from(tenths.min(10)).unwrap_or(10))
+    }
+
     fn saturated(thousandths: u128) -> Self {
         Self(u64::try_from(thousandths).unwrap_or(u64::MAX))
     }

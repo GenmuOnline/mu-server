@@ -59,7 +59,10 @@ impl Simulation {
 
     fn life_entry(&self, slot: u8, member: PlayerId) -> Option<PartyLifeMember> {
         let combat = self.clients.get(&member)?.combat.as_ref();
-        let tenths = combat.map_or(0, |combat| life_tenths(combat.life(), combat.attributes().max_health));
+        let tenths = combat.map_or(0, |combat| {
+            let maximum = Amount::from_single(combat.attributes().max_health);
+            combat.vitals().life.tenths_of(maximum)
+        });
         Some(PartyLifeMember {
             slot_and_life: (slot << 4) | tenths,
         })
@@ -124,13 +127,4 @@ fn fitting_name(name: &str, encoding: TextEncoding) -> &str {
         end = name.floor_char_boundary(end - 1);
     }
     &name[..end]
-}
-
-/// Whole tenths of the maximum, rounded down.
-fn life_tenths(life: f32, maximum: f32) -> u8 {
-    let tenth = maximum / 10.0;
-    (1..=10)
-        .rev()
-        .find(|&tenths| life / tenth >= f32::from(tenths))
-        .unwrap_or(0)
 }
