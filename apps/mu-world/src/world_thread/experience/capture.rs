@@ -1,14 +1,14 @@
 //! What one death fixes at the instant of its lethal blow.
 
 use game::party::{Parties, PartySlots};
-use game::{Kill, PlayerId, Recipient, ShareMode};
+use game::{Finisher, Kill, PlayerId, Recipient, ShareMode};
 
 use crate::monster_experience::Participant;
 use crate::world_thread::{Attachment, Simulation};
 
 /// A death with what its experience is judged with, never read again from the world.
 pub(in crate::world_thread) struct ConfirmedDeath {
-    /// Its mode and finisher level are those at the blow.
+    /// Its mode and the level and bonus of its finisher are those at the blow.
     pub(super) kill: Kill,
     /// Contributors and eligible members, as the rule is lent them.
     pub(super) people: Vec<Participant>,
@@ -30,8 +30,7 @@ impl Simulation {
         } else {
             ShareMode::Individual
         };
-        // A held shot carries the level of its announcement.
-        kill.finisher.level = self.level_of(kill.finisher.player).unwrap_or(kill.finisher.level);
+        self.refresh_finisher(&mut kill.finisher);
         let contributors = kill.contributions.iter().map(|entry| entry.player);
         let lent = contributors.clone().filter_map(|player| self.participant(player));
         let mut people: Vec<_> = lent.collect();
@@ -43,6 +42,19 @@ impl Simulation {
             kill,
             people,
             recipients,
+        }
+    }
+
+    /// A held shot carries the values of its announcement, and the blow is what fixes them.
+    fn refresh_finisher(&self, finisher: &mut Finisher) {
+        finisher.level = self.level_of(finisher.player).unwrap_or(finisher.level);
+        // A summon adds no bonus, whatever its owner wears.
+        if finisher.summoned {
+            return;
+        }
+        let client = self.clients.get(&finisher.player);
+        if let Some(combat) = client.and_then(|client| client.combat.as_ref()) {
+            finisher.zen_bonus_percent = combat.attributes().zen_bonus_percent;
         }
     }
 
