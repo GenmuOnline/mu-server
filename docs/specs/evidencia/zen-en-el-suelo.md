@@ -20,4 +20,15 @@ En OpenMU, [`ShouldDropMoney` se activa al inicializar](https://github.com/MUniq
 
 La muerte [coloca Zen en el mapa](../../../apps/mu-world/src/world_thread/loot.rs) si hay un montón que entregar. La mochila conserva su saldo hasta que el cliente pide la [recogida](../../../protocols/custom-1.02.09/game/pick-up-item.toml) y el servidor [confirma el abono](../../../apps/mu-world/src/presence/ground_loot.rs). En la prueba, el personaje tiene 1.000 antes y después de la caída. Pasa a 61.007 tras recoger y conserva ese saldo si repite el pedido. Otro personaje que llega después de la caída recibe el mismo tipo e importe sin la marca de caída nueva.
 
+## Prueba de compatibilidad con el cliente moderno
+
+Se generaron ejemplos con `GroundItemsAppear` del servidor y las dos versiones de `zen_floor_bytes`. Al leer el paquete con [`ReadFloorItemsCreate`](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Protocol/Items/FloorItems.cpp#L62-L80) y `InventoryItemType` de `e6234955`, solo la versión corregida elige [el modelo de las monedas](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Items/GameFloorItemDrawing.cpp#L165-L177). Coincide con [la traducción de MyDLL](https://github.com/EmaNLJN/MyDLL-Research/blob/56a39acdceb32eec4c9a479a68c2eca780399b37/clean-mydll/src/game/items/ground_items.cpp#L14-L24).
+
+| Entrada de la prueba | Tipo leído | Modelo de Zen |
+| --- | --- | --- |
+| `CF 00 EA 80 67 00 00` | `01CF` | No |
+| `0F 00 EA 00 67 E0 00` | `1C0F` | Sí |
+
+Se probaron tanto la clave `8005` de caída nueva como la `0005` de una aparición posterior. En otra prueba, la respuesta lógica corta de saldo `22 FE` se leyó como 61.007. El [cliente acepta esa respuesta corta](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Session/In/SessionHandlers.cpp#L109-L119) y [actualiza el saldo](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Items/In/FloorItemPackets.cpp#L483-L495) sin sonido de recogida. Se probaron los lectores aislados, sin red ni pantalla.
+
 **Prueba en el cliente.** Falta ver el montón en pantalla al caer y al entrar después en la zona, y recogerlo. La corrección solo afecta a montones que el mundo llegó a generar.
