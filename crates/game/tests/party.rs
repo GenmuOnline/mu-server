@@ -8,6 +8,7 @@ use slotmap::SlotMap;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const NOW: Duration = Duration::from_secs(100);
+const LIFE: Duration = Duration::from_secs(1);
 
 fn players<const N: usize>() -> [PlayerId; N] {
     let mut ids = SlotMap::<PlayerId, ()>::with_key();
@@ -15,7 +16,7 @@ fn players<const N: usize>() -> [PlayerId; N] {
 }
 
 fn parties() -> Parties {
-    match PartyRules::new(5, 130, TIMEOUT) {
+    match PartyRules::new(5, 130, TIMEOUT, LIFE) {
         Ok(rules) => Parties::new(rules),
         Err(error) => panic!("the usual party rules must be valid: {error}"),
     }
@@ -59,7 +60,7 @@ fn slots<const N: usize>(members: [Option<PlayerId>; N]) -> PartySlots {
 
 #[test]
 fn rules_keep_the_configured_limits() {
-    let rules = PartyRules::new(5, 130, TIMEOUT).unwrap();
+    let rules = PartyRules::new(5, 130, TIMEOUT, LIFE).unwrap();
 
     assert_eq!(rules.max_members(), 5);
     assert_eq!(rules.max_level_difference(), 130);
@@ -68,14 +69,14 @@ fn rules_keep_the_configured_limits() {
 
 #[test]
 fn rules_accept_the_smallest_party_of_equal_levels() {
-    assert!(PartyRules::new(2, 0, TIMEOUT).is_ok());
+    assert!(PartyRules::new(2, 0, TIMEOUT, LIFE).is_ok());
 }
 
 #[test]
 fn rules_reject_limits_no_party_can_use() {
-    assert!(PartyRules::new(1, 130, TIMEOUT).is_err());
-    assert!(PartyRules::new(6, 130, TIMEOUT).is_err());
-    assert!(PartyRules::new(5, 130, Duration::ZERO).is_err());
+    assert!(PartyRules::new(1, 130, TIMEOUT, LIFE).is_err());
+    assert!(PartyRules::new(6, 130, TIMEOUT, LIFE).is_err());
+    assert!(PartyRules::new(5, 130, Duration::ZERO, LIFE).is_err());
 }
 
 #[test]
@@ -345,7 +346,7 @@ fn the_sixth_member_is_refused_on_acceptance() {
 #[test]
 fn the_configured_member_limit_applies() {
     let [leader, friend, third] = players();
-    let mut parties = Parties::new(PartyRules::new(2, 130, TIMEOUT).unwrap());
+    let mut parties = Parties::new(PartyRules::new(2, 130, TIMEOUT, LIFE).unwrap());
     join(&mut parties, leader, friend);
     invite(&mut parties, leader, third).unwrap();
 
@@ -514,4 +515,57 @@ fn a_player_without_a_party_has_nothing_to_leave() {
     let [player] = players();
 
     assert_eq!(parties().leave(player), Err(PartyRefusal::NotInParty));
+}
+
+#[test]
+fn rules_keep_the_configured_life_interval() {
+    let interval = Duration::from_millis(250);
+    let rules = PartyRules::new(5, 130, TIMEOUT, interval).unwrap();
+
+    assert_eq!(rules.life_interval(), interval);
+}
+
+#[test]
+fn a_life_interval_of_zero_is_refused() {
+    assert!(PartyRules::new(5, 130, TIMEOUT, Duration::ZERO).is_err());
+}
+
+#[test]
+fn no_party_is_due_to_hear_of_life_before_the_interval() {
+    let [leader, friend] = players();
+    let mut parties = party_of([leader, friend]);
+
+    assert_eq!(parties.due_for_life(LIFE - Duration::from_millis(1)), []);
+}
+
+#[test]
+fn every_party_is_due_once_per_interval_with_its_places() {
+    let [leader, friend, other, guest] = players();
+    let mut parties = party_of([leader, friend]);
+    join(&mut parties, other, guest);
+    let both = [slots([Some(leader), Some(friend)]), slots([Some(other), Some(guest)])];
+
+    for second in [1, 2] {
+        assert_eq!(parties.due_for_life(LIFE * second), both, "second {second}");
+        assert_eq!(parties.due_for_life(LIFE * second), [], "second {second} again");
+    }
+}
+
+#[test]
+fn missed_intervals_are_not_made_up_for() {
+    let [leader, friend] = players();
+    let mut parties = party_of([leader, friend]);
+
+    assert_eq!(parties.due_for_life(LIFE * 5).len(), 1);
+    assert_eq!(parties.due_for_life(LIFE * 6 - Duration::from_millis(1)), []);
+    assert_eq!(parties.due_for_life(LIFE * 6).len(), 1);
+}
+
+#[test]
+fn a_disbanded_party_is_never_due() {
+    let [leader, friend] = players();
+    let mut parties = party_of([leader, friend]);
+    parties.leave(friend).unwrap();
+
+    assert_eq!(parties.due_for_life(LIFE), []);
 }

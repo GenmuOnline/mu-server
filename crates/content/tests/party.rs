@@ -40,7 +40,13 @@ fn altered(edit: impl FnOnce(&str) -> String) -> io::Result<TestDirectory> {
 }
 
 fn without_party(text: &str) -> String {
-    let fields = ["[party]", "max_members", "max_level_difference", "invitation_seconds"];
+    let fields = [
+        "[party]",
+        "max_members",
+        "max_level_difference",
+        "invitation_seconds",
+        "life_interval_milliseconds",
+    ];
     let kept: Vec<_> = text
         .lines()
         .filter(|line| !fields.iter().any(|field| line.starts_with(field)))
@@ -183,5 +189,55 @@ fn a_misspelled_value_is_refused() -> io::Result<()> {
     let error = world_rejection("max_member = 4")?;
     assert!(error.contains("unknown field"), "{error}");
     assert!(error.contains("max_member"), "{error}");
+    Ok(())
+}
+
+fn life_interval(generation: &Generation) -> Option<Duration> {
+    let rules = generation.game_rules().party.as_ref()?;
+    Some(rules.life_interval())
+}
+
+#[test]
+fn the_real_profile_tells_party_life_every_second() {
+    let generation = load(&season_one(), None).expect("season one");
+    assert_eq!(life_interval(&generation), Some(Duration::from_secs(1)));
+}
+
+#[test]
+fn a_world_file_can_change_how_often_party_life_is_told() -> io::Result<()> {
+    let (_directory, settings) = world("life_interval_milliseconds = 250")?;
+    let generation = load(&season_one(), Some(&settings)).expect("a quicker round");
+    assert_eq!(life_interval(&generation), Some(Duration::from_millis(250)));
+    Ok(())
+}
+
+#[test]
+fn a_party_table_from_before_the_life_interval_keeps_one_second() -> io::Result<()> {
+    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\n";
+    let directory = altered(|text| format!("{}\n{table}", without_party(text)))?;
+    let generation = load(directory.path(), None).expect("an older table");
+    assert_eq!(life_interval(&generation), Some(Duration::from_secs(1)));
+    Ok(())
+}
+
+#[test]
+fn party_life_told_without_pause_is_refused() -> io::Result<()> {
+    let error = world_rejection("life_interval_milliseconds = 0")?;
+    assert!(
+        error.contains("party.life_interval_milliseconds must be positive"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_life_interval_alone_does_not_declare_a_party() -> io::Result<()> {
+    let directory = altered(without_party)?;
+    let (_world, settings) = world("life_interval_milliseconds = 250")?;
+    let error = load(directory.path(), Some(&settings)).expect_err("part of the rules");
+    assert!(
+        error.to_string().ends_with("no value configured for party.max_members"),
+        "{error}"
+    );
     Ok(())
 }
