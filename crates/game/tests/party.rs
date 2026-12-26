@@ -536,7 +536,7 @@ fn no_party_is_due_to_hear_of_life_before_the_interval() {
     let [leader, friend] = players();
     let mut parties = party_of([leader, friend]);
 
-    assert_eq!(parties.due_for_life(LIFE - Duration::from_millis(1)), []);
+    assert!(parties.due_for_life(LIFE - Duration::from_millis(1)).is_empty());
 }
 
 #[test]
@@ -548,7 +548,7 @@ fn every_party_is_due_once_per_interval_with_its_places() {
 
     for second in [1, 2] {
         assert_eq!(parties.due_for_life(LIFE * second), both, "second {second}");
-        assert_eq!(parties.due_for_life(LIFE * second), [], "second {second} again");
+        assert!(parties.due_for_life(LIFE * second).is_empty(), "second {second} again");
     }
 }
 
@@ -558,7 +558,7 @@ fn missed_intervals_are_not_made_up_for() {
     let mut parties = party_of([leader, friend]);
 
     assert_eq!(parties.due_for_life(LIFE * 5).len(), 1);
-    assert_eq!(parties.due_for_life(LIFE * 6 - Duration::from_millis(1)), []);
+    assert!(parties.due_for_life(LIFE * 6 - Duration::from_millis(1)).is_empty());
     assert_eq!(parties.due_for_life(LIFE * 6).len(), 1);
 }
 
@@ -568,7 +568,7 @@ fn a_disbanded_party_is_never_due() {
     let mut parties = party_of([leader, friend]);
     parties.leave(friend).unwrap();
 
-    assert_eq!(parties.due_for_life(LIFE), []);
+    assert!(parties.due_for_life(LIFE).is_empty());
 }
 
 const MONSTER: Cell = Cell { x: 100, y: 100 };
