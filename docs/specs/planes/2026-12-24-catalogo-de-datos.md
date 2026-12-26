@@ -2,7 +2,7 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por unidad. Las casillas indican resultados comprobados.
 
-**Estado al 24 de diciembre de 2026.** Es la unidad E0, a aprobar en el pull request que la trae. Hasta entonces nadie programa lo que depende del modelo. P3 y E8a no dependen de él. Lo citado del servidor es de `e42459b`.
+**Estado al 25 de diciembre de 2026.** E0 se integró en [#188](https://github.com/GenmuOnline/mu-server/pull/188). Las comparaciones con `e42459b` y las ramas citadas abajo documentan el punto de partida. El [relevo de combate](2026-12-22-stage-4-handoff.md#por-dónde-seguir) registra las entregas posteriores.
 
 **Objetivo.** El equipo del 1.02i se puede usar y los monstruos lo dejan caer. El operador ajusta ítems, habilidades y botín desde el panel, sin tocar archivos ni esperar una entrega de código.
 

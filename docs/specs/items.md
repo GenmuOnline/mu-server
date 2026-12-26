@@ -1,6 +1,6 @@
 # Ítems
 
-2026-12-24. **Modelo definitivo, a aprobar en el pull request que lo trae.** Parte del modelo aprobado el 2026-12-16 y le suma las decisiones del dueño del 2026-12-24. Las [habilidades](habilidades.md) siguen el mismo criterio en su documento. El [plan del catálogo de datos](planes/2026-12-24-catalogo-de-datos.md) dice en qué orden se construye, qué puede empezar ya y qué preguntas quedan.
+2026-12-24. **Modelo integrado en [#188](https://github.com/GenmuOnline/mu-server/pull/188).** Parte del modelo aprobado el 2026-12-16 y le suma las decisiones del dueño del 2026-12-24. Las [habilidades](habilidades.md) siguen el mismo criterio en su documento. El [plan del catálogo de datos](planes/2026-12-24-catalogo-de-datos.md) dice en qué orden se construye, qué puede empezar ya y qué preguntas quedan.
 
 - **«A implementar (E6)»** marca lo que todavía no existe y nombra la unidad del plan que lo trae. Lo que no lleva esa marca ya funciona. Las líneas citadas del servidor son de `e42459b`.
 - **El panel** es la página local de [`tools/spot-editor`](../../tools/spot-editor/README.md), que hoy edita monstruos y zonas. Ítems y habilidades van a ser otra página del mismo lanzador. La pantalla de consola de `mu-login` solo muestra su estado.

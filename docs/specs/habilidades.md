@@ -1,23 +1,23 @@
 # Habilidades
 
-2026-12-24. **Modelo definitivo, a aprobar en el pull request que lo trae.** Sigue el mismo criterio que los [ítems](items.md): una clave propia, el número del cliente solo en el adaptador y una revisión publicada en PostgreSQL. El [plan del catálogo de datos](planes/2026-12-24-catalogo-de-datos.md) dice en qué orden se construye.
+2026-12-24. **Modelo integrado en [#188](https://github.com/GenmuOnline/mu-server/pull/188).** Sigue el mismo criterio que los [ítems](items.md): una clave propia, el número del cliente solo en el adaptador y una revisión publicada en PostgreSQL. El [plan del catálogo de datos](planes/2026-12-24-catalogo-de-datos.md) dice en qué orden se construye.
 
 - **«A implementar (E1)»** nombra la unidad del plan que lo trae.
-- **Las ramas de la etapa 4** todavía no están en `main`. Acá se nombran por su tarea, y el plan dice [en qué commit se leyó cada una](planes/2026-12-24-catalogo-de-datos.md#las-ramas-en-curso).
+- Las ramas de las tareas 20 a 25 se compararon con `e42459b`. El [plan](planes/2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) identifica las revisiones originales. El [relevo de combate](planes/2026-12-22-stage-4-handoff.md#por-dónde-seguir) indica qué se integró después.
 - **Clases:** DW es Dark Wizard, DK Dark Knight, EL Fairy Elf, MG Magic Gladiator y DL Dark Lord. SM, BK y ME son las evoluciones: Soul Master, Blade Knight y Muse Elf.
 
 ## Qué funciona hoy y qué falta
 
-En `e42459b` no hay habilidades. Un ejemplar puede traer la opción de habilidad ([items.rs](../../crates/game/src/items.rs#L83-L96)) y no pasa nada con ella.
+En el punto de partida, `e42459b`, todavía no había habilidades. El [catálogo actual](../../generations/season-1/content/skills.toml) incluye 41. En la generación incluida, el Dark Wizard empieza con [Energy Ball](../../generations/season-1/content/classes.toml#L4). El equipo otorga [Triple Shot](../../generations/season-1/content/items.toml#L88) y el pergamino enseña [Fire Ball](../../generations/season-1/content/items.toml#L255).
 
 | Pieza | Qué traen las ramas | A implementar |
 |---|---|---|
-| Catálogo | 41 habilidades en `skills.toml`, entre las tareas 20 a 25. Las tres de la tarea 20 (E1, #190), las seis de la tarea 22, las [siete de soporte de la 24](#lo-que-trae-la-tarea-24) y el teletransporte de la 25 ya están en el formato nuevo | El formato para las demás (E2, E3) y la revisión publicada (P1, P2) |
+| Catálogo | E1 y las entregas de habilidades de las tareas 22 a 25, con 41 claves | La revisión publicada (P1, P2) |
 | Las otras trece | Nada | [Cada una con la regla que necesita](#las-trece-que-todavía-no-tienen-rama) |
 | Habilidades aprendidas | La tabla `character_skills`, [por clave](#habilidades-aprendidas) (E1, #190) | La revisión publicada contra la que se comprueban las claves (P1, P2) |
 | Aprender con un pergamino o un orbe | Sí (tarea 21), con `teaches_skill` separado de `grants_skill` (E2) | Los pergaminos y orbes de las demás habilidades |
-| Usarlas | Sí (tareas 22 a 25) | Escribirlas en el formato nuevo, con los números del cliente (E3) |
-| Habilidad que da el equipo | Se suma a la lista mientras la pieza está puesta (tarea 20) | Con `grants_skill` en el ítem (E2) |
+| Usarlas | Sí, con las habilidades que el personaje ya conoce (tareas 22 a 25) | Las habilidades y efectos que faltan, y contrastar el resultado con el cliente original |
+| Habilidad que da el equipo | `grants_skill` la suma a la lista mientras la pieza está puesta | Incorporar el resto del equipo en E9 |
 | Editor | No | P5 |
 
 ## Decisiones del 2026-12-24

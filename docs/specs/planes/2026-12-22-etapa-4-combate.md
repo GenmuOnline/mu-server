@@ -2,7 +2,7 @@
 
 > Para ejecutar el plan con agentes, usar `superpowers:subagent-driven-development` o `superpowers:executing-plans` por tarea. Las casillas indican resultados comprobados.
 
-**Estado al 25 de diciembre de 2026.** Las tareas 1 a 14 ya están en `main`. También se integraron la [entrega de XP y las subidas](https://github.com/GenmuOnline/mu-server/pull/198), el [reparto de puntos](https://github.com/GenmuOnline/mu-server/pull/201), el [sorteo de botín](https://github.com/GenmuOnline/mu-server/pull/199) y la [recogida](https://github.com/GenmuOnline/mu-server/pull/200). La [tarea 18](#18-sortear-el-botín-ordinario-y-el-zen) conecta las bajas con el Zen en el piso. Las casillas de cada tarea distinguen los casos comprobados de los pendientes.
+**Estado al 25 de diciembre de 2026.** Las tareas 1 a 14 ya están en `main`. También se integraron la [entrega de XP y las subidas](https://github.com/GenmuOnline/mu-server/pull/198), el [reparto de puntos](https://github.com/GenmuOnline/mu-server/pull/201), el [sorteo de botín](https://github.com/GenmuOnline/mu-server/pull/199) y la [recogida](https://github.com/GenmuOnline/mu-server/pull/200). Ya están en `main` la [preparación](https://github.com/GenmuOnline/mu-server/pull/203) y la [recarga de reglas](https://github.com/GenmuOnline/mu-server/pull/204), la [entrega de Zen](https://github.com/GenmuOnline/mu-server/pull/208) y los [primeros conjuntos de habilidades de las tareas 20 a 25](2026-12-22-stage-4-handoff.md#por-dónde-seguir). Las casillas de cada tarea distinguen los casos comprobados de los pendientes.
 
 Emanuel aprobó el [plan original](https://github.com/GenmuOnline/mu-server/pull/155) el 22 de diciembre, tomó por tarjeta las [seis decisiones](#decisiones) y sumó la pelea entre jugadores. Las propuestas nuevas para las tareas 15a y 15b y el Zen se distinguen de las decisiones ya tomadas.
 
@@ -870,7 +870,7 @@ Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/aid.rs) parten de
 
 Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/summons.rs) parten de una elfa que ya conoce la habilidad. Los orbes que enseñan las [siete invocaciones](../habilidades.md#elfa) corresponden a [E9](2026-12-24-catalogo-de-datos.md#e9-los-datos). La longitud del registro de aparición se dedujo del lector del cliente. Falta contrastar [P41](../evidencia/etapa-4.md#paquetes) con una captura.
 
-- [ ] El teletransporte a una celda bloqueada, fuera de alcance o estando muerto se rechaza y el cliente vuelve a su celda.
+- [x] Si la celda está bloqueada o queda fuera del alcance, el [cliente recibe la celda de origen](../../../apps/mu-world/tests/behavior/teleport.rs#L251-L262). Al intentar el salto con el [personaje muerto](../../../apps/mu-world/src/world_thread/death/tests/teleport.rs#L34-L49) recibe la misma corrección. En `a7950599` pasaron las 11 pruebas de `game`, las 4 del módulo de muerte y las 16 de sesión dedicadas a Teleport. El salto usa la puerta 0. La [sesión](../../../apps/mu-world/src/session.rs#L557-L561) todavía ignora los viajes por otras puertas. E8a aporta la tabla `gates.toml`.
 - [x] Una elfa invoca el monstruo que corresponde a su habilidad. Fuera de Icarus y con recursos suficientes, repetir una invocación cancela la que está, sin cargo ni reemplazo ([F102](../evidencia/etapa-4.md#habilidades)). La XP de lo que mata la invocación va al dueño con la regla de la evidencia.
 - [x] Los monstruos tratan a una invocación como blanco. Hasta la tarea 29, una invocación no ataca a jugadores.
 
