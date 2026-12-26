@@ -1,7 +1,9 @@
 //! Forming and leaving a party, from the client's packets to what each member is told.
 
+mod experience;
 mod interactions;
 mod invitations;
+mod life;
 mod membership;
 mod table;
 

@@ -8,12 +8,14 @@ use super::table::{
     expect_told, gather, invitation_from, invite, is_entry, join, list_of, remove, result, run, run_with_short_grace,
     seed_all, told, told_after_results,
 };
+use crate::login::start;
 use crate::program::Running;
-use crate::support::WAIT;
+use crate::support::{WAIT, delay_resources};
 use crate::world::Player;
 
 const THREE: [(u8, Who); 3] = [(0, ANNA), (1, BRUNO), (2, CARLA)];
-const WITHOUT_BRUNO: [(u8, Who); 2] = [(0, ANNA), (2, CARLA)];
+/// Those behind the one who goes move up a place.
+const WITHOUT_BRUNO: [(u8, Who); 2] = [(0, ANNA), (1, CARLA)];
 
 /// Anna leads Bruno and Carla.
 async fn three(pool: &PgPool, label: &str) -> (Running, [Player; 3]) {
@@ -62,7 +64,7 @@ async fn the_leader_leaving_dissolves_the_whole_party(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_member_who_leaves_three_keeps_the_others_in_their_places(pool: PgPool) {
+async fn a_member_who_leaves_three_moves_the_ones_behind_up(pool: PgPool) {
     let (_running, [mut anna, mut bruno, mut carla]) = three(&pool, "party-member-leaves").await;
 
     remove(&mut bruno, 1).await;
@@ -74,7 +76,7 @@ async fn a_member_who_leaves_three_keeps_the_others_in_their_places(pool: PgPool
 }
 
 #[sqlx::test]
-async fn the_leader_expels_a_member_and_the_next_guest_takes_the_free_place(pool: PgPool) {
+async fn the_leader_expels_a_member_and_the_next_guest_joins_at_the_end(pool: PgPool) {
     seed_all(&pool, &[ANNA, BRUNO, CARLA, DARIO]).await;
     let running = run(&pool, "party-expel").await;
     let [mut anna, mut bruno, mut carla, mut dario] = gather(&running, [ANNA, BRUNO, CARLA, DARIO]).await;
@@ -86,8 +88,52 @@ async fn the_leader_expels_a_member_and_the_next_guest_takes_the_free_place(pool
     expect_ended(&mut bruno).await;
     expect_told(&mut anna, &WITHOUT_BRUNO).await;
     expect_told(&mut carla, &WITHOUT_BRUNO).await;
-    let refilled = [(0, ANNA), (1, DARIO), (2, CARLA)];
+    let refilled = [(0, ANNA), (1, CARLA), (2, DARIO)];
     join(&mut anna, &mut dario, &mut [&mut carla], &refilled).await;
+}
+
+#[sqlx::test]
+async fn a_member_who_moved_up_leaves_by_its_new_place_only(pool: PgPool) {
+    let (_running, [mut anna, mut bruno, mut carla]) = three(&pool, "party-moved-leaves").await;
+    remove(&mut bruno, 1).await;
+    expect_ended(&mut bruno).await;
+    expect_told(&mut anna, &WITHOUT_BRUNO).await;
+    expect_told(&mut carla, &WITHOUT_BRUNO).await;
+
+    // Carla's old place, now free.
+    remove(&mut anna, 2).await;
+    remove(&mut carla, 2).await;
+    expect_party(&mut anna, &WITHOUT_BRUNO).await;
+    expect_party(&mut carla, &WITHOUT_BRUNO).await;
+    remove(&mut carla, 1).await;
+
+    expect_ended(&mut anna).await;
+    expect_ended(&mut carla).await;
+    expect_party(&mut anna, &[]).await;
+    expect_party(&mut carla, &[]).await;
+}
+
+#[sqlx::test]
+async fn a_disconnected_member_who_moved_up_still_loses_its_place_after_the_grace(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO, CARLA, DARIO]).await;
+    // Long enough for the departure ahead of it to be handled first.
+    let presence = "[presence]\nleave_seconds = 1\nreconnect_seconds = 3";
+    let running = start(&pool, "party-moved-grace", presence, delay_resources).await;
+    let [mut anna, mut bruno, mut carla, mut dario] = gather(&running, [ANNA, BRUNO, CARLA, DARIO]).await;
+    join(&mut anna, &mut bruno, &mut [], &THREE[..2]).await;
+    join(&mut anna, &mut carla, &mut [&mut bruno], &THREE).await;
+    let four = [(0, ANNA), (1, BRUNO), (2, CARLA), (3, DARIO)];
+    join(&mut anna, &mut dario, &mut [&mut bruno, &mut carla], &four).await;
+
+    drop(carla);
+    remove(&mut bruno, 1).await;
+
+    let moved = [(0, ANNA), (1, CARLA), (2, DARIO)];
+    expect_told(&mut anna, &moved).await;
+    expect_told(&mut dario, &moved).await;
+    let without_carla = [(0, ANNA), (1, DARIO)];
+    expect_told(&mut anna, &without_carla).await;
+    expect_told(&mut dario, &without_carla).await;
 }
 
 #[sqlx::test]

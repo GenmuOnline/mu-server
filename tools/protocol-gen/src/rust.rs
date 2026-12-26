@@ -139,12 +139,7 @@ fn write_function(message: &Message) -> String {
         .subcode
         .map_or("None".to_owned(), |code| format!("Some({code:#04x})"));
     let total = match message.list() {
-        Some(list) => format!(
-            "{} + self.{}.len() * {}",
-            list.at,
-            list.label(),
-            list.stride.unwrap_or(0)
-        ),
+        Some(list) => entry_offset(list, &format!("self.{}.len()", list.label())),
         None => fixed_length(message).to_string(),
     };
     let mut lines = String::new();
@@ -255,10 +250,16 @@ fn list_write(message: &Message, list: &Field) -> String {
     let label = list.label();
     let encoding = encoding_argument(list.entries_use_client_encoding());
     format!(
-        "        for (index, entry) in self.{label}.iter().enumerate() {{\n            {function}(&mut writer, {} + index * {}, entry{encoding})?;\n        }}\n",
-        list.at,
-        list.stride.unwrap_or(0)
+        "        for (index, entry) in self.{label}.iter().enumerate() {{\n            {function}(&mut writer, {}, entry{encoding})?;\n        }}\n",
+        entry_offset(list, "index")
     )
+}
+
+fn entry_offset(list: &Field, index: &str) -> String {
+    match list.stride.unwrap_or(0) {
+        1 => format!("{} + {index}", list.at),
+        stride => format!("{} + {index} * {stride}", list.at),
+    }
 }
 
 fn entry_function(verb: &str, message: &str, list: &Field) -> String {
@@ -350,11 +351,10 @@ fn list_read(message: &Message, list: &Field) -> String {
     let function = entry_function("read", &message.message, list);
     let encoding = encoding_argument(list.entries_use_client_encoding());
     format!(
-        "        reader.check_list({label:?}, {count}, {}, {})?;\n        let {label} = (0..{count})\n            .map(|index| {function}(&reader, {} + index * {}{encoding}))\n            .collect::<Result<Vec<_>, _>>()?;\n",
+        "        reader.check_list({label:?}, {count}, {}, {})?;\n        let {label} = (0..{count})\n            .map(|index| {function}(&reader, {}{encoding}))\n            .collect::<Result<Vec<_>, _>>()?;\n",
         list.at,
         list.stride.unwrap_or(0),
-        list.at,
-        list.stride.unwrap_or(0)
+        entry_offset(list, "index")
     )
 }
 

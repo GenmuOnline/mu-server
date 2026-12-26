@@ -40,7 +40,14 @@ fn altered(edit: impl FnOnce(&str) -> String) -> io::Result<TestDirectory> {
 }
 
 fn without_party(text: &str) -> String {
-    let fields = ["[party]", "max_members", "max_level_difference", "invitation_seconds"];
+    let fields = [
+        "[party]",
+        "max_members",
+        "max_level_difference",
+        "invitation_seconds",
+        "life_interval_milliseconds",
+        "experience_range",
+    ];
     let kept: Vec<_> = text
         .lines()
         .filter(|line| !fields.iter().any(|field| line.starts_with(field)))
@@ -103,10 +110,13 @@ fn each_value_comes_from_the_world_then_the_profile_then_the_generation() -> io:
     let manifest = directory.path().join("generation.toml");
     let mut text = fs::read_to_string(&manifest)?;
     text.push_str("\n[party]\nmax_members = 3\nmax_level_difference = 50\ninvitation_seconds = 9\n");
+    text.push_str("life_interval_milliseconds = 750\nexperience_range = 7\n");
     fs::write(&manifest, text)?;
     let (_world, settings) = world("max_members = 4")?;
     let generation = load(directory.path(), Some(&settings)).expect("three layers");
     assert_eq!(party(&generation), rules(4, 100, 9));
+    assert_eq!(life_interval(&generation), Some(Duration::from_millis(750)));
+    assert_eq!(experience_range(&generation), Some(7));
     Ok(())
 }
 
@@ -183,5 +193,110 @@ fn a_misspelled_value_is_refused() -> io::Result<()> {
     let error = world_rejection("max_member = 4")?;
     assert!(error.contains("unknown field"), "{error}");
     assert!(error.contains("max_member"), "{error}");
+    Ok(())
+}
+
+fn life_interval(generation: &Generation) -> Option<Duration> {
+    let rules = generation.game_rules().party.as_ref()?;
+    Some(rules.life_interval())
+}
+
+#[test]
+fn the_real_profile_tells_party_life_every_second() {
+    let generation = load(&season_one(), None).expect("season one");
+    assert_eq!(life_interval(&generation), Some(Duration::from_secs(1)));
+}
+
+#[test]
+fn a_world_file_can_change_how_often_party_life_is_told() -> io::Result<()> {
+    let (_directory, settings) = world("life_interval_milliseconds = 250")?;
+    let generation = load(&season_one(), Some(&settings)).expect("a quicker round");
+    assert_eq!(life_interval(&generation), Some(Duration::from_millis(250)));
+    Ok(())
+}
+
+#[test]
+fn a_party_table_without_the_life_interval_names_it() -> io::Result<()> {
+    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\nexperience_range = 10\n";
+    let directory = altered(|text| format!("{}\n{table}", without_party(text)))?;
+    let error = load(directory.path(), None)
+        .expect_err("life_interval_milliseconds")
+        .to_string();
+    assert!(
+        error.ends_with("repack-1.02i.toml: no value configured for party.life_interval_milliseconds"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn party_life_told_without_pause_is_refused() -> io::Result<()> {
+    let error = world_rejection("life_interval_milliseconds = 0")?;
+    assert!(
+        error.contains("party.life_interval_milliseconds must be positive"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_life_interval_alone_does_not_declare_a_party() -> io::Result<()> {
+    let directory = altered(without_party)?;
+    let (_world, settings) = world("life_interval_milliseconds = 250")?;
+    let error = load(directory.path(), Some(&settings)).expect_err("part of the rules");
+    assert!(
+        error.to_string().ends_with("no value configured for party.max_members"),
+        "{error}"
+    );
+    Ok(())
+}
+
+fn experience_range(generation: &Generation) -> Option<u8> {
+    let rules = generation.game_rules().party.as_ref()?;
+    Some(rules.experience_range())
+}
+
+#[test]
+fn the_real_profile_shares_experience_closer_than_ten_cells() {
+    let generation = load(&season_one(), None).expect("season one");
+    assert_eq!(experience_range(&generation), Some(10));
+}
+
+#[test]
+fn a_world_file_can_change_how_close_experience_is_shared() -> io::Result<()> {
+    let (_directory, settings) = world("experience_range = 4")?;
+    let generation = load(&season_one(), Some(&settings)).expect("a shorter range");
+    assert_eq!(experience_range(&generation), Some(4));
+    Ok(())
+}
+
+#[test]
+fn a_party_table_without_the_experience_range_names_it() -> io::Result<()> {
+    let table = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\nlife_interval_milliseconds = 1000\n";
+    let directory = altered(|text| format!("{}\n{table}", without_party(text)))?;
+    let error = load(directory.path(), None).expect_err("experience_range").to_string();
+    assert!(
+        error.ends_with("repack-1.02i.toml: no value configured for party.experience_range"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_experience_range_nobody_can_be_within_is_refused() -> io::Result<()> {
+    let error = world_rejection("experience_range = 0")?;
+    assert!(error.contains("party.experience_range must be positive"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn an_experience_range_alone_does_not_declare_a_party() -> io::Result<()> {
+    let directory = altered(without_party)?;
+    let (_world, settings) = world("experience_range = 4")?;
+    let error = load(directory.path(), Some(&settings)).expect_err("part of the rules");
+    assert!(
+        error.to_string().ends_with("no value configured for party.max_members"),
+        "{error}"
+    );
     Ok(())
 }

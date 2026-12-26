@@ -17,6 +17,8 @@ pub(crate) struct PartyLayer {
     max_members: Option<Spanned<u8>>,
     max_level_difference: Option<u16>,
     invitation_seconds: Option<Spanned<u64>>,
+    life_interval_milliseconds: Option<Spanned<u64>>,
+    experience_range: Option<Spanned<u8>>,
 }
 
 #[derive(Default)]
@@ -24,6 +26,8 @@ pub(super) struct PartyDraft {
     members: Option<u8>,
     level_difference: Option<u16>,
     invitation: Option<Duration>,
+    life_interval: Option<Duration>,
+    experience_range: Option<u8>,
 }
 
 impl PartyDraft {
@@ -35,12 +39,18 @@ impl PartyDraft {
         if let Some(seconds) = layer.invitation_seconds {
             self.invitation = Some(checked_invitation(source, &seconds)?);
         }
+        if let Some(milliseconds) = layer.life_interval_milliseconds {
+            self.life_interval = Some(checked_life_interval(source, &milliseconds)?);
+        }
+        if let Some(cells) = layer.experience_range {
+            self.experience_range = Some(checked_range(source, &cells)?);
+        }
         Ok(())
     }
 
     /// A world that declares nothing has no parties; a world that declares part of the rules is mistaken.
     pub(super) fn resolve(self, profile: &Source) -> Result<Option<PartyRules>, ContentError> {
-        if self.members.is_none() && self.level_difference.is_none() && self.invitation.is_none() {
+        if self.is_undeclared() {
             return Ok(None);
         }
         let absent = |field| missing(profile, field);
@@ -49,9 +59,21 @@ impl PartyDraft {
             .level_difference
             .ok_or_else(|| absent("party.max_level_difference"))?;
         let invitation = self.invitation.ok_or_else(|| absent("party.invitation_seconds"))?;
-        PartyRules::new(members, level_difference, invitation)
+        let life_interval = self
+            .life_interval
+            .ok_or_else(|| absent("party.life_interval_milliseconds"))?;
+        let experience_range = self.experience_range.ok_or_else(|| absent("party.experience_range"))?;
+        PartyRules::new(members, level_difference, invitation, life_interval, experience_range)
             .map(Some)
             .map_err(|error| ContentError::unlocated(&profile.path, format!("party: {error}")))
+    }
+
+    fn is_undeclared(&self) -> bool {
+        self.members.is_none()
+            && self.level_difference.is_none()
+            && self.invitation.is_none()
+            && self.life_interval.is_none()
+            && self.experience_range.is_none()
     }
 }
 
@@ -77,5 +99,20 @@ fn checked_invitation(source: &Source, value: &Spanned<u64>) -> Result<Duration,
     match Instant::now().checked_add(timeout.saturating_mul(2)) {
         Some(_) => Ok(timeout),
         None => Err(wrong("exceeds the clock's supported duration")),
+    }
+}
+
+fn checked_life_interval(source: &Source, value: &Spanned<u64>) -> Result<Duration, ContentError> {
+    let interval = Duration::from_millis(*value.get_ref());
+    if interval.is_zero() {
+        return Err(source.wrong(value, "party.life_interval_milliseconds must be positive".to_owned()));
+    }
+    Ok(interval)
+}
+
+fn checked_range(source: &Source, value: &Spanned<u8>) -> Result<u8, ContentError> {
+    match *value.get_ref() {
+        0 => Err(source.wrong(value, "party.experience_range must be positive".to_owned())),
+        cells => Ok(cells),
     }
 }

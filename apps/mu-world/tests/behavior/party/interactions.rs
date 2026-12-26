@@ -184,7 +184,8 @@ async fn accepting_after_the_inviter_walked_out_of_view_forms_no_party(pool: PgP
 #[sqlx::test]
 async fn a_world_that_declares_no_party_rules_denies_invitations(pool: PgPool) {
     seed_all(&pool, &[ANNA, BRUNO]).await;
-    let rules = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\n";
+    let rules = "[party]\nmax_members = 5\nmax_level_difference = 130\ninvitation_seconds = 5\n\
+        life_interval_milliseconds = 1000\nexperience_range = 10\n";
     let (_generation, running) = run_edited(&pool, "party-undeclared", "", |generation| {
         edit_profile(generation, rules, "");
     })
