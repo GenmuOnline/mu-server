@@ -323,13 +323,16 @@ mod tests {
             item: GroundIdentity::Stored(7),
         }];
         // The ordinary record is from capture 605. The Zen marker exercises the same wire width.
-        for item in [[7, 0, 0x33, 0x28, 0, 0x70, 0], [0xcf, 0, 1, 0x80, 0, 0, 0]] {
+        for item in [[7, 0, 0x33, 0x28, 0, 0x70, 0], [0x0f, 0, 1, 0, 0, 0xe0, 0]] {
             let items = BTreeMap::from([(GroundIdentity::Stored(7), item)]);
-            let packets = ground_appearances(&visible, true, &items);
-            assert_eq!(packets.len(), 1);
-            let bytes = packets[0].as_ref().unwrap().as_bytes();
-            assert_eq!(&bytes[..9], &[0xc2, 0, 16, 0x20, 1, 0x80, 0, 225, 48]);
-            assert_eq!(&bytes[9..], &item);
+            // A pile already on the floor reaches a late arrival without the new flag.
+            for (new, flag) in [(true, 0x80), (false, 0)] {
+                let packets = ground_appearances(&visible, new, &items);
+                assert_eq!(packets.len(), 1);
+                let bytes = packets[0].as_ref().unwrap().as_bytes();
+                assert_eq!(&bytes[..9], &[0xc2, 0, 16, 0x20, 1, flag, 0, 225, 48]);
+                assert_eq!(&bytes[9..], &item);
+            }
         }
     }
 
