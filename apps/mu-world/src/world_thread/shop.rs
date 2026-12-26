@@ -197,8 +197,7 @@ mod tests {
             last_message,
             names,
             count,
-            #[cfg(feature = "obfuscation")]
-            enqueued_returns: Arc::default(),
+            test_hooks: Arc::default(),
         };
         let (send, receive) = oneshot::channel();
         let lease = ShopLease {

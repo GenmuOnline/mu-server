@@ -395,6 +395,95 @@ async fn a_sibling_cannot_enable_staff_moves(pool: PgPool) -> TestResult<()> {
     Ok(())
 }
 
+#[sqlx::test]
+async fn a_pending_role_revocation_refuses_a_staff_relocation(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut staff, mut target, staff_character) = enter_staff_pair(&pool, address).await?;
+
+    let mut revocation = pool.begin().await?;
+    let blocker: i32 =
+        sqlx::query_scalar("UPDATE characters SET staff_role = NULL WHERE id = $1 RETURNING pg_backend_pid()")
+            .bind(staff_character)
+            .fetch_one(&mut *revocation)
+            .await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    wait_for_session_lock(&pool, blocker).await;
+    revocation.commit().await?;
+
+    expect_notice(&mut staff, GM_REQUIRED).await?;
+    return_to_selection(&mut target).await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn staff_relocation_finishes_before_a_waiting_role_revocation(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut staff, mut target, staff_character) = enter_staff_pair(&pool, address).await?;
+    let (paused, resume) = simulation.handle.pause_next_relocation();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+
+    let mut revocation = pool.begin().await?;
+    let waiter: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *revocation)
+        .await?;
+    {
+        let update = sqlx::query("UPDATE characters SET staff_role = NULL WHERE id = $1")
+            .bind(staff_character)
+            .execute(&mut *revocation);
+        tokio::pin!(update);
+        tokio::select! {
+            result = &mut update => panic!("revocation finished before relocation was published: {result:?}"),
+            result = wait_for_revocation_lock(&pool, waiter) => result?,
+        }
+        resume.send(()).map_err(|()| "relocation stopped while paused")?;
+        update.await?;
+    }
+    revocation.commit().await?;
+    assert_eq!(receive(&mut target).await.as_bytes(), NORIA_MOVE);
+    expect_noria_shop(&mut target).await;
+    assert!(ObjectsDisappear::read(&receive(&mut staff).await)?.is_some());
+    command(&mut staff, KNIGHT_SENDER, "/gm off").await?;
+    expect_notice(&mut staff, "GM mode disabled.").await?;
+    return_to_selection(&mut target).await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (3, 175, 112, 0));
+
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn wait_for_revocation_lock(pool: &PgPool, waiter: i32) -> TestResult<()> {
+    timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>("SELECT cardinality(pg_blocking_pids($1)) > 0")
+            .bind(waiter)
+            .fetch_one(pool)
+            .await?
+        {
+            tokio::task::yield_now().await;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+async fn enter_staff_pair(pool: &PgPool, address: SocketAddr) -> TestResult<(Wire, Wire, i64)> {
+    let (mut staff, _) = enter(address).await?;
+    let staff_character = grant_game_master(pool).await?;
+    let mut target = enter_target(address).await?;
+    seen_player(&mut staff, "Second").await?;
+    seen_player(&mut target, "Knight").await?;
+    command(&mut staff, KNIGHT_SENDER, "/gm on").await?;
+    expect_notice(&mut staff, "GM mode enabled.").await?;
+    Ok((staff, target, staff_character))
+}
+
 async fn start_moves(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr)> {
     start_moves_with_admission(pool, open_registry()).await
 }

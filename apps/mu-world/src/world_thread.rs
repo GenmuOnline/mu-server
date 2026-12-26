@@ -332,8 +332,16 @@ pub struct WorldHandle {
     last_message: watch::Receiver<&'static str>,
     names: watch::Receiver<Vec<String>>,
     count: watch::Receiver<u32>,
-    #[cfg(all(test, feature = "obfuscation"))]
-    enqueued_returns: Arc<AtomicU64>,
+    #[cfg(test)]
+    test_hooks: Arc<WorldTestHooks>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct WorldTestHooks {
+    relocation_gate: std::sync::Mutex<Option<relocation::RelocationGate>>,
+    #[cfg(feature = "obfuscation")]
+    enqueued_returns: AtomicU64,
 }
 
 impl WorldHandle {
@@ -557,13 +565,13 @@ impl WorldHandle {
         })
         .ok()?;
         #[cfg(all(test, feature = "obfuscation"))]
-        self.enqueued_returns.fetch_add(1, Ordering::Release);
+        self.test_hooks.enqueued_returns.fetch_add(1, Ordering::Release);
         position.await.ok()
     }
 
     #[cfg(all(test, feature = "obfuscation"))]
     pub(crate) fn enqueued_returns(&self) -> u64 {
-        self.enqueued_returns.load(Ordering::Acquire)
+        self.test_hooks.enqueued_returns.load(Ordering::Acquire)
     }
 
     /// The number of completed turns.
@@ -654,8 +662,8 @@ fn simulation(
         ground_revision: Arc::default(),
         names,
         count,
-        #[cfg(all(test, feature = "obfuscation"))]
-        enqueued_returns: Arc::default(),
+        #[cfg(test)]
+        test_hooks: Arc::default(),
     };
     let simulation = Simulation {
         handling,
