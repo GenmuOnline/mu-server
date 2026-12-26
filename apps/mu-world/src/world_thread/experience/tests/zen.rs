@@ -40,10 +40,14 @@ fn numbers(extra_piles: bool) -> MonsterDropNumbers {
 }
 
 pub(super) fn drop_loot(arena: &mut Arena, extra_piles: bool) {
+    drop_loot_with_capacity(arena, extra_piles, MonsterExperienceLimits::default().pending_capacity);
+}
+
+fn drop_loot_with_capacity(arena: &mut Arena, extra_piles: bool, capacity: NonZeroUsize) {
     let rules = MonsterDropRules::new(numbers(extra_piles)).expect("valid numbers");
     let generation = generation();
     let zen = generation.game_rules().loot.for_zen();
-    arena.sim.monster_loot = Some(MonsterLoot::new(rules, zen, generation.vip.clone()));
+    arena.sim.monster_loot = Some(MonsterLoot::new(rules, zen, generation.vip.clone(), capacity));
     let rates = KillRates::new(1.0, 1.0, 1.0).expect("finite rates");
     arena.sim.world.set_kill_rates(rates);
 }
@@ -52,6 +56,14 @@ fn dropping(experience: u32, extra_piles: bool) -> (Arena, Worker) {
     let (mut arena, worker) = held(paying("zen", experience), 2);
     drop_loot(&mut arena, extra_piles);
     (arena, worker)
+}
+
+/// The delay the bundled profile puts between a death and the turn its Zen can appear in.
+const ZEN_DELAY: u64 = 800;
+
+/// Lets the world reach the first turn in which the Zen of a death at `killed_at` has appeared.
+pub(super) fn wait_for_zen(arena: &mut Arena, killed_at: u64) {
+    arena.turn(killed_at + ZEN_DELAY);
 }
 
 /// The piles on the floor, in the order they appeared.
@@ -77,13 +89,20 @@ pub(super) fn losses(arena: &Arena) -> (u64, u64) {
 }
 
 #[test]
-fn a_death_leaves_its_ordinary_and_extra_piles_once_its_experience_is_known() {
+fn a_death_announces_zen_only_after_the_profiles_delay() {
     let (mut arena, mut worker) = dropping(24, true);
 
     arena.kill(1, 1_000);
     assert_eq!(piles(&arena), Vec::<u32>::new());
     answer_at(&mut arena, &mut worker, 1_050);
+    assert_eq!(experience_of(&arena, arena.hero), Some(24));
+    assert!(piles(&arena).is_empty(), "Zen is still waiting after XP was paid");
+    arena.turn(1_799);
+    assert!(piles(&arena).is_empty(), "Zen must wait until 800 ms after the kill");
+    arena.turn(1_800);
 
+    assert_eq!(piles(&arena), [31, 24, 24, 24, 24]);
+    arena.turn(1_850);
     assert_eq!(piles(&arena), [31, 24, 24, 24, 24]);
     assert_eq!(losses(&arena), (0, 0));
 }
@@ -93,10 +112,11 @@ fn a_pile_lasts_its_configured_life_from_the_turn_it_appears() {
     let (mut arena, mut worker) = dropping(24, false);
     arena.kill(1, 1_000);
     answer_at(&mut arena, &mut worker, 1_150);
+    arena.turn(1_800);
 
-    arena.turn(31_149);
+    arena.turn(31_799);
     assert_eq!(piles(&arena), [31]);
-    arena.turn(31_150);
+    arena.turn(31_800);
 
     assert_eq!(piles(&arena), Vec::<u32>::new());
 }
@@ -110,9 +130,25 @@ fn a_death_closed_without_a_proposal_loses_its_zen_once() {
 
     worker.answer(reply);
     arena.turn(1_250);
+    arena.turn(1_800);
 
     assert_eq!(piles(&arena), Vec::<u32>::new());
     assert_eq!(losses(&arena), (1, 0));
+}
+
+#[test]
+fn a_full_zen_queue_loses_the_new_piles_but_still_grants_experience() {
+    let (mut arena, mut worker) = held(paying("zen", 24), 2);
+    drop_loot_with_capacity(&mut arena, false, NonZeroUsize::MIN);
+    arena.kill(1, 1_000);
+    answer_at(&mut arena, &mut worker, 1_050);
+    arena.kill(2, 1_100);
+    answer_at(&mut arena, &mut worker, 1_150);
+    arena.turn(1_900);
+
+    assert_eq!(experience_of(&arena, arena.hero), Some(48));
+    assert_eq!(piles(&arena), [31]);
+    assert_eq!(losses(&arena), (0, 1));
 }
 
 #[test]
@@ -176,6 +212,7 @@ fn zen_follows_the_raw_share_even_when_the_experience_is_capped() {
     arena.kill(1, 1_000);
 
     answer_at(&mut arena, &mut worker, 1_050);
+    arena.turn(1_800);
 
     assert_eq!(piles(&arena), [100_007]);
     assert_eq!(experience_of(&arena, arena.hero), Some(7_840));
@@ -189,6 +226,7 @@ fn zen_uses_the_rate_in_force_at_the_death() {
     arena.sim.world.set_kill_rates(later);
 
     answer_at(&mut arena, &mut worker, 1_050);
+    arena.turn(1_800);
 
     assert_eq!(piles(&arena), [10]);
 }
@@ -212,6 +250,7 @@ fn a_pile_above_what_a_character_carries_is_lost_alone() {
     arena.kill(1, 1_000);
 
     answer_at(&mut arena, &mut worker, 1_050);
+    arena.turn(1_800);
 
     assert_eq!(piles(&arena), [1_999_999_994; 4]);
     assert_eq!(losses(&arena), (0, 1));
@@ -224,6 +263,7 @@ fn every_pile_the_floor_has_no_room_for_is_counted() {
     arena.kill(1, 1_000);
 
     answer_at(&mut arena, &mut worker, 1_050);
+    arena.turn(1_800);
 
     assert_eq!(piles(&arena), [31]);
     assert_eq!(losses(&arena), (0, 4));
@@ -286,6 +326,7 @@ fn zen_adds_the_bonus_the_finisher_had_at_the_death() {
     dress(&mut arena, worn(0));
 
     answer_at(&mut arena, &mut worker, 1_050);
+    arena.turn(1_800);
 
     assert_eq!(piles(&arena), [40]);
 }
@@ -314,6 +355,7 @@ fn die_around_a_publication(zen_before: f64, zen_after: f64) -> Arena {
     assert_eq!(experience_of(&arena, arena.hero), Some(4));
     answer_at(&mut arena, &mut worker, 1_150);
     assert_eq!(experience_of(&arena, arena.hero), Some(4 + 15));
+    arena.turn(1_850);
     arena
 }
 

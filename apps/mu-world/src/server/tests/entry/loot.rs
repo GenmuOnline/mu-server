@@ -198,14 +198,17 @@ async fn kill_the_monster(knight: &mut Wire) -> TestResult {
 /// The key of the pile with the ordinary amount; extra piles, if drawn, hold 7 less.
 async fn ordinary_pile(knight: &mut Wire) -> TestResult<u16> {
     let mut experience_paid = false;
+    let mut death_announced = false;
     let found = tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let packet = receive(knight).await;
             experience_paid |= packet.code() == 0x16;
+            death_announced |= packet.code() == 0x17;
             let Some(appeared) = GroundItemsAppear::read(&packet)? else {
                 continue;
             };
             if let Some(pile) = appeared.items.iter().find(|entry| entry.item == ORDINARY_PILE) {
+                assert!(death_announced, "the death must reach this observer before the Zen");
                 assert_eq!((pile.x, pile.y), (179, 116));
                 return Ok::<_, Box<dyn std::error::Error>>(pile.key & 0x7fff);
             }

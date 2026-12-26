@@ -6,6 +6,10 @@
 
 **Pendiente.** El equipo empieza a caer con [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems). Hasta que existan los grupos, la prioridad de grupo funciona como la individual. Las [pruebas de configuración](../../../apps/mu-world/src/config/startup_tests/game_profile.rs) cubren ambos tipos de botín.
 
+El campo `drop_delay_milliseconds` de `[loot.zen]` mide la espera mínima desde la muerte. La generación puede fijar el valor inicial, el perfil ajustarlo para su versión y el mundo ajustarlo para su instalación. Si ninguna capa lo declara, vale `0`. El perfil `repack-1.02i` usa `800`, el plazo ordinario del mensaje de botín en el GameServer decompilado. En el original también inciden los barridos de la cola y de visibilidad. OpenMU `45f0e430` espera 1000 ms por defecto tras procesar la muerte y la XP. [GameServer, F115–F117](../evidencia/etapa-4.md#del-golpe-al-piso), [OpenMU](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/NPC/AttackableNpcBase.cs#L354-L388).
+
+El aviso de muerte `17` sale al morir. Cada montón se publica con `20` en la primera vuelta en que ya venció la demora y hay una propuesta válida de XP. Si la propuesta vence sin respuesta, se conserva el rechazo de Zen. Los plazos para recoger y para que desaparezca el montón empiezan cuando aparece. El máximo de bajas con Zen pendiente de publicar usa `limits.monster_experience.pending_capacity`. Si se llena, se registra la pérdida de botín de esa baja y se conserva su XP.
+
 **Base.** El [modelo de ítems](../items.md) define el catálogo y los ejemplares. La [etapa 3](2026-12-17-etapa-3-items-y-guardado.md#13-tirar-y-levantar) aporta la interacción con el piso y la transacción de inventario. El servidor decide el destinatario, el instante de vencimiento y la única recogida que puede confirmarse.
 
 El [plan de recompensas de etapa 4](stage-4-monster-rewards.md) define la tasa de XP y el sorteo del botín antes de aplicar estas reglas de recogida.

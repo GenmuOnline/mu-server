@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::super::PROGRESSION;
 use super::{
     Config, LootAccess, MANIFEST, PROFILE, RATES, Scratch, append, example_config, generation_copy, loot, missing_rule,
@@ -450,6 +452,34 @@ fn the_repack_gives_zen_shorter_periods_than_equipment() {
 }
 
 #[test]
+fn the_zen_drop_delay_follows_the_selected_profile_and_world_override() {
+    let scratch = Scratch::new("zen-delay");
+    let mut world = generation_copy(&scratch);
+    assert_eq!(zen_drop_delay(&world), Duration::from_millis(800));
+
+    scratch.write("profiles/one-second.toml", "[loot.zen]\ndrop_delay_milliseconds = 1000");
+    world.world.game_profile = "one-second".to_owned();
+    assert_eq!(zen_drop_delay(&world), Duration::from_secs(1));
+
+    let world = with_settings(world, &scratch, "[loot.zen]\ndrop_delay_milliseconds = 0");
+    assert_eq!(zen_drop_delay(&world), Duration::ZERO);
+    assert_eq!(zen(&world), policy(LootAccess::Group, 0, 30));
+}
+
+#[test]
+fn omitting_the_zen_delay_preserves_immediate_drops() {
+    let scratch = Scratch::new("zen-delay-default");
+    let world = generation_copy(&scratch);
+    scratch.write(PROFILE, "[loot.zen]\nlifetime_seconds = 20");
+    assert_eq!(zen_drop_delay(&world), Duration::ZERO);
+}
+
+fn zen_drop_delay(config: &Config) -> Duration {
+    let generation = config.load_generation().expect("valid loot settings");
+    generation.game_rules().loot.for_zen().drop_delay()
+}
+
+#[test]
 fn a_shorter_zen_lifetime_in_another_world_leaves_equipment_alone() {
     let scratch = Scratch::new("zen-world-lifetime");
     let inherited = example_config();
@@ -481,8 +511,11 @@ fn each_later_layer_replaces_only_the_zen_period_it_declares() {
     );
     let profile = example_config().world.generation.join(PROFILE);
     let profile = std::fs::read_to_string(profile).expect("repack profile");
-    let inheriting = profile.replace("[loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30\n", "");
-    assert_ne!(inheriting, profile, "the repack profile declares Zen periods");
+    let (before, zen_section) = profile
+        .split_once("\n[loot.zen]\n")
+        .expect("the repack defines Zen periods");
+    let (_, after) = zen_section.split_once("\n[").expect("a section after Zen");
+    let inheriting = format!("{before}\n[{after}");
     scratch.write(PROFILE, &inheriting);
     append(&scratch, PROFILE, "\n[loot.zen]\nlifetime_seconds = 45");
     assert_eq!(zen(&world), policy(LootAccess::Group, 5, 45));

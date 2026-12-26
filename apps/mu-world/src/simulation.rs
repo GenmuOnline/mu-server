@@ -1,6 +1,7 @@
 //! A monotonic clock drives the world independently of the network and registry.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,6 +61,7 @@ impl Simulation {
                 generation.game_rules().loot.for_zen(),
                 &generation.vip,
                 generation.game_rules().progression.is_some(),
+                config.limits.monster_experience.pending_capacity,
             ),
             party: generation.game_rules().party,
         };
@@ -151,11 +153,12 @@ fn monster_loot(
     zen: LootRule,
     vip: &VipCatalog,
     pays_experience: bool,
+    pending_capacity: NonZeroUsize,
 ) -> Option<MonsterLoot> {
     if let Some(warning) = loot_warning(drops.is_some(), pays_experience) {
         tracing::warn!("{warning}");
     }
-    Some(MonsterLoot::new(drops?, zen, vip.clone()))
+    Some(MonsterLoot::new(drops?, zen, vip.clone(), pending_capacity))
 }
 
 // Told once at start, because the deaths only count the Zen they cannot pay.
@@ -248,7 +251,7 @@ mod tests {
         let (drops, zen, vip) = (loot.for_monsters(), loot.for_zen(), &generation.vip);
         let told = |drops, pays_experience| {
             let (warnings, _guard) = capture("mu_world::simulation");
-            let built = monster_loot(drops, zen, vip, pays_experience).is_some();
+            let built = monster_loot(drops, zen, vip, pays_experience, NonZeroUsize::MIN).is_some();
             let warnings = warnings.lock().expect("warnings").clone();
             (built, warnings)
         };

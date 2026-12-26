@@ -8,6 +8,7 @@ fn third_member(prepare: impl FnOnce(&mut Band)) -> Vec<u64> {
     let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT, KNIGHT]);
     prepare(&mut band);
     band.hunt();
+    band.wait_for_zen(1_000);
     assert_eq!(piles(&band.arena), [31]);
     band.paid()
 }
@@ -61,6 +62,7 @@ fn a_connection_closed_before_the_turn_of_the_death_does_not_count() {
     close_connection(&band.arena, band.members[2]);
 
     band.hunt();
+    band.wait_for_zen(1_000);
 
     band.members.pop();
     assert_eq!(band.paid(), [14, 14]);
@@ -124,6 +126,7 @@ fn level_65_finished_from_afar(finisher_level: u16) -> (Vec<u64>, Vec<u32>) {
     // The level of the death is the one that prices it, whatever the finisher grows to later.
     dress(&mut band.arena, finisher, 30 - finisher_level);
     band.answer(1_050);
+    band.wait_for_zen(1_000);
     (band.paid(), piles(&band.arena))
 }
 
@@ -184,6 +187,7 @@ fn level_65_finished_outside_a_full_list(finisher_level: u16) -> (Vec<u64>, Vec<
 
     let unpaid = |&player| experience_of(&band.arena, player) == Some(0);
     assert!(attackers.iter().all(unpaid));
+    band.wait_for_zen(1_000);
     (band.paid(), piles(&band.arena))
 }
 
@@ -210,6 +214,7 @@ fn an_excluded_finisher_takes_no_part_and_leaves_the_zen_of_the_whole_total() {
     band.confirm_blow_of(band.members[0], 10);
 
     band.answer(1_050);
+    band.wait_for_zen(1_000);
 
     assert_eq!(band.paid(), [0, 14, 14]);
     assert_eq!(piles(&band.arena), [31]);

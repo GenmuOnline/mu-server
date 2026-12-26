@@ -51,6 +51,7 @@ pub struct LootRule {
     access: LootAccess,
     priority: Duration,
     lifetime: Duration,
+    drop_delay: Duration,
 }
 
 impl LootRule {
@@ -67,6 +68,11 @@ impl LootRule {
     /// Expiration includes the time spent under priority.
     pub fn lifetime(self) -> Duration {
         self.lifetime
+    }
+
+    /// The earliest time this loot can appear, measured from the monster's death.
+    pub fn drop_delay(self) -> Duration {
+        self.drop_delay
     }
 }
 
@@ -120,7 +126,7 @@ pub(crate) struct LootLayer {
     priority_seconds: Option<Spanned<u64>>,
     lifetime_seconds: Option<Spanned<u64>>,
     excellent: Option<Table<PeriodLayer>>,
-    zen: Option<Table<PeriodLayer>>,
+    zen: Option<Table<ZenLayer>>,
     monsters: Option<Spanned<Table<MonsterDropLayer>>>,
     #[serde(default)]
     items: BTreeMap<String, Spanned<Table<PeriodLayer>>>,
@@ -133,6 +139,14 @@ struct PeriodLayer {
     lifetime_seconds: Option<Spanned<u64>>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ZenLayer {
+    priority_seconds: Option<Spanned<u64>>,
+    lifetime_seconds: Option<Spanned<u64>>,
+    drop_delay_milliseconds: Option<u64>,
+}
+
 pub(super) struct LootDraft {
     now: Instant,
     access: Option<Setting<LootAccess>>,
@@ -140,6 +154,7 @@ pub(super) struct LootDraft {
     excellent: PeriodDraft,
     items: BTreeMap<ItemKey, PeriodDraft>,
     zen: PeriodDraft,
+    zen_delay: Duration,
     monsters: MonsterDropDraft,
 }
 
@@ -152,6 +167,7 @@ impl Default for LootDraft {
             excellent: PeriodDraft::default(),
             items: BTreeMap::new(),
             zen: PeriodDraft::default(),
+            zen_delay: Duration::ZERO,
             monsters: MonsterDropDraft::default(),
         }
     }
@@ -229,7 +245,14 @@ impl LootDraft {
             self.excellent.apply(self.now, source, "loot.excellent", excellent)?;
         }
         if let Some(Table(zen)) = layer.zen {
-            self.zen.apply(self.now, source, "loot.zen", zen)?;
+            let periods = PeriodLayer {
+                priority_seconds: zen.priority_seconds,
+                lifetime_seconds: zen.lifetime_seconds,
+            };
+            self.zen.apply(self.now, source, "loot.zen", periods)?;
+            if let Some(delay) = zen.drop_delay_milliseconds {
+                self.zen_delay = Duration::from_millis(delay);
+            }
         }
         if let Some(monsters) = layer.monsters {
             self.monsters.apply(source, monsters)?;
@@ -268,7 +291,8 @@ impl LootDraft {
             excellent: ordinary.with(&policy.excellent).with_access(&policy.access)?,
         };
         let items = policy.item_variants(catalog)?;
-        let zen = resolve_zen(self.zen, profile, &policy.access)?;
+        let mut zen = resolve_zen(self.zen, profile, &policy.access)?;
+        zen.drop_delay = self.zen_delay;
         let monsters = self.monsters.resolve(profile)?;
         Ok(LootRules {
             policy,
@@ -392,6 +416,7 @@ impl<'a> Periods<'a> {
             access: access.value,
             priority: Duration::from_secs(priority),
             lifetime: Duration::from_secs(lifetime),
+            drop_delay: Duration::ZERO,
         })
     }
 }

@@ -6,7 +6,7 @@ use game::skills::{ClientSkill, SkillKind, SkillTarget};
 use game::{DeathRules, ItemDrop, LevelTier, LevelTiers, Location, RankPenalty, RespawnArea};
 
 use self::line::Line;
-use super::zen::{drop_loot, losses, piles};
+use super::zen::{drop_loot, losses, piles, wait_for_zen};
 use super::*;
 use crate::death::{DeathCause, DeathHandle};
 
@@ -115,6 +115,11 @@ impl Band {
         self.answer(1_050);
     }
 
+    /// Lets the Zen of a death at `killed_at` appear before the floor is read.
+    fn wait_for_zen(&mut self, killed_at: u64) {
+        wait_for_zen(&mut self.arena, killed_at);
+    }
+
     fn paid(&self) -> Vec<u64> {
         let experience = |&member| experience_of(&self.arena, member).expect("loaded experience");
         self.members.iter().map(experience).collect()
@@ -171,6 +176,7 @@ fn two_level_ten_members_take_half_each_and_the_zen_follows_the_whole_total() {
     let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT]);
 
     band.hunt();
+    band.wait_for_zen(1_000);
 
     assert_eq!(band.paid(), [14, 14]);
     assert_eq!(piles(&band.arena), [31]);
@@ -195,6 +201,7 @@ fn the_three_classes_together_take_the_trio_bonus() {
     let mut band = Band::of(season_one(), &trio);
 
     band.hunt();
+    band.wait_for_zen(1_000);
 
     assert_eq!(band.paid(), [16, 16, 16]);
     assert_eq!(piles(&band.arena), [31]);
@@ -340,6 +347,7 @@ fn a_summon_that_finishes_the_monster_shares_with_its_owners_party() {
 
     finish_with(&mut band.arena, summon);
     band.answer(1_100);
+    band.wait_for_zen(1_000);
 
     assert_eq!(band.paid(), [14, 14]);
     assert_eq!(piles(&band.arena), [31]);
