@@ -34,7 +34,7 @@ const REFUSED: [u8; 11] = [0xc3, 11, 0x22, 0xff, 0, 0, 0, 0, 0, 0, 0];
 const KRIS: [u8; 7] = [0, 4, 20, 0, 0, 0, 0];
 const DEN: Cell = Cell { x: 179, y: 116 };
 /// Base experience 24 at the repack Zen rate of 2500 is 60,000, and the ordinary pile adds 7.
-const ORDINARY_PILE: [u8; 7] = [0xcf, 0x00, 0xea, 0x80, 0x67, 0x00, 0x00];
+const ORDINARY_PILE: [u8; 7] = [0x0f, 0x00, 0xea, 0x00, 0x67, 0xe0, 0x00];
 // Every contributor is owed the same base, so the pile does not depend on the experience draw.
 const FIXED_BASE: &str = r#"
 MUna.on_monster_experience(function(kill)
@@ -241,10 +241,10 @@ async fn a_pile_refused_by_the_cap_still_expires_on_time(pool: PgPool) -> TestRe
 async fn large_piles_show_the_client_maximum(pool: PgPool) -> TestResult {
     let mut world = TestWorld::start(&pool, 0).await?;
     world.zen(60_007, 0, 30).await?;
-    assert_eq!(world.drawn(), [0xcf, 0x00, 0xea, 0x80, 0x67, 0x00, 0x00]);
+    assert_eq!(world.drawn(), [0x0f, 0x00, 0xea, 0x00, 0x67, 0xe0, 0x00]);
 
     let pile = world.zen(16_777_216, 0, 30).await?;
-    assert_eq!(world.drawn(), [0xcf, 0xff, 0xff, 0x80, 0xff, 0x00, 0x00]);
+    assert_eq!(world.drawn(), [0x0f, 0xff, 0xff, 0x00, 0xff, 0xe0, 0x00]);
     world.pick_up(pile).await?;
     assert_eq!(zen(&pool, "Knight").await?, 16_777_216);
     world.stop().await;
