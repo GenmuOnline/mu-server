@@ -9,9 +9,6 @@ use crate::{ContentError, Source};
 
 // The party window of the client has no more places.
 const CLIENT_PLACES: u8 = 5;
-// Profiles written before these values existed keep what the game always did.
-const USUAL_LIFE_INTERVAL: Duration = Duration::from_millis(1000);
-const USUAL_EXPERIENCE_RANGE: u8 = 10;
 
 /// One layer of `[party]`.
 #[derive(Deserialize)]
@@ -62,16 +59,21 @@ impl PartyDraft {
             .level_difference
             .ok_or_else(|| absent("party.max_level_difference"))?;
         let invitation = self.invitation.ok_or_else(|| absent("party.invitation_seconds"))?;
-        let life_interval = self.life_interval.unwrap_or(USUAL_LIFE_INTERVAL);
-        let experience_range = self.experience_range.unwrap_or(USUAL_EXPERIENCE_RANGE);
+        let life_interval = self
+            .life_interval
+            .ok_or_else(|| absent("party.life_interval_milliseconds"))?;
+        let experience_range = self.experience_range.ok_or_else(|| absent("party.experience_range"))?;
         PartyRules::new(members, level_difference, invitation, life_interval, experience_range)
             .map(Some)
             .map_err(|error| ContentError::unlocated(&profile.path, format!("party: {error}")))
     }
 
     fn is_undeclared(&self) -> bool {
-        let required = self.members.is_none() && self.level_difference.is_none() && self.invitation.is_none();
-        required && self.life_interval.is_none() && self.experience_range.is_none()
+        self.members.is_none()
+            && self.level_difference.is_none()
+            && self.invitation.is_none()
+            && self.life_interval.is_none()
+            && self.experience_range.is_none()
     }
 }
 
