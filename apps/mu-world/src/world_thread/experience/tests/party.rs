@@ -140,8 +140,13 @@ fn enlist(arena: &mut Arena, (class, level): Member, index: u16) -> PlayerId {
     player
 }
 
+fn party_rules() -> PartyRules {
+    let seconds = Duration::from_secs;
+    PartyRules::new(5, 130, seconds(5), seconds(1), 10).expect("valid rules")
+}
+
 fn form_party(arena: &mut Arena, members: &[PlayerId]) {
-    let rules = PartyRules::new(5, 130, Duration::from_secs(5)).expect("valid rules");
+    let rules = party_rules();
     let parties = arena.sim.parties.get_or_insert_with(|| Parties::new(rules));
     let (&inviter, invitees) = members.split_first().expect("a leader");
     for &invitee in invitees {
@@ -167,7 +172,7 @@ fn two_level_ten_members_take_half_each_and_the_zen_follows_the_whole_total() {
 #[test]
 fn a_member_who_finishes_the_monster_shares_with_the_leader() {
     let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT]);
-    let rules = PartyRules::new(5, 130, Duration::from_secs(5)).expect("valid rules");
+    let rules = party_rules();
     band.arena.sim.parties = Some(Parties::new(rules));
     let led_by_the_other = [band.members[1], band.members[0]];
     form_party(&mut band.arena, &led_by_the_other);
