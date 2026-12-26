@@ -188,7 +188,9 @@ impl RecoveryDraft {
             rest,
             equipment_every_pulses: need(self.equipment_every, "recovery.equipment_every_pulses")?,
             potion_pulse_percent: need(self.potion_pulse_percent, "recovery.potion_pulse_percent")?,
-            refuse_full: self.refuse_full.unwrap_or_default(),
+            refuse_full: self
+                .refuse_full
+                .ok_or_else(|| missing(profile, "recovery.refuse_full"))?,
             potions: potions(profile, self.potions)?,
         }))
     }
