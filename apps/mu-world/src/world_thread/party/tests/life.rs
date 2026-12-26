@@ -51,13 +51,20 @@ impl Member {
         let mut unread = Vec::new();
         let mut life = Vec::new();
         loop {
-            while let Some(packet) = take_packet(&mut unread) {
-                if packet == MARKER {
-                    return life;
-                }
-                if packet.get(2) == Some(&PARTY_LIFE) {
-                    life.push(packet);
-                }
+            let packet = self.next_packet(&mut unread).await;
+            if packet == MARKER {
+                break;
+            }
+            life.push(packet);
+        }
+        life.retain(|packet| packet.get(2) == Some(&PARTY_LIFE));
+        life
+    }
+
+    async fn next_packet(&mut self, unread: &mut Vec<u8>) -> Vec<u8> {
+        loop {
+            if let Some(packet) = take_packet(unread) {
+                return packet;
             }
             let mut chunk = [0; 512];
             let read = timeout(Duration::from_secs(3), self.socket.read(&mut chunk))
@@ -67,6 +74,24 @@ impl Member {
             assert_ne!(read, 0, "connection closed");
             unread.extend_from_slice(&chunk[..read]);
         }
+    }
+}
+
+impl Stage {
+    /// Gives a disconnected member a new connection, as a returning session does.
+    async fn reconnect(&mut self, member: &mut Member, index: u16) {
+        member.socket = TcpStream::connect(self.address).await.expect("connect");
+        member.outbox = self.outboxes.recv().await.expect("outbox");
+        let (attached, mut position) = oneshot::channel();
+        self.sim.handle(ToWorld::Reattach {
+            player: member.player,
+            player_index: index,
+            outbox: member.outbox.clone(),
+            session: None,
+            introduce: Box::new(|_, _| true),
+            attached,
+        });
+        position.try_recv().expect("reattached");
     }
 }
 
@@ -213,6 +238,18 @@ async fn a_disconnected_member_is_still_listed_and_is_sent_nothing() {
 
     assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x15])]);
     assert!(bruno.life_packets().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_returning_member_is_told_the_life_of_the_party_again() {
+    let (mut stage, _anna, mut bruno) = pair().await;
+    stage.sim.detach(bruno.player);
+    stage.sim.turn(SECOND);
+
+    stage.reconnect(&mut bruno, GUEST).await;
+    stage.sim.turn(SECOND * 2);
+
+    assert_eq!(bruno.life_packets().await, [life_of(&[0x0a, 0x15])]);
 }
 
 #[tokio::test]
