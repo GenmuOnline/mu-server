@@ -13,4 +13,6 @@ La muerte corta el combate y libera el lugar en la vista en esa vuelta. Cada obs
 
 La misma regla vale para la muerte de una invocación. Una criatura viva que sale de alcance o una invocación que se despide siguen necesitando el retiro.
 
+**Prueba de lectura.** El lector C++ de `e6234955` aceptó `C1 05 17 01 23` emitido por `ObjectDied` y devolvió la clave 291, habilidad cero y atacante cero. El [caso de muerte seguida de experiencia del cliente](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/tests/scenes/test_monster_combat.cpp#L361-L397) usa esa misma secuencia. La prueba local ejecutó el lector aislado, sin abrir una escena.
+
 **Prueba en el cliente.** Falta verificar con dos jugadores que ambos ven caer al monstruo, que el cuerpo desaparece solo y que la criatura reaparece con vida. Conviene repetir con un ataque básico y con una habilidad.
