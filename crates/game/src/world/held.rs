@@ -20,7 +20,7 @@ pub struct Released {
     pub mana: Amount,
     /// AG left once the skill is paid.
     pub ag: Amount,
-    /// One blow per monster hit; empty when the client still has to list them.
+    /// One blow per resolved hit. A listed skill can still be waiting for its targets.
     pub blows: Vec<AreaBlow>,
     /// Whether releasing paid the costs of a skill.
     pub paid_skill: bool,

@@ -26,7 +26,7 @@ pub enum ConsumeRequest {
         player_index: u16,
         reply: oneshot::Sender<Readiness>,
     },
-    /// The monster a shot names, asked before its ammunition is spent.
+    /// The opponent a shot names, asked before its ammunition is spent.
     Sight {
         player: PlayerId,
         number: u16,
@@ -109,7 +109,7 @@ impl WorldHandle {
         answered.await.ok()
     }
 
-    /// Nothing unless that number is a living monster on the player's screen.
+    /// Binds a living opponent the player can see.
     pub(crate) async fn sight(&self, player: PlayerId, number: u16) -> Option<Target> {
         let (reply, answered) = oneshot::channel();
         let request = ConsumeRequest::Sight { player, number, reply };

@@ -1,4 +1,4 @@
-//! A skill cast on one monster, and what any cast costs.
+//! A skill cast on one opponent, and what any cast costs.
 
 use std::time::Duration;
 
@@ -20,7 +20,7 @@ use crate::{Cell, Combatants, PlayerDefense, Target};
 
 pub(super) const TENTHS_PER_CELL: u8 = 10;
 
-/// One request to use a skill on a monster.
+/// One request to use a skill on an opponent.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Cast<'a> {
     /// Casting player.

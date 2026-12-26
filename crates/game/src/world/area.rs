@@ -46,14 +46,14 @@ pub struct AreaList<'a> {
     pub now: Duration,
 }
 
-/// The blow one monster took.
+/// The blow one opponent took.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AreaBlow {
-    /// Object number of the monster.
+    /// Object number of the opponent.
     pub index: u16,
     /// Accuracy, damage, reaction and the life left, as for a basic swing.
     pub attack: AttackOutcome,
-    /// Defense the blow met, which the monster may not live to tell.
+    /// Defense the blow met before the target took damage.
     pub defense: u32,
     /// What dealt the blow, for the wear of the weapon.
     pub stroke: Stroke,
