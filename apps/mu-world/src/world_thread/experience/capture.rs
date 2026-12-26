@@ -1,6 +1,6 @@
 //! What one death fixes at the instant of its lethal blow.
 
-use game::party::Parties;
+use game::party::{Parties, PartySlots};
 use game::{Kill, PlayerId, Recipient, ShareMode};
 
 use crate::monster_experience::Participant;
@@ -25,23 +25,41 @@ impl Simulation {
     fn confirm_death(&self, mut kill: Kill) -> ConfirmedDeath {
         let parties = self.parties.as_ref();
         let party = parties.and_then(|parties| Some((parties, parties.slots_of(kill.finisher.player)?)));
-        let contributors: Vec<_> = kill.contributions.iter().map(|entry| entry.player).collect();
-        let (mode, paid) = match party {
-            Some((parties, slots)) => {
-                let members = slots.into_iter().flatten();
-                let eligible = members.filter(|&member| self.shares_in(parties, member, &kill));
-                (ShareMode::Party, eligible.collect())
-            }
-            None => (ShareMode::Individual, contributors.clone()),
+        kill.mode = if party.is_some() {
+            ShareMode::Party
+        } else {
+            ShareMode::Individual
         };
-        kill.mode = mode;
-        let outsiders = paid.iter().filter(|player| !contributors.contains(player));
-        let lent = contributors.iter().chain(outsiders);
+        let contributors = kill.contributions.iter().map(|entry| entry.player);
+        let lent = contributors.clone().filter_map(|player| self.participant(player));
+        let mut people: Vec<_> = lent.collect();
+        let recipients = match party {
+            Some(party) => self.eligible_recipients(party, &kill, &mut people),
+            None => contributors.filter_map(|player| self.recipient(player)).collect(),
+        };
         ConfirmedDeath {
-            people: lent.filter_map(|&player| self.participant(player)).collect(),
-            recipients: paid.iter().filter_map(|&player| self.recipient(player)).collect(),
             kill,
+            people,
+            recipients,
         }
+    }
+
+    /// The members who share, adding to `people` those who did not contribute.
+    fn eligible_recipients(
+        &self,
+        (parties, slots): (&Parties, PartySlots),
+        kill: &Kill,
+        people: &mut Vec<Participant>,
+    ) -> Vec<Recipient> {
+        let members = slots.into_iter().flatten();
+        let mut recipients = Vec::new();
+        for member in members.filter(|&member| self.shares_in(parties, member, kill)) {
+            if !kill.contributions.iter().any(|entry| entry.player == member) {
+                people.extend(self.participant(member));
+            }
+            recipients.extend(self.recipient(member));
+        }
+        recipients
     }
 
     /// Online, dead or alive, near enough to the monster and with a character to pay.

@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::VipCatalog;
-use game::{Dice, ExperienceAnswer, ExperienceError, Fact, Kill, KillId, PlayerId, Progress, Recipient, World};
+use game::{
+    Dice, ExperienceAnswer, ExperienceError, Fact, Kill, KillId, PlayerId, Progress, Recipient, ShareMode, World,
+};
 use thiserror::Error;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc::{self, error::TrySendError};
@@ -200,7 +202,7 @@ impl Experience {
         self.stats.proposals += 1;
         #[cfg(test)]
         self.note(proposal.kill, Step::Accepted);
-        let party = players_of(&pending.recipients);
+        let party = party_of(&pending.kill, &pending.recipients);
         let answer = ExperienceAnswer {
             party: &party,
             proposal: &proposal,
@@ -222,13 +224,13 @@ impl Experience {
     }
 
     /// The players a reply read now could pay.
-    fn awaited_players(&self) -> Vec<PlayerId> {
-        let waiting = self.pending.values();
-        waiting.flat_map(|pending| players_of(&pending.recipients)).collect()
+    fn awaited_players(&self) -> impl Iterator<Item = PlayerId> {
+        let recipients = self.pending.values().flat_map(|pending| &pending.recipients);
+        recipients.map(|recipient| recipient.player)
     }
 
     pub(super) fn owes(&self, player: PlayerId) -> bool {
-        self.awaited_players().contains(&player)
+        self.awaited_players().any(|awaited| awaited == player)
     }
 
     /// The kill this job was sent for, only while it still waits for that job.
@@ -256,7 +258,8 @@ impl Experience {
         if !world.awaits_experience(kill.id) {
             return self.close(&kill, zen, &Cause::Crowded);
         }
-        let request = match ExperienceRequest::new(&kill, &people, &players_of(&recipients)) {
+        let party = party_of(&kill, &recipients);
+        let request = match ExperienceRequest::new(&kill, &people, &party) {
             Ok(request) => request,
             Err(error) => return self.give_up(world, &kill, zen, &error.into()),
         };
@@ -313,9 +316,12 @@ impl Experience {
     }
 }
 
-// In a party death these are the eligible members; an individual one ignores them.
-fn players_of(recipients: &[Recipient]) -> Vec<PlayerId> {
-    recipients.iter().map(|recipient| recipient.player).collect()
+// Only a party death names its eligible members, who are the ones it may pay.
+fn party_of(kill: &Kill, recipients: &[Recipient]) -> Vec<PlayerId> {
+    match kill.mode {
+        ShareMode::Party => recipients.iter().map(|recipient| recipient.player).collect(),
+        ShareMode::Individual => Vec::new(),
+    }
 }
 
 /// The deaths that stopped waiting while a new one was taken in.
