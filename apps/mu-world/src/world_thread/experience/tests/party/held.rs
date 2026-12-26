@@ -114,6 +114,7 @@ fn a_held_shot_is_judged_with_the_finishers_level_when_it_kills() {
     reach_level(&mut band.arena, 20);
 
     band.answer(1_150);
+    band.wait_for_zen(1_100);
 
     assert_eq!(band.paid(), [889, 808]);
     assert_eq!(piles(&band.arena), [1_422]);
@@ -132,6 +133,7 @@ fn zen_of_a_shot_across_an_armor_change(announced: u32, landing: u32) -> Vec<u32
     wear_zen_armor(&mut band.arena, announced);
 
     band.answer(1_150);
+    band.wait_for_zen(1_100);
 
     piles(&band.arena)
 }

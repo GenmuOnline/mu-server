@@ -70,10 +70,10 @@ fn two_monsters_killed_by_one_area_skill_are_each_shared_with_the_members_in_ran
     band.arena.turn(1_050);
 
     assert_eq!(band.paid(), [24, 0]);
-    assert_eq!(piles(&band.arena), [31]);
     band.worker.answer(far);
     band.arena.turn(1_100);
 
     assert_eq!(band.paid(), [24 + 14, 14]);
+    band.wait_for_zen(1_000);
     assert_eq!(piles(&band.arena), [31, 31]);
 }

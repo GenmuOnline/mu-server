@@ -58,6 +58,14 @@ fn dropping(experience: u32, extra_piles: bool) -> (Arena, Worker) {
     (arena, worker)
 }
 
+/// The delay the bundled profile puts between a death and the turn its Zen can appear in.
+const ZEN_DELAY: u64 = 800;
+
+/// Lets the world reach the first turn in which the Zen of a death at `killed_at` has appeared.
+pub(super) fn wait_for_zen(arena: &mut Arena, killed_at: u64) {
+    arena.turn(killed_at + ZEN_DELAY);
+}
+
 /// The piles on the floor, in the order they appeared.
 pub(super) fn piles(arena: &Arena) -> Vec<u32> {
     let floor = arena.sim.loot.values();
