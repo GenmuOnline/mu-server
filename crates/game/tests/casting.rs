@@ -1374,9 +1374,19 @@ fn a_listed_area_skill_uses_the_player_target_and_charges_only_the_announcement(
     assert_eq!(hits[0].attack.hit, hit_for(119));
 }
 
-struct WoundedKnight;
+#[test]
+fn repeated_area_entries_each_hit_the_same_surviving_player() {
+    let mut dice = Scripted::new([(61, 3), (1, 0), (54, 0), (61, 3), (1, 0), (54, 53)]);
+    let (hits, _) = evil_spirit_list(&KnightLife(200), 2, &mut dice);
+    assert_eq!(
+        hits.iter().map(|blow| blow.attack.hit).collect::<Vec<_>>(),
+        [hit_for(66), hit_for(119)]
+    );
+}
 
-impl game::Combatants for WoundedKnight {
+struct KnightLife(u32);
+
+impl game::Combatants for KnightLife {
     fn defense(&self, player: PlayerId) -> Option<game::PlayerDefense> {
         game::Combatants::defense(&KnightOpponent, player)
     }
@@ -1386,13 +1396,13 @@ impl game::Combatants for WoundedKnight {
     }
 
     fn vitals(&self, _: PlayerId) -> Option<Vitals> {
-        Some(Vitals::new(66, 0, 0))
+        Some(Vitals::new(self.0, 0, 0))
     }
 }
 
 #[test]
 fn a_lethal_list_entry_leaves_no_second_blow_or_wear_against_that_life() {
-    let (hits, facts) = evil_spirit_list(&WoundedKnight, 2, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
+    let (hits, facts) = evil_spirit_list(&KnightLife(66), 2, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].attack.hit, hit_for(66));
     assert!(hits[0].attack.base_damaged);
