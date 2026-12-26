@@ -427,6 +427,7 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 **Interfaz.** El monstruo en reposo busca al jugador vivo más cercano dentro de su vista. Lo persigue con el caminante, lo ataca cuando está en alcance y sin pared en medio, y lo abandona si sale de la vista, muere o entra a zona segura. Al recibir daño puede cambiar de blanco con la regla de la evidencia. `Fact::PlayerDamaged` lleva el daño al jugador y a los observadores.
 
 - [x] Con vista 5, un Bull Fighter detecta al jugador a 4 celdas y lo excluye a 5. F05 usa distancia truncada estrictamente menor que la vista. La evidencia fija a quién saltea: el 1.02i no elige a un GM ni a quien se está teletransportando.
+- [x] En el primer ataque tras una marcha, cada observador recibe [la posición y la orientación del golpe](../evidencia/giro-al-atacar.md). Al girar quieto, en Chaos Castle y en los modelos con efectos de posición especiales se conserva el aviso de ataque solo.
 - [x] El monstruo pega con el ritmo que fije la tarea 1 para un ataque de 1600 ms y hace entre 19 y 26 menos la defensa del jugador, con la misma cuenta de acierto que la tarea 8.
 - [x] Si el blanco pasa a zona segura, el monstruo lo suelta en el siguiente pulso y corta la persecución. Si ya estaba a salvo cuando lo vio por primera vez, puede acercarse hasta tenerlo a tiro (F05). Nunca lo golpea ahí. La persecución evita las celdas seguras.
 - [x] A un personaje sin conexión le pegan igual. No ataca ni se mueve.

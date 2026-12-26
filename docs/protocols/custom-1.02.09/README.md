@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**109 mensajes descritos · 52 comprobados.**
+**110 mensajes descritos · 52 comprobados.**
 
 ## connect
 
@@ -73,6 +73,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 30` | [NpcWindow](game/npc-window.md) | servidor a cliente | deducido |
 | `C2 13` | [NpcsAppear](game/npcs-appear.md) | servidor a cliente | deducido |
 | `C1 17` | [ObjectDied](game/object-died.md) | servidor a cliente | comprobado |
+| `C1 DF` | [ObjectPosition](game/object-position.md) | servidor a cliente | deducido |
 | `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
 | `C1 41` | [PartyAnswer](game/party-answer.md) | cliente a servidor | deducido |
 | `C1 43` | [PartyEnded](game/party-ended.md) | servidor a cliente | deducido |

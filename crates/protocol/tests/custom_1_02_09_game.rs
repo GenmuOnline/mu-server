@@ -12,14 +12,14 @@ use protocol::profiles::custom_1_02_09::game::{
     DropItem, DropItemResult, EnterWorld, EquipmentShown, ExperienceGained, GroundItemsAppear, GroundItemsAppearItem,
     GroundItemsDisappear, GroundItemsDisappearItem, Hello, Inventory, InventoryItem, ItemDurability, ItemRemoved,
     Keepalive, LevelUp, Life, Login, LoginResult, Mana, MapChange, MoveItem, MoveItemResult, Moved, NpcWindow,
-    NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectsDisappear, ObjectsDisappearObject, PartyAnswer, PartyEnded,
-    PartyInvitation, PartyLeave, PartyList, PartyListMember, PartyListRequest, PartyRequest, PartyResult, PickUpItem,
-    Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem, RepairResult,
-    Respawn, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack, SkillCancelled,
-    SkillShown, SummonLife, SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult,
-    TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove,
-    TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult,
-    VaultZenRequest, VaultZenResult, Walk, read,
+    NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectPosition, ObjectsDisappear, ObjectsDisappearObject, PartyAnswer,
+    PartyEnded, PartyInvitation, PartyLeave, PartyList, PartyListMember, PartyListRequest, PartyRequest, PartyResult,
+    PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState, QuestStateRequest, RepairItem,
+    RepairResult, Respawn, SaveClientSettings, SelectCharacter, SellItem, SellItemResult, ShopTax, SkillAttack,
+    SkillCancelled, SkillShown, SummonLife, SummonsAppear, SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer,
+    TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd,
+    TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction,
+    VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -1984,6 +1984,24 @@ fn object_died_example_6_reads_as_its_value() {
 fn object_died_example_6_writes_as_its_bytes() {
     let value = ObjectDied { key: 2503 };
     assert_eq!(value.write().unwrap().as_bytes(), [0xc1, 0x05, 0x17, 0x09, 0xc7]);
+}
+
+#[test]
+fn object_position_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0xdf, 0x00, 0x07, 0x68, 0x64]).unwrap();
+    assert_eq!(
+        ObjectPosition::read(&packet),
+        Ok(Some(ObjectPosition { key: 7, x: 104, y: 100 }))
+    );
+}
+
+#[test]
+fn object_position_example_1_writes_as_its_bytes() {
+    let value = ObjectPosition { key: 7, x: 104, y: 100 };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0xdf, 0x00, 0x07, 0x68, 0x64]
+    );
 }
 
 #[test]

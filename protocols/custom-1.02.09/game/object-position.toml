@@ -1,0 +1,29 @@
+message      = "ObjectPosition"
+direction    = "server-to-client"
+header       = "C1"
+code         = 0xDF
+exact_length = true
+status       = "inferred"
+sent_when    = "Antes del primer golpe de un monstruo tras caminar, salvo en Chaos Castle y para los modelos con efectos especiales de posición."
+effect       = "El cliente iguala la casilla lógica y el destino. La acción de ataque que sigue lo centra en esa casilla y detiene la marcha."
+evidence     = ["docs/specs/evidencia/giro-al-atacar.md", "ealujan/modern-mu-client-season-1@e6234955a0b6f733e3f3c2cd05d77e912d482e64 Client/src/game/Protocol/Opcodes.h:229", "Client/src/game/Protocol/Actors/Viewport.cpp:58-62", "Client/src/game/Session/GameServerOpcodes.cpp:526", "Client/src/game/Actors/In/ViewportPosition.cpp:19-48", "Client/src/game/Actors/ViewportRecord.cpp:58"]
+
+[[field]]
+at   = 3
+type = "u16-be"
+name = "key"
+
+[[field]]
+at   = 5
+type = "u8"
+name = "x"
+
+[[field]]
+at   = 6
+type = "u8"
+name = "y"
+
+[[example]]
+source = "Ejemplo deducido del receptor del cliente para la clave 7 en la casilla (104, 100)."
+bytes  = "C1 07 DF 00 07 68 64"
+value  = { key = 7, x = 104, y = 100 }
