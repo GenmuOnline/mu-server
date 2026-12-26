@@ -30,7 +30,7 @@ Entonces la etapa incluye **habilidades y grupos**, además de monstruos, experi
 | Guardar al momento los hitos de nivel, puntos y habilidades | [Caídas](../caidas-y-respaldos.md), tabla por etapa |
 | Guardar la XP, la vida y el maná reales en el guardado periódico | [Etapa 3](2026-12-17-etapa-3-items-y-guardado.md), tarea 5 |
 | Cada cuánto se guardan consumibles, durabilidad y gastos chicos | [Etapa 3](2026-12-17-etapa-3-items-y-guardado.md#decisiones-que-aún-cambian-el-resultado) |
-| A un personaje sin conexión le pueden pegar y puede morir. Conserva su lugar en el grupo | [Reconexión](../reconexion.md) |
+| A un personaje sin conexión le pueden pegar y puede morir. Sigue en el grupo durante la reserva de reconexión | [Reconexión](../reconexion.md) |
 | Medir si Luau alcanza para una fórmula por golpe, con `criterion` | [Motor de Lua](../motor-de-lua.md#cuándo), [librerías](../librerias.md) |
 | Repetir la prueba de carga, ahora con monstruos y combate | [Diseño](../2026-12-15-servidor-rust-design.md), [decisiones](../decisiones-abiertas.md) |
 
@@ -892,6 +892,8 @@ Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/summons.rs) parte
 ### 27. Compartir la vida y la XP del grupo
 
 **Archivos.** [Reglas de grupo](../../../crates/game/src/party.rs), [perfil](../../../crates/content/src/profile/party.rs), [aviso de vida P37](../../../docs/protocols/custom-1.02.09/game/party-life.md), [miembros al confirmar la baja](../../../apps/mu-world/src/world_thread/experience/capture.rs) y [reparto en Luau](../../../generations/season-1/scripts/monster_experience.luau).
+
+**Límite de la orden de expulsión.** [P35](../../../docs/protocols/custom-1.02.09/game/party-leave.md) solo lleva el número de fila. El [hilo del mundo](../../../apps/mu-world/src/world_thread/party.rs) lo interpreta al procesar el pedido. Si se cruzan una salida y una expulsión, otro miembro puede estar ya en esa fila. No hay nombre ni versión de la lista en la orden para distinguirlo. Falta observar ese cruce en el cliente.
 
 **Al confirmar la muerte.** `ConfirmedDeath` guarda la baja, los participantes y los destinatarios antes de que se resuelva el siguiente movimiento. Cuenta el grupo del rematador o del dueño de la invocación que remató. El modo y el nivel del rematador quedan en `Kill`, aunque él quede fuera del reparto. Con un monstruo de nivel 65 o más y varios miembros elegibles, F50 usa el nivel del rematador al impactar. Mientras esperaba la munición puede haber subido de nivel o haber cambiado su bono de Zen. Ambos se toman al impactar. Una invocación aporta cero de bono de Zen.
 
