@@ -25,4 +25,10 @@ El ajuste de posición [sigue activo durante 16 pasos del cliente](https://githu
 
 En las excepciones se conserva `18` solo. El observador que llega a mitad de la marcha puede seguir viendo al atacante en otra casilla.
 
+### Prueba de lectura y límite visual
+
+Los lectores C++ de `e6234955` aceptaron los mensajes escritos por el servidor para la clave 291. La posición `DF` dio la celda (104, 100) y la acción `18` dio dirección 1 y golpe `78`. La prueba aislada no mide el intervalo entre mensajes ni ejecuta la animación.
+
+El [Budge Dragon](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Monsters/MonsterKindTable.cpp#L38-L44) y [la clase 43](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Monsters/MonsterKindTable.cpp#L461-L465) usan el modelo `154` hexadecimal. [La marcha lo eleva](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Actors/CharacterPosition.cpp#L64-L73) y [la corrección de posición usa la altura del suelo](https://github.com/ealujan/modern-mu-client-season-1/blob/e6234955a0b6f733e3f3c2cd05d77e912d482e64/Client/src/game/Actors/CharacterStep.cpp#L480-L502). Puede verse un descenso al frenar. Conviene observarlo al comprobar el giro.
+
 **Prueba en el cliente.** Falta comprobar el resultado en pantalla. Atraer a un Bull Fighter, cambiar de lado justo antes del primer golpe, repetir sin moverse y alejarse apenas golpee para que retome la marcha. Repetir con un dragón. Un segundo jugador puede entrar durante la persecución y comparar desde dónde ve pegar al monstruo.
