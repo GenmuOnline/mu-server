@@ -125,6 +125,52 @@ fn ready_teleport(arena: &mut Arena, wizard: PlayerId, to: Cell) {
     queue.push_back(Movement::Teleport(Jump { to, skill }));
 }
 
+/// The connection stops taking packets, as the network thread does at any instant.
+pub(super) fn close_connection(arena: &Arena, player: PlayerId) {
+    let Attachment::Online(connection) = &arena.sim.clients[&player].attachment else {
+        panic!("not online");
+    };
+    connection.outbox.close();
+}
+
+/// The hero's lethal blow lands, `between` happens, and only then is the death confirmed.
+fn confirm_after(band: &mut Band, between: impl FnOnce(&mut Arena)) {
+    band.arena.turn(1_000);
+    let hero = band.arena.hero;
+    let world = &mut band.arena.sim.world;
+    let aim = world.monster_at(hero, 1).expect("a monster");
+    let strike = Strike {
+        attacker: hero,
+        level: 10,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    let mut facts = Vec::new();
+    let struck = world.strike_monster(aim, strike, band.arena.sim.now, &mut facts);
+    struck.expect("an applied blow");
+    between(&mut band.arena);
+    band.arena.sim.request_experience(kills_in(&facts).collect());
+}
+
+#[test]
+fn a_connection_closing_between_the_blow_and_its_confirmation_keeps_the_part() {
+    let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT, KNIGHT]);
+    let member = band.members[2];
+    confirm_after(&mut band, |arena| close_connection(arena, member));
+    let reply = band.worker.evaluate_next();
+    band.worker.answer(reply);
+
+    // Paid before the next turn, which is the one that notices the closed connection.
+    band.arena.sim.settle_experience();
+    assert_eq!(band.paid(), EACH);
+    band.arena.turn(1_050);
+
+    assert!(!band.arena.sim.clients.contains_key(&member), "not pruned");
+    band.members.pop();
+    assert_eq!(band.paid(), [12, 12]);
+    assert_eq!(band.arena.stats().left, 0);
+}
+
 /// A rule whose parts differ from the total, so that a mix of the two shows.
 fn parts_of_three(name: &str) -> MonsterExperienceRule {
     let body = "local shares = {}

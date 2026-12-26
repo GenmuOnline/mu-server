@@ -1,5 +1,6 @@
 //! Who of the finisher's party counts when the death is confirmed.
 
+use super::after_death::close_connection;
 use super::*;
 
 /// The hero and a second knight stand by the monster; `prepare` moves or changes the third.
@@ -52,6 +53,18 @@ fn a_member_who_lost_the_connection_does_not_count() {
     });
 
     assert_eq!(paid, EXCLUDED);
+}
+
+#[test]
+fn a_connection_closed_before_the_turn_of_the_death_does_not_count() {
+    let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT, KNIGHT]);
+    close_connection(&band.arena, band.members[2]);
+
+    band.hunt();
+
+    band.members.pop();
+    assert_eq!(band.paid(), [14, 14]);
+    assert_eq!(piles(&band.arena), [31]);
 }
 
 #[test]
