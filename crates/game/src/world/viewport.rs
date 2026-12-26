@@ -356,11 +356,16 @@ impl Map {
         lost.sort_unstable();
         let mut removed = Changes::default();
         for object in lost {
-            self.players[to].view.remove(object);
-            self.forget(to, object, self.players[to].connected);
+            self.release_slot(to, object);
             removed.push(object);
         }
         removed.disappear(to, facts);
+    }
+
+    /// Takes the object out of one view without telling its screen.
+    pub(super) fn release_slot(&mut self, to: PlayerId, object: Subject) {
+        self.players[to].view.remove(object);
+        self.forget(to, object, self.players[to].connected);
     }
 
     fn admit_candidates(&mut self, to: PlayerId) -> Changes {
