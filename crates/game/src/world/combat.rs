@@ -272,12 +272,15 @@ impl World {
             return;
         };
         let summoned = matches!(by, Quarry::Monster(attacker) if self.summoner(attacker).is_some());
+        let can_be_chosen = !matches!(by, Quarry::Player(player) if self.is_hidden(player));
         if let Some(monster) = self.monsters.get_mut(struck) {
             let due = now.saturating_add(delay);
             let capacity = limits.pending_messages;
-            monster
-                .hunt
-                .queue(Message::Reaction { attacker: by, summoned }, due, capacity);
+            if can_be_chosen {
+                monster
+                    .hunt
+                    .queue(Message::Reaction { attacker: by, summoned }, due, capacity);
+            }
             if provokes {
                 monster.hunt.queue(Message::Interruption, due, capacity);
             }

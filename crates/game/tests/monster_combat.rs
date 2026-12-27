@@ -217,8 +217,8 @@ impl Arena {
         (sighting.monster, sighting.index, sighting.cell)
     }
 
-    fn hit_monster(&mut self, player: PlayerId, at: u64) {
-        self.swing(player, at, (20, 1));
+    fn hit_monster(&mut self, player: PlayerId, at: u64) -> Hit {
+        self.swing(player, at, (20, 1))
     }
 
     fn step_to(&mut self, player: PlayerId, facing: Direction) {
@@ -262,7 +262,7 @@ impl Arena {
     }
 
     /// One swing of fixed weapon damage; `provocation` is the face of the die rolled from 5 damage up.
-    fn swing(&mut self, player: PlayerId, at: u64, (weapon, provocation): (u32, u32)) {
+    fn swing(&mut self, player: PlayerId, at: u64, (weapon, provocation): (u32, u32)) -> Hit {
         let (_, index, _) = self.monster(player);
         let order = AttackOrder {
             player,
@@ -304,7 +304,8 @@ impl Arena {
         };
         self.world
             .attack(order, &archer, judges, &mut Vec::new())
-            .expect("the hit lands");
+            .expect("the hit lands")
+            .hit
     }
 }
 
@@ -907,7 +908,27 @@ fn a_hidden_player_can_hit_a_monster_without_giving_it_a_quarry() {
     arena.world.set_hidden(player, true, &mut Vec::new());
     arena.pulse();
 
-    arena.hit_monster(player, 950);
+    assert!(matches!(
+        arena.hit_monster(player, 950),
+        Hit::Damaged { amount: 14, .. }
+    ));
+
+    assert!(arena.strikes_on(player, 8_000).is_empty());
+    assert_eq!(arena.monster(player).2, DEN);
+}
+
+#[test]
+fn a_hit_landed_while_hidden_does_not_provoke_after_unhiding() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.world.set_game_master(player, true);
+    arena.world.set_hidden(player, true, &mut Vec::new());
+    arena.pulse();
+    assert!(matches!(
+        arena.hit_monster(player, 950),
+        Hit::Damaged { amount: 14, .. }
+    ));
+    arena.world.set_hidden(player, false, &mut Vec::new());
 
     assert!(arena.strikes_on(player, 8_000).is_empty());
     assert_eq!(arena.monster(player).2, DEN);

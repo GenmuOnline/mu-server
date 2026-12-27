@@ -74,6 +74,31 @@ impl World {
             .is_some_and(|player| player.game_master)
     }
 
+    /// Whether a player has withdrawn from other players' view.
+    pub fn is_hidden(&self, player: PlayerId) -> bool {
+        self.viewing_map(player)
+            .and_then(|map| map.players.get(player))
+            .is_some_and(super::Player::is_hidden)
+    }
+
+    /// Applies the staff role read on return and updates its existing observers.
+    pub fn restore_staff_role(&mut self, player: PlayerId, game_master: bool, facts: &mut Vec<Fact>) {
+        let mark_changed = self.is_game_master(player) != game_master;
+        self.set_game_master(player, game_master);
+        if self.is_hidden(player) {
+            if !game_master {
+                self.set_hidden(player, false, facts);
+            }
+        } else if mark_changed
+            && let Some(map) = self
+                .player_maps
+                .get(player)
+                .and_then(|number| self.maps.get_mut(number))
+        {
+            map.reshow_player(player, facts);
+        }
+    }
+
     fn viewing_map(&self, player: PlayerId) -> Option<&Map> {
         self.maps.get(self.player_maps.get(player)?)
     }
@@ -184,6 +209,13 @@ impl Map {
             }
         }
         true
+    }
+
+    fn reshow_player(&mut self, player: PlayerId, facts: &mut Vec<Fact>) {
+        for to in self.player_observers(player, self.players[player].cell) {
+            facts.push(Fact::Disappeared { to, who: vec![player] });
+            self.admit_player(to, player, facts);
+        }
     }
 
     fn snapshot(&self, player: PlayerId) -> Changes {
