@@ -153,6 +153,12 @@ pub struct ClientConfig {
     pub obfuscation: bool,
     #[serde(default = "default_text_encoding", deserialize_with = "parse_text_encoding")]
     pub text_encoding: TextEncoding,
+    #[serde(default = "default_unrendered_name_parts")]
+    pub(crate) unrendered_name_parts: Vec<String>,
+}
+
+fn default_unrendered_name_parts() -> Vec<String> {
+    vec!["webzen".to_owned()]
 }
 
 fn default_version() -> String {
@@ -176,6 +182,9 @@ impl ClientConfig {
     fn check(&self) -> Result<(), ConfigProblem> {
         check_identifier("client.version", &self.version, Hello::VERSION_MAX_LENGTH)?;
         check_identifier("client.serial", &self.serial, Login::SERIAL_MAX_LENGTH)?;
+        if self.unrendered_name_parts.iter().any(String::is_empty) {
+            return Err(ConfigProblem::EmptyClientNamePart);
+        }
         if self.obfuscation && !cfg!(feature = "obfuscation") {
             return Err(ConfigProblem::ObfuscationNotBuilt);
         }
@@ -362,6 +371,8 @@ pub enum ConfigProblem {
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
+    #[error("client.unrendered_name_parts must not contain an empty part")]
+    EmptyClientNamePart,
     #[error("{field} must contain exactly one {placeholder} placeholder")]
     NoticePlaceholder {
         field: &'static str,

@@ -95,6 +95,27 @@ fn rejects_a_text_encoding_it_does_not_know() {
 }
 
 #[test]
+fn accepts_client_name_parts() {
+    let example = without_obfuscation().replace("[client]", "[client]\nunrendered_name_parts = ['mask']");
+    parse(&example).expect("the client profile accepts a replacement list");
+}
+
+#[test]
+fn rejects_an_empty_client_name_part() {
+    let error = rejected_change("[client]", "[client]\nunrendered_name_parts = ['webzen', '']");
+    assert!(
+        error.contains("client.unrendered_name_parts must not contain an empty part"),
+        "{error}"
+    );
+}
+
+#[test]
+fn rejects_an_unknown_client_name_filter_key() {
+    let error = rejected_change("[client]", "[client]\nunrendered_name_part = ['webzen']");
+    assert!(error.contains("unknown field `unrendered_name_part`"), "{error}");
+}
+
+#[test]
 fn rejects_a_notice_its_text_encoding_cannot_write() {
     let example = without_obfuscation()
         .replace("windows-1252", "ascii")

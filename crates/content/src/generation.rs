@@ -81,8 +81,6 @@ pub struct CharacterRules {
     pub per_account: u8,
     /// Regular expression for a character name.
     pub name_pattern: String,
-    /// Literal parts the original client may discard in a remote name.
-    pub unrendered_name_parts: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -110,8 +108,6 @@ struct Manifest {
 struct CharacterFile {
     per_account: NonZeroU8,
     name_pattern: Spanned<String>,
-    #[serde(default)]
-    unrendered_name_parts: Vec<Spanned<String>>,
 }
 
 #[derive(Deserialize)]
@@ -441,20 +437,9 @@ fn load_characters(files: &mut Reader, content: &Path) -> Result<CharacterRules,
     let file: CharacterFile = source.parse()?;
     Regex::new(file.name_pattern.get_ref())
         .map_err(|error| source.wrong(&file.name_pattern, format!("invalid name_pattern: {error}")))?;
-    let unrendered_name_parts = file
-        .unrendered_name_parts
-        .into_iter()
-        .map(|part| {
-            if part.get_ref().is_empty() {
-                return Err(source.wrong(&part, "unrendered_name_parts must not be empty".to_owned()));
-            }
-            Ok(part.into_inner())
-        })
-        .collect::<Result<_, ContentError>>()?;
     Ok(CharacterRules {
         per_account: file.per_account.get(),
         name_pattern: required_text(&source, file.name_pattern, "name_pattern")?,
-        unrendered_name_parts,
     })
 }
 

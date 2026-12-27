@@ -1122,15 +1122,21 @@ fn a_missing_game_master_hunt_rule_names_the_profile_and_key() -> io::Result<()>
 }
 
 #[test]
-fn a_generation_accepts_unrendered_name_parts() -> io::Result<()> {
+fn a_character_file_rejects_a_protocol_name_filter() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write(
         "content/characters.toml",
         "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nunrendered_name_parts = ['webzen']\n",
     )?;
 
-    let generation = load_fixture(fixture.path()).expect("name parts must load with the character rules");
-    assert_eq!(generation.characters.unrendered_name_parts, ["webzen"]);
+    let Err(error) = load_fixture(fixture.path()) else {
+        panic!("the shared character rules must reject a client name filter");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("characters.toml:3") && error.contains("unknown field `unrendered_name_parts`"),
+        "{error}"
+    );
     Ok(())
 }
 
@@ -1150,19 +1156,16 @@ fn a_character_file_rejects_an_unknown_name_filter_key() -> io::Result<()> {
 }
 
 #[test]
-fn a_character_file_rejects_an_empty_name_part() -> io::Result<()> {
+fn another_protocol_loads_the_shared_name_pattern_without_a_client_filter() -> io::Result<()> {
     let fixture = Fixture::new()?;
+    let pattern = "^[A-Za-z0-9]{3,10}$";
     fixture.write(
         "content/characters.toml",
-        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nunrendered_name_parts = ['webzen', '']\n",
+        &format!("per_account = 5\nname_pattern = '{pattern}'\n"),
     )?;
 
-    let error = load_fixture(fixture.path())
-        .expect_err("an empty part would match every name")
-        .to_string();
-    assert!(
-        error.contains("characters.toml:3") && error.contains("unrendered_name_parts must not be empty"),
-        "{error}"
-    );
+    let generation = load_fixture(fixture.path()).expect("shared character names load for another protocol");
+    assert_eq!(generation.protocol, "example");
+    assert_eq!(generation.characters.name_pattern, pattern);
     Ok(())
 }

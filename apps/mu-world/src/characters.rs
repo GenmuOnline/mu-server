@@ -79,8 +79,8 @@ impl CharacterService {
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
             unrendered_names: regex::RegexSetBuilder::new(
-                generation
-                    .characters
+                config
+                    .client
                     .unrendered_name_parts
                     .iter()
                     .map(|part| regex::escape(part)),

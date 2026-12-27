@@ -570,11 +570,12 @@ async fn a_name_the_client_would_discard_is_refused_by_default(pool: PgPool) {
 async fn webzen_and_gm_are_common_names(pool: PgPool) {
     account(&pool, "Player").await;
     let generation = Generation::with_two_letter_names("empty-name-parts");
-    generation.write(
-        "content/characters.toml",
-        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{2,10}$'\nunrendered_name_parts = []\n",
-    );
-    let running = start(&pool, "ordinary-names", "", |config| generation.apply(config)).await;
+    let running = start(&pool, "ordinary-names", "", |config| {
+        generation
+            .apply(config)
+            .replace("[client]", "[client]\nunrendered_name_parts = []")
+    })
+    .await;
     let mut client = signed_in(&running).await;
     for name in ["Webzen", "webzen1", "GM"] {
         create(&mut client, name.as_bytes(), 0, 1).await;
@@ -603,9 +604,14 @@ async fn configured_name_parts_replace_the_bundled_list_and_are_literal(pool: Pg
     let generation = Generation::copy("replacement-name-parts");
     generation.write(
         "content/characters.toml",
-        "per_account = 5\nname_pattern = '^[A-Za-z0-9.]{3,10}$'\nunrendered_name_parts = ['a.b', 'mask']\n",
+        "per_account = 5\nname_pattern = '^[A-Za-z0-9.]{3,10}$'\n",
     );
-    let running = start(&pool, "replacement-name-parts", "", |config| generation.apply(config)).await;
+    let running = start(&pool, "replacement-name-parts", "", |config| {
+        generation
+            .apply(config)
+            .replace("[client]", "[client]\nunrendered_name_parts = ['a.b', 'mask']")
+    })
+    .await;
     let mut client = signed_in(&running).await;
     for name in ["XA.BZ", "gMaSkd"] {
         create(&mut client, name.as_bytes(), 0, 0).await;
