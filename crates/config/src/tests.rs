@@ -117,7 +117,7 @@ fn turns_the_settings_into_what_the_log_the_console_and_the_pool_take() {
 
     assert_eq!(
         (log.level, log.directory),
-        (tracing::Level::DEBUG, Some(PathBuf::from("logs")))
+        (tracing::level_filters::LevelFilter::DEBUG, Some(PathBuf::from("logs")))
     );
     assert_eq!(console.history_file, Some(PathBuf::from("world.history")));
     assert_eq!((pool.connections, pool.acquire), (2, Duration::from_secs(7)));

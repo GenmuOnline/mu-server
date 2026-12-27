@@ -608,8 +608,22 @@ async fn a_refused_hide_writes_one_staff_audit_line(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn warn_level_omits_staff_chat_and_move_audits(pool: PgPool) {
-    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+async fn warn_level_keeps_staff_chat_and_move_audits(pool: PgPool) {
+    let log = staff_command_log(&pool, "").await;
+    assert_eq!(log.matches("staff chat command").count(), 4, "{log}");
+    assert_eq!(log.matches("staff move command").count(), 1, "{log}");
+    assert!(log.contains("Only game masters and administrators can hide."), "{log}");
+}
+
+#[sqlx::test]
+async fn the_audit_target_can_be_turned_off(pool: PgPool) {
+    let log = staff_command_log(&pool, "targets = { audit = 'off' }\n").await;
+    assert!(!log.contains("staff chat command"), "{log}");
+    assert!(!log.contains("staff move command"), "{log}");
+}
+
+async fn staff_command_log(pool: &PgPool, targets: &str) -> String {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
     let settings = concat!(
         "[log]\nlevel = 'warn'\ndirectory = 'logs'\n",
         "[commands.move]\nmodule = '",
@@ -621,7 +635,8 @@ async fn warn_level_omits_staff_chat_and_move_audits(pool: PgPool) {
         env!("CARGO_MANIFEST_DIR"),
         "/../../config/roles.example.toml'\n",
     );
-    let mut running = start(&pool, "staff-audit-warn", settings, |config| config).await;
+    let settings = settings.replace("[log]\n", &format!("[log]\n{targets}"));
+    let mut running = start(pool, "staff-audit-warn", &settings, |config| config).await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;
     for request in [
@@ -631,12 +646,22 @@ async fn warn_level_omits_staff_chat_and_move_audits(pool: PgPool) {
         player.client.send(Packet::short(0, request).unwrap()).await;
         assert_eq!(player.client.receive().await.code(), 0x0d);
     }
+    sqlx::query("UPDATE characters SET staff_role = 'game_master'")
+        .execute(pool)
+        .await
+        .unwrap();
+    for request in [
+        &b"Knight\0\0\0\0/hide\0"[..],
+        &b"Knight\0\0\0\0/unhide\0"[..],
+        &b"Knight\0\0\0\0/gm\0"[..],
+    ] {
+        player.client.send(Packet::short(0, request).unwrap()).await;
+        assert_eq!(player.client.receive().await.code(), 0x0d);
+    }
     drop(player);
     crate::program::type_into(&mut running, "quit\n");
     assert!(crate::program::wait_for_exit(&mut running).success());
-    let log = crate::login::log_text(&running);
-    assert!(!log.contains("staff chat command"), "{log}");
-    assert!(!log.contains("staff move command"), "{log}");
+    crate::login::log_text(&running)
 }
 
 #[sqlx::test]

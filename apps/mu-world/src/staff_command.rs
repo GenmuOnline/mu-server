@@ -123,7 +123,7 @@ impl Audit {
 
 impl Drop for Audit {
     fn drop(&mut self) {
-        info!(
+        info!(target: "audit",
             world = self.world,
             account = ?self.account,
             character = %self.character,

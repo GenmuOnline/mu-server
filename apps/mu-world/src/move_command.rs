@@ -201,7 +201,7 @@ impl MoveAudit {
 
 impl Drop for MoveAudit {
     fn drop(&mut self) {
-        info!(
+        info!(target: "audit",
             world = self.world,
             account = ?self.account,
             player = ?self.player,
