@@ -15,7 +15,7 @@ use super::wire::Wire;
 use super::{
     Presence, Server, Simulation, WAIT, example, login, receive, send, start_with_admission, start_with_config,
 };
-use crate::config::MoveConfig;
+use crate::config::{Config, MoveConfig};
 
 const GM_REQUIRED: &str = "GM mode and the player.move permission are required.";
 const KNIGHT_SENDER: &[u8; 10] = b"Knight\0\0\0\0";
@@ -333,8 +333,8 @@ async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_re
 #[sqlx::test]
 async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address) = start_moves(&pool).await?;
-    let staff_account = grant_game_master(&pool).await?;
     let (mut staff, _) = enter(address).await?;
+    let staff_character = grant_game_master(&pool).await?;
     let mut target = enter_target(address).await?;
     let target_key = seen_player(&mut staff, "Second").await?;
     seen_player(&mut target, "Knight").await?;
@@ -356,8 +356,8 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
     let removed = ObjectsDisappear::read(&receive(&mut staff).await)?.ok_or("expected the target to leave the view")?;
     assert_eq!(removed.objects, [ObjectsDisappearObject { key: target_key }]);
 
-    sqlx::query("DELETE FROM account_roles WHERE account_id = $1")
-        .bind(staff_account)
+    sqlx::query("UPDATE characters SET staff_role = NULL WHERE id = $1")
+        .bind(staff_character)
         .execute(&pool)
         .await?;
     command(&mut staff, KNIGHT_SENDER, "/move Second lorencia 133 127").await?;
@@ -372,6 +372,118 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
     Ok(())
 }
 
+#[sqlx::test]
+async fn a_sibling_cannot_enable_staff_moves(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(&pool).await?;
+    let (mut client, _) = enter(address).await?;
+    grant_game_master(&pool).await?;
+    command(&mut client, KNIGHT_SENDER, "/gm on").await?;
+    expect_notice(&mut client, "GM mode enabled.").await?;
+
+    return_to_selection(&mut client).await?;
+    create_target(&mut client).await?;
+    select_target(&mut client).await?;
+
+    command(&mut client, b"Second\0\0\0\0", "/gm on").await?;
+    expect_notice(&mut client, GM_REQUIRED).await?;
+    command(&mut client, b"Second\0\0\0\0", "/move Second noria 175 112").await?;
+    expect_notice(&mut client, GM_REQUIRED).await?;
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_pending_role_revocation_refuses_a_staff_relocation(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, mut target, staff_character) = enter_staff_pair(&pool, address).await?;
+
+    let mut revocation = pool.begin().await?;
+    let blocker: i32 =
+        sqlx::query_scalar("UPDATE characters SET staff_role = NULL WHERE id = $1 RETURNING pg_backend_pid()")
+            .bind(staff_character)
+            .fetch_one(&mut *revocation)
+            .await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    wait_for_session_lock(&pool, blocker).await;
+    revocation.commit().await?;
+
+    expect_notice(&mut staff, GM_REQUIRED).await?;
+    return_to_selection(&mut target).await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn staff_relocation_finishes_before_a_waiting_role_revocation(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, mut target, staff_character) = enter_staff_pair(&pool, address).await?;
+    let (paused, resume) = simulation.handle.pause_next_relocation();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+
+    let mut revocation = pool.begin().await?;
+    let waiter: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *revocation)
+        .await?;
+    {
+        let update = sqlx::query("UPDATE characters SET staff_role = NULL WHERE id = $1")
+            .bind(staff_character)
+            .execute(&mut *revocation);
+        tokio::pin!(update);
+        tokio::select! {
+            result = &mut update => panic!("revocation finished before relocation was published: {result:?}"),
+            result = wait_for_revocation_lock(&pool, waiter) => result?,
+        }
+        resume.send(()).map_err(|()| "relocation stopped while paused")?;
+        update.await?;
+    }
+    revocation.commit().await?;
+    assert_eq!(receive(&mut target).await.as_bytes(), NORIA_MOVE);
+    expect_noria_shop(&mut target).await;
+    assert!(ObjectsDisappear::read(&receive(&mut staff).await)?.is_some());
+    command(&mut staff, KNIGHT_SENDER, "/gm off").await?;
+    expect_notice(&mut staff, "GM mode disabled.").await?;
+    return_to_selection(&mut target).await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (3, 175, 112, 0));
+
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn wait_for_revocation_lock(pool: &PgPool, waiter: i32) -> TestResult<()> {
+    timeout(WAIT, async {
+        while !sqlx::query_scalar::<_, bool>("SELECT cardinality(pg_blocking_pids($1)) > 0")
+            .bind(waiter)
+            .fetch_one(pool)
+            .await?
+        {
+            tokio::task::yield_now().await;
+        }
+        Ok(())
+    })
+    .await?
+}
+
+async fn enter_staff_pair(pool: &PgPool, address: SocketAddr) -> TestResult<(Wire, Wire, i64)> {
+    let (mut staff, _) = enter(address).await?;
+    let staff_character = grant_game_master(pool).await?;
+    let mut target = enter_target(address).await?;
+    seen_player(&mut staff, "Second").await?;
+    seen_player(&mut target, "Knight").await?;
+    command(&mut staff, KNIGHT_SENDER, "/gm on").await?;
+    expect_notice(&mut staff, "GM mode enabled.").await?;
+    Ok((staff, target, staff_character))
+}
+
 async fn start_moves(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr)> {
     start_moves_with_admission(pool, open_registry()).await
 }
@@ -380,7 +492,21 @@ async fn start_moves_with_admission(
     pool: &PgPool,
     registry: watch::Sender<Presence>,
 ) -> TestResult<(Server, Simulation, SocketAddr)> {
+    start_moves_with_config(pool, registry, example()?).await
+}
+
+async fn start_revocation_race(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr)> {
     let mut config = example()?;
+    // The relocation can pause while the test observes the database lock.
+    config.database.acquire_seconds = (3 * WAIT.as_secs()).try_into()?;
+    start_moves_with_config(pool, open_registry(), config).await
+}
+
+async fn start_moves_with_config(
+    pool: &PgPool,
+    registry: watch::Sender<Presence>,
+    mut config: Config,
+) -> TestResult<(Server, Simulation, SocketAddr)> {
     super::delay_resource_updates(&mut config);
     config.client.text_encoding = TextEncoding::Utf8;
     config.world.max_players = 2.try_into()?;
@@ -419,12 +545,17 @@ fn open_registry() -> watch::Sender<Presence> {
 async fn enter_target(address: SocketAddr) -> Result<Wire, protocol::PacketError> {
     let mut client = login(address, "Other", 1).await;
     create_target(&mut client).await?;
-    send(&mut client, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
-    assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
-    assert_eq!(&receive(&mut client).await.as_bytes()[3..5], &[0xf3, 0x10]);
-    super::reentry::expect_no_skills(&mut client).await;
-    expect_lumen(&mut client).await;
+    select_target(&mut client).await?;
     Ok(client)
+}
+
+async fn select_target(client: &mut Wire) -> Result<(), protocol::PacketError> {
+    send(client, Packet::short(0xf3, b"\x03Second\0\0\0\0")?).await;
+    assert_eq!(&receive(client).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(client).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    super::reentry::expect_no_skills(client).await;
+    expect_lumen(client).await;
+    Ok(())
 }
 
 async fn create_target(client: &mut Wire) -> Result<(), protocol::PacketError> {
@@ -471,13 +602,9 @@ async fn return_to_selection(client: &mut Wire) -> TestResult<()> {
 }
 
 async fn grant_game_master(pool: &PgPool) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar(
-        "INSERT INTO account_roles (account_id, role, granted_by)
-         SELECT id, 'game_master', 'console' FROM accounts WHERE login_name = 'Player'
-         RETURNING account_id",
-    )
-    .fetch_one(pool)
-    .await
+    sqlx::query_scalar("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Knight' RETURNING id")
+        .fetch_one(pool)
+        .await
 }
 
 async fn qualify_for_travel(pool: &PgPool, zen: i64) -> Result<(), sqlx::Error> {

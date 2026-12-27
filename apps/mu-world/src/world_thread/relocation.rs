@@ -63,7 +63,25 @@ pub enum RelocationRequest {
     },
 }
 
+#[cfg(test)]
+pub(super) struct RelocationGate {
+    reached: oneshot::Sender<()>,
+    resume: oneshot::Receiver<()>,
+}
+
 impl WorldHandle {
+    #[cfg(test)]
+    pub(crate) fn pause_next_relocation(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, waiting) = oneshot::channel();
+        let (resume, released) = oneshot::channel();
+        let previous = self.test_hooks.relocation_gate.lock().unwrap().replace(RelocationGate {
+            reached,
+            resume: released,
+        });
+        assert!(previous.is_none());
+        (waiting, resume)
+    }
+
     /// Resolves and reserves the target of a move while the requesting connection is still active.
     pub async fn online_target(
         &self,
@@ -87,6 +105,14 @@ impl WorldHandle {
         cell: Cell,
         zen: Option<u32>,
     ) -> Result<bool, WorldGone> {
+        #[cfg(test)]
+        {
+            let gate = self.test_hooks.relocation_gate.lock().unwrap().take();
+            if let Some(gate) = gate {
+                let _ = gate.reached.send(());
+                let _ = gate.resume.await;
+            }
+        }
         let (reply, result) = oneshot::channel();
         self.send(ToWorld::Relocation(RelocationRequest::Commit {
             target,

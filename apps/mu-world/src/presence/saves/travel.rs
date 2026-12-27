@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use game::{Cell, MapNumber, PlayerId};
 use storage::{
-    AccountId, AccountRole, CharacterPosition, PaidTravel, PositionSave, Recovery, SaveVersion, SessionToken,
+    AccountId, CharacterPosition, CharacterRole, PaidTravel, PositionSave, Recovery, SaveVersion, SessionToken,
     StoredCharacter, TravelRecovery, TravelResult,
 };
 use tokio::time::timeout;
@@ -80,7 +80,7 @@ impl PresenceSession {
     pub(crate) async fn move_staff(
         &self,
         mut destination: TravelDestination,
-        permits: impl FnOnce(&[AccountRole]) -> bool + Send + 'static,
+        permits: impl FnOnce(Option<CharacterRole>) -> bool + Send + 'static,
         complete: impl FnOnce(&Result<(), TravelError>) + Send + 'static,
     ) -> Result<(), TravelError> {
         let presence = self.presence.clone();
@@ -296,15 +296,15 @@ impl WorldPresence {
         (account, token): (AccountId, SessionToken),
         destination: TravelDestination,
         cancelled: CancellationToken,
-        permits: impl FnOnce(&[AccountRole]) -> bool,
+        permits: impl FnOnce(Option<CharacterRole>) -> bool,
     ) -> Result<(), TravelError> {
         let lookup = database_deadline(
             self.limits.database_timeout,
             "lock movement permissions",
             self.database
-                .lock_active_session_roles(account, self.world_id, self.run, token),
+                .lock_active_session_role(account, self.world_id, self.run, token),
         );
-        let grants = cancelled
+        let locked_role = cancelled
             .run_until_cancelled(lookup)
             .await
             .ok_or(TravelError::NotPlaying)?
@@ -313,11 +313,11 @@ impl WorldPresence {
                 TravelError::Unavailable
             })?
             .ok_or(TravelError::NotPlaying)?;
-        if !permits(grants.roles()) {
+        if !permits(locked_role.role()) {
             return Err(TravelError::Forbidden);
         }
         let moved = self.publish_travel(destination, None).await;
-        drop(grants);
+        drop(locked_role);
         if moved { Ok(()) } else { Err(TravelError::NotPlaying) }
     }
 

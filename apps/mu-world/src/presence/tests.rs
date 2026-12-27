@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-use storage::{AccountRole, StorageError};
+use storage::{CharacterRole, StorageError};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -683,13 +683,11 @@ fn trade_cancellation_and_receipt_publication_have_one_winner() {
 
 #[test]
 fn only_the_game_master_role_hides_a_player_from_monsters() {
-    use AccountRole::{Administrator, GameMaster, Moderator};
+    use CharacterRole::{Administrator, GameMaster, Moderator};
 
-    assert!(game_master(Ok(Some(vec![GameMaster]))));
-    assert!(game_master(Ok(Some(vec![Moderator, GameMaster]))));
-    assert!(!game_master(Ok(Some(vec![Moderator]))));
-    assert!(!game_master(Ok(Some(vec![Administrator]))));
-    assert!(!game_master(Ok(Some(Vec::new()))));
+    assert!(game_master(Ok(Some(GameMaster))));
+    assert!(!game_master(Ok(Some(Moderator))));
+    assert!(!game_master(Ok(Some(Administrator))));
     assert!(!game_master(Ok(None)));
 }
 
