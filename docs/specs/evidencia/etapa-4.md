@@ -401,6 +401,8 @@ Los valores de daño de esta tabla se deducen antes de ejecutar las pruebas. Los
 
 **Decidido · 2026-12-26.** Para el [caso 36](../errores-del-1.02i.md#d-se-notan-al-jugar) se adopta el [orden de OpenMU](#openmu). Quien estaba en el lugar 2 pasa al 1. Con media vida, P37 envía `15` y P34 y P35 usan el lugar 1. El próximo integrante entra en el 2. Se conserva la disolución del grupo al salir el líder.
 
+**Leído · P34 y P37, campos de un miembro oculto.** MuRet (`e4b5ed16`) lee mapa, celda y vida sin un indicador de lugar ausente ([`Party.cpp:57–68`](https://github.com/ema-ljn/MuRet/blob/e4b5ed16e8244ceac989f178990c4ee97d9368ec/Client/src/game/Protocol/Party/Party.cpp#L57-L68)). La ventana muestra el nombre del mapa, las coordenadas y los valores de vida de la fila ([`GamePartyWindow.cpp:291–310, 350–362`](https://github.com/ema-ljn/MuRet/blob/e4b5ed16e8244ceac989f178990c4ee97d9368ec/Client/src/game/Party/GamePartyWindow.cpp#L291-L362)). La barra corta usa los décimos de P37. Los ceros del miembro oculto se envían como valores fijos y el cliente los interpreta como Lorencia, (0, 0) y vida 0 / 0 con cero décimos. Falta observar esa fila en el cliente original.
+
 ### Ítems y Zen de monstruos
 
 **Leído · V `item(Kor).txt:13–468`, D `lang/kor/item(Kor).txt:19–468`, R `zzzitem.cpp:2253–2265`, I `zzzitem.cpp:2310–2314`.** El sexto entero, antes del nombre, es `Drop`. G 4830e0:32–40 e I `zzzitem.cpp:2256–2261` trasladan los índices ≥32 al grupo +16, índice −32. I `GameMain.cpp:1022–1023,1068–1069,1112–1127` carga los datos de ítems y habilidades de las tablas coreanas; en la rama china toma de las locales los nombres.
