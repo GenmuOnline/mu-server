@@ -1390,7 +1390,6 @@ impl Simulation {
             self.send_facts(facts, None);
             if revealed {
                 self.publish_party_visibility(player);
-                self.restore_party_list(player);
             }
         }
     }
