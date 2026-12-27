@@ -90,6 +90,14 @@ impl Hunt {
         }
     }
 
+    pub(super) fn drop_party_opponent(&mut self, owner: PlayerId, combatants: &dyn crate::Combatants) {
+        if let Some(Quarry::Opponent(target)) = self.mind.target()
+            && combatants.same_party(owner, target.player)
+        {
+            self.mind.lose_target();
+        }
+    }
+
     pub(super) fn kind(&self) -> &MonsterKind {
         &self.kind
     }
