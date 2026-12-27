@@ -369,10 +369,8 @@ pub enum ConfigProblem {
     ListenBacklogTooLarge(u32),
     #[error("limits.connections is {0}: the profile supports at most {MAX_CONNECTIONS} connections")]
     TooManyConnections(usize),
-    #[error("presence.receipt_retention_floor_seconds is {0}: the maximum guaranteed floor is {maximum}", maximum = presence::MAX_RECEIPT_FLOOR_SECONDS)]
-    ReceiptFloorTooLong(u64),
-    #[error("presence.receipt_resend_seconds must be below presence.receipt_retention_floor_seconds")]
-    ReceiptResendTooLong,
+    #[error("{reason}")]
+    ReceiptBudget { line: usize, reason: String },
     #[error("vaults.extra_count is {0}: PostgreSQL supports positions only through {max}", max = i16::MAX)]
     TooManyVaults(u16),
     #[error("vaults.fee_module and vaults.withdrawal_fee_zen cannot both be set")]
@@ -418,6 +416,9 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
     let text = std::fs::read_to_string(path).map_err(|error| ConfigError::new(path, ConfigProblem::Read(error)))?;
     let mut config = parse(&text).map_err(|problem| match problem {
         ConfigProblem::Parse(error) => ConfigError::new(path, content::diagnostic_toml_in(&error, &text)),
+        ConfigProblem::ReceiptBudget { line, reason } => {
+            ConfigError(format!("{}:{line}: {reason}", content::diagnostic_path(path)))
+        }
         other => ConfigError::new(path, other),
     })?;
     config.config_file = Some(path.to_owned());
@@ -442,22 +443,16 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 }
 
 fn parse(text: &str) -> Result<Config, ConfigProblem> {
-    let config: Config = toml::from_str(text)?;
-    check(&config)?;
+    let mut config: Config = toml::from_str(text)?;
+    check(&mut config, text)?;
     Ok(config)
 }
 
-fn check(config: &Config) -> Result<(), ConfigProblem> {
+fn check(config: &mut Config, text: &str) -> Result<(), ConfigProblem> {
     check_world(&config.world)?;
     check_vaults(config)?;
     check_registry(&config.registry)?;
-    let receipt_floor = config.presence.receipt_retention_floor_seconds.get();
-    if receipt_floor > presence::MAX_RECEIPT_FLOOR_SECONDS {
-        return Err(ConfigProblem::ReceiptFloorTooLong(receipt_floor));
-    }
-    if config.presence.receipt_resend_seconds.get() >= receipt_floor {
-        return Err(ConfigProblem::ReceiptResendTooLong);
-    }
+    presence::check_receipts(config, text)?;
     config.client.check()?;
     config.login.check(config.client.text_encoding)?;
     if config.presence.duplicate_notice.trim().is_empty() {
@@ -719,6 +714,106 @@ mod tests {
         assert!(parse_example(&settings).is_err());
     }
 
+    fn receipt_example_lines() -> impl Iterator<Item = &'static str> {
+        EXAMPLE.lines().filter(|line| {
+            !line.trim_start_matches("# ").starts_with("receipt_") && !line.starts_with("saved_skill_diagnostic_rows")
+        })
+    }
+
+    fn receipt_file(floor: &str, resend: Option<&str>) -> Result<Config, ConfigError> {
+        let folder = crate::measurement::new_folder(&std::env::temp_dir(), "mu-receipt-config").expect("test folder");
+        let path = folder.join("world.toml");
+        let settings = receipt_example_lines().collect::<Vec<_>>().join("\n");
+        let line = resend.map_or_else(String::new, |seconds| format!("receipt_resend_seconds = {seconds}\n"));
+        let settings = settings.replace(
+            "[presence]",
+            &format!("[presence]\nreceipt_retention_floor_seconds = {floor}\n{line}"),
+        );
+        let settings = if cfg!(feature = "obfuscation") {
+            settings
+        } else {
+            settings.replace("obfuscation = true", "obfuscation = false")
+        };
+        std::fs::write(&path, settings).expect("write receipt settings");
+        let config = load(&path);
+        std::fs::remove_dir_all(folder).expect("remove receipt settings");
+        config
+    }
+
+    fn receipt_problem(floor: &str, resend: Option<&str>, key: &str, keys: &[&str]) {
+        let Err(error) = receipt_file(floor, resend) else {
+            panic!("loaded receipt floor {floor} with resend {resend:?}");
+        };
+        let message = error.to_string();
+        let section = receipt_example_lines()
+            .enumerate()
+            .find(|(_, line)| *line == "[presence]")
+            .expect("presence section")
+            .0;
+        let line = if key == "receipt_resend_seconds" {
+            section + 3
+        } else {
+            section + 2
+        };
+        assert!(message.contains(&format!("world.toml:{line}: ")), "{message}");
+        for full_key in keys {
+            assert!(message.contains(full_key), "{message}");
+        }
+    }
+
+    const FLOOR: &str = "presence.receipt_retention_floor_seconds";
+    const RESEND: &str = "presence.receipt_resend_seconds";
+    const ACQUIRE: &str = "database.acquire_seconds";
+
+    #[test]
+    fn a_resend_near_receipt_expiration_is_refused_at_its_declaration() {
+        receipt_problem(
+            "86400",
+            Some("86399"),
+            "receipt_resend_seconds",
+            &[FLOOR, RESEND, ACQUIRE],
+        );
+    }
+
+    #[test]
+    fn a_receipt_floor_shorter_than_a_write_is_refused_at_its_declaration() {
+        receipt_problem("2", Some("1"), "receipt_retention_floor_seconds", &[FLOOR, ACQUIRE]);
+    }
+
+    #[test]
+    fn a_shorter_floor_alone_names_the_inherited_resend_that_does_not_fit() {
+        receipt_problem(
+            "600",
+            None,
+            "receipt_retention_floor_seconds",
+            &[FLOOR, RESEND, ACQUIRE],
+        );
+    }
+
+    #[test]
+    fn the_location_of_an_unsupported_floor_survives_config_validation() {
+        receipt_problem("86401", None, "receipt_retention_floor_seconds", &[FLOOR]);
+    }
+
+    #[test]
+    fn the_default_receipt_budget_reserves_time_for_the_final_write() {
+        let config = receipt_file("86400", None).expect("the operational defaults are safe");
+        let limits = crate::presence::PresenceLimits::from(&config);
+        assert_eq!(limits.receipt_retention_floor.as_secs(), 86_400);
+        assert_eq!(limits.receipt_resend.as_secs(), 43_195);
+        assert_eq!(config.limits.saved_skill_diagnostic_rows.get(), 20);
+    }
+
+    #[test]
+    fn a_resend_and_its_database_timeout_can_use_exactly_half_the_floor() {
+        let config = receipt_file("600", Some("295")).expect("295 seconds plus 5 fits a 600-second floor");
+        assert_eq!(
+            crate::presence::PresenceLimits::from(&config).receipt_resend.as_secs(),
+            295
+        );
+        receipt_problem("600", Some("296"), "receipt_resend_seconds", &[FLOOR, RESEND, ACQUIRE]);
+    }
+
     #[test]
     fn accepts_receipt_windows_and_the_saved_skill_diagnostic_limit() {
         let text = EXAMPLE
@@ -727,7 +822,7 @@ mod tests {
                 "receipt_retention_floor_seconds = 600",
                 1,
             )
-            .replacen("receipt_resend_seconds = 43200", "receipt_resend_seconds = 240", 1)
+            .replacen("# receipt_resend_seconds = 43195", "receipt_resend_seconds = 240", 1)
             .replacen("saved_skill_diagnostic_rows = 20", "saved_skill_diagnostic_rows = 2", 1);
         let config = parse_example(&text).expect("a world may set shorter receipt windows and limit skill diagnostics");
         assert_eq!(config.presence.receipt_retention_floor_seconds.get(), 600);
