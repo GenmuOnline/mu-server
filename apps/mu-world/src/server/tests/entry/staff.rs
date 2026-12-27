@@ -709,3 +709,35 @@ async fn accepting_a_trade_after_the_inviter_hid_does_not_open_it(pool: PgPool) 
     stop(server, simulation).await;
     Ok(())
 }
+
+#[sqlx::test]
+async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start_staff_world(&pool).await?;
+    let mut staff = create_nearby(address, "Player", KNIGHT).await?;
+    set_knight_role(&pool, Some("game_master")).await?;
+    select_knight(&mut staff).await?;
+    let mut observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
+    let shown = appearance(&mut staff, "Second").await?;
+    let observer_key = [shown.as_bytes()[5] & 0x7f, shown.as_bytes()[6]];
+    appearance(&mut observer, "Knight").await?;
+    let (reply, sealed) = tokio::sync::oneshot::channel();
+    send(&mut staff, Packet::encrypted_short(0x36, &observer_key)?).await?;
+    receive_code(&mut observer, 0x36).await;
+    send(&mut observer, Packet::short(0x37, &[1])?).await;
+    receive_code(&mut staff, 0x37).await;
+    receive_code(&mut observer, 0x37).await;
+    simulation.handle.send(crate::world_thread::ToWorld::SealTrade(reply))?;
+    assert!(timeout(WAIT, sealed).await??);
+
+    command(&mut staff, KNIGHT, "/hide").await?;
+    expect_notice(&mut staff, "Your trade is being settled. Try again in a moment.").await?;
+    assert!(
+        timeout(Duration::from_millis(250), receive_code(&mut observer, 0x14))
+            .await
+            .is_err()
+    );
+
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}

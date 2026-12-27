@@ -341,6 +341,8 @@ pub enum ToWorld {
     },
     /// Starts a turn using elapsed time since the world's clock started.
     Time(Duration),
+    #[cfg(all(test, feature = "obfuscation"))]
+    SealTrade(oneshot::Sender<bool>),
     #[cfg(test)]
     Pause {
         reached: oneshot::Sender<()>,
@@ -358,6 +360,8 @@ impl ToWorld {
             Self::SetHidden { .. } => "set hidden",
             #[cfg(test)]
             Self::Pause { .. } => "test pause",
+            #[cfg(all(test, feature = "obfuscation"))]
+            Self::SealTrade(_) => "test seal trade",
             Self::StaffRoles(_) => "refresh staff roles",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
@@ -1345,6 +1349,15 @@ impl Simulation {
             ToWorld::CombatValues { player, reply } => {
                 let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
                 let _ = reply.send(combat.map(|combat| *combat.attributes()));
+            }
+            #[cfg(all(test, feature = "obfuscation"))]
+            ToWorld::SealTrade(reply) => {
+                let sealed = self
+                    .trade_reservations
+                    .values()
+                    .next()
+                    .is_some_and(|trade| trade.lease.seal());
+                let _ = reply.send(sealed);
             }
             #[cfg(test)]
             ToWorld::Pause { reached, resume } => {
