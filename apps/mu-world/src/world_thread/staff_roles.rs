@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use game::PlayerId;
 use runtime::Outbox;
-use storage::{AccountId, LockedSessionRole, WorldId};
+use storage::{AccountId, WorldId};
 use tokio::sync::oneshot;
 use tracing::info;
 
@@ -24,7 +24,7 @@ pub struct StaffChange {
     pub(crate) account: AccountId,
     pub(crate) marked: bool,
     pub(crate) deadline: tokio::time::Instant,
-    pub(crate) role: LockedSessionRole,
+    pub(crate) role: crate::presence::StaffRoleGuard,
 }
 
 impl WorldHandle {

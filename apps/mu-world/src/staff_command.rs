@@ -2,7 +2,7 @@ use game::PlayerId;
 use storage::{AccountId, CharacterRole, LockedSessionRole};
 use tracing::{info, warn};
 
-use crate::presence::PresenceSession;
+use crate::presence::{PresenceSession, StaffRoleGuard};
 use crate::world_thread::{ConnectionIdentity, VisibilityOutcome, WorldHandle};
 
 pub(crate) struct StaffCommand<'a> {
@@ -50,6 +50,7 @@ impl<'a> StaffCommand<'a> {
                 return reason;
             }
         };
+        let role = role.map(StaffRoleGuard::new);
         let deadline = presence.staff_role_deadline();
         let success = if hidden { "You are hidden." } else { "You are visible." };
         let applied = world

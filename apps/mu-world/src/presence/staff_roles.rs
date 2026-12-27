@@ -1,13 +1,35 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use storage::{AccountId, CharacterRole, SessionToken, StorageError};
+use storage::{AccountId, CharacterRole, LockedSessionRole, SessionToken, StorageError};
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::{Account, Link, OwnerState, Playing, Presence, WorldPresence, database_deadline};
 use crate::world_thread::{ConnectionIdentity, StaffChange};
+
+pub(crate) struct StaffRoleGuard {
+    role: Option<LockedSessionRole>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl StaffRoleGuard {
+    pub(crate) fn new(role: LockedSessionRole) -> Self {
+        Self {
+            role: Some(role),
+            runtime: tokio::runtime::Handle::current(),
+        }
+    }
+}
+
+impl Drop for StaffRoleGuard {
+    fn drop(&mut self) {
+        // A SQLx pooled connection must be returned from within a Tokio context.
+        let _runtime = self.runtime.enter();
+        drop(self.role.take());
+    }
+}
 
 impl Presence {
     pub(super) fn watch_staff_roles(&self) {
@@ -97,7 +119,7 @@ impl WorldPresence {
             world: self.world_id,
             marked,
             deadline,
-            role,
+            role: StaffRoleGuard::new(role),
         };
         let _ = self.world.apply_staff_role(staff).await;
         Ok(())

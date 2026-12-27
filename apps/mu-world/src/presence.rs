@@ -24,6 +24,7 @@ pub(crate) use vault::{VaultActionGuard, VaultPlayerUnavailable};
 mod schedule;
 pub(crate) mod shop;
 mod staff_roles;
+pub(crate) use staff_roles::StaffRoleGuard;
 mod stats;
 
 #[cfg(test)]
