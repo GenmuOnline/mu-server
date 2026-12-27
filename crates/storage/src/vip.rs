@@ -7,6 +7,9 @@ use crate::accounts::lock_account;
 use crate::error::classify;
 use crate::{AccountId, Database, StorageError, WorldId};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VipSchedule {
     Consecutive,
