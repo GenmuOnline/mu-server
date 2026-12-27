@@ -33,7 +33,15 @@ impl Simulation {
         generation: &mut Generation,
         rule: Arc<MonsterExperienceRule>,
     ) -> std::io::Result<Self> {
-        let mut dice = SystemDice::from_system()?;
+        Self::start_with_dice(config, generation, rule, SystemDice::from_system()?)
+    }
+
+    pub(super) fn start_with_dice(
+        config: &Config,
+        generation: &mut Generation,
+        rule: Arc<MonsterExperienceRule>,
+        mut dice: SystemDice,
+    ) -> std::io::Result<Self> {
         let world = populated_world(config, generation, &mut dice)?;
         let limits = WorldLimits {
             pending_messages_per_player: config.limits.pending_messages_per_player,

@@ -16,6 +16,7 @@ use crate::config::{self, Config};
 use crate::measurement::new_folder;
 use crate::monster_experience::tests::season_one;
 use crate::preparation::{PreparedWorld, Snapshot, death_script};
+use crate::server::tests::entry::wire::Wire;
 use crate::session::GameServices;
 use crate::simulation::Simulation;
 use crate::vault_fee::VaultFees;
@@ -380,106 +381,247 @@ fn limit_folder() -> Result<Folder, Box<dyn Error>> {
     let folder = Folder::new("mu-reload-combat-limits")?;
     let config = folder
         .read("world.toml")?
-        .replace("[world]", "[world]\ncontent_settings = 'settings.toml'");
-    let config = config
-        .replace("# receipt_resend_seconds = 43195", "receipt_resend_seconds = 43195")
-        .replace("receipt_resend_seconds = 43200", "receipt_resend_seconds = 43195");
+        .replace("[world]", "[world]\ncontent_settings = 'settings.toml'")
+        .replace("turn_milliseconds = 50", "turn_milliseconds = 600000")
+        .replace("renew_seconds = 10", "renew_seconds = 600")
+        .replace("close_after_seconds = 30", "close_after_seconds = 900")
+        .replace("takeover_seconds = 30", "takeover_seconds = 900");
     folder.write("world.toml", &config)?;
     folder.write("settings.toml", "[monsters]\nbirth_attempts = 100\n")?;
+    let wear = "generation/content/wear.toml";
+    folder.write(
+        wear,
+        &folder
+            .read(wear)?
+            .replace("periodic_interval = 10", "periodic_interval = 1"),
+    )?;
     Ok(folder)
 }
 
 struct LimitWorld {
     reloads: Reloads,
     simulation: Simulation,
-    config: Config,
-    generation: content::Generation,
+    server: crate::server::Server,
+    address: std::net::SocketAddr,
+    database: Database,
+    world: (storage::WorldId, storage::RunId),
 }
 
-fn start_limits(folder: &Folder) -> Result<LimitWorld, Box<dyn Error>> {
-    let config = folder.config()?;
+impl LimitWorld {
+    async fn stop(self) -> TestResult {
+        self.server.stop(Duration::from_secs(10)).await;
+        assert!(self.simulation.stop().await);
+        self.database.retire_world(self.world.0, self.world.1).await?;
+        Ok(())
+    }
+}
+
+async fn start_limits(folder: &Folder, pool: &sqlx::PgPool) -> Result<LimitWorld, Box<dyn Error>> {
+    use crate::registry::Presence;
+    use crate::server::{Server, tests::announced_world};
+    use crate::session::Services;
+    use tokio::sync::watch;
+
+    let mut config = folder.config()?;
     let PreparedWorld {
-        generation,
+        mut generation,
         startup,
         rules,
     } = PreparedWorld::of(&config)?;
-    let mut live_copy = generation.clone();
-    let simulation = Simulation::start(&config, &mut live_copy, rules.experience_rule())?;
-    let database = Database::connect_lazy("postgres://nobody@127.0.0.1:1/mu", (&config.database).into())?;
-    let game = GameServices::new(&config, &live_copy, database, simulation.handle.clone(), rules)?;
-    let reloads = Reloads::new(startup, game.published(), simulation.handle.clone());
+    config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    arrange_limit_births(&mut generation)?;
+    let mut dice = crate::dice::SystemDice::from_system()?;
+    dice.script([(2, 0), (1, 0), (2, 1), (1, 0)]);
+    let simulation = Simulation::start_with_dice(&config, &mut generation, rules.experience_rule(), dice)?;
+    let (database, run) = announced_world(pool, &config).await?;
+    crate::program::catalog::register(&database, generation.items()).await?;
+    let world = simulation.handle.clone();
+    let game = Arc::new(GameServices::new(
+        &config,
+        &generation,
+        database.clone(),
+        world.clone(),
+        rules,
+    )?);
+    let reloads = Reloads::new(startup, game.published(), world.clone());
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let services = Services::new(&config, registry, database.clone(), (world, run), game);
+    let server = Server::start(&config, services, runtime::Stats::default())?;
     Ok(LimitWorld {
         reloads,
         simulation,
-        config,
-        generation,
+        server,
+        address: config.client.listen,
+        database,
+        world: (storage::WorldId::new(config.world.id), run),
     })
 }
 
-fn observed_birth(config: &Config, generation: &mut content::Generation) -> Result<usize, Box<dyn Error>> {
-    use game::{Arrival, Cell, ClassKey, Direction, MapNumber, Spawn, SpawnFacing, Terrain};
+fn arrange_limit_births(generation: &mut content::Generation) -> TestResult {
+    use game::{Attribute, Cell, MapNumber, Spawn, SpawnFacing, Terrain};
 
     let number = MapNumber(0);
-    let blocked = Cell { x: 100, y: 100 };
-    let open = Cell { x: 101, y: 100 };
-    let mut terrain = Box::new([0; 65_536]);
+    let mut terrain: Box<[u8; 65_536]> = vec![0; 65_536]
+        .into_boxed_slice()
+        .try_into()
+        .map_err(|_| "invalid fixture terrain size")?;
     terrain[100 * 256 + 100] = 4;
-    let map = generation.maps.get_mut(&number).ok_or("no Lorencia")?;
-    map.terrain = Terrain::new(terrain);
+    generation.maps.get_mut(&number).ok_or("no Lorencia")?.terrain = Terrain::new(terrain);
     generation.npcs.clear();
-    let kind = crate::test_monsters::bull_fighter();
-    generation.spawns = vec![Spawn {
+    let kind = game::MonsterKind {
+        attribute: Attribute(0),
+        ..crate::test_monsters::bull_fighter()
+    };
+    let fixed = Cell { x: 104, y: 100 };
+    let area = Spawn {
         id: None,
         monster: kind.key.clone(),
         map: number,
-        start: blocked,
-        end: open,
+        start: Cell { x: 100, y: 100 },
+        end: Cell { x: 101, y: 100 },
         distance: 5,
         facing: SpawnFacing::from(0),
         count: std::num::NonZeroU16::MIN,
         life: None,
         respawn: None,
-    }];
-    generation.monsters = vec![kind];
-    let mut dice = crate::dice::SystemDice::from_system()?;
-    dice.script([(2, 0), (1, 0), (2, 1), (1, 0)]);
-    let mut world = crate::simulation::populated_world(config, generation, &mut dice)?;
-    let arrival = Arrival {
-        name: "Observer".into(),
-        class: ClassKey("dark_knight".into()),
-        map: number,
-        cell: open,
-        facing: Direction::South,
     };
-    let player = world
-        .enter(arrival, &mut Vec::new())
-        .map_err(|error| error.to_string())?;
-    Ok(world.monster_sightings(player).len())
+    generation.spawns = vec![
+        area.clone(),
+        Spawn {
+            start: fixed,
+            end: fixed,
+            ..area
+        },
+    ];
+    generation.monsters = vec![kind];
+    Ok(())
 }
 
-fn observed_limits(config: &Config, mut generation: content::Generation) -> Result<(usize, u8, u64), Box<dyn Error>> {
-    let mut durability = 22;
-    let mut ledger = crate::wear::Ledger::default();
-    let wear = &generation.wear.as_ref().ok_or("no wear rules")?.wear;
-    ledger.wear_periodically(wear, 7_u8, &mut durability);
-    let resend = crate::presence::PresenceLimits::from(config).receipt_resend.as_secs();
-    Ok((observed_birth(config, &mut generation)?, durability, resend))
+async fn setup_limit_character(world: &LimitWorld, pool: &sqlx::PgPool) -> Result<Wire, Box<dyn Error>> {
+    use crate::server::tests::entry::{credentials, login, receive, send};
+    use protocol::Packet;
+
+    let created = world
+        .database
+        .create_account("Player", credentials::PASSWORD_HASH, credentials::PERSONAL_CODE_HASH)
+        .await?;
+    assert!(matches!(created, storage::NewAccount::Created(_)));
+    let mut client = login(world.address, "Player", 1).await;
+    send(&mut client, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query(
+        "UPDATE characters SET level = 94, map_number = 0, position_x = 102, position_y = 100
+         WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 10, 'wizard_ring', 0, 22 FROM characters WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await?;
+    Ok(client)
 }
 
-#[tokio::test]
-async fn each_combat_limit_edit_is_reported_and_takes_effect_after_restart() -> TestResult {
+async fn observe_limit_wear(world: &LimitWorld) -> Result<u8, Box<dyn Error>> {
+    use crate::world_thread::ToWorld;
+    use game::{Cell, MapNumber};
+
+    let handle = &world.simulation.handle;
+    handle.send(ToWorld::Time(Duration::from_secs(2)))?;
+    timeout(
+        Duration::from_secs(10),
+        handle.validate_arrival(MapNumber(0), Cell { x: 102, y: 100 }),
+    )
+    .await???;
+    let inventory = world.server.presence.active_inventory_for_test().await;
+    let state = inventory.state.lock().map_err(|_| "the live gear lock is poisoned")?;
+    let ring = state.slots.get(&10).ok_or("expected an equipped ring")?;
+    Ok(ring.instance.durability)
+}
+
+async fn observe_limit_resend(world: &LimitWorld, pool: &sqlx::PgPool) -> Result<(i64, i64), Box<dyn Error>> {
+    let death = world.server.presence.active_death_for_test().await;
+    death.die_for_test();
+    death.retry_charge_sent_ago_for_test(Duration::from_secs(241)).await;
+    let debits = sqlx::query_scalar("SELECT last_value FROM combat_limit_debits")
+        .fetch_one(pool)
+        .await?;
+    let zen = sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await?;
+    Ok((debits, zen))
+}
+
+async fn observe_limits(
+    world: &LimitWorld,
+    pool: &sqlx::PgPool,
+    mut client: Wire,
+    expected: (&[u8], u8, (i64, i64)),
+) -> TestResult {
+    use crate::server::tests::entry::{receive, reentry::select_knight};
+    use protocol::profiles::custom_1_02_09::game::NpcsAppear;
+
+    sqlx::raw_sql(
+        "UPDATE characters SET zen = 10000 WHERE name = 'Knight';
+         UPDATE items SET durability = 22 WHERE definition = 'wizard_ring';
+         ALTER SEQUENCE combat_limit_debits RESTART;",
+    )
+    .execute(pool)
+    .await?;
+    select_knight(&mut client).await?;
+    let visible = NpcsAppear::read(&receive(&mut client).await)?.ok_or("expected the monster view")?;
+    let cells: Vec<u8> = visible.npcs.iter().map(|monster| monster.x).collect();
+    assert_eq!(cells, expected.0);
+    assert_eq!(observe_limit_wear(world).await?, expected.1, "live ring durability");
+    assert_eq!(
+        observe_limit_resend(world, pool).await?,
+        expected.2,
+        "death debits and carried Zen"
+    );
+    drop(client);
+    Ok(())
+}
+
+async fn refuse_first_limit_debit(pool: &sqlx::PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "CREATE SEQUENCE combat_limit_debits;
+         CREATE FUNCTION refuse_first_limit_debit() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN IF nextval('combat_limit_debits') = 1 THEN RAISE EXCEPTION 'first debit failed'; END IF;
+              RETURN NEW; END $$;
+         CREATE TRIGGER refuse_first_limit_debit BEFORE UPDATE OF zen ON characters
+           FOR EACH ROW WHEN (NEW.zen < OLD.zen) EXECUTE FUNCTION refuse_first_limit_debit();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn each_combat_limit_edit_is_reported_and_takes_effect_after_restart(pool: sqlx::PgPool) -> TestResult {
     let folder = limit_folder()?;
-    let LimitWorld {
-        mut reloads,
-        simulation: running,
-        config,
-        generation,
-    } = start_limits(&folder)?;
-    assert_eq!(observed_limits(&config, generation)?, (1, 22, 43_195));
+    change_limit(
+        &folder,
+        (
+            "world.toml",
+            "# receipt_resend_seconds = 43195",
+            "receipt_resend_seconds = 43195",
+            "presence",
+        ),
+    )?;
+    let mut running = start_limits(&folder, &pool).await?;
+    let client = setup_limit_character(&running, &pool).await?;
+    refuse_first_limit_debit(&pool).await?;
+    observe_limits(&running, &pool, client, (&[101, 104], 22, (2, 9_900))).await?;
     for edit @ (file, _, _, section) in LIMIT_EDITS {
         let before = change_limit(&folder, edit)?;
-        assert_eq!(reloads.request(), None);
-        let answer = timeout(Duration::from_secs(30), reloads.answer()).await?;
+        assert_eq!(running.reloads.request(), None);
+        let answer = timeout(Duration::from_secs(30), running.reloads.answer()).await?;
         assert_eq!(answer, format!("{}\nrestart to apply: {section}", report::UNCHANGED));
         folder.write(file, &before)?;
     }
@@ -487,15 +629,25 @@ async fn each_combat_limit_edit_is_reported_and_takes_effect_after_restart() -> 
     for edit in LIMIT_EDITS {
         change_limit(&folder, edit)?;
     }
-    assert!(running.stop().await);
-    let LimitWorld {
-        simulation: restarted,
-        config,
-        generation,
-        ..
-    } = start_limits(&folder)?;
+    running.stop().await?;
+    let restarted = start_limits(&folder, &pool).await?;
+    let client = crate::server::tests::entry::login(restarted.address, "Player", 1).await;
+    observe_limits(&restarted, &pool, client, (&[104], 21, (1, 10_000))).await?;
+    restarted.stop().await
+}
 
-    assert_eq!(observed_limits(&config, generation)?, (0, 21, 240));
-    assert!(restarted.stop().await);
-    Ok(())
+#[sqlx::test]
+async fn changing_the_database_timeout_with_an_implicit_resend_reports_only_database(pool: sqlx::PgPool) -> TestResult {
+    let folder = limit_folder()?;
+    let mut running = start_limits(&folder, &pool).await?;
+    change_limit(
+        &folder,
+        ("world.toml", "acquire_seconds = 5", "acquire_seconds = 6", "database"),
+    )?;
+
+    assert_eq!(running.reloads.request(), None);
+    let answer = timeout(Duration::from_secs(30), running.reloads.answer()).await?;
+
+    assert_eq!(answer, format!("{}\nrestart to apply: database", report::UNCHANGED));
+    running.stop().await
 }

@@ -720,15 +720,15 @@ mod tests {
         })
     }
 
-    fn receipt_file(floor: &str, resend: Option<&str>) -> Result<Config, ConfigError> {
+    fn receipt_file(floor: Option<&str>, resend: Option<&str>) -> Result<Config, ConfigError> {
         let folder = crate::measurement::new_folder(&std::env::temp_dir(), "mu-receipt-config").expect("test folder");
         let path = folder.join("world.toml");
         let settings = receipt_example_lines().collect::<Vec<_>>().join("\n");
-        let line = resend.map_or_else(String::new, |seconds| format!("receipt_resend_seconds = {seconds}\n"));
-        let settings = settings.replace(
-            "[presence]",
-            &format!("[presence]\nreceipt_retention_floor_seconds = {floor}\n{line}"),
-        );
+        let floor = floor.map_or_else(String::new, |seconds| {
+            format!("receipt_retention_floor_seconds = {seconds}\n")
+        });
+        let resend = resend.map_or_else(String::new, |seconds| format!("receipt_resend_seconds = {seconds}\n"));
+        let settings = settings.replace("[presence]", &format!("[presence]\n{floor}{resend}"));
         let settings = if cfg!(feature = "obfuscation") {
             settings
         } else {
@@ -741,7 +741,7 @@ mod tests {
     }
 
     fn receipt_problem(floor: &str, resend: Option<&str>, key: &str, keys: &[&str]) {
-        let Err(error) = receipt_file(floor, resend) else {
+        let Err(error) = receipt_file(Some(floor), resend) else {
             panic!("loaded receipt floor {floor} with resend {resend:?}");
         };
         let message = error.to_string();
@@ -797,7 +797,7 @@ mod tests {
 
     #[test]
     fn the_default_receipt_budget_reserves_time_for_the_final_write() {
-        let config = receipt_file("86400", None).expect("the operational defaults are safe");
+        let config = receipt_file(None, None).expect("the operational defaults are safe");
         let limits = crate::presence::PresenceLimits::from(&config);
         assert_eq!(limits.receipt_retention_floor.as_secs(), 86_400);
         assert_eq!(limits.receipt_resend.as_secs(), 43_195);
@@ -806,7 +806,7 @@ mod tests {
 
     #[test]
     fn a_resend_and_its_database_timeout_can_use_exactly_half_the_floor() {
-        let config = receipt_file("600", Some("295")).expect("295 seconds plus 5 fits a 600-second floor");
+        let config = receipt_file(Some("600"), Some("295")).expect("295 seconds plus 5 fits a 600-second floor");
         assert_eq!(
             crate::presence::PresenceLimits::from(&config).receipt_resend.as_secs(),
             295
