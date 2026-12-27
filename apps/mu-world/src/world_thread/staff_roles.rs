@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use game::PlayerId;
 use protocol::profiles::custom_1_02_09::game::Notice;
@@ -29,10 +30,13 @@ pub struct StaffChange {
 }
 
 impl WorldHandle {
-    pub(crate) async fn marked_staff(&self) -> Result<BTreeSet<PlayerId>, WorldGone> {
+    pub(crate) async fn marked_staff(&self, timeout: Duration) -> Result<BTreeSet<PlayerId>, WorldGone> {
         let (reply, result) = oneshot::channel();
         self.send(ToWorld::StaffRoles(StaffRequest::Marked(reply)))?;
-        result.await.map_err(|_| WorldGone)
+        tokio::time::timeout(timeout, result)
+            .await
+            .map_err(|_| WorldGone)?
+            .map_err(|_| WorldGone)
     }
 
     pub(crate) async fn apply_staff_role(&self, staff: StaffChange) -> Result<(), WorldGone> {

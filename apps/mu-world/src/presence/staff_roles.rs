@@ -7,7 +7,15 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::{Account, Link, OwnerState, Playing, Presence, WorldPresence, database_deadline};
-use crate::world_thread::{ConnectionIdentity, StaffChange};
+use crate::world_thread::{ConnectionIdentity, StaffChange, WorldGone};
+
+#[derive(Debug, thiserror::Error)]
+enum RefreshError {
+    #[error(transparent)]
+    Database(#[from] StorageError),
+    #[error("the world did not answer the staff role check")]
+    World(#[from] WorldGone),
+}
 
 pub(crate) struct StaffRoleGuard {
     role: Option<LockedSessionRole>,
@@ -67,13 +75,11 @@ async fn watch(world: Weak<WorldPresence>, shutdown: CancellationToken, every: D
 }
 
 impl WorldPresence {
-    async fn refresh_staff_roles(&self) -> Result<(), StorageError> {
+    async fn refresh_staff_roles(&self) -> Result<(), RefreshError> {
         if *self.world.subscribe_player_count().borrow() == 0 {
             return Ok(());
         }
-        let Ok(marked) = self.world.marked_staff().await else {
-            return Ok(());
-        };
+        let marked = self.world.marked_staff(self.limits.database_timeout).await?;
         let granted = database_deadline(
             self.limits.database_timeout,
             "discover character staff roles",
@@ -85,10 +91,11 @@ impl WorldPresence {
             let Some((token, link, actor)) = connected_character(&account) else {
                 continue;
             };
-            if !marked.contains(&actor.player) && !granted.contains(&account.id) {
+            let shows_mark = marked.contains(&actor.player);
+            if shows_mark == granted.contains(&account.id) {
                 continue;
             }
-            if let Err(error) = self.refresh_role(account.id, token, &link, actor).await {
+            if let Err(error) = self.refresh_role((account.id, token), &link, actor, shows_mark).await {
                 failure = Err(error);
             }
         }
@@ -97,11 +104,11 @@ impl WorldPresence {
 
     async fn refresh_role(
         &self,
-        account: AccountId,
-        token: SessionToken,
+        (account, token): (AccountId, SessionToken),
         link: &Link,
         actor: ConnectionIdentity,
-    ) -> Result<(), StorageError> {
+        shows_mark: bool,
+    ) -> Result<(), RefreshError> {
         let Some(role) = database_deadline(
             self.limits.database_timeout,
             "lock character staff role",
@@ -116,6 +123,9 @@ impl WorldPresence {
             role.role(),
             Some(CharacterRole::GameMaster | CharacterRole::Administrator)
         );
+        if marked == shows_mark {
+            return Ok(());
+        }
         let deadline = Instant::now() + self.limits.database_timeout;
         let staff = StaffChange {
             actor,
@@ -126,7 +136,7 @@ impl WorldPresence {
             deadline,
             role: StaffRoleGuard::new(role),
         };
-        let _ = self.world.apply_staff_role(staff).await;
+        self.world.apply_staff_role(staff).await?;
         Ok(())
     }
 }
