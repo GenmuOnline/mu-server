@@ -15,7 +15,7 @@ use super::wire::Wire;
 use super::{
     Presence, Server, Simulation, WAIT, example, login, receive, send, start_with_admission, start_with_config,
 };
-use crate::config::MoveConfig;
+use crate::config::{Config, MoveConfig};
 
 const GM_REQUIRED: &str = "GM mode and the player.move permission are required.";
 const KNIGHT_SENDER: &[u8; 10] = b"Knight\0\0\0\0";
@@ -397,7 +397,7 @@ async fn a_sibling_cannot_enable_staff_moves(pool: PgPool) -> TestResult<()> {
 
 #[sqlx::test]
 async fn a_pending_role_revocation_refuses_a_staff_relocation(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address) = start_moves(&pool).await?;
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
     let (mut staff, mut target, staff_character) = enter_staff_pair(&pool, address).await?;
 
     let mut revocation = pool.begin().await?;
@@ -422,7 +422,7 @@ async fn a_pending_role_revocation_refuses_a_staff_relocation(pool: PgPool) -> T
 
 #[sqlx::test]
 async fn staff_relocation_finishes_before_a_waiting_role_revocation(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address) = start_moves(&pool).await?;
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
     let (mut staff, mut target, staff_character) = enter_staff_pair(&pool, address).await?;
     let (paused, resume) = simulation.handle.pause_next_relocation();
     command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
@@ -492,7 +492,21 @@ async fn start_moves_with_admission(
     pool: &PgPool,
     registry: watch::Sender<Presence>,
 ) -> TestResult<(Server, Simulation, SocketAddr)> {
+    start_moves_with_config(pool, registry, example()?).await
+}
+
+async fn start_revocation_race(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr)> {
     let mut config = example()?;
+    // The relocation can pause while the test observes the database lock.
+    config.database.acquire_seconds = (3 * WAIT.as_secs()).try_into()?;
+    start_moves_with_config(pool, open_registry(), config).await
+}
+
+async fn start_moves_with_config(
+    pool: &PgPool,
+    registry: watch::Sender<Presence>,
+    mut config: Config,
+) -> TestResult<(Server, Simulation, SocketAddr)> {
     super::delay_resource_updates(&mut config);
     config.client.text_encoding = TextEncoding::Utf8;
     config.world.max_players = 2.try_into()?;
