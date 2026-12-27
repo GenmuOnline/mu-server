@@ -24,6 +24,7 @@ fn season_one_carries_the_original_wear_and_repair_numbers() {
         [564, 780, 1_050, 69, 564]
     );
     assert_eq!((wear.periodic_interval.get(), wear.shield_factor), (10, 5));
+    assert_eq!(wear.periodic_points, 1);
     assert_eq!(wear.armor_factors.len(), 4);
     assert_eq!(wear.companion_wear[3].divisors.map(|divisor| divisor.get()), [20, 10]);
     assert_eq!(wear.transformation_wear.divisors.map(|divisor| divisor.get()), [50, 1]);
