@@ -1,6 +1,6 @@
 //! The arrow or bolt that a ranged attack or skill spends before it has any effect.
 
-use game::MonsterTarget;
+use game::Target;
 use game::ammunition::{NoAmmunition, Shot, Weapon, plan_shot};
 use runtime::Outbox;
 use storage::{InventoryOperation, SessionToken};
@@ -53,7 +53,8 @@ impl PresenceSession {
         &self,
         index: u16,
         target: u16,
-        swing: impl FnOnce(Option<MonsterTarget>, Option<EquipmentChange>) -> T + Send + 'static,
+        swing: impl FnOnce(Option<Target>, Option<EquipmentChange>, Option<oneshot::Sender<()>>) -> T + Send + 'static,
+        loose: impl FnOnce(Option<EquipmentChange>) -> T + Send + 'static,
     ) -> Option<T> {
         let wait = self.presence.0.limits.database_timeout;
         let session = tokio::time::timeout(wait, self.link.playing.clone().lock_owned())
@@ -66,18 +67,24 @@ impl PresenceSession {
             let Some(Playing::Active(played)) = session.as_ref() else {
                 return None;
             };
-            let aimed = aim(&*played.inventory.state.lock().ok()?);
-            match aimed {
-                Aim::Melee => Some(swing(None, None)),
-                Aim::Held => None,
-                Aim::Ranged(unit) => {
-                    // Asked before the spend: only a living monster on screen is worth an arrow.
-                    let sighted = presence.sight(played, target).await?;
-                    let spend = presence.load_shot(played, token, index, &unit).await;
-                    let swing = move |emptied| swing(Some(sighted), emptied);
-                    settle_shot(spend, played, &unit, &outbox, swing)
-                }
+            let unit = match aim(&*played.inventory.state.lock().ok()?) {
+                Aim::Melee => return Some(swing(None, None, None)),
+                Aim::Held => return None,
+                Aim::Ranged(unit) => unit,
+            };
+            let sighted = presence.sight(played, target).await?;
+            if matches!(sighted, Target::Monster(_)) {
+                let spend = presence.load_shot(played, token, index, &unit).await;
+                let fire = move |emptied| swing(Some(sighted), emptied, None);
+                return settle_shot(spend, played, &unit, &outbox, fire);
             }
+            let (held, accepted) = oneshot::channel();
+            let sent = swing(Some(sighted), None, Some(held));
+            if !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
+                return Some(sent);
+            }
+            let spend = presence.load_shot(played, token, index, &unit).await;
+            settle_shot(spend, played, &unit, &outbox, loose)
         });
         task?.await.ok()?
     }
@@ -177,7 +184,7 @@ fn unit_packet_for_shot(unit: &Unit) -> Option<Vec<protocol::Packet>> {
 }
 
 impl Presence {
-    async fn sight(&self, played: &Played, number: u16) -> Option<MonsterTarget> {
+    async fn sight(&self, played: &Played, number: u16) -> Option<Target> {
         let asked = self.0.world.sight(played.player, number);
         tokio::time::timeout(self.0.limits.database_timeout, asked).await.ok()?
     }

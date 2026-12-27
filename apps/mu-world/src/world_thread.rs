@@ -40,6 +40,7 @@ mod summons;
 mod teleport;
 mod trade;
 mod trade_offers;
+mod versus;
 pub(crate) mod wear;
 pub use crate::combat::PlayerCombat;
 pub use crate::death::{DeathCause, DeathHandle};
@@ -1615,6 +1616,7 @@ impl Simulation {
     /// The target is bound on arrival, before the turns that may replace the monster.
     fn queue_attack(&mut self, mut request: AttackRequest) {
         let mut swing = Swing::admit(&self.world, &request);
+        swing.hold = request.hold.take();
         if let Some(change) = request.emptied.take()
             && let Some((armed, revision)) = self.empty_hand(request.player, change)
         {
@@ -1939,12 +1941,16 @@ impl Simulation {
         self.recover_players();
         self.respawn_due();
         self.wear_due_gear();
+        self.world
+            .release_unavailable_summon_targets(&versus::Fighters::new(&self.clients, self.parties.as_ref()));
         let mut facts = Vec::new();
         let mut lost_npcs = Vec::new();
         self.world.advance(self.now, &mut self.dice, &mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
         let summon_blows = summons::blows_in(&facts);
+        let summon_player_blows = summons::player_blows_in(&facts);
         self.land_monster_blows(facts);
+        self.land_summon_player_blows(summon_player_blows);
         // After the monsters, so that a fallen owner's summon lands nothing.
         let felled = self.land_summon_blows(summon_blows);
         let moved = self.play_movements(felled, &mut lost_npcs);
@@ -1994,16 +2000,12 @@ impl Simulation {
         let mut purse: Option<(PlayerId, Vitals)> = None;
         for (player, movement) in shares {
             moved.paid.extend(purse.take_if(|(owner, _)| *owner != player));
-            if let Movement::Cast(queued) = &movement
-                && self.is_aid(queued)
-            {
-                // A support tells and changes values at once, after what is queued and paid so far.
+            if self.settles_between_movements(&movement) {
                 drop(deliveries);
                 moved.paid.extend(purse.take());
                 self.keep_payments(std::mem::take(&mut moved.paid));
-                let (facts, paid) = self.cast_aid(player, queued);
+                self.settle_movement(player, movement, &mut moved);
                 deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
-                tell(&mut deliveries, &self.world, facts, (player, paid, false));
                 continue;
             }
             let mut facts = Vec::new();
@@ -2015,6 +2017,7 @@ impl Simulation {
                 now: self.now,
                 combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
                 dice: &mut self.dice,
+                combatants: &versus::Fighters::new(&self.clients, self.parties.as_ref()),
                 attacks: &mut self.attacks,
                 struck: &mut struck,
                 purse: purse.map(|(_, left)| left),
@@ -2027,11 +2030,37 @@ impl Simulation {
             moved.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
             moved.expired.extend(experience::expired_in(&facts));
             collect_npc_losses(&facts, lost_npcs);
-            tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
+            if facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { .. })) {
+                drop(deliveries);
+                self.keep_payments(std::mem::take(&mut moved.paid));
+                self.tell_player_battle(facts, (player, paid, cost_first));
+                deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
+            } else {
+                tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
+            }
             purse = paid.map(|left| (player, left)).or(purse);
         }
         moved.paid.extend(purse);
         moved
+    }
+
+    fn settles_between_movements(&self, movement: &Movement) -> bool {
+        match movement {
+            Movement::Cast(queued) => self.is_aid(queued),
+            Movement::Area(queued) => queued.needs_live_settlement(),
+            _ => false,
+        }
+    }
+
+    fn settle_movement(&mut self, player: PlayerId, movement: Movement, moved: &mut Moved) {
+        match movement {
+            Movement::Cast(queued) => {
+                let (facts, paid) = self.cast_aid(player, &queued);
+                self.tell_movement_facts(facts, (player, paid, false));
+            }
+            Movement::Area(queued) => self.land_player_area(player, queued, moved),
+            _ => {}
+        }
     }
 
     fn keep_payments(&mut self, paid: Vec<(PlayerId, Vitals)>) {

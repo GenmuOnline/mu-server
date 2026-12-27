@@ -67,6 +67,7 @@ pub(crate) fn packets(
         | Fact::MonstersAppeared { .. }
         | Fact::MonsterKilled(_)
         | Fact::MonsterStrike { .. }
+        | Fact::PlayerBlow { .. }
         | Fact::MonsterDied { .. }
         | Fact::MonstersDisappeared { .. }
         | Fact::MonsterWalking { .. }
@@ -74,6 +75,7 @@ pub(crate) fn packets(
         | Fact::ExperienceExpired(_)
         | Fact::LeveledUp { .. }
         | Fact::SummonLife { .. }
+        | Fact::SummonPlayerStrike { .. }
         | Fact::SummonStrike { .. } => Vec::new(),
         Fact::ExperienceGained { .. } => experience_packets(&fact),
         Fact::SkillCast { .. } => cast_packets(&fact, skills, appearance, world),

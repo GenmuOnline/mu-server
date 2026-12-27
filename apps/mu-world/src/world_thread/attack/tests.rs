@@ -231,6 +231,7 @@ impl Duel {
             facing: Direction::South,
             received: self.attacks.epoch + Duration::from_millis(milliseconds),
             aimed: None,
+            hold: None,
             emptied: None,
         };
         Swing::admit(&self.world, &request)
@@ -274,6 +275,7 @@ impl Duel {
             now: Duration::from_secs(20),
             combat,
             dice: &mut dice,
+            combatants: &(),
             attacks: &mut self.attacks,
             struck: &mut struck,
             purse: None,
@@ -456,6 +458,69 @@ fn a_request_admitted_before_a_death_never_hits_the_reborn_monster() {
     let facts = duel.resolve(queued, Some(&combat(knight())), Scripted::new([]));
 
     assert_eq!(facts, []);
+}
+
+const OPPONENT: u16 = 4800;
+
+fn add_opponent(duel: &mut Duel) -> PlayerId {
+    duel.world
+        .enter_indexed(
+            Arrival {
+                name: "Opponent".into(),
+                class: ClassKey("dark_knight".into()),
+                map: MAP,
+                cell: cell(99, 100),
+                facing: Direction::North,
+            },
+            OPPONENT,
+            &mut Vec::new(),
+        )
+        .expect("the opponent enters")
+}
+
+#[test]
+fn a_request_binds_the_player_in_view_before_it_waits() {
+    let mut duel = duel();
+    add_opponent(&mut duel);
+
+    assert!(duel.admit(OPPONENT).target.is_some());
+}
+
+#[test]
+fn a_request_names_the_same_player_life_during_a_disconnect() {
+    let mut duel = duel();
+    let opponent = add_opponent(&mut duel);
+    let initial = duel.admit(OPPONENT).target.expect("bind the live target");
+
+    duel.world.set_connected(opponent, false);
+
+    assert_eq!(duel.admit(OPPONENT).target, Some(initial));
+}
+
+#[test]
+fn a_request_names_a_different_player_life_after_death() {
+    let mut duel = duel();
+    let opponent = add_opponent(&mut duel);
+    let initial = duel.admit(OPPONENT).target.expect("bind the live target");
+
+    duel.world.set_fallen(opponent, true);
+    assert_eq!(duel.admit(OPPONENT).target, None);
+    duel.world.set_fallen(opponent, false);
+
+    let revived = duel.admit(OPPONENT).target.expect("bind the revived target");
+    assert_ne!(revived, initial);
+}
+
+#[test]
+fn a_request_shows_the_swing_when_pvp_is_disabled() {
+    let mut duel = duel();
+    add_opponent(&mut duel);
+    let queued = duel.admit(OPPONENT);
+
+    let facts = duel.resolve(queued, Some(&combat(knight())), Scripted::new([]));
+
+    assert!(facts.contains(&duel.swung()));
+    assert!(facts.iter().all(|fact| matches!(fact, Fact::Attacked { .. })));
 }
 
 #[test]
@@ -807,7 +872,8 @@ fn a_life_that_ended_while_the_arrow_was_paid_is_not_replaced_by_the_next() {
         action: ACTION,
         facing: Direction::South,
         received: duel.attacks.epoch,
-        aimed,
+        aimed: aimed.map(game::Target::Monster),
+        hold: None,
         emptied: None,
     };
     let swing = Swing::admit(&duel.world, &request);

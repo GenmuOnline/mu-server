@@ -14,7 +14,10 @@ use crate::engagement::{
 };
 use crate::monster::behavior::{Draw, Idle, wander};
 use crate::path::SafeGround;
-use crate::{Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, path, resolve_monster_hit};
+use crate::{
+    Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, PlayerCombatTarget, path,
+    resolve_monster_hit,
+};
 
 /// Messages a monster can hold while their delay runs, as many as the original's object queue.
 const PENDING_MESSAGES: usize = 10;
@@ -81,6 +84,20 @@ impl Hunt {
         self.mind.take(quarry);
     }
 
+    pub(super) fn drop_opponent(&mut self, target: PlayerCombatTarget) {
+        if self.mind.target() == Some(Quarry::Opponent(target)) {
+            self.mind.lose_target();
+        }
+    }
+
+    pub(super) fn drop_unavailable_opponent(&mut self, owner: PlayerId, combatants: &dyn crate::Combatants) {
+        if let Some(Quarry::Opponent(target)) = self.mind.target()
+            && (combatants.same_party(owner, target.player) || combatants.defense(target.player).is_none())
+        {
+            self.mind.lose_target();
+        }
+    }
+
     pub(super) fn kind(&self) -> &MonsterKind {
         &self.kind
     }
@@ -115,8 +132,10 @@ impl World {
         if let Some(player) = self.player_mut(player) {
             player.fallen = fallen;
             if fallen {
+                player.life = player.life.wrapping_add(1);
                 player.area = None;
                 player.held = None;
+                player.held_swing = None;
                 player.buffs = Buffs::default();
                 player.departures = player.departures.wrapping_add(1);
             }
@@ -262,6 +281,7 @@ impl Map {
         };
         let fled = match quarry {
             Quarry::Player(player) => monster.hunt.refuge.fled(player, self.in_safety(player)),
+            Quarry::Opponent(target) => !self.owner_can_pursue_opponent(key, target.player),
             Quarry::Monster(_) => false,
         };
         if fled {
@@ -270,6 +290,15 @@ impl Map {
         } else if self.heads_into_safety(key, &monster.routine) {
             self.halt(key, monster, facts);
         }
+    }
+
+    fn owner_can_pursue_opponent(&self, key: u16, target: PlayerId) -> bool {
+        let Some(owner) = self.summons.get(&key).and_then(|&owner| self.players.get(owner)) else {
+            return false;
+        };
+        owner.view.contains(Subject::Player(target))
+            && !self.in_safety(target)
+            && !self.rules.terrain.is_safe(owner.cell)
     }
 
     fn in_safety(&self, player: PlayerId) -> bool {
@@ -348,6 +377,7 @@ impl Map {
         }
         match victim {
             Quarry::Player(player) => turn.facts.push(Fact::MonsterStrike { monster: id, player }),
+            Quarry::Opponent(target) => turn.facts.push(Fact::SummonPlayerStrike { summon: id, target }),
             Quarry::Monster(victim) => turn.clashes.push((id, victim)),
         }
     }
@@ -480,6 +510,15 @@ impl Map {
     fn candidate(&self, quarry: Quarry) -> Option<Candidate> {
         match quarry {
             Quarry::Player(player) => self.player_candidate(player),
+            Quarry::Opponent(target) => {
+                let player = self.players.get(target.player)?;
+                if player.life != target.life {
+                    return None;
+                }
+                let mut candidate = self.player_candidate(target.player)?;
+                candidate.quarry = quarry;
+                Some(candidate)
+            }
             // Dead monsters are off the map.
             Quarry::Monster(id) => {
                 let found = self.monsters.values().find(|monster| monster.monster == id);

@@ -311,6 +311,7 @@ impl Arena {
             facing: Direction::East,
             received: Instant::now(),
             aimed: None,
+            hold: None,
             emptied: None,
         };
         let swing = Swing::admit(&self.sim.world, &request);

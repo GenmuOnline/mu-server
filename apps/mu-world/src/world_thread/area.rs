@@ -4,17 +4,13 @@ use std::time::Instant;
 
 use game::recovery::Vitals;
 use game::skills::SkillKey;
-use game::{
-    AreaBlow, AreaCast, AreaList, AreaOutcome, AttackJudges, Caster, Cell, Fact, MonsterTarget, PlayerId, World,
-};
+use game::{AreaBlow, AreaCast, AreaList, AreaOutcome, AttackJudges, Caster, Cell, Fact, PlayerId, Target, World};
 use tokio::sync::oneshot;
 
 use super::arming::{Arming, unless_held, wears_a_bow};
 use super::attack::{Actor, Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
-
-/// A number that names no monster, so a stale entry keeps its place in the list.
-const NOBODY: u16 = u16::MAX;
+use super::{Moved, Simulation, experience, versus::Fighters};
 
 /// What the client asks of an area skill.
 pub enum AreaOrder {
@@ -39,11 +35,11 @@ pub struct AreaRequest {
     pub received: Instant,
 }
 
-/// A request waiting for its turn, its listed numbers already bound to the monster lives they named.
+/// A request waiting for its turn, with each listed number already bound to a life.
 pub(super) struct QueuedArea {
     order: AreaOrder,
     arming: Arming,
-    listed: Vec<Option<MonsterTarget>>,
+    listed: Vec<Option<Target>>,
     pub(super) received: Instant,
 }
 
@@ -52,12 +48,18 @@ impl QueuedArea {
         matches!(self.order, AreaOrder::Hits { .. })
     }
 
+    pub(super) fn needs_live_settlement(&self) -> bool {
+        self.listed
+            .iter()
+            .any(|target| matches!(target, Some(Target::Player(_))))
+    }
+
     pub(super) fn admit(world: &World, request: AreaRequest) -> Self {
         let listed = match &request.order {
             AreaOrder::Announce { .. } => Vec::new(),
             AreaOrder::Hits { targets, .. } => targets
                 .iter()
-                .map(|&number| world.monster_at(request.player, number))
+                .map(|&number| world.target_at(request.player, number))
                 .collect(),
         };
         Self {
@@ -102,18 +104,14 @@ pub(super) fn resolve(world: &mut World, mut actor: Actor<'_>, queued: QueuedAre
             *actor.paid = Some(paid(&outcome, caster.vitals));
             outcome.blows
         }
-        AreaOrder::Hits {
-            skill: Some(skill),
-            targets,
-        } => {
-            let targets = still_named(world, actor.player, &targets, &queued.listed);
+        AreaOrder::Hits { skill: Some(skill), .. } => {
             let list = AreaList {
                 player: actor.player,
                 skill: &skill,
-                targets: &targets,
+                targets: &queued.listed,
                 now: actor.now,
             };
-            let result = world.area_hits(list, &caster, actor.dice, facts);
+            let result = world.area_hits(list, &caster, (actor.dice, actor.combatants), facts);
             result.inspect_err(report).unwrap_or_default()
         }
         AreaOrder::Announce { skill: None, .. } | AreaOrder::Hits { skill: None, .. } => return,
@@ -133,6 +131,7 @@ fn announce(
     let worn = actor.combat?.attributes().attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, received);
     let judges = AttackJudges {
+        combatants: actor.combatants,
         dice: &mut *actor.dice,
         pace: &mut paced,
     };
@@ -151,28 +150,18 @@ pub(super) fn release(world: &mut World, actor: Actor<'_>, facts: &mut Vec<Fact>
         return;
     };
     let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
-    let result = world.release(actor.player, (vitals, actor.now), actor.dice, facts);
+    let result = world.release(actor.player, (vitals, actor.now), (actor.dice, actor.combatants), facts);
     let Some(released) = result.inspect_err(report_cast).ok().flatten() else {
         return;
     };
-    *actor.paid = Some(Vitals {
-        mana: released.mana,
-        ag: released.ag,
-        ..vitals
-    });
+    if released.paid_skill {
+        *actor.paid = Some(Vitals {
+            mana: released.mana,
+            ag: released.ag,
+            ..vitals
+        });
+    }
     actor.struck.extend(released.blows.iter().filter_map(struck));
-}
-
-/// The numbers of a list, without those that no longer name the monster they did on arrival.
-fn still_named(world: &World, player: PlayerId, numbers: &[u16], bound: &[Option<MonsterTarget>]) -> Vec<u16> {
-    numbers
-        .iter()
-        .zip(bound)
-        .map(|(&number, &bound)| {
-            let same = bound.is_some() && world.monster_at(player, number) == bound;
-            if same { number } else { NOBODY }
-        })
-        .collect()
 }
 
 fn paid(outcome: &AreaOutcome, before: Vitals) -> Vitals {
@@ -188,4 +177,49 @@ fn struck(blow: &AreaBlow) -> Option<Struck> {
         defense: blow.defense,
         stroke: blow.stroke,
     })
+}
+
+impl Simulation {
+    /// Lands each entry before reading the defense of the next one.
+    pub(super) fn land_player_area(&mut self, player: PlayerId, queued: QueuedArea, moved: &mut Moved) {
+        let Some(mut area) = self.begin_player_area(player, &queued) else {
+            return;
+        };
+        loop {
+            let mut facts = Vec::new();
+            let fighters = Fighters::new(&self.clients, self.parties.as_ref());
+            let result = self
+                .world
+                .next_area_hit(&mut area, (&mut self.dice, &fighters), &mut facts);
+            let Some(blow) = result.inspect_err(report).ok().flatten() else {
+                break;
+            };
+            moved.struck.extend(struck(&blow).map(|struck| (player, struck)));
+            moved.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
+            moved.expired.extend(experience::expired_in(&facts));
+            self.tell_player_battle(facts, (player, None, false));
+        }
+    }
+
+    fn begin_player_area(&mut self, player: PlayerId, queued: &QueuedArea) -> Option<game::ListedArea> {
+        let AreaOrder::Hits { skill: Some(skill), .. } = &queued.order else {
+            return None;
+        };
+        let combat = self.clients.get(&player)?.combat.as_ref()?;
+        let rules = self.attacks.rules.as_ref()?;
+        let attributes = self.attacks.loaded(player, combat);
+        let attacker = attacker(combat.life(), &attributes, rules.reach);
+        let caster = caster((combat, combat.vitals()), &attacker, rules, queued.arming.shot);
+        let list = AreaList {
+            player,
+            skill,
+            targets: &queued.listed,
+            now: self.now,
+        };
+        self.world
+            .begin_area_hits(list, &caster)
+            .inspect_err(report)
+            .ok()
+            .flatten()
+    }
 }

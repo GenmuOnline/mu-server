@@ -26,6 +26,8 @@ const NEVER_ACTS: Attribute = Attribute(0);
 pub enum Quarry {
     /// A character.
     Player(PlayerId),
+    /// The player life a summon was pointed at.
+    Opponent(crate::PlayerCombatTarget),
     /// A summon, or what a summon goes after.
     Monster(MonsterId),
 }
@@ -308,7 +310,7 @@ fn nearest_prey(hunter: &Hunter<'_>, around: &Surroundings<'_>) -> Option<Quarry
         .map(|(_, quarry)| quarry)
 }
 
-fn reach(kind: &MonsterKind) -> u8 {
+pub(crate) fn reach(kind: &MonsterKind) -> u8 {
     if kind.attack_type < LONG_REACH_TYPES {
         kind.attack_range
     } else {

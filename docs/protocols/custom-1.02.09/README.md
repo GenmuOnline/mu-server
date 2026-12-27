@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**111 mensajes descritos · 52 comprobados.**
+**111 mensajes descritos · 50 comprobados.**
 
 ## connect
 
@@ -32,7 +32,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 1E` | [AreaSkillShown](game/area-skill-shown.md) | servidor a cliente | comprobado |
 | `C1 1E` | [AreaSkill](game/area-skill.md) | cliente a servidor | comprobado |
 | `C1 D7` | [AttackResult](game/attack-result.md) | servidor a cliente | deducido |
-| `C1 D7` | [Attack](game/attack.md) | cliente a servidor | comprobado |
+| `C1 D7` | [Attack](game/attack.md) | cliente a servidor | deducido |
 | `C1 32` | [BuyItemResult](game/buy-item-result.md) | servidor a cliente | comprobado |
 | `C1 32` | [BuyItem](game/buy-item.md) | cliente a servidor | comprobado |
 | `C1 F3 00` | [CharacterListRequest](game/character-list-request.md) | cliente a servidor | comprobado |
@@ -72,7 +72,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 0D` | [Notice](game/notice.md) | servidor a cliente | comprobado |
 | `C1 30` | [NpcWindow](game/npc-window.md) | servidor a cliente | deducido |
 | `C2 13` | [NpcsAppear](game/npcs-appear.md) | servidor a cliente | deducido |
-| `C1 17` | [ObjectDied](game/object-died.md) | servidor a cliente | comprobado |
+| `C1 17` | [ObjectDied](game/object-died.md) | servidor a cliente | deducido |
 | `C1 DF` | [ObjectPosition](game/object-position.md) | servidor a cliente | deducido |
 | `C1 14` | [ObjectsDisappear](game/objects-disappear.md) | servidor a cliente | comprobado |
 | `C1 41` | [PartyAnswer](game/party-answer.md) | cliente a servidor | deducido |

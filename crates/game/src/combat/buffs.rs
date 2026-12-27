@@ -155,13 +155,21 @@ impl Buffs {
 
     /// A blow after the guard and then the barrier, with the mana left once the barrier is paid.
     pub fn soften(&self, damage: u32, mana: Amount) -> (u32, Amount) {
-        let guarded = self.running.iter().fold(damage, |damage, running| match running.buff {
+        self.barrier(self.guard(damage), mana)
+    }
+
+    pub(crate) fn guard(&self, damage: u32) -> u32 {
+        self.running.iter().fold(damage, |damage, running| match running.buff {
             Buff::Halving(kept) if damage > 1 => share(damage, kept),
             _ => damage,
-        });
+        })
+    }
+
+    /// Applies the mana barrier after every other damage adjustment.
+    pub fn barrier(&self, damage: u32, mana: Amount) -> (u32, Amount) {
         self.running
             .iter()
-            .fold((guarded, mana), |blow, running| match running.buff {
+            .fold((damage, mana), |blow, running| match running.buff {
                 Buff::Barrier { reduction, mana_cost } => through_barrier(blow, reduction, mana_cost),
                 _ => blow,
             })

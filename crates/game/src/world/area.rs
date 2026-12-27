@@ -1,15 +1,19 @@
-//! A skill that hits the monsters around a cell, chosen by the server or listed by the client.
+//! A skill that hits opponents around a cell, chosen by the server or listed by the client.
 
 use std::time::Duration;
 
-use super::cast::{Charge, Projectile, Turn};
-use super::combat::{Aim, Blow};
+use super::cast::{CastAim, Charge, Projectile, Turn};
+use super::combat::Blow;
+use super::versus::player_blow;
+use super::viewport::Subject;
 use super::{AttackJudges, AttackRefusal, CastRefusal, Caster, Map, MonsterTarget, PlayerId, SwingPace, World};
 use crate::ammunition::Shot;
+use crate::combat::resolve_player_skill_hit;
 use crate::durability::Stroke;
 use crate::recovery::Amount;
 use crate::skills::{AreaLimits, SkillAction, SkillDamage, SkillKey, SkillTarget};
 use crate::{AttackOutcome, Attacker, Cell, Dice, Fact, Pace, SkillForce, resolve_skill_hit};
+use crate::{AutomaticAreaTargets, Combatants, PlayerCombatTarget, Target};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -35,20 +39,20 @@ pub struct AreaList<'a> {
     pub player: PlayerId,
     /// Skill the list names.
     pub skill: &'a SkillKey,
-    /// Object numbers, in the order of the message.
-    pub targets: &'a [u16],
+    /// Bound lives and empty slots, in the order of the message.
+    pub targets: &'a [Option<Target>],
     /// Instant the list is resolved.
     pub now: Duration,
 }
 
-/// The blow one monster took.
+/// The blow one opponent took.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AreaBlow {
-    /// Object number of the monster.
+    /// Object number of the opponent.
     pub index: u16,
     /// Accuracy, damage, reaction and the life left, as for a basic swing.
     pub attack: AttackOutcome,
-    /// Defense the blow met, which the monster may not live to tell.
+    /// Defense the blow met before the target took damage.
     pub defense: u32,
     /// What dealt the blow, for the wear of the weapon.
     pub stroke: Stroke,
@@ -59,7 +63,7 @@ pub struct AreaBlow {
 pub struct AreaOutcome {
     /// The timing verdict, whether anything was hit or not.
     pub pace: Pace,
-    /// One blow per monster the server chose; empty when the client still has to list them.
+    /// One blow per target the server chose; empty when the client still has to list them.
     pub blows: Vec<AreaBlow>,
     /// Mana left once the skill is paid.
     pub mana: Amount,
@@ -101,22 +105,36 @@ pub(super) struct Announced {
 }
 
 /// Everything the blows of one announcement or list share.
-struct Sweep<'a> {
+struct Sweep {
     player: PlayerId,
     now: Duration,
     center: Cell,
     radius: u8,
     force: SkillForce,
-    attacker: &'a Attacker,
+    attacker: Attacker,
+}
+
+/// An admitted list whose entries can be settled by the host one at a time.
+pub struct ListedArea {
+    sweep: Sweep,
+    targets: std::vec::IntoIter<Target>,
 }
 
 enum SweepTarget {
-    Chosen(MonsterTarget, Aim),
-    Listed(u16),
+    Chosen(Target, CastAim),
+    Listed(Target),
+}
+
+impl SweepTarget {
+    fn target(&self) -> Target {
+        match *self {
+            Self::Chosen(target, _) | Self::Listed(target) => target,
+        }
+    }
 }
 
 impl World {
-    /// Pays an area skill once and shows it; a skill the server aims also hits its monsters now.
+    /// Pays an area skill once and shows it; a skill the server aims also hits the chosen targets now.
     pub fn cast_area(
         &mut self,
         cast: AreaCast<'_>,
@@ -125,7 +143,12 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<AreaOutcome, CastRefusal> {
         let announced = self.admit_area(cast, caster, judges.pace)?;
-        self.perform_area(cast, announced, caster.attacker, (judges.dice, facts))
+        self.perform_area(
+            cast,
+            announced,
+            caster.attacker,
+            (judges.dice, judges.combatants, facts),
+        )
     }
 
     /// Gives a paid announcement its effect: the window, what is shown and the blows the server chooses.
@@ -134,7 +157,7 @@ impl World {
         cast: AreaCast<'_>,
         announced: Announced,
         attacker: &Attacker,
-        (dice, facts): (&mut dyn Dice, &mut Vec<Fact>),
+        (dice, combatants, facts): (&mut dyn Dice, &dyn Combatants, &mut Vec<Fact>),
     ) -> Result<AreaOutcome, CastRefusal> {
         let Announced {
             radius,
@@ -155,15 +178,18 @@ impl World {
                 center: cast.cell,
                 radius,
                 force,
-                attacker,
+                attacker: attacker.clone(),
             };
-            let targets: Vec<_> = self
-                .monster_sightings(cast.player)
+            let targets = self
+                .automatic_targets(cast.player)
                 .into_iter()
-                .filter_map(|monster| self.area_target(&sweep, monster.index))
-                .map(|(target, aim)| SweepTarget::Chosen(target, aim))
-                .collect();
-            self.sweep(&sweep, targets, dice, facts)?
+                .flatten()
+                .filter_map(|target| {
+                    self.area_target(&sweep, target, combatants)
+                        .map(|aim| SweepTarget::Chosen(target, aim))
+                })
+                .collect::<Vec<_>>();
+            self.sweep(sweep, targets, (dice, combatants), facts)?
         } else {
             Vec::new()
         };
@@ -176,23 +202,47 @@ impl World {
         })
     }
 
-    /// Hits the listed monsters of a live announcement; a list that belongs to none does nothing.
+    /// Batches monster hits because player deaths and armor wear must settle between hits through `Self::next_area_hit`.
     pub fn area_hits(
         &mut self,
         list: AreaList<'_>,
         caster: &Caster<'_>,
-        dice: &mut dyn Dice,
+        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
-        if !caster.attacker.alive || list.targets.is_empty() {
+        if list
+            .targets
+            .iter()
+            .any(|target| matches!(target, Some(Target::Player(_))))
+        {
+            return Err(AttackRefusal::PlayerAreaNeedsSettlement);
+        }
+        let Some(area) = self.begin_area_hits(list, caster)? else {
             return Ok(Vec::new());
+        };
+        self.sweep(
+            area.sweep,
+            area.targets.map(SweepTarget::Listed),
+            (dice, combatants),
+            facts,
+        )
+    }
+
+    /// Checks and counts one list, keeping its targets in order for immediate settlement.
+    pub fn begin_area_hits(
+        &mut self,
+        list: AreaList<'_>,
+        caster: &Caster<'_>,
+    ) -> Result<Option<ListedArea>, AttackRefusal> {
+        if !caster.attacker.alive || !self.can_fight(list.player) || list.targets.is_empty() {
+            return Ok(None);
         }
         let Some(force) = self.listed_force(&list, caster) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         caster.attacker.check_skill(force)?;
         let Some((center, radius)) = self.count_list(&list, caster.limits) else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let sweep = Sweep {
             player: list.player,
@@ -200,11 +250,31 @@ impl World {
             center,
             radius,
             force,
-            attacker: caster.attacker,
+            attacker: caster.attacker.clone(),
         };
         let read = list.targets.len().min(caster.limits.targets_per_list.into());
-        let targets = list.targets[..read].iter().copied().map(SweepTarget::Listed);
-        self.sweep(&sweep, targets, dice, facts)
+        let targets = list.targets[..read].iter().copied().flatten().collect::<Vec<_>>();
+        Ok(Some(ListedArea {
+            sweep,
+            targets: targets.into_iter(),
+        }))
+    }
+
+    /// Resolves one listed hit. Settle the facts before reading the next hit.
+    pub fn next_area_hit(
+        &mut self,
+        area: &mut ListedArea,
+        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
+        facts: &mut Vec<Fact>,
+    ) -> Result<Option<AreaBlow>, AttackRefusal> {
+        for target in area.targets.by_ref() {
+            if let Some(blow) =
+                self.sweep_entry(&mut area.sweep, SweepTarget::Listed(target), (dice, combatants), facts)?
+            {
+                return Ok(Some(blow));
+            }
+        }
+        Ok(None)
     }
 
     /// Checks skill, place, speed and resources, without using the dice.
@@ -214,7 +284,7 @@ impl World {
         caster: &Caster<'_>,
         pace: &mut dyn SwingPace,
     ) -> Result<Announced, CastRefusal> {
-        if !caster.attacker.alive {
+        if !caster.attacker.alive || !self.can_fight(cast.player) {
             return Err(AttackRefusal::AttackerDead.into());
         }
         let skill = caster.held(cast.skill)?;
@@ -281,57 +351,152 @@ impl World {
         Some((window.center, window.radius))
     }
 
-    /// One blow on each named monster that can be hit, in order, each paid from what the previous one left.
+    fn automatic_targets(&self, player: PlayerId) -> Vec<Option<Target>> {
+        let Some(map) = self.player_maps.get(player).and_then(|number| self.maps.get(number)) else {
+            return Vec::new();
+        };
+        let Some(caster) = map.players.get(player) else {
+            return Vec::new();
+        };
+        let include_players = self
+            .versus
+            .is_some_and(|rules| rules.automatic_area_targets == AutomaticAreaTargets::MonstersAndPlayers);
+        let mut monsters = Vec::new();
+        let mut players = Vec::new();
+        for subject in caster.view.entries() {
+            match subject {
+                Subject::Monster(index) => monsters.push(index),
+                Subject::Player(player) if include_players => players.push(player),
+                _ => {}
+            }
+        }
+        monsters.sort_unstable();
+        monsters
+            .into_iter()
+            .map(|index| self.monster_at(player, index).map(Target::Monster))
+            .chain(players.into_iter().map(|player| {
+                let record = map.players.get(player)?;
+                (!record.fallen).then_some(Target::Player(PlayerCombatTarget {
+                    player,
+                    life: record.life,
+                }))
+            }))
+            .collect()
+    }
+
+    /// One blow on each eligible life, in the order the targets were named.
     fn sweep(
         &mut self,
-        sweep: &Sweep<'_>,
+        mut sweep: Sweep,
         targets: impl IntoIterator<Item = SweepTarget>,
-        dice: &mut dyn Dice,
+        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
-        let mut attacker = sweep.attacker.clone();
         let mut blows = Vec::new();
-        for target in targets {
-            let aimed = match target {
-                SweepTarget::Chosen(target, aim) => Some((target, aim)),
-                SweepTarget::Listed(index) => self.area_target(sweep, index),
-            };
-            let Some((target, aim)) = aimed else {
-                continue;
-            };
-            let index = aim.index;
-            self.point_summon(sweep.player, target);
-            let defense = self.blow_defense(target, sweep.force);
-            let attack = resolve_skill_hit(&attacker, sweep.force, aim.defender, dice)?;
-            attacker.life = attack.life_left;
-            let blow = Blow {
-                player: sweep.player,
-                level: attacker.level,
-                share: attacker.share,
-                target,
-                index,
-                now: sweep.now,
-                zen_bonus_percent: attacker.zen_bonus_percent,
-            };
-            self.settle(blow, &attack, facts)?;
-            blows.push(AreaBlow {
-                index,
-                attack,
-                defense,
-                stroke: stroke_of(sweep.force),
-            });
+        for entry in targets {
+            blows.extend(self.sweep_entry(&mut sweep, entry, (dice, combatants), facts)?);
         }
         Ok(blows)
     }
 
-    /// The living monster with this number that the caster sees inside the area.
-    fn area_target(&mut self, sweep: &Sweep<'_>, index: u16) -> Option<(MonsterTarget, Aim)> {
-        let target = self.monster_at(sweep.player, index)?;
-        let (_, aim) = self.aim_at(target).ok()?;
-        let (_, map) = self.map_of_player(sweep.player).ok()?;
-        let cell = map.visible_target(sweep.player, aim).ok()?;
+    fn sweep_entry(
+        &mut self,
+        sweep: &mut Sweep,
+        entry: SweepTarget,
+        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
+        facts: &mut Vec<Fact>,
+    ) -> Result<Option<AreaBlow>, AttackRefusal> {
+        let target = entry.target();
+        let aim = match entry {
+            SweepTarget::Chosen(_, aim) => Some(aim),
+            SweepTarget::Listed(_) => self.area_target(sweep, target, combatants),
+        };
+        let Some(aim) = aim else {
+            return Ok(None);
+        };
+        let defense = aim.for_wear(self, target, sweep.force);
+        let index = aim.index();
+        let attacker = &mut sweep.attacker;
+        let attack = match aim {
+            CastAim::Monster(aim) => resolve_skill_hit(attacker, sweep.force, aim.defender, dice)?,
+            CastAim::Player { player, defense, .. } => {
+                resolve_player_skill_hit(attacker, sweep.force, (defense, self.buffs(player)), dice)?
+            }
+        };
+        attacker.life = attack.life_left;
+        self.settle_area(sweep, (target, index), &attack, facts)?;
+        Ok(Some(AreaBlow {
+            index,
+            attack,
+            defense,
+            stroke: stroke_of(sweep.force),
+        }))
+    }
+
+    fn settle_area(
+        &mut self,
+        sweep: &Sweep,
+        (target, index): (Target, u16),
+        attack: &AttackOutcome,
+        facts: &mut Vec<Fact>,
+    ) -> Result<(), AttackRefusal> {
+        let attacker = &sweep.attacker;
+        self.point_summon(sweep.player, target);
+        match target {
+            Target::Monster(target) => {
+                let blow = Blow {
+                    player: sweep.player,
+                    level: attacker.level,
+                    share: attacker.share,
+                    target,
+                    index,
+                    now: sweep.now,
+                    zen_bonus_percent: attacker.zen_bonus_percent,
+                };
+                self.settle(blow, attack, facts)
+            }
+            Target::Player(target) => {
+                player_blow(
+                    (sweep.player, attacker.damage.minimum()),
+                    target,
+                    index,
+                    attack.hit,
+                    facts,
+                );
+                Ok(())
+            }
+        }
+    }
+
+    fn area_target(&mut self, sweep: &Sweep, target: Target, combatants: &dyn Combatants) -> Option<CastAim> {
+        let (cell, aim) = match target {
+            Target::Monster(target) => {
+                let (at, aim) = self.aim_at(target).ok()?;
+                let (number, map) = self.map_of_player(sweep.player).ok()?;
+                if number != at {
+                    return None;
+                }
+                let cell = map.visible_target(sweep.player, aim).ok()?;
+                (cell, CastAim::Monster(aim))
+            }
+            Target::Player(target) => {
+                let (_, index, center) = self.visible_opponent(sweep.player, target).ok()?;
+                let defense = self
+                    .opponent_defense((sweep.player, sweep.attacker.level), target, combatants)
+                    .ok()?;
+                (
+                    center,
+                    CastAim::Player {
+                        player: target.player,
+                        index,
+                        center,
+                        defense,
+                    },
+                )
+            }
+        };
         let reach = sweep.radius.saturating_mul(TENTHS_PER_CELL);
-        cell.within_tenths(sweep.center, reach).then_some((target, aim))
+        cell.within_tenths(sweep.center, reach).then_some(aim)
     }
 }
 
@@ -355,16 +520,16 @@ pub(super) fn stroke_of(force: SkillForce) -> Stroke {
 }
 
 impl Map {
-    /// A skill cast on a monster centres its lists on that monster; without a radius it takes none.
+    /// A skill cast on an opponent centres its lists on that target; without a radius it takes none.
     pub(super) fn open_on_target(
         &mut self,
         player: PlayerId,
-        aim: Aim,
+        center: Option<Cell>,
         (skill, radius): (&SkillKey, Option<u8>),
         now: Duration,
     ) {
-        let window = radius.zip(self.monsters.get(&aim.index));
-        let window = window.map(|(radius, monster)| AreaWindow::new(skill.clone(), monster.cell, radius, now));
+        let window = radius.zip(center);
+        let window = window.map(|(radius, center)| AreaWindow::new(skill.clone(), center, radius, now));
         if let Some(player) = self.players.get_mut(player) {
             player.area = window;
         }

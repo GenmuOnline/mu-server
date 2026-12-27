@@ -289,7 +289,7 @@ async fn players_take_nothing() {
     let session = session();
     let mut ledger = Ledger::new();
     let wallet = Scripted::new(1000, &[]);
-    die(&session, 1, DeathCause::Player);
+    die(&session, 1, DeathCause::Player(game::PlayerId::default()));
     assert!(round(&session, &mut ledger, &wallet).await);
     assert_eq!(wallet.reads.get(), 0);
 }
@@ -657,7 +657,7 @@ fn closed_admissions_stop_new_charges_but_not_the_one_an_exit_owes() {
 #[tokio::test]
 async fn a_forfeit_names_every_owed_death_once_and_sends_nothing() {
     let (session, mut ledger) = dead();
-    die(&session, 2, DeathCause::Player);
+    die(&session, 2, DeathCause::Player(game::PlayerId::default()));
     die(&session, 3, DeathCause::Monster);
     let wallet = Scripted::new(1000, &[]);
     let owed = forfeit(&session, &mut ledger, &wallet).await;
@@ -794,7 +794,7 @@ async fn an_item_still_owed_does_not_hold_the_return() {
 
 #[tokio::test]
 async fn a_death_by_a_player_holds_nothing() {
-    let (session, _) = fallen(DeathCause::Player);
+    let (session, _) = fallen(DeathCause::Player(game::PlayerId::default()));
     assert_eq!(respawn_balance(&session), Some(1000));
 }
 

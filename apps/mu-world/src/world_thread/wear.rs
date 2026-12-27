@@ -189,7 +189,7 @@ impl Simulation {
         );
     }
 
-    /// Wears the piece hit by a monster; call it once for every hit that damaged, the lethal one included.
+    /// Wears the piece struck by an attacker; call it once for every hit that damaged, the lethal one included.
     pub(super) fn wear_received_hit(&mut self, player: PlayerId, attacker_min_damage: u32) {
         self.change_gear(
             player,

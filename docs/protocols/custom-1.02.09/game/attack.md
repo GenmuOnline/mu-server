@@ -6,9 +6,9 @@
 |---|---|
 | Sentido | cliente a servidor |
 | Cabecera y código | `C1 D7` |
-| Estado | comprobado |
+| Estado | deducido |
 | Se manda cuando | El jugador da un golpe básico. El cliente arma D7 y la capa lo manda como A4. |
-| Qué provoca | Con un blanco vivo los observadores ven la acción aunque después se rechace por vista, especie, zona o alcance. El atacante recibe `AttackResult` solo si el golpe se resolvió y el monstruo sigue vivo. |
+| Qué provoca | El blanco puede ser un monstruo o un jugador. Con un blanco vivo se muestra el golpe aunque lo rechacen la zona, el alcance o las reglas de PvP. Un golpe resuelto informa su resultado. La forma de D7 y el ataque a un monstruo están capturados. El intercambio entre jugadores se infiere de la fuente. |
 | Evidencia | `docs/specs/evidencia/etapa-4.md`, `GameServer 1.02i, CGAttack (protocol.cpp)` |
 
 ## Campos

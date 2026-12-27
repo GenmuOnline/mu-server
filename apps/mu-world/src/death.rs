@@ -4,14 +4,14 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use game::{Cell, DeathRules, ExperienceBand, MapNumber, Reputation};
+use game::{Cell, DeathRules, ExperienceBand, MapNumber, PlayerId, Reputation};
 use tokio::sync::Notify;
 
 /// Who killed a character. Only monsters cost experience, Zen and items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeathCause {
     Monster,
-    Player,
+    Player(PlayerId),
 }
 
 /// One death, numbered so that the session charges it once.

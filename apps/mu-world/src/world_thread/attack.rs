@@ -6,13 +6,14 @@ use std::time::{Duration, Instant};
 
 use game::{
     AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedRules,
-    AttackVerdict, Attacker, CombatAttributes, DamageRange, Dice, Direction, Fact, MonsterTarget, Pace, PhysicalDamage,
-    PlayerId, ShareMode, SwingPace, World,
+    AttackVerdict, Attacker, CombatAttributes, Combatants, DamageRange, Dice, Direction, Fact, Pace, PhysicalDamage,
+    PlayerId, ShareMode, SwingPace, Target, World,
 };
 
 use game::durability::Stroke;
 use game::recovery::Vitals;
 use game::skills::{AreaLimits, SkillCatalog};
+use tokio::sync::oneshot;
 
 use super::EquipmentChange;
 use crate::combat::PlayerCombat;
@@ -38,20 +39,22 @@ pub struct AttackRequest {
     pub facing: Direction,
     /// When the session received it; the pace is measured on arrivals, not on turns.
     pub received: Instant,
-    /// The monster life already paid for; without one the number is bound on arrival.
-    pub aimed: Option<MonsterTarget>,
+    /// The life already bound to a shot, or a number to bind on arrival.
+    pub aimed: Option<Target>,
+    /// The session waits for admission before it pays for a shot at a player.
+    pub hold: Option<oneshot::Sender<()>>,
     /// The hand whose last ammunition paid for this attack; it changes even if the swing is dropped.
     pub emptied: Option<EquipmentChange>,
 }
 
-/// A request waiting for its turn, already bound to the monster life it named.
-#[derive(Clone, Copy)]
+/// A request waiting for its turn, already bound to the life it named.
 pub(super) struct Swing {
-    target: Option<MonsterTarget>,
+    target: Option<Target>,
     action: u8,
     facing: Direction,
     pub(super) received: Instant,
     loaded: Option<Loaded>,
+    pub(super) hold: Option<oneshot::Sender<()>>,
 }
 
 /// The equipment with loaded weapons, without supports, good until the next change of equipment.
@@ -80,16 +83,17 @@ impl Swing {
         Loaded::or_worn(self.loaded, combat)
     }
 
-    /// Binds the object number now, so that a monster born while this waits is never hit.
+    /// Binds the object number before another life can take its place.
     pub(super) fn admit(world: &World, request: &AttackRequest) -> Self {
         Self {
             target: request
                 .aimed
-                .or_else(|| world.monster_at(request.player, request.target)),
+                .or_else(|| world.target_at(request.player, request.target)),
             action: request.action,
             facing: request.facing,
             received: request.received,
             loaded: None,
+            hold: None,
         }
     }
 }
@@ -267,6 +271,7 @@ pub(super) struct Actor<'a> {
     /// Absent for a player who entered without a character session.
     pub combat: Option<&'a PlayerCombat>,
     pub dice: &'a mut dyn Dice,
+    pub combatants: &'a dyn Combatants,
     pub attacks: &'a mut Attacks,
     /// Filled when a blow beat the target's defense, which wears the weapon.
     pub struck: &'a mut Vec<Struck>,
@@ -294,12 +299,28 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     let worn = attributes.attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, swing.received);
     let judges = AttackJudges {
+        combatants: actor.combatants,
         dice: actor.dice,
         pace: &mut paced,
     };
     // Read first: a killing blow removes the monster.
-    let defense = world.monster_defense(target);
+    let defense = match target {
+        Target::Monster(monster) => world.monster_defense(monster),
+        Target::Player(player) => actor
+            .combatants
+            .defense(player.player)
+            .map(|defense| defense.defender.defense),
+    };
     let attacker = attacker(combat.life(), &attributes, reach);
+    if let Some(hold) = swing.hold {
+        match world.hold_swing(order, &attacker, judges, facts) {
+            Ok(()) => {
+                let _ = hold.send(());
+            }
+            Err(refusal) => report(&refusal),
+        }
+        return;
+    }
     let result = world.attack(order, &attacker, judges, facts);
     actor.struck.extend(judged(result).and(defense).map(|defense| Struck {
         defense,

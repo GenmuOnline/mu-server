@@ -57,6 +57,165 @@ async fn a_death_tells_the_owner_and_observers_at_once_that_the_summon_left() {
     observer.expects(&[0xc1, 6, 0x14, 1, 0, 1]).await;
 }
 
+#[tokio::test]
+async fn a_summoned_goblin_damages_a_player_in_the_world_turn() {
+    let (mut arena, owner, victim, _hero) = summon_opponent().await;
+    aim_summon(&mut arena, owner);
+    for tick in 51..200 {
+        arena.sim.turn(Duration::from_millis(20 * tick));
+        let life = arena.sim.clients[&victim.player]
+            .combat
+            .as_ref()
+            .expect("combat")
+            .life();
+        if life < 110.0 {
+            assert_eq!(life, 104.0, "the goblin rolls 9 against defense 3");
+            return;
+        }
+    }
+    panic!("the summoned goblin did not land a blow");
+}
+
+async fn summon_opponent() -> (Arena, PlayerId, super::Hero, super::Hero) {
+    let (mut arena, owner, hero) = summoner().await;
+    let victim = arena.hero("Bobby", 2).await;
+    arena.sim.world.set_monster_rules(super::strikes::rules());
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: std::num::NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    for player in [owner, victim.player] {
+        let combat = arena
+            .sim
+            .clients
+            .get_mut(&player)
+            .expect("joined")
+            .combat
+            .as_mut()
+            .expect("combat");
+        let mut attributes = *combat.attributes();
+        attributes.level = 6;
+        // The owner's swing points the summon without damaging the victim.
+        attributes.attack_rating = 0;
+        attributes.dodge = 0;
+        attributes.defense = 3;
+        combat.refit(attributes).expect("eligible fighters");
+    }
+    (arena, owner, victim, hero)
+}
+
+fn aim_summon(arena: &mut Arena, owner: PlayerId) {
+    use crate::world_thread::AttackRequest;
+    arena.sim.handle(ToWorld::Attack(AttackRequest {
+        player: owner,
+        player_index: 1,
+        target: 2,
+        action: 0x78,
+        facing: game::Direction::East,
+        received: Instant::now(),
+        aimed: None,
+        hold: None,
+        emptied: None,
+    }));
+}
+
+#[tokio::test]
+async fn a_summon_never_shows_a_swing_at_a_player_its_owner_just_grouped_with() {
+    assert!(
+        shows_summon_swing(|arena, _, _| enable_summon_party(arena)).await,
+        "the control must show a swing"
+    );
+    assert!(!shows_summon_swing(join_summon_party).await);
+}
+
+#[tokio::test]
+async fn a_summon_never_shows_a_swing_at_a_player_who_is_leaving() {
+    assert!(shows_summon_swing(|_, _, _| {}).await, "the control must show a swing");
+    assert!(
+        !shows_summon_swing(|arena, _, victim| {
+            assert!(arena.sim.stop_for_exit(victim).is_some());
+            assert!(
+                arena.sim.world.where_is(victim).is_some(),
+                "the leaver is still on the map"
+            );
+        })
+        .await
+    );
+}
+
+#[tokio::test]
+async fn a_summon_can_show_a_swing_at_a_detached_player_during_grace() {
+    assert!(shows_summon_swing(|arena, _, victim| detach(arena, victim)).await);
+}
+
+async fn shows_summon_swing(change: impl FnOnce(&mut Arena, PlayerId, PlayerId)) -> bool {
+    let (mut arena, owner, victim, mut observer) = summon_opponent().await;
+    aim_summon(&mut arena, owner);
+    arena.sim.turn(Duration::from_millis(1020));
+    change(&mut arena, owner, victim.player);
+    let seen = arena.sim.world.monster_sightings(owner)[0];
+    let [high, low] = seen.index.to_be_bytes();
+    fence_summon_turn(&arena, &mut observer, 0xea).await;
+    let start = observer.seen.len();
+    arena.sim.turn(Duration::from_secs(3));
+    fence_summon_turn(&arena, &mut observer, 0xeb).await;
+    let swing = [0xc1, 7, 0x18, high, low];
+    observer.seen[start..].windows(swing.len()).any(|bytes| bytes == swing)
+}
+
+async fn fence_summon_turn(arena: &Arena, observer: &mut super::Hero, fence: u8) {
+    let barrier = protocol::Packet::short(0xfb, &[fence]).expect("turn marker");
+    let connection = arena.sim.clients[&observer.player]
+        .connection()
+        .expect("still attached");
+    assert!(connection.outbox.push_all(vec![barrier]).is_ok());
+    observer.expects(&[0xc1, 4, 0xfb, fence]).await;
+}
+
+fn enable_summon_party(arena: &mut Arena) {
+    use game::party::{Parties, PartyRules};
+    arena.sim.parties = Some(Parties::new(
+        PartyRules::new(5, 130, Duration::from_secs(5), Duration::from_secs(1), 10).expect("party rules"),
+    ));
+}
+
+fn join_summon_party(arena: &mut Arena, owner: PlayerId, victim: PlayerId) {
+    use crate::world_thread::party::PartyAction;
+    enable_summon_party(arena);
+    let by_owner = arena.sim.clients[&owner]
+        .connection()
+        .expect("owner attached")
+        .outbox
+        .clone();
+    let by_victim = arena.sim.clients[&victim]
+        .connection()
+        .expect("victim attached")
+        .outbox
+        .clone();
+    let now = Instant::now();
+    arena
+        .sim
+        .handle_party((owner, 1, &by_owner), PartyAction::Invite(2), now);
+    arena.sim.handle_party(
+        (victim, 2, &by_victim),
+        PartyAction::Answer {
+            inviter: 1,
+            accept: true,
+        },
+        now,
+    );
+    assert!(
+        arena
+            .sim
+            .parties
+            .as_ref()
+            .expect("parties")
+            .slots_of(owner)
+            .expect("joined")
+            .contains(&Some(victim))
+    );
+}
+
 fn detach(arena: &mut Arena, player: PlayerId) {
     let (safe, _detached) = oneshot::channel();
     arena.sim.handle(ToWorld::Detach { player, safe });
@@ -81,7 +240,7 @@ async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
 }
 
 /// A hero with a goblin already out, and the connection that keeps the hero.
-async fn summoner() -> (Arena, PlayerId, super::Hero) {
+pub(super) async fn summoner() -> (Arena, PlayerId, super::Hero) {
     let (mut arena, hero) = caster().await;
     let player = hero.player;
     cast(&mut arena, player);
@@ -124,7 +283,7 @@ fn summon_key() -> SkillKey {
     SkillKey("summon_goblin".into())
 }
 
-fn rules() -> AttackRules {
+pub(super) fn rules() -> AttackRules {
     let tenths = |value| NonZeroU8::new(value).expect("a positive reach");
     let ms = Duration::from_millis;
     let speed = AttackSpeedRules::new(
@@ -179,8 +338,8 @@ fn goblin() -> MonsterKind {
         attribute: Attribute(2),
         level: 3,
         life: NonZeroU32::MIN,
-        min_damage: 1,
-        max_damage: 2,
+        min_damage: 9,
+        max_damage: 9,
         defense: 0,
         magic_defense: 0,
         accuracy: 1,

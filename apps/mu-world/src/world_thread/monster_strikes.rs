@@ -27,7 +27,7 @@ impl Simulation {
             let blow = self.soften(player, amount);
             show_amount(&mut results, blow.amount);
             self.send_facts(results, None);
-            self.take_blow(player, blow);
+            self.take_blow(player, blow, DeathCause::Monster);
             if amount > 0
                 && let Some(minimum) = self.world.monster_min_damage(monster)
             {
@@ -51,8 +51,8 @@ impl Simulation {
             .monster_strike((monster, player), victim, &mut self.dice, facts)
     }
 
-    fn take_blow(&mut self, player: PlayerId, blow: Softened) {
-        if let DamageOutcome::Hurt { life } = self.damage_softened(player, blow, DeathCause::Monster) {
+    pub(super) fn take_blow(&mut self, player: PlayerId, blow: Softened, cause: DeathCause) {
+        if let DamageOutcome::Hurt { life } = self.damage_softened(player, blow, cause) {
             let packet = Life {
                 slot: 0xff,
                 amount: life,

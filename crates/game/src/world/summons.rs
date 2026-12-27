@@ -13,6 +13,8 @@ use super::kills::BlowBy;
 use super::monsters::{Birth, LAST_OBJECT, Monster};
 use super::wandering::Wandering;
 use super::{CastRefusal, Caster, MapNumber, MonsterId, MonsterTarget, PlayerId, ShareMode, Strike, SwingPace, World};
+use crate::combat::resolve_monster_hit_reduced;
+use crate::engagement;
 use crate::engagement::Quarry;
 use crate::monster::SUMMON;
 use crate::recovery::{Amount, Vitals};
@@ -20,6 +22,7 @@ use crate::skills::{SkillAction, SkillKey};
 use crate::{
     AttackRefusal, Cell, Dice, Fact, Hit, MonsterKind, Spawn, SpawnFacing, Victim, provokes, resolve_monster_hit,
 };
+use crate::{Combatants, PlayerCombatTarget, PlayerDefense, Target};
 
 // Icarus admits no summon in 1.02i.
 const FORBIDDEN_MAP: MapNumber = MapNumber(10);
@@ -362,11 +365,24 @@ impl World {
         player.is_some_and(|player| !player.fallen && player.connected)
     }
 
+    /// Releases allied or unavailable players before summons decide whether to swing.
+    pub fn release_unavailable_summon_targets(&mut self, combatants: &dyn Combatants) {
+        for (&owner, &summon) in &self.summoning.by_owner {
+            if let Some(monster) = self.monsters.get_mut(summon) {
+                monster.hunt.drop_unavailable_opponent(owner, combatants);
+            }
+        }
+    }
+
     /// Sends the owner's summon after the owner's target, unless it is busy with its own.
-    pub(super) fn point_summon(&mut self, owner: PlayerId, target: MonsterTarget) {
+    pub(super) fn point_summon(&mut self, owner: PlayerId, target: Target) {
         let summon = self.summoning.by_owner.get(&owner);
         if let Some(monster) = summon.and_then(|&id| self.monsters.get_mut(id)) {
-            monster.hunt.take(Quarry::Monster(target.monster));
+            let quarry = match target {
+                Target::Monster(target) => Quarry::Monster(target.monster),
+                Target::Player(target) => Quarry::Opponent(target),
+            };
+            monster.hunt.take(quarry);
         }
     }
 
@@ -445,6 +461,54 @@ impl World {
             }
         }
         facts.push(Fact::SummonLife { to: owner, percent: 0 });
+    }
+
+    /// Rolls a summon blow against an eligible player and returns the owner's credit.
+    pub fn summon_player_strike(
+        &mut self,
+        (summon, target): (MonsterId, PlayerCombatTarget),
+        eligibility: (u16, &dyn Combatants),
+        dice: &mut dyn Dice,
+    ) -> Option<(PlayerId, u16, Hit)> {
+        let Some((owner, index, defense)) = self.summon_player_aim(summon, target, eligibility) else {
+            if let Some(monster) = self.monsters.get_mut(summon) {
+                monster.hunt.drop_opponent(target);
+            }
+            return None;
+        };
+        let kind = self.monsters.get(summon)?.hunt.kind();
+        let victim = Victim {
+            evasion: defense.defender.evasion,
+            defense: defense.defender.defense,
+        };
+        let mut hit = resolve_monster_hit_reduced(kind, victim, defense.reduction, dice)?;
+        if let (Hit::Damaged { amount, .. }, Some(buffs)) = (&mut hit, self.buffs(target.player)) {
+            *amount = buffs.guard(*amount);
+        }
+        Some((owner, index, hit))
+    }
+
+    fn summon_player_aim(
+        &self,
+        summon: MonsterId,
+        target: PlayerCombatTarget,
+        (level, combatants): (u16, &dyn Combatants),
+    ) -> Option<(PlayerId, u16, PlayerDefense)> {
+        let owner = self.summoner(summon).filter(|&owner| self.commands(owner))?;
+        let (at, index, cell) = self.visible_opponent(owner, target).ok()?;
+        let monster = self.monsters.get(summon).filter(|monster| !monster.life.is_dead())?;
+        if monster.map != at {
+            return None;
+        }
+        let map = self.maps.get(&at)?;
+        let from = map.monsters.get(&monster.index)?.cell;
+        if map.rules.terrain.is_safe(from)
+            || engagement::distance(from, cell) > u32::from(engagement::reach(monster.hunt.kind()))
+        {
+            return None;
+        }
+        let defense = self.opponent_defense((owner, level), target, combatants).ok()?;
+        Some((owner, index, defense))
     }
 
     /// Lands an ordered summon blow; its damage, experience and drop are the owner's.

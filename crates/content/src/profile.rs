@@ -7,6 +7,7 @@ mod party;
 mod progression;
 mod recovery;
 mod skills;
+mod versus;
 
 use std::fmt;
 use std::io;
@@ -42,6 +43,8 @@ use recovery::RecoveryDraft;
 pub(super) use recovery::RecoveryLayer;
 use skills::AreaDraft;
 pub(super) use skills::SkillsLayer;
+use versus::VersusDraft;
+pub(super) use versus::VersusLayer;
 
 const EXPERIENCE: &str = "rewards.experience.monster_multiplier";
 const COMMON_CHANCE: &str = "rewards.loot.monsters.common_chance_multiplier";
@@ -66,6 +69,8 @@ pub struct GameRules {
     pub area_skills: Option<game::skills::AreaLimits>,
     /// Absent when no layer declares `[party]`.
     pub party: Option<game::party::PartyRules>,
+    /// Required for worlds, including worlds with PvP disabled.
+    pub versus: Option<game::VersusRules>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
@@ -130,6 +135,7 @@ struct Profile {
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
     party: Option<Table<PartyLayer>>,
+    versus: Option<Table<VersusLayer>>,
     progression: Option<Table<ProgressionLayer>>,
 }
 
@@ -232,6 +238,7 @@ pub(super) struct GameRuleLayers {
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
     party: PartyDraft,
+    versus: VersusDraft,
     progression: ProgressionDraft,
 }
 
@@ -320,6 +327,7 @@ impl GameRuleLayers {
         self.apply_attack_reach(profile.attack_reach);
         self.apply_skills(profile.skills);
         self.apply_party(source, profile.party)?;
+        self.apply_versus(source, profile.versus)?;
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
@@ -419,6 +427,14 @@ impl GameRuleLayers {
         layer.map_or(Ok(()), |Table(layer)| self.party.apply(source, layer))
     }
 
+    pub(super) fn apply_versus(
+        &mut self,
+        source: &Source,
+        layer: Option<Table<VersusLayer>>,
+    ) -> Result<(), ContentError> {
+        layer.map_or(Ok(()), |Table(layer)| self.versus.apply(source, layer))
+    }
+
     pub(super) fn apply_death(
         &mut self,
         source: &Source,
@@ -481,6 +497,7 @@ impl GameRuleLayers {
             attack_reach: self.attack_reach.resolve(profile)?,
             area_skills: self.area_skills.resolve(profile)?,
             party: self.party.resolve(profile)?,
+            versus: self.versus.resolve(profile)?,
             recovery: self.recovery.resolve(profile)?,
             death: self.death.resolve(profile)?,
             progression: self.progression.resolve(profile, classes)?,

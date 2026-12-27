@@ -17,6 +17,7 @@ mod stats;
 mod summons;
 mod support;
 mod teleport;
+mod versus;
 mod viewport;
 mod wandering;
 
@@ -27,7 +28,7 @@ use crate::{
     Buffs, Cell, Dice, Direction, Fact, GroundClaim, GroundIdentity, GroundIndex, GroundSighting, Path, Sighting,
     Terrain, VisibilityUpdate,
 };
-pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome};
+pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome, ListedArea};
 pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
@@ -39,6 +40,7 @@ pub use stats::{Stat, StatAdded, StatRefusal, Stats};
 pub use summons::{SummonBlow, SummonOrder, SummonOutcome, SummonRefusal};
 pub use support::{Aid, Aided, Bearer, PlayerTarget, SupportCast, SupportOrder, SupportRefusal};
 pub use teleport::{TeleportOrder, TeleportRefusal};
+pub use versus::{Combatants, PlayerCombatTarget, PlayerDefense, Target};
 use viewport::{Subject, Viewport};
 
 /// Identifies a map within the world.
@@ -194,6 +196,7 @@ pub struct World {
     next_loot: u64,
     experience: Option<experience::Ledger>,
     maximum_stat_value: Option<u16>,
+    versus: Option<crate::VersusRules>,
 }
 
 impl World {
@@ -223,6 +226,7 @@ impl World {
             next_loot: 0,
             experience: None,
             maximum_stat_value: None,
+            versus: None,
         }
     }
 
@@ -320,11 +324,13 @@ impl World {
                 walk: Walk::default(),
                 connected: true,
                 fallen: false,
+                life: 0,
                 departures: 0,
                 game_master: false,
                 last_swing: None,
                 area: None,
                 held: None,
+                held_swing: None,
                 buffs: Buffs::default(),
                 progress: None,
                 stats: None,
@@ -361,6 +367,7 @@ impl World {
         character.walk = Walk::default();
         character.area = None;
         character.held = None;
+        character.held_swing = None;
         if *map_number != destination.map {
             character.departures = character.departures.wrapping_add(1);
         }
@@ -649,6 +656,7 @@ struct Player {
     connected: bool,
     last_swing: Option<Duration>,
     fallen: bool,
+    life: u64,
     /// Times the player stopped being there to aim at: a death, a lost connection or another map.
     departures: u32,
     game_master: bool,
@@ -656,6 +664,7 @@ struct Player {
     area: Option<area::AreaWindow>,
     /// A skill accepted and waiting for its ammunition.
     held: Option<held::Held>,
+    held_swing: Option<held::HeldSwing>,
     buffs: Buffs,
     progress: Option<crate::experience::Progress>,
     stats: Option<Stats>,

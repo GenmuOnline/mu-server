@@ -82,6 +82,19 @@ pub enum Fact {
         /// How the blow ended.
         hit: Hit,
     },
+    /// A player attack resolved and awaits settlement on the named life.
+    PlayerBlow {
+        /// The player who gets credit for the blow.
+        attacker: PlayerId,
+        /// The life that was attacked.
+        target: crate::PlayerCombatTarget,
+        /// Object number shown to the attacker.
+        index: u16,
+        /// Attacker’s physical damage minimum for armor wear.
+        attacker_min_damage: u32,
+        /// Result before the host applies the life change.
+        hit: Hit,
+    },
     /// A player in view swung at something.
     Attacked {
         /// Recipient of the change.
@@ -270,6 +283,13 @@ pub enum Fact {
         to: PlayerId,
         /// From 0 to 100.
         percent: u8,
+    },
+    /// A summon is ready to hit the player its owner targeted.
+    SummonPlayerStrike {
+        /// The striking summon.
+        summon: crate::MonsterId,
+        /// The life the owner targeted.
+        target: crate::PlayerCombatTarget,
     },
     /// A summon ordered a blow, for the caller to land with what its owner is now.
     SummonStrike {

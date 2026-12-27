@@ -5,11 +5,20 @@ use game::Dice;
 use rand::rngs::{StdRng, SysRng};
 use rand::{RngExt, SeedableRng, TryRng};
 
-pub(crate) struct SystemDice(StdRng);
+pub(crate) struct SystemDice {
+    source: StdRng,
+    #[cfg(test)]
+    script: Option<std::collections::VecDeque<(u32, u32)>>,
+}
 
 impl SystemDice {
     pub(crate) fn from_system() -> io::Result<Self> {
         Self::from_source(&mut SysRng)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn script(&mut self, rolls: impl IntoIterator<Item = (u32, u32)>) {
+        self.script = Some(rolls.into_iter().collect());
     }
 
     fn from_source<Source>(source: &mut Source) -> io::Result<Self>
@@ -18,7 +27,11 @@ impl SystemDice {
         Source::Error: Send + Sync + 'static,
     {
         StdRng::try_from_rng(source)
-            .map(Self)
+            .map(|source| Self {
+                source,
+                #[cfg(test)]
+                script: None,
+            })
             .map_err(|error| io::Error::other(SystemDiceSeedError(error)))
     }
 }
@@ -29,7 +42,14 @@ struct SystemDiceSeedError<Cause>(#[source] Cause);
 
 impl Dice for SystemDice {
     fn roll(&mut self, sides: NonZeroU32) -> u32 {
-        self.0.random_range(0..sides.get())
+        #[cfg(test)]
+        if let Some(script) = &mut self.script {
+            let (expected, roll) = script.pop_front().expect("an unexpected roll");
+            assert_eq!(sides.get(), expected, "roll out of order");
+            assert!(roll < sides.get(), "scripted roll must be below the number of sides");
+            return roll;
+        }
+        self.source.random_range(0..sides.get())
     }
 }
 
@@ -45,6 +65,14 @@ mod tests {
 
     use super::SystemDice;
     use crate::program::StartError;
+
+    #[test]
+    #[should_panic(expected = "scripted roll must be below the number of sides")]
+    fn scripted_dice_reject_a_roll_equal_to_the_number_of_sides() {
+        let mut dice = SystemDice::from_system().expect("system dice");
+        dice.script([(2, 2)]);
+        dice.roll(NonZeroU32::MIN.saturating_add(1));
+    }
 
     #[test]
     fn system_dice_stay_below_the_number_of_sides() -> io::Result<()> {

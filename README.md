@@ -170,6 +170,8 @@ cp config/mu-world.example.toml config/mu-world.toml
 cargo run -p mu-world -- --config config/mu-world.toml
 ```
 
+Every world configuration must explicitly set `pvp` in `[world]`. Add `pvp = false` to existing files to keep player combat disabled. Set it to `true` to allow it. The bundled profile requires level 6 on both sides. The effective rules must supply both `[versus]` keys through the generation, profile or world settings. Set `automatic_area_targets = "monsters_and_players"` in that table to let server-selected areas include eligible players. The bundled value is `"monsters_only"`.
+
 **Every world must select a gameplay profile under `[world]`.** For the bundled `season-1` generation, add `game_profile = "repack-1.02i"` to existing configurations. Other generations supply their own names in `profiles/`. Use [content settings](config/content.example.toml) to override individual rules for one world.
 
 The [bundled profile](generations/season-1/profiles/repack-1.02i.toml) uses `observe` for attack timing and allows two swing credits. The earliest return after a monster kills a player is five seconds. A pending Zen charge delays the return. The default loss applies to carried Zen. Set `main_vault_zen` per rank to charge the main vault, or configure [a MUna rule](docs/specs/perdida-de-zen.md) under `[death_zen_module]` to choose amounts for the backpack and any available vaults. If evaluation fails, the world logs the error and uses the configured TOML amounts.

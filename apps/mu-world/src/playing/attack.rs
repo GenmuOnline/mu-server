@@ -35,7 +35,8 @@ impl PlayingService {
         if !presence.admit_turn(playing.player).await {
             return Flow::Ignore;
         }
-        let world = self.world.clone();
+        let (world, after) = (self.world.clone(), self.world.clone());
+        let player = playing.player;
         let attack = AttackRequest {
             player: playing.player,
             player_index: index,
@@ -44,22 +45,32 @@ impl PlayingService {
             facing,
             received,
             aimed: None,
+            hold: None,
             emptied: None,
         };
-        let swing = move |aimed, emptied| {
+        let swing = move |aimed, emptied, hold| {
             world.send(ToWorld::Attack(AttackRequest {
                 aimed,
                 emptied,
+                hold,
                 ..attack
             }))
         };
-        match presence.shoot(index, request.target, swing).await {
+        let loose = move |emptied| {
+            after.send(ToWorld::Loose(LooseRequest {
+                player,
+                player_index: index,
+                emptied,
+                announced: false,
+            }))
+        };
+        match presence.shoot(index, request.target, swing, loose).await {
             Some(Err(_)) => Flow::Close(CloseReason::Shutdown),
             Some(Ok(())) | None => Flow::Reply(Vec::new()),
         }
     }
 
-    /// The world decides whether the skill can be cast; a refusal tells the client nothing.
+    /// The world checks the cast and shows a failed attempt when player combat rules refuse it.
     pub(crate) async fn cast(
         &self,
         presence: &PresenceSession,

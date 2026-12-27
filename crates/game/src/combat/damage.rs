@@ -38,6 +38,16 @@ pub struct PhysicalDamage {
     pub excellent_rate: u8,
 }
 
+impl PhysicalDamage {
+    pub(crate) fn minimum(&self) -> u32 {
+        match self.counted {
+            CountedHands::Right => self.right.min,
+            CountedHands::Left => self.left.min,
+            CountedHands::Both => self.right.min.saturating_add(self.left.min),
+        }
+    }
+}
+
 /// Which range of an attacker could not be rolled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DamageSource {
@@ -111,7 +121,7 @@ enum Peak {
 
 /// A swing that connected, with what decides its formula.
 #[derive(Clone, Copy)]
-pub(super) struct Landing {
+pub(super) struct Landing<'a> {
     /// Range and flat bonus of a magic blow; absent, the hands are rolled.
     pub(super) magic: Option<(DamageRange, u32)>,
     /// Percentage a weapon skill leaves of the finished damage.
@@ -120,6 +130,8 @@ pub(super) struct Landing {
     pub(super) replaced: bool,
     pub(super) defense: u32,
     pub(super) reduced: bool,
+    pub(super) reduction: u32,
+    pub(super) guard: Option<&'a crate::Buffs>,
 }
 
 /// What the dice gave before defense.
@@ -170,7 +182,7 @@ impl Attacker {
     }
 
     /// Rolls wings and dice; returns the hit, whether it beat the defense and the life left.
-    pub(super) fn land(&self, landing: Landing, dice: &mut dyn Dice) -> Result<(Hit, bool, f32), DamageError> {
+    pub(super) fn land(&self, landing: Landing<'_>, dice: &mut dyn Dice) -> Result<(Hit, bool, f32), DamageError> {
         // The original compares with "not above", one roll in a hundred more than the rate.
         let rate = self.damage.ignore_defense_rate;
         let ignored_defense = rate > 0 && dice.roll(PERCENT) <= rate.into();
@@ -181,7 +193,11 @@ impl Attacker {
         if landing.reduced {
             damage = damage * REDUCED_PERCENT / 100;
         }
-        let damage = floored(damage, self.level);
+        damage -= damage * i64::from(landing.reduction.min(100)) / 100;
+        let mut damage = floored(damage, self.level);
+        if let (Some(guard), Ok(positive)) = (landing.guard, u32::try_from(damage)) {
+            damage = i64::from(guard.guard(positive));
+        }
         let (amount, life_left) = self.damage.boosted(damage, self.life, landing.replaced)?;
         let amount = scaled(amount.into(), landing.percent)?;
         let hit = Hit::Damaged {
@@ -318,6 +334,15 @@ fn pay(life: &mut f32, cost: u8) -> bool {
 
 /// A monster's blow: the shared accuracy, one damage roll against defense and the level floor.
 pub(crate) fn resolve_monster_hit(kind: &MonsterKind, victim: Victim, dice: &mut dyn Dice) -> Option<Hit> {
+    resolve_monster_hit_reduced(kind, victim, 0, dice)
+}
+
+pub(crate) fn resolve_monster_hit_reduced(
+    kind: &MonsterKind,
+    victim: Victim,
+    reduction: u32,
+    dice: &mut dyn Dice,
+) -> Option<Hit> {
     let range = DamageRange {
         min: kind.min_damage,
         max: kind.max_damage,
@@ -333,6 +358,7 @@ pub(crate) fn resolve_monster_hit(kind: &MonsterKind, victim: Victim, dice: &mut
     if accuracy == Accuracy::Reduced {
         damage = damage * REDUCED_PERCENT / 100;
     }
+    damage -= damage * i64::from(reduction.min(100)) / 100;
     Some(Hit::Damaged {
         amount: u32::try_from(floored(damage, kind.level)).unwrap_or(u32::MAX),
         critical: false,

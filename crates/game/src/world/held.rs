@@ -3,12 +3,13 @@
 use std::time::Duration;
 
 use super::area::Announced;
-use super::cast::{Admitted, Charge};
-use super::{AreaBlow, AreaCast, AreaOutcome, AttackJudges, Cast, CastRefusal, Caster};
-use super::{MonsterTarget, PlayerId, World};
+use super::cast::{Admitted, CastAim, Charge};
+use super::{AreaBlow, AreaCast, AreaOutcome, AttackJudges, AttackOrder, AttackRefusal, Cast, CastRefusal, Caster};
+use super::{PlayerId, Target, World};
 use crate::recovery::{Amount, Vitals};
 use crate::skills::SkillKey;
-use crate::{Attacker, Cell, Dice, Fact};
+use crate::{Attacker, Cell, Dice, Fact, Pace};
+use crate::{Combatants, PlayerCombatTarget, PlayerDefense};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -19,8 +20,17 @@ pub struct Released {
     pub mana: Amount,
     /// AG left once the skill is paid.
     pub ag: Amount,
-    /// One blow per monster hit; empty when the client still has to list them.
+    /// One blow per resolved hit. A listed skill can still be waiting for its targets.
     pub blows: Vec<AreaBlow>,
+    /// Whether releasing paid the costs of a skill.
+    pub paid_skill: bool,
+}
+
+/// An admitted basic shot waiting for its arrow.
+pub(super) struct HeldSwing {
+    order: AttackOrder,
+    attacker: Attacker,
+    pace: Pace,
 }
 
 /// An accepted skill, with the values that admitted it.
@@ -40,12 +50,62 @@ enum Order {
         announced: Announced,
     },
     Target {
-        target: MonsterTarget,
+        target: Target,
         admitted: Admitted,
     },
 }
 
 impl World {
+    /// Accepts and shows a shot aimed at a player before the ammunition is spent.
+    pub fn hold_swing(
+        &mut self,
+        order: AttackOrder,
+        attacker: &Attacker,
+        mut judges: AttackJudges<'_>,
+        facts: &mut Vec<Fact>,
+    ) -> Result<(), AttackRefusal> {
+        if !attacker.alive || !self.can_fight(order.player) {
+            return Err(AttackRefusal::AttackerDead);
+        }
+        let (_, pace) = self.admit_player_swing(order, attacker, &mut judges, facts)?;
+        let player = self.player_mut(order.player).ok_or(AttackRefusal::AttackerDead)?;
+        player.held = None;
+        player.held_swing = Some(HeldSwing {
+            order,
+            attacker: attacker.clone(),
+            pace,
+        });
+        Ok(())
+    }
+
+    fn release_swing(
+        &mut self,
+        mut held: HeldSwing,
+        (vitals, now): (Vitals, Duration),
+        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
+        facts: &mut Vec<Fact>,
+    ) -> Result<Released, AttackRefusal> {
+        let Target::Player(target) = held.order.target else {
+            return Err(AttackRefusal::TargetDead);
+        };
+        let (index, _, defense) = self.release_opponent(held.order.player, target, held.attacker.reach, combatants)?;
+        held.order.now = now;
+        held.attacker.life = vitals.life.to_single();
+        let attack =
+            self.resolve_player_swing(held.order, &held.attacker, (index, defense, held.pace), (dice, facts))?;
+        Ok(Released {
+            mana: vitals.mana,
+            ag: vitals.ag,
+            blows: vec![AreaBlow {
+                index,
+                attack,
+                defense: defense.defender.defense,
+                stroke: crate::durability::Stroke::Physical,
+            }],
+            paid_skill: false,
+        })
+    }
+
     /// As [`World::cast_area`], but a cast that spends ammunition has no effect until it is released.
     pub fn hold_area(
         &mut self,
@@ -56,7 +116,12 @@ impl World {
     ) -> Result<Option<AreaOutcome>, CastRefusal> {
         let announced = self.admit_area(cast, caster, judges.pace)?;
         if !announced.charge.spends_ammunition() {
-            let outcome = self.perform_area(cast, announced, caster.attacker, (judges.dice, facts))?;
+            let outcome = self.perform_area(
+                cast,
+                announced,
+                caster.attacker,
+                (judges.dice, judges.combatants, facts),
+            )?;
             return Ok(Some(outcome));
         }
         let held = Held {
@@ -82,7 +147,7 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<Option<super::CastOutcome>, CastRefusal> {
-        let admitted = self.admit_cast(cast, caster, judges.pace)?;
+        let admitted = self.admit_cast(cast, caster, (judges.pace, judges.combatants), facts)?;
         if !admitted.charge.spends_ammunition() {
             let outcome = self.perform_cast(cast, admitted, caster.attacker, (judges.dice, facts))?;
             return Ok(Some(outcome));
@@ -106,9 +171,18 @@ impl World {
         &mut self,
         player: PlayerId,
         (vitals, now): (Vitals, Duration),
-        dice: &mut dyn Dice,
+        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Option<Released>, CastRefusal> {
+        if !self.can_fight(player) {
+            return Ok(None);
+        }
+        if let Some(held) = self.player_mut(player).and_then(|player| player.held_swing.take()) {
+            return self
+                .release_swing(held, (vitals, now), (dice, combatants), facts)
+                .map(Some)
+                .map_err(Into::into);
+        }
         let Some(mut held) = self.player_mut(player).and_then(|player| player.held.take()) else {
             return Ok(None);
         };
@@ -130,7 +204,8 @@ impl World {
                     heading,
                     now,
                 };
-                self.perform_area(cast, announced, &held.attacker, (dice, facts))?.blows
+                self.perform_area(cast, announced, &held.attacker, (dice, combatants, facts))?
+                    .blows
             }
             Order::Target { target, mut admitted } => {
                 admitted.charge.paid = paid;
@@ -140,29 +215,40 @@ impl World {
                     target,
                     now,
                 };
-                vec![self.release_on_target((cast, held.range), admitted, &held.attacker, (dice, facts))?]
+                vec![self.release_on_target((cast, held.range), admitted, &held.attacker, (dice, combatants, facts))?]
             }
         };
         Ok(Some(Released {
             mana: paid.mana,
             ag: paid.ag,
             blows,
+            paid_skill: true,
         }))
     }
 
-    /// The monster is read again, since it may have moved or died while the ammunition was spent.
+    /// The target is read again, since it may have moved or died while the ammunition was spent.
     fn release_on_target(
         &mut self,
         (cast, range): (Cast<'_>, u8),
         mut admitted: Admitted,
         attacker: &Attacker,
-        (dice, facts): (&mut dyn Dice, &mut Vec<Fact>),
+        (dice, combatants, facts): (&mut dyn Dice, &dyn Combatants, &mut Vec<Fact>),
     ) -> Result<AreaBlow, CastRefusal> {
-        let (at, aim) = self.aim_at(cast.target)?;
-        let (number, map) = self.map_of_player(cast.player)?;
-        map.check_aim(number == at, cast.player, aim, range.saturating_mul(TENTHS_PER_CELL))?;
+        let reach = range.saturating_mul(TENTHS_PER_CELL);
+        let aim = match cast.target {
+            Target::Monster(_) => self.aim_cast(cast, attacker.level, reach, combatants)?,
+            Target::Player(target) => {
+                let (index, center, defense) = self.release_opponent(cast.player, target, reach, combatants)?;
+                CastAim::Player {
+                    player: target.player,
+                    index,
+                    center,
+                    defense,
+                }
+            }
+        };
         admitted.aim = aim;
-        let (index, defense) = (aim.index, self.blow_defense(cast.target, admitted.force));
+        let (index, defense) = (aim.index(), aim.for_wear(self, cast.target, admitted.force));
         let outcome = self.perform_cast(cast, admitted, attacker, (dice, facts))?;
         Ok(AreaBlow {
             index,
@@ -172,8 +258,25 @@ impl World {
         })
     }
 
+    fn release_opponent(
+        &self,
+        player: PlayerId,
+        target: PlayerCombatTarget,
+        reach: u8,
+        combatants: &dyn Combatants,
+    ) -> Result<(u16, Cell, PlayerDefense), AttackRefusal> {
+        let (_, index, center) = self.visible_opponent(player, target)?;
+        let (_, from) = self.where_is(player).ok_or(AttackRefusal::AttackerDead)?;
+        if !center.within_tenths(from, reach) {
+            return Err(AttackRefusal::OutOfRange);
+        }
+        let defense = combatants.defense(target.player).ok_or(AttackRefusal::TargetDead)?;
+        Ok((index, center, defense))
+    }
+
     fn hold(&mut self, player: PlayerId, held: Held) {
         if let Some(player) = self.player_mut(player) {
+            player.held_swing = None;
             player.held = Some(held);
         }
     }

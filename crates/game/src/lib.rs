@@ -38,8 +38,9 @@ pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
 pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
-    Accuracy, Ailment, Ailments, AttackOutcome, Attacker, Boost, DamageError, DamageRange, DamageSource, Defender, Hit,
-    Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, Wizardry, resolve_hit, roll_accuracy,
+    Accuracy, Ailment, Ailments, AttackOutcome, Attacker, AutomaticAreaTargets, Boost, DamageError, DamageRange,
+    DamageSource, Defender, Hit, Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, VersusRules,
+    Wizardry, resolve_hit, roll_accuracy,
 };
 pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
@@ -67,10 +68,11 @@ pub use view::{CastTarget, Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
     Aid, Aided, AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Bearer,
-    Cast, CastOutcome, CastRefusal, Caster, ClassKey, EnterError, ExperienceAnswer, ExperienceWaiting, Finisher,
-    GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, LootRefusal, MapNumber,
-    MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot, PlayerId, PlayerTarget, Released,
-    RelocateError, Settlement, ShareMode, SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome,
-    StrikeRefusal, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal, SupportCast, SupportOrder, SupportRefusal,
-    SwingPace, TeleportOrder, TeleportRefusal, Victim, World,
+    Cast, CastOutcome, CastRefusal, Caster, ClassKey, Combatants, EnterError, ExperienceAnswer, ExperienceWaiting,
+    Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, ListedArea, Location,
+    LootRefusal, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot,
+    PlayerCombatTarget, PlayerDefense, PlayerId, PlayerTarget, Released, RelocateError, Settlement, ShareMode,
+    SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder,
+    SummonOutcome, SummonRefusal, SupportCast, SupportOrder, SupportRefusal, SwingPace, Target, TeleportOrder,
+    TeleportRefusal, Victim, World,
 };

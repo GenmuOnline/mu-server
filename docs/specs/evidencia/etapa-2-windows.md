@@ -45,7 +45,7 @@ Copy-Item config/mu-login.example.toml config/mu-login.toml
 Copy-Item config/mu-world.example.toml config/mu-world.toml
 ```
 
-En `config/mu-world.toml`, poné `host = "127.0.0.1"` en `[world]` para una sola PC. Conservá `listen` de ambos ejemplos, la generación `season-1`, `version = "10209"`, el serial del ejemplo y `text_encoding = "windows-1252"`. Para MuRet, poné `obfuscation = false` en `[client]` **en los dos archivos**. El cifrado de ingreso sigue activo.
+En `config/mu-world.toml`, poné `host = "127.0.0.1"` en `[world]` para una sola PC. Declará `pvp = false` en `[world]` para un mundo sin combate entre jugadores. Esta clave es obligatoria también en archivos existentes. Conservá `listen` de ambos ejemplos, la generación `season-1`, `version = "10209"`, el serial del ejemplo y `text_encoding = "windows-1252"`. Para MuRet, poné `obfuscation = false` en `[client]` **en los dos archivos**. El cifrado de ingreso sigue activo.
 
 ```powershell
 docker compose -p muetapa2 up -d --build --wait

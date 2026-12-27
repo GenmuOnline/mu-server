@@ -173,7 +173,7 @@ fn monster(world: &World, player: PlayerId) -> (MonsterTarget, u16) {
 fn order(player: PlayerId, target: MonsterTarget, millis: u64) -> AttackOrder {
     AttackOrder {
         player,
-        target,
+        target: game::Target::Monster(target),
         action: ATTACK_ACTION,
         facing: Direction::South,
         now: Duration::from_millis(millis),
@@ -231,7 +231,16 @@ fn attack(
     facts: &mut Vec<Fact>,
 ) -> Result<AttackOutcome, AttackRefusal> {
     let pace = &mut Paced::new(Pace::OnTime);
-    world.attack(order, attacker, AttackJudges { dice, pace }, facts)
+    world.attack(
+        order,
+        attacker,
+        AttackJudges {
+            combatants: &(),
+            dice,
+            pace,
+        },
+        facts,
+    )
 }
 
 /// Refused before the swing exists: nothing rolls and nobody sees anything.
@@ -642,6 +651,7 @@ fn an_excess_is_reported_and_the_observed_swing_still_counts() {
     for (rolls, hit) in [(one_hit(), hit_for(1)), (Scripted::new([(42, 2)]), Hit::Missed)] {
         let (mut dice, mut facts) = (rolls, Vec::new());
         let judges = AttackJudges {
+            combatants: &(),
             dice: &mut dice,
             pace: &mut pace,
         };
@@ -659,6 +669,7 @@ fn the_pace_is_asked_once_before_any_roll() {
     let mut pace = Paced::new(Pace::OnTime);
     let mut dice = Logged(one_hit(), pace.log.clone());
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut dice,
         pace: &mut pace,
     };
@@ -684,6 +695,7 @@ fn only_a_swing_with_a_valid_attacker_and_target_is_paced() {
     let mut pace = Paced::new(Pace::OnTime);
     for attacker in [dead, broken, long_gone] {
         let judges = AttackJudges {
+            combatants: &(),
             dice: &mut no_rolls(),
             pace: &mut pace,
         };
@@ -725,6 +737,7 @@ fn a_swing_dropped_for_its_pace_rolls_nothing_and_shows_nothing() {
     let mut pace = Paced::new(Pace::Refused);
     let (mut dice, mut facts) = (no_rolls(), Vec::new());
     let judges = AttackJudges {
+        combatants: &(),
         dice: &mut dice,
         pace: &mut pace,
     };
@@ -759,4 +772,250 @@ fn the_kill_keeps_the_zen_bonus_of_the_hand_that_finished_it() {
         _ => None,
     });
     assert_eq!(bonus, Some(40));
+}
+
+struct Players {
+    opponent_level: u16,
+    together: bool,
+}
+
+impl game::Combatants for Players {
+    fn defense(&self, _: PlayerId) -> Option<game::PlayerDefense> {
+        Some(game::PlayerDefense {
+            level: self.opponent_level,
+            defender: game::Defender {
+                evasion: 6,
+                defense: 3,
+                resistances: Default::default(),
+                running: Default::default(),
+            },
+            reduction: 0,
+        })
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        self.together
+    }
+}
+
+fn opponent(world: &mut World, at: Cell) -> PlayerId {
+    let arrival = Arrival {
+        name: "Opponent".into(),
+        class: ClassKey("dark_knight".into()),
+        map: MAP,
+        cell: at,
+        facing: Direction::North,
+    };
+    world
+        .enter_indexed(arrival, 4800, &mut Vec::new())
+        .unwrap_or_else(|error| panic!("opponent could not enter: {error:?}"))
+}
+
+fn versus_swing(
+    world: &mut World,
+    player: PlayerId,
+    target: game::Target,
+    (level, others): (u16, Players),
+    dice: &mut Scripted,
+) -> (Result<AttackOutcome, AttackRefusal>, Vec<Fact>) {
+    struct OnTime;
+    impl SwingPace for OnTime {
+        fn admit(&mut self, _: PlayerId, _: Duration) -> Pace {
+            Pace::OnTime
+        }
+    }
+
+    let attacker = Attacker {
+        level,
+        attack_rating: 67,
+        life: 120.0,
+        ..knight()
+    };
+    let order = AttackOrder {
+        player,
+        target,
+        action: ATTACK_ACTION,
+        facing: Direction::South,
+        now: Duration::ZERO,
+    };
+    let mut facts = Vec::new();
+    let judges = AttackJudges {
+        dice,
+        pace: &mut OnTime,
+        combatants: &others,
+    };
+    let result = world.attack(order, &attacker, judges, &mut facts);
+    (result, facts)
+}
+
+fn players_at((from, to): (Cell, Cell), terrain: &[(Cell, u8)]) -> (World, PlayerId, PlayerId, game::Target) {
+    let mut world = world(15, terrain);
+    world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    let player = enter(&mut world, "Attacker", from);
+    let opponent = opponent(&mut world, to);
+    let Some(target) = world.target_at(player, 4800) else {
+        panic!("the opponent must be visible");
+    };
+    (world, player, opponent, target)
+}
+
+#[test]
+fn level_six_players_can_hit_using_their_dodge_and_defense() {
+    let (mut world, player, opponent, target) = players_at((cell(100, 100), cell(101, 100)), &[]);
+    let levels = || {
+        (
+            6,
+            Players {
+                opponent_level: 6,
+                together: false,
+            },
+        )
+    };
+    let (missed, _) = versus_swing(&mut world, player, target, levels(), &mut Scripted::new([(67, 2)]));
+    assert_eq!(missed.unwrap().hit, Hit::Missed);
+
+    let mut dice = Scripted::new([(67, 3), (4, 3), (4, 0)]);
+    let (landed, facts) = versus_swing(&mut world, player, target, levels(), &mut dice);
+    assert!(dice.0.is_empty());
+    let hit = Hit::Damaged {
+        amount: 1,
+        critical: false,
+        excellent: false,
+        ignored_defense: false,
+    };
+    assert_eq!(landed.unwrap().hit, hit);
+    assert!(facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { attacker, target, index: 4800, hit: shown, .. } if *attacker == player && target.player == opponent && *shown == hit)));
+    assert!(!facts.iter().any(|fact| matches!(fact, Fact::MonsterKilled(_))));
+    let mut dice = Scripted::new([(67, 3), (4, 0), (4, 3)]);
+    let (upper, _) = versus_swing(&mut world, player, target, levels(), &mut dice);
+    assert!(matches!(upper.unwrap().hit, Hit::Damaged { amount: 4, .. }));
+}
+
+#[test]
+fn a_player_can_damage_a_visible_game_master() {
+    let (mut world, player, game_master, target) = players_at((cell(100, 100), cell(101, 100)), &[]);
+    world.set_game_master(game_master, true);
+    let levels = (
+        6,
+        Players {
+            opponent_level: 6,
+            together: false,
+        },
+    );
+
+    let (hit, facts) = versus_swing(
+        &mut world,
+        player,
+        target,
+        levels,
+        &mut Scripted::new([(67, 3), (4, 3), (4, 0)]),
+    );
+
+    assert!(matches!(
+        hit.expect("the visible GM can be hit").hit,
+        Hit::Damaged { amount: 1, .. }
+    ));
+    assert!(facts.iter().any(|fact| matches!(
+        fact, Fact::PlayerBlow { target, hit: Hit::Damaged { amount: 1, .. }, .. }
+            if target.player == game_master
+    )));
+}
+
+#[test]
+fn both_players_must_reach_level_six() {
+    let (mut world, player, _, target) = players_at((cell(100, 100), cell(101, 100)), &[]);
+
+    for (level, opponent_level) in [(5, 6), (6, 5)] {
+        let (result, facts) = versus_swing(
+            &mut world,
+            player,
+            target,
+            (
+                level,
+                Players {
+                    opponent_level,
+                    together: false,
+                },
+            ),
+            &mut no_rolls(),
+        );
+        assert_eq!(result, Err(AttackRefusal::LevelTooLow));
+        assert!(matches!(&facts[..], [Fact::Attacked { .. }]));
+    }
+}
+
+#[test]
+fn party_members_cannot_damage_each_other() {
+    let (mut world, player, _, target) = players_at((cell(100, 100), cell(101, 100)), &[]);
+    let (result, facts) = versus_swing(
+        &mut world,
+        player,
+        target,
+        (
+            6,
+            Players {
+                opponent_level: 6,
+                together: true,
+            },
+        ),
+        &mut no_rolls(),
+    );
+
+    assert_eq!(result, Err(AttackRefusal::SameParty));
+    assert!(matches!(&facts[..], [Fact::Attacked { .. }]));
+}
+
+#[test]
+fn either_end_of_a_player_blow_is_protected_by_a_safe_cell() {
+    let (from, to) = (cell(100, 100), cell(101, 100));
+    for safe in [from, to] {
+        let (mut world, player, _, target) = players_at((from, to), &[(safe, SAFE)]);
+        let (result, facts) = versus_swing(
+            &mut world,
+            player,
+            target,
+            (
+                6,
+                Players {
+                    opponent_level: 6,
+                    together: false,
+                },
+            ),
+            &mut no_rolls(),
+        );
+        assert_eq!(result, Err(AttackRefusal::SafeZone));
+        assert!(matches!(&facts[..], [Fact::Attacked { .. }]));
+    }
+}
+
+#[test]
+fn the_same_player_can_be_hit_during_a_disconnect_but_not_in_a_new_life() {
+    let (mut world, player, opponent, target) = players_at((cell(100, 100), cell(101, 100)), &[]);
+    let levels = || {
+        (
+            6,
+            Players {
+                opponent_level: 6,
+                together: false,
+            },
+        )
+    };
+    world.set_connected(opponent, false);
+    let (hit, _) = versus_swing(
+        &mut world,
+        player,
+        target,
+        levels(),
+        &mut Scripted::new([(67, 3), (4, 0), (4, 0)]),
+    );
+    assert!(matches!(hit.unwrap().hit, Hit::Damaged { amount: 1, .. }));
+
+    world.set_fallen(opponent, true);
+    world.set_fallen(opponent, false);
+    let (result, facts) = versus_swing(&mut world, player, target, levels(), &mut no_rolls());
+    assert_eq!(result, Err(AttackRefusal::TargetDead));
+    assert!(facts.is_empty());
 }

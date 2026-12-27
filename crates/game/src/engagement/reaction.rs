@@ -59,7 +59,7 @@ impl Mind {
 /// Within reach only a monster draws the attention: always a summon's, and one time in three a summon's own.
 fn turns_on_neighbor(hunter: &Hunter<'_>, attacker: Quarry, dice: &mut dyn Dice) -> bool {
     match attacker {
-        Quarry::Player(_) => false,
+        Quarry::Player(_) | Quarry::Opponent(_) => false,
         Quarry::Monster(_) => hunter.kind.attribute != SUMMON || dice.roll(ONE_IN_THREE) == 0,
     }
 }
