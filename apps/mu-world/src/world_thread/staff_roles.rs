@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use game::PlayerId;
+use protocol::profiles::custom_1_02_09::game::Notice;
 use runtime::Outbox;
 use storage::{AccountId, WorldId};
 use tokio::sync::oneshot;
@@ -96,6 +97,12 @@ impl Simulation {
             self.publish_party_visibility(actor.player);
         }
         if revealed && let Some(client) = self.clients.get(&actor.player) {
+            let notice = Notice {
+                text: "You are visible: your staff level changed.".to_owned(),
+            };
+            if let Ok(packet) = notice.write(self.limits.text_encoding) {
+                let _ = outbox.push(packet);
+            }
             info!(target: "audit", world = world.number(), ?account, character = %client.name, "staff role revoked; character revealed");
         }
         drop(role);
