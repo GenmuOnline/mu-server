@@ -802,3 +802,46 @@ async fn a_role_check_outage_preserves_hidden_state_and_warns_once_until_recover
         "{log}"
     );
 }
+
+#[sqlx::test]
+async fn a_second_process_taking_the_world_stops_refresh_by_the_previous_run(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let first = start(
+        &pool,
+        "before-staff-takeover",
+        "[registry]\nrenew_seconds = 60\nclose_after_seconds = 120\ntakeover_seconds = 120",
+        |config| {
+            crate::support::delay_resources(
+                config.replace("staff_role_check_seconds = 10", "staff_role_check_seconds = 1"),
+            )
+        },
+    )
+    .await;
+    let mut knight = Player::login(&first, "Player", false).await;
+    knight.enter("Knight", OPEN_CELL).await;
+    let mut watcher = Player::login(&first, "Second", false).await;
+    watcher.enter("Watcher", [178, 117]).await;
+    assert_eq!(&watcher.client.receive().await.as_bytes()[29..33], &[0, 0, 0, 1]);
+
+    let _replacement = start(
+        &pool,
+        "after-staff-takeover",
+        "[registry]\nrenew_seconds = 1\nclose_after_seconds = 2\ntakeover_seconds = 2",
+        crate::support::delay_resources,
+    )
+    .await;
+    sqlx::query("UPDATE characters SET staff_role = NULL WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    watcher
+        .client
+        .expect_none_of(&[0x12, 0x14], Duration::from_secs(3))
+        .await;
+}
