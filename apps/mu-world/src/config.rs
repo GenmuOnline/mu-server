@@ -109,6 +109,14 @@ pub struct WorldConfig {
     pub ground_item_lifetime_seconds: NonZeroU64,
 }
 
+impl WorldConfig {
+    pub(crate) fn game_profile_path(&self) -> PathBuf {
+        self.generation
+            .join("profiles")
+            .join(format!("{}.toml", self.game_profile))
+    }
+}
+
 fn world_table<'de, D: Deserializer<'de>>(input: D) -> Result<WorldConfig, D::Error> {
     struct WorldTable;
 

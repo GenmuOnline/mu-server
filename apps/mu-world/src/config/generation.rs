@@ -60,6 +60,8 @@ pub enum ProfileProblem {
     Class(String),
     #[error("the game profile has no [{0}] table")]
     AttackRules(&'static str),
+    #[error("the [death] table is required when the world loads monsters")]
+    DeathRules,
     #[error("class {0:?} has no [class.combat] table")]
     Combat(String),
     #[error("class {class:?} has invalid starting equipment{context}: {reason}")]
@@ -161,10 +163,21 @@ impl Config {
         self.check_generation(&generation, path)?;
         check_combat_data(&generation, path)?;
         check_attack_rules(&generation, path)?;
+        self.check_monster_death_rules(&generation)?;
         Ok(Content {
             generation,
             muna,
             files,
+        })
+    }
+
+    pub(crate) fn check_monster_death_rules(&self, generation: &Generation) -> Result<(), GenerationError> {
+        if generation.monsters.is_empty() || generation.game_rules().death.is_some() {
+            return Ok(());
+        }
+        Err(GenerationError::Incompatible {
+            path: self.world.game_profile_path(),
+            problem: ProfileProblem::DeathRules,
         })
     }
 

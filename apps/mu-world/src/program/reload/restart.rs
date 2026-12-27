@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{Config, WorldConfig};
+use crate::config::Config;
 use crate::preparation::Snapshot;
 
 pub(super) struct Restart {
@@ -136,17 +136,11 @@ fn files_changed(start: &Snapshot, read: &Snapshot) -> bool {
 fn replaced_files(start: &Config, read: &Config) -> Vec<PathBuf> {
     let (start, read) = (&start.world, &read.world);
     let mut replaced = Vec::new();
-    let profile = |world: &WorldConfig| {
-        world
-            .generation
-            .join("profiles")
-            .join(format!("{}.toml", world.game_profile))
-    };
     if start.generation != read.generation {
         replaced.extend([start.generation.clone(), read.generation.clone()]);
     }
     if start.game_profile != read.game_profile {
-        replaced.extend([profile(start), profile(read)]);
+        replaced.extend([start.game_profile_path(), read.game_profile_path()]);
     }
     if start.content_settings != read.content_settings {
         replaced.extend(

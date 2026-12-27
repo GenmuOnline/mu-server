@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::support::{
     WAIT, WORLD, config_text, database_of, free_address, live_world, open_session, session_count, url_of,
     wait_for_listed, world_0,
@@ -519,6 +520,50 @@ async fn sigterm_leaves_no_session_and_the_world_listed_closed(pool: PgPool) {
     assert!(wait_for_exit(&mut running).success());
     assert_left_closed(&pool).await;
     assert_eq!(session_count(&pool).await, 0);
+}
+
+const DEATH_PROFILE: &str = "profiles/repack-1.02i.toml";
+
+fn profile_without_death(name: &str) -> Generation {
+    let generation = Generation::copy(name);
+    let profile = fs::read_to_string(generation.path(DEATH_PROFILE)).expect("read the profile");
+    let (before, rest) = profile.split_once("[death]").expect("the bundled death rules");
+    let (_, progression) = rest.split_once("[progression.").expect("the progression rules");
+    generation.write(DEATH_PROFILE, &format!("{before}[progression.{progression}"));
+    generation
+}
+
+#[sqlx::test]
+async fn a_profile_with_monsters_requires_death_rules(pool: PgPool) {
+    let generation = profile_without_death("missing-death-with-monsters");
+    let mut running = spawn("missing-death-with-monsters", Some(&url_of(&pool)), |address| {
+        generation.apply(config_text(address))
+    });
+    type_into(&mut running, "quit\n");
+
+    let status = wait_for_exit(&mut running);
+    let error = read_stderr(&mut running);
+
+    assert!(!status.success(), "the world started without death rules");
+    assert!(
+        error.contains(generation.path(DEATH_PROFILE).to_str().unwrap()),
+        "{error}"
+    );
+    assert!(error.contains("[death]") && error.contains("monsters"), "{error}");
+}
+
+#[sqlx::test]
+async fn a_world_without_monsters_can_omit_death_rules(pool: PgPool) {
+    let generation = profile_without_death("missing-death-no-monsters");
+    let manifest = fs::read_to_string(generation.path("generation.toml")).expect("read the manifest");
+    generation.write("generation.toml", &manifest.replace("season-1", "no-monsters"));
+    let mut running = crate::login::start(&pool, "missing-death-no-monsters", "", |config| {
+        generation.apply(config)
+    })
+    .await;
+
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
 }
 
 #[sqlx::test]
