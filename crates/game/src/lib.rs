@@ -69,9 +69,10 @@ pub use walk::Path;
 pub use world::{
     Aid, Aided, AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Bearer,
     Cast, CastOutcome, CastRefusal, Caster, ClassKey, Combatants, EnterError, ExperienceAnswer, ExperienceWaiting,
-    Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, Location, LootRefusal,
-    MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot, PlayerCombatTarget,
-    PlayerDefense, PlayerId, PlayerTarget, Released, RelocateError, Settlement, ShareMode, SpawnError, Stat, StatAdded,
-    StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder, SummonOutcome, SummonRefusal,
-    SupportCast, SupportOrder, SupportRefusal, SwingPace, Target, TeleportOrder, TeleportRefusal, Victim, World,
+    Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, ListedArea, Location,
+    LootRefusal, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot,
+    PlayerCombatTarget, PlayerDefense, PlayerId, PlayerTarget, Released, RelocateError, Settlement, ShareMode,
+    SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder,
+    SummonOutcome, SummonRefusal, SupportCast, SupportOrder, SupportRefusal, SwingPace, Target, TeleportOrder,
+    TeleportRefusal, Victim, World,
 };

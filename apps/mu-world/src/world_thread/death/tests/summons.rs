@@ -135,7 +135,7 @@ async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
 }
 
 /// A hero with a goblin already out, and the connection that keeps the hero.
-async fn summoner() -> (Arena, PlayerId, super::Hero) {
+pub(super) async fn summoner() -> (Arena, PlayerId, super::Hero) {
     let (mut arena, hero) = caster().await;
     let player = hero.player;
     cast(&mut arena, player);

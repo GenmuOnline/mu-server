@@ -1990,16 +1990,12 @@ impl Simulation {
         let mut purse: Option<(PlayerId, Vitals)> = None;
         for (player, movement) in shares {
             moved.paid.extend(purse.take_if(|(owner, _)| *owner != player));
-            if let Movement::Cast(queued) = &movement
-                && self.is_aid(queued)
-            {
-                // A support tells and changes values at once, after what is queued and paid so far.
+            if self.settles_between_movements(&movement) {
                 drop(deliveries);
                 moved.paid.extend(purse.take());
                 self.keep_payments(std::mem::take(&mut moved.paid));
-                let (facts, paid) = self.cast_aid(player, queued);
+                self.settle_movement(player, movement, &mut moved);
                 deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
-                tell(&mut deliveries, &self.world, facts, (player, paid, false));
                 continue;
             }
             let mut facts = Vec::new();
@@ -2011,7 +2007,7 @@ impl Simulation {
                 now: self.now,
                 combat: self.clients.get(&player).and_then(|client| client.combat.as_ref()),
                 dice: &mut self.dice,
-                combatants: &versus::Fighters::new(&self.clients, self.parties.as_ref()).with_payments(&moved.paid),
+                combatants: &versus::Fighters::new(&self.clients, self.parties.as_ref()),
                 attacks: &mut self.attacks,
                 struck: &mut struck,
                 purse: purse.map(|(_, left)| left),
@@ -2036,6 +2032,25 @@ impl Simulation {
         }
         moved.paid.extend(purse);
         moved
+    }
+
+    fn settles_between_movements(&self, movement: &Movement) -> bool {
+        match movement {
+            Movement::Cast(queued) => self.is_aid(queued),
+            Movement::Area(queued) => queued.needs_live_settlement(),
+            _ => false,
+        }
+    }
+
+    fn settle_movement(&mut self, player: PlayerId, movement: Movement, moved: &mut Moved) {
+        match movement {
+            Movement::Cast(queued) => {
+                let (facts, paid) = self.cast_aid(player, &queued);
+                self.tell_movement_facts(facts, (player, paid, false));
+            }
+            Movement::Area(queued) => self.land_player_area(player, queued, moved),
+            _ => {}
+        }
     }
 
     fn keep_payments(&mut self, paid: Vec<(PlayerId, Vitals)>) {

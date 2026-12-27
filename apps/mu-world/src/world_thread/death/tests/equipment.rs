@@ -400,3 +400,244 @@ async fn a_level_in_the_turn_fortitude_ends_is_told_without_it(pool: PgPool) {
     let ended = at(&maximum_life(unraised)).expect("the end of fortitude");
     assert!(Some(ended) < at(level), "{:x?}", hero.seen);
 }
+
+#[sqlx::test]
+async fn an_area_list_settles_armor_and_death_before_rolling_its_next_entry(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let attacker = arena.hero("Alice", 1).await;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_shield(&mut arena, &pool, victim.player).await;
+    let skill = prepare_wear_attacker(
+        &mut arena,
+        attacker.player,
+        game::skills::SkillTarget::Listed { radius: 8 },
+    );
+    queue_area(&mut arena, attacker.player, skill.clone(), false);
+    arena.sim.turn(Duration::from_millis(20));
+
+    // Accuracy and both hands, then the victim's armor slot, for each of the two hits.
+    arena.sim.dice.script([
+        (100, 49),
+        (96, 0),
+        (96, 0),
+        (7, 1),
+        (100, 49),
+        (96, 95),
+        (96, 95),
+        (7, 1),
+    ]);
+    queue_area(&mut arena, attacker.player, skill, true);
+    arena.sim.turn(Duration::from_millis(40));
+
+    assert!(arena.sim.is_dead(victim.player));
+    assert_eq!(
+        victim.handle.inbox.pop().expect("one death").cause,
+        crate::death::DeathCause::Player(attacker.player)
+    );
+    assert!(victim.handle.inbox.pop().is_none());
+}
+
+async fn equip_brittle_shield(arena: &mut Arena, pool: &PgPool, victim: PlayerId) {
+    let mut character = stored_elf(pool).await;
+    (character.level, character.agility) = (6, 0);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .expect("season 1")
+        .generation;
+    let mut class = generation
+        .classes
+        .iter()
+        .find(|entry| entry.key.0 == "fairy_elf")
+        .expect("elf class")
+        .class_combat()
+        .expect("combat rules");
+    class.health = 95.0;
+    let mut wear = generation.wear.clone().expect("wear rules");
+    wear.wear.armor_limit = 0;
+    let mut stored = bow_in_hand(&character);
+    let shield = &mut stored.items[0];
+    shield.definition = "small_shield".into();
+    shield.durability = 1;
+    shield.options = vec![StoredItemOption {
+        definition: "excellent".into(),
+        rank: 0x20,
+    }];
+    let state = CharacterInventory::load(Arc::new(generation.items().clone()), stored).expect("shield");
+    let mut attributes = state.combat_attributes(&class, &character).expect("shield attributes");
+    assert_eq!(attributes.max_health, 104.0);
+    attributes.defense = 4;
+    attributes.dodge = 0;
+    arena.sim.clients.get_mut(&victim).expect("joined").combat = Some(PlayerCombat::entering(attributes, 104.0, 20.0));
+    let inventory = SharedInventory {
+        character: character.id,
+        state: Arc::new(Mutex::new(state)),
+        trade: Arc::default(),
+        class: Arc::new(class),
+        takes_command: false,
+        rules: Some(Arc::new(wear)),
+        economy: Arc::default(),
+        live: Arc::new(LiveCharacter::new(&character, Vec::new())),
+    };
+    arena.sim.track_gear(
+        victim,
+        GearTracking {
+            inventory,
+            character: Arc::new(character),
+        },
+    );
+}
+
+fn prepare_wear_attacker(
+    arena: &mut Arena,
+    player: PlayerId,
+    target: game::skills::SkillTarget,
+) -> game::skills::SkillKey {
+    use game::skills::{
+        AreaLimits, ClientSkill, Quantity, SkillAction, SkillCatalog, SkillDamage, SkillKey, SkillKind, Terms,
+    };
+    let key = SkillKey("listed_blow".into());
+    let mut skills = SkillCatalog::default();
+    skills
+        .insert(SkillKind {
+            key: key.clone(),
+            client: ClientSkill { number: 9 },
+            classes: vec![game::items::ClassRequirement {
+                key: ClassKey("dark_knight".into()),
+                promoted: false,
+            }],
+            requires: Default::default(),
+            mana: 0,
+            ag: 0,
+            range: 6,
+            target,
+            action: SkillAction::Damage(SkillDamage::Weapon {
+                percent: Quantity {
+                    terms: Terms {
+                        base: Some(100),
+                        ..Terms::default()
+                    },
+                    by_class: Vec::new(),
+                },
+                element: None,
+            }),
+        })
+        .expect("one skill");
+    let skills = Arc::new(skills);
+    let mut rules = super::summons::rules();
+    rules.skills = Arc::clone(&skills);
+    rules.area_skills = AreaLimits {
+        window: Duration::from_secs(8),
+        lists_per_cast: 5,
+        targets_per_list: 5,
+    };
+    arena.sim.attacks.rules = Some(rules);
+    enable_wear_pvp(arena);
+    let mut attributes = super::knight();
+    (attributes.level, attributes.attack_rating) = (6, 100);
+    attributes.right_hand = [5, 100];
+    attributes.left_hand = [5, 100];
+    let mut book = SkillBook::new(20, [key.clone()].into());
+    assert!(book.learn(&key, 0).is_some());
+    arena.sim.clients.get_mut(&player).expect("joined").combat =
+        Some(PlayerCombat::entering(attributes, 110.0, 20.0).with_skills(book, skills));
+    key
+}
+
+fn queue_area(arena: &mut Arena, player: PlayerId, skill: game::skills::SkillKey, listed: bool) {
+    use crate::world_thread::ToWorld;
+    use crate::world_thread::area::{AreaOrder, AreaRequest};
+    let order = if listed {
+        AreaOrder::Hits {
+            skill: Some(skill),
+            targets: vec![2, 2, 2],
+        }
+    } else {
+        AreaOrder::Announce {
+            skill: Some(skill),
+            cell: AT,
+            heading: 0,
+        }
+    };
+    arena.sim.handle(ToWorld::Area(AreaRequest {
+        player,
+        player_index: 1,
+        order,
+        arming: crate::world_thread::arming::Arming::bare(),
+        received: std::time::Instant::now(),
+    }));
+}
+
+fn enable_wear_pvp(arena: &mut Arena) {
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: std::num::NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+}
+
+#[sqlx::test]
+async fn a_targeted_player_skill_uses_the_casters_minimum_for_armor_wear(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let attacker = arena.hero("Alice", 1).await;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_shield(&mut arena, &pool, victim.player).await;
+    let skill = prepare_wear_attacker(&mut arena, attacker.player, game::skills::SkillTarget::Enemy);
+    arena.sim.dice.script([(100, 49), (96, 0), (96, 0), (7, 1)]);
+    arena.sim.handle(crate::world_thread::ToWorld::Cast(
+        crate::world_thread::cast::CastRequest {
+            player: attacker.player,
+            player_index: 1,
+            skill: Some(skill),
+            target: 2,
+            received: std::time::Instant::now(),
+        },
+    ));
+    arena.sim.turn(Duration::from_millis(20));
+
+    assert_brittle_shield_broke(&arena, victim.player);
+    assert_eq!(arena.sim.combat_of(victim.player).expect("victim").life(), 100.0);
+}
+
+#[sqlx::test]
+async fn a_summon_uses_its_own_minimum_for_armor_wear_against_a_player(pool: PgPool) {
+    let (mut arena, owner, _hero) = super::summons::summoner().await;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_shield(&mut arena, &pool, victim.player).await;
+    let armor = arena
+        .sim
+        .clients
+        .get_mut(&victim.player)
+        .expect("victim")
+        .combat
+        .as_mut()
+        .expect("combat");
+    let mut defense = *armor.attributes();
+    defense.defense = 8;
+    armor.refit(defense).expect("a one-point blow");
+    enable_wear_pvp(&mut arena);
+    let combat = arena
+        .sim
+        .clients
+        .get_mut(&owner)
+        .expect("owner")
+        .combat
+        .as_mut()
+        .expect("combat");
+    let mut attributes = *combat.attributes();
+    attributes.level = 6;
+    attributes.left_hand = [1, 1];
+    combat.refit(attributes).expect("owner attributes");
+    let summon = arena.sim.world.summon_of(owner).expect("goblin");
+    let Some(game::Target::Player(target)) = arena.sim.world.target_at(owner, 2) else {
+        panic!("visible target")
+    };
+    arena.sim.dice.script([(1, 0), (1, 0), (7, 1)]);
+    arena.sim.land_summon_player_blows(vec![(summon, target)]);
+
+    assert_brittle_shield_broke(&arena, victim.player);
+    assert_eq!(arena.sim.combat_of(victim.player).expect("victim").life(), 100.0);
+}
+
+fn assert_brittle_shield_broke(arena: &Arena, victim: PlayerId) {
+    let combat = arena.sim.combat_of(victim).expect("victim");
+    assert_eq!(combat.attributes().max_health, 100.0);
+}

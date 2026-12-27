@@ -10,6 +10,7 @@ use tokio::sync::oneshot;
 use super::arming::{Arming, unless_held, wears_a_bow};
 use super::attack::{Actor, Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
+use super::{Moved, Simulation, experience, versus::Fighters};
 
 /// What the client asks of an area skill.
 pub enum AreaOrder {
@@ -45,6 +46,12 @@ pub(super) struct QueuedArea {
 impl QueuedArea {
     pub(super) fn is_list(&self) -> bool {
         matches!(self.order, AreaOrder::Hits { .. })
+    }
+
+    pub(super) fn needs_live_settlement(&self) -> bool {
+        self.listed
+            .iter()
+            .any(|target| matches!(target, Some(Target::Player(_))))
     }
 
     pub(super) fn admit(world: &World, request: AreaRequest) -> Self {
@@ -170,4 +177,49 @@ fn struck(blow: &AreaBlow) -> Option<Struck> {
         defense: blow.defense,
         stroke: blow.stroke,
     })
+}
+
+impl Simulation {
+    /// Lands each entry before reading the defense of the next one.
+    pub(super) fn land_player_area(&mut self, player: PlayerId, queued: QueuedArea, moved: &mut Moved) {
+        let Some(mut area) = self.begin_player_area(player, &queued) else {
+            return;
+        };
+        loop {
+            let mut facts = Vec::new();
+            let fighters = Fighters::new(&self.clients, self.parties.as_ref());
+            let result = self
+                .world
+                .next_area_hit(&mut area, (&mut self.dice, &fighters), &mut facts);
+            let Some(blow) = result.inspect_err(report).ok().flatten() else {
+                break;
+            };
+            moved.struck.extend(struck(&blow).map(|struck| (player, struck)));
+            moved.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
+            moved.expired.extend(experience::expired_in(&facts));
+            self.tell_player_battle(facts, (player, None, false));
+        }
+    }
+
+    fn begin_player_area(&mut self, player: PlayerId, queued: &QueuedArea) -> Option<game::ListedArea> {
+        let AreaOrder::Hits { skill: Some(skill), .. } = &queued.order else {
+            return None;
+        };
+        let combat = self.clients.get(&player)?.combat.as_ref()?;
+        let rules = self.attacks.rules.as_ref()?;
+        let attributes = self.attacks.loaded(player, combat);
+        let attacker = attacker(combat.life(), &attributes, rules.reach);
+        let caster = caster((combat, combat.vitals()), &attacker, rules, queued.arming.shot);
+        let list = AreaList {
+            player,
+            skill,
+            targets: &queued.listed,
+            now: self.now,
+        };
+        self.world
+            .begin_area_hits(list, &caster)
+            .inspect_err(report)
+            .ok()
+            .flatten()
+    }
 }
