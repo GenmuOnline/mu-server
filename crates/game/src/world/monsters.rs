@@ -128,6 +128,7 @@ impl World {
         let rows = self.checked_rows(kinds, spawns)?;
         self.monsters.clear();
         self.respawns.clear();
+        self.reflections.clear();
         for map in self.maps.values_mut() {
             map.monsters.clear();
             map.summons.clear();

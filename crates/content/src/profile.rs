@@ -147,6 +147,7 @@ pub(super) struct MonsterLayer {
     blocked_milliseconds: Option<NonZeroU32>,
     flee_milliseconds: Option<NonZeroU32>,
     reaction_milliseconds: Option<NonZeroU32>,
+    reflect_delay_milliseconds: Option<NonZeroU32>,
     summon_leash_cells: Option<NonZeroU8>,
     summon_roam_cells: Option<NonZeroU8>,
     summon_step_milliseconds: Option<NonZeroU32>,
@@ -249,6 +250,7 @@ struct MonsterDraft {
     blocked: Option<NonZeroU32>,
     flee: Option<NonZeroU32>,
     reaction: Option<NonZeroU32>,
+    reflect_delay: Option<NonZeroU32>,
     summon_leash: Option<NonZeroU8>,
     summon_roam: Option<NonZeroU8>,
     summon_step: Option<NonZeroU32>,
@@ -280,6 +282,7 @@ impl MonsterDraft {
             blocked: period(self.blocked, "monsters.blocked_milliseconds")?,
             flee: period(self.flee, "monsters.flee_milliseconds")?,
             reaction: period(self.reaction, "monsters.reaction_milliseconds")?,
+            reflect_delay: Duration::from_millis(u64::from(self.reflect_delay.map_or(10, NonZeroU32::get))),
             path_step: period(self.path_step, "monsters.path_step_milliseconds")?,
             path_nodes: self.path_nodes.ok_or_else(|| absent("monsters.path_nodes"))?,
             path_retreats: self.path_retreats.ok_or_else(|| absent("monsters.path_retreats"))?,
@@ -369,6 +372,7 @@ impl GameRuleLayers {
         draft.blocked = layer.blocked_milliseconds.or(draft.blocked);
         draft.flee = layer.flee_milliseconds.or(draft.flee);
         draft.reaction = layer.reaction_milliseconds.or(draft.reaction);
+        draft.reflect_delay = layer.reflect_delay_milliseconds.or(draft.reflect_delay);
         draft.summon_leash = layer.summon_leash_cells.or(draft.summon_leash);
         draft.summon_roam = layer.summon_roam_cells.or(draft.summon_roam);
         draft.summon_step = layer.summon_step_milliseconds.or(draft.summon_step);

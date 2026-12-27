@@ -56,6 +56,7 @@ fn the_repack_profile_wanders_at_the_original_pace() {
             blocked: Duration::from_millis(400),
             flee: Duration::from_millis(800),
             reaction: Duration::from_millis(100),
+            reflect_delay: Duration::from_millis(10),
         }
     );
 }
@@ -151,7 +152,18 @@ fn a_world_overrides_one_monster_rule_without_changing_the_others() -> io::Resul
             blocked: Duration::from_millis(400),
             flee: Duration::from_millis(800),
             reaction: Duration::from_millis(100),
+            reflect_delay: Duration::from_millis(10),
         }
+    );
+    Ok(())
+}
+
+#[test]
+fn a_world_overrides_the_monster_reflection_delay() -> io::Result<()> {
+    let generation = load_with("[monsters]\nreflect_delay_milliseconds = 15\n")?.expect("valid settings");
+    assert_eq!(
+        generation.game_rules().monsters.reflect_delay,
+        Duration::from_millis(15)
     );
     Ok(())
 }
@@ -210,6 +222,7 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
         "blocked_milliseconds",
         "flee_milliseconds",
         "reaction_milliseconds",
+        "reflect_delay_milliseconds",
         "summon_leash_cells",
         "summon_roam_cells",
         "summon_step_milliseconds",

@@ -186,6 +186,7 @@ pub struct World {
     monsters: SlotMap<MonsterId, monsters::Monster>,
     summoning: summons::Summoning,
     wandering: Option<wandering::Wandering>,
+    reflections: BTreeMap<Duration, Vec<hunting::Reflection>>,
     /// Dead monsters by the instant their wait must exceed.
     respawns: BTreeSet<(Duration, MonsterId)>,
     states: wandering::Pulse,
@@ -218,6 +219,7 @@ impl World {
             monsters: SlotMap::with_key(),
             summoning: summons::Summoning::default(),
             wandering: None,
+            reflections: BTreeMap::new(),
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
             lifecycle,
@@ -401,6 +403,7 @@ impl World {
     /// Advances due steps, brings back due monsters, lets those in view wander and reports what players see.
     pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         self.retire_orphans(facts);
+        self.settle_monster_reflections(now, facts);
         let pulses = self.due_pulses(now);
         if let Some(beat) = pulses.step {
             self.advance_players(beat.saturating_sub(Duration::from_nanos(1)), facts);

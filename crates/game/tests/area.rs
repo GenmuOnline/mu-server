@@ -278,6 +278,7 @@ fn monster_rules() -> MonsterRules {
         blocked: millis(400),
         flee: millis(800),
         reaction: millis(100),
+        reflect_delay: millis(10),
     }
 }
 

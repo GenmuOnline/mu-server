@@ -25,6 +25,10 @@ impl Wandering {
         self.rules.reaction
     }
 
+    pub(super) fn reflect_delay(&self) -> Duration {
+        self.rules.reflect_delay
+    }
+
     pub(super) fn summon(&self) -> SummonRules {
         self.rules.summon
     }

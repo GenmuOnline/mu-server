@@ -13,8 +13,8 @@ mod versus;
 
 use crate::CountedHands;
 use damage::Landing;
+pub(crate) use damage::resolve_monster_hit;
 pub use damage::{Boost, DamageError, DamageRange, DamageSource, PhysicalDamage, Spellcasting};
-pub(crate) use damage::{resolve_monster_hit, resolve_monster_hit_reduced};
 pub use hit::{Accuracy, roll_accuracy};
 pub use magic::Wizardry;
 pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};

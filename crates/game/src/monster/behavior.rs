@@ -35,6 +35,8 @@ pub struct MonsterRules {
     pub flee: Duration,
     /// Delay between a hit and the monster's answer to it.
     pub reaction: Duration,
+    /// How long after a monster blow its reflected damage is due.
+    pub reflect_delay: Duration,
     /// How a summon keeps by its owner.
     pub summon: SummonRules,
 }
