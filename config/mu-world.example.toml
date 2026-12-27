@@ -24,7 +24,7 @@ obfuscation = true              # requires a build with the obfuscation feature
 version = "10209"
 serial = "MULORDSVERSAO102"
 text_encoding = "windows-1252"   # "ascii", "windows-1252" or "utf-8"
-# unrendered_name_parts = ["webzen"] # custom-1.02.09 default, set [] to disable
+# refused_name_parts = ["webzen"] # custom-1.02.09 default, set [] to disable
 
 [limits]
 saved_skill_diagnostic_rows = 20 # maximum rows shown when an incompatible saved skill prevents startup

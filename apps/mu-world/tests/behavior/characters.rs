@@ -554,16 +554,15 @@ async fn a_name_already_taken_or_outside_the_pattern_is_refused(pool: PgPool) {
 #[sqlx::test]
 async fn a_name_the_client_would_discard_is_refused_by_default(pool: PgPool) {
     account(&pool, "Player").await;
-    let generation = Generation::with_two_letter_names("default-name-parts");
-    let running = start(&pool, "default-name-parts", "", |config| generation.apply(config)).await;
+    let running = start(&pool, "default-name-parts", "", |config| config).await;
     let mut client = signed_in(&running).await;
-    for name in ["Webzen", "webzen1", "AwEbZeNz"] {
+    for name in ["Webzen", "webzen1", "xWeBzEn9"] {
         create(&mut client, name.as_bytes(), 0, 0).await;
     }
-    create(&mut client, b"GM", 0, 1).await;
+    create(&mut client, b"Webze", 0, 1).await;
     let reply = list(&mut client).await;
     assert_eq!(reply.as_bytes()[6], 1);
-    expect_record(&reply.as_bytes()[7..], 0, b"GM", 1, (0, EMPTY_EQUIPMENT));
+    expect_record(&reply.as_bytes()[7..], 0, b"Webze", 1, (0, EMPTY_EQUIPMENT));
 }
 
 #[sqlx::test]
@@ -573,15 +572,15 @@ async fn webzen_and_gm_are_common_names(pool: PgPool) {
     let running = start(&pool, "ordinary-names", "", |config| {
         generation
             .apply(config)
-            .replace("[client]", "[client]\nunrendered_name_parts = []")
+            .replace("[client]", "[client]\nrefused_name_parts = []")
     })
     .await;
     let mut client = signed_in(&running).await;
-    for name in ["Webzen", "webzen1", "GM"] {
+    for name in ["Webzen", "webzen1", "xWeBzEn9", "GM"] {
         create(&mut client, name.as_bytes(), 0, 1).await;
     }
     let reply = list(&mut client).await;
-    for (slot, name) in [(0, "Webzen"), (1, "webzen1"), (2, "GM")] {
+    for (slot, name) in [(0, "Webzen"), (1, "webzen1"), (2, "xWeBzEn9"), (3, "GM")] {
         let at = 7 + usize::from(slot) * 34;
         expect_record(
             &reply.as_bytes()[at..at + 34],
@@ -595,7 +594,7 @@ async fn webzen_and_gm_are_common_names(pool: PgPool) {
         .fetch_all(&pool)
         .await
         .unwrap();
-    assert_eq!(roles, [None, None, None]);
+    assert_eq!(roles, [None, None, None, None]);
 }
 
 #[sqlx::test]
@@ -609,7 +608,7 @@ async fn configured_name_parts_replace_the_bundled_list_and_are_literal(pool: Pg
     let running = start(&pool, "replacement-name-parts", "", |config| {
         generation
             .apply(config)
-            .replace("[client]", "[client]\nunrendered_name_parts = ['a.b', 'mask']")
+            .replace("[client]", "[client]\nrefused_name_parts = ['A.b', 'MASK']")
     })
     .await;
     let mut client = signed_in(&running).await;

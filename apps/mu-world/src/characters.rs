@@ -12,7 +12,7 @@ use protocol::profiles::{ReadError, WriteError};
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow};
 use storage::{AccountForLogin, AccountId, Creation, Database, Deletion, ItemSlot, StorageError, StoredInventory};
-use tracing::error;
+use tracing::{error, info};
 
 use crate::character_inventory::{CharacterInventory, InventoryLoadError};
 use crate::characters::classes::Classes;
@@ -35,7 +35,7 @@ pub(crate) struct CharacterService {
     catalog: Arc<ItemCatalog>,
     slots: u8,
     name_pattern: regex::Regex,
-    unrendered_names: regex::RegexSet,
+    refused_name_parts: Vec<String>,
     encoding: TextEncoding,
     database_timeout: Duration,
     database_notice: Notice,
@@ -78,15 +78,7 @@ impl CharacterService {
             catalog: Arc::new(generation.items().clone()),
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
-            unrendered_names: regex::RegexSetBuilder::new(
-                config
-                    .client
-                    .unrendered_name_parts
-                    .iter()
-                    .map(|part| regex::escape(part)),
-            )
-            .case_insensitive(true)
-            .build()?,
+            refused_name_parts: config.client.refused_name_parts().map(str::to_owned).collect(),
             encoding: config.client.text_encoding,
             database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
             database_notice: Notice {
@@ -170,10 +162,6 @@ impl CharacterService {
         }
     }
 
-    fn valid_new_name(&self, name: &str) -> bool {
-        self.name_pattern.is_match(name) && name.trim_matches(' ') == name && !self.unrendered_names.is_match(name)
-    }
-
     async fn create_named(
         &self,
         session: &CharacterSession<'_>,
@@ -184,7 +172,12 @@ impl CharacterService {
         let Some(class) = classes.find(class) else {
             return Ok(Some(CreationReply::Refused));
         };
-        if !self.valid_new_name(name) {
+        if !self.name_pattern.is_match(name) || name.trim_matches(' ') != name {
+            return Ok(Some(CreationReply::Refused));
+        }
+        let folded_name = name.to_ascii_lowercase();
+        if self.refused_name_parts.iter().any(|part| folded_name.contains(part)) {
+            info!(account = ?session.account.id, "character creation refused by the client name filter");
             return Ok(Some(CreationReply::Refused));
         }
         if class.requires_existing_character() {

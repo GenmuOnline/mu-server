@@ -1126,7 +1126,7 @@ fn a_character_file_rejects_a_protocol_name_filter() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write(
         "content/characters.toml",
-        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nunrendered_name_parts = ['webzen']\n",
+        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nrefused_name_parts = ['webzen']\n",
     )?;
 
     let Err(error) = load_fixture(fixture.path()) else {
@@ -1134,7 +1134,7 @@ fn a_character_file_rejects_a_protocol_name_filter() -> io::Result<()> {
     };
     let error = error.to_string();
     assert!(
-        error.contains("characters.toml:3") && error.contains("unknown field `unrendered_name_parts`"),
+        error.contains("characters.toml:3") && error.contains("unknown field `refused_name_parts`"),
         "{error}"
     );
     Ok(())
@@ -1145,13 +1145,13 @@ fn a_character_file_rejects_an_unknown_name_filter_key() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write(
         "content/characters.toml",
-        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nunrendered_name_part = ['webzen']\n",
+        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nrefused_name_part = ['webzen']\n",
     )?;
 
     let error = load_fixture(fixture.path())
         .expect_err("typo in the name filter")
         .to_string();
-    assert!(error.contains("unknown field `unrendered_name_part`"), "{error}");
+    assert!(error.contains("unknown field `refused_name_part`"), "{error}");
     Ok(())
 }
 

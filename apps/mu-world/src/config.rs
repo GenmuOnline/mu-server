@@ -10,7 +10,9 @@ use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use protocol::TextEncoding;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Hello, Login, Notice};
+use protocol::profiles::custom_1_02_09::{DEFAULT_REFUSED_NAME_PARTS, MAX_CHARACTER_NAME_BYTES};
 use serde::{Deserialize, Deserializer, de};
+use toml::Spanned;
 
 use crate::session::MAX_CONNECTIONS;
 
@@ -153,12 +155,31 @@ pub struct ClientConfig {
     pub obfuscation: bool,
     #[serde(default = "default_text_encoding", deserialize_with = "parse_text_encoding")]
     pub text_encoding: TextEncoding,
-    #[serde(default = "default_unrendered_name_parts")]
-    pub(crate) unrendered_name_parts: Vec<String>,
+    #[serde(default = "default_refused_name_parts")]
+    refused_name_parts: Vec<Spanned<String>>,
 }
 
-fn default_unrendered_name_parts() -> Vec<String> {
-    vec!["webzen".to_owned()]
+fn default_refused_name_parts() -> Vec<Spanned<String>> {
+    DEFAULT_REFUSED_NAME_PARTS
+        .iter()
+        .map(|part| Spanned::new(0..0, (*part).to_owned()))
+        .collect()
+}
+
+fn invalid_name_part(part: &str) -> Option<String> {
+    if part.is_empty() {
+        return Some("must not be empty".to_owned());
+    }
+    if part.trim_matches(' ').is_empty() {
+        return Some("must not consist only of spaces".to_owned());
+    }
+    if !part.is_ascii() {
+        return Some("must contain only ASCII".to_owned());
+    }
+    if part.len() > MAX_CHARACTER_NAME_BYTES {
+        return Some(format!("must be at most {MAX_CHARACTER_NAME_BYTES} bytes"));
+    }
+    None
 }
 
 fn default_version() -> String {
@@ -182,11 +203,22 @@ impl ClientConfig {
     fn check(&self) -> Result<(), ConfigProblem> {
         check_identifier("client.version", &self.version, Hello::VERSION_MAX_LENGTH)?;
         check_identifier("client.serial", &self.serial, Login::SERIAL_MAX_LENGTH)?;
-        if self.unrendered_name_parts.iter().any(String::is_empty) {
-            return Err(ConfigProblem::EmptyClientNamePart);
-        }
         if self.obfuscation && !cfg!(feature = "obfuscation") {
             return Err(ConfigProblem::ObfuscationNotBuilt);
+        }
+        Ok(())
+    }
+    pub(crate) fn refused_name_parts(&self) -> impl Iterator<Item = &str> {
+        self.refused_name_parts.iter().map(|part| part.get_ref().as_str())
+    }
+
+    fn normalize_name_parts(&mut self, text: &str) -> Result<(), ConfigProblem> {
+        for (position, part) in self.refused_name_parts.iter_mut().enumerate() {
+            if let Some(reason) = invalid_name_part(part.get_ref()) {
+                let line = 1 + text.get(..part.span().start).unwrap_or_default().matches('\n').count();
+                return Err(ConfigProblem::InvalidClientNamePart { line, position, reason });
+            }
+            part.get_mut().make_ascii_lowercase();
         }
         Ok(())
     }
@@ -371,8 +403,12 @@ pub enum ConfigProblem {
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
-    #[error("client.unrendered_name_parts must not contain an empty part")]
-    EmptyClientNamePart,
+    #[error("client.refused_name_parts[{position}] {reason}")]
+    InvalidClientNamePart {
+        line: usize,
+        position: usize,
+        reason: String,
+    },
     #[error("{field} must contain exactly one {placeholder} placeholder")]
     NoticePlaceholder {
         field: &'static str,
@@ -440,6 +476,9 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         ConfigProblem::ReceiptBudget { line, reason } => {
             ConfigError(format!("{}:{line}: {reason}", content::diagnostic_path(path)))
         }
+        ConfigProblem::InvalidClientNamePart { line, .. } => {
+            ConfigError(format!("{}:{line}: {problem}", content::diagnostic_path(path)))
+        }
         other => ConfigError::new(path, other),
     })?;
     config.config_file = Some(path.to_owned());
@@ -464,7 +503,8 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 }
 
 fn parse(text: &str) -> Result<Config, ConfigProblem> {
-    let config: Config = toml::from_str(text)?;
+    let mut config: Config = toml::from_str(text)?;
+    config.client.normalize_name_parts(text)?;
     check(&config, text)?;
     Ok(config)
 }

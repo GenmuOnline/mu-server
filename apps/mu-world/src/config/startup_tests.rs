@@ -96,23 +96,45 @@ fn rejects_a_text_encoding_it_does_not_know() {
 
 #[test]
 fn accepts_client_name_parts() {
-    let example = without_obfuscation().replace("[client]", "[client]\nunrendered_name_parts = ['mask']");
+    let example = without_obfuscation().replace("[client]", "[client]\nrefused_name_parts = ['mask']");
     parse(&example).expect("the client profile accepts a replacement list");
 }
 
 #[test]
-fn rejects_an_empty_client_name_part() {
-    let error = rejected_change("[client]", "[client]\nunrendered_name_parts = ['webzen', '']");
-    assert!(
-        error.contains("client.unrendered_name_parts must not contain an empty part"),
-        "{error}"
-    );
+fn rejects_invalid_client_name_parts_at_their_file_positions() {
+    let scratch = Scratch::new("refused-name-parts");
+    let path = scratch.0.join("world.toml");
+    let file = content::diagnostic_path(&path);
+    let example = without_obfuscation();
+    let client_line = example
+        .lines()
+        .position(|line| line == "[client]")
+        .expect("client table")
+        + 1;
+
+    for (part, reason) in [
+        ("''", "must not be empty"),
+        ("'   '", "must not consist only of spaces"),
+        ("'café'", "must contain only ASCII"),
+        ("'abcdefghijk'", "must be at most 10 bytes"),
+    ] {
+        let text = example.replace(
+            "[client]",
+            &format!("[client]\nrefused_name_parts = [\n  'ok',\n  {part},\n]"),
+        );
+        scratch.write("world.toml", &text);
+        let error = load(&path).expect_err("invalid name part").to_string();
+        assert_eq!(
+            error,
+            format!("{file}:{}: client.refused_name_parts[1] {reason}", client_line + 3)
+        );
+    }
 }
 
 #[test]
 fn rejects_an_unknown_client_name_filter_key() {
-    let error = rejected_change("[client]", "[client]\nunrendered_name_part = ['webzen']");
-    assert!(error.contains("unknown field `unrendered_name_part`"), "{error}");
+    let error = rejected_change("[client]", "[client]\nrefused_name_part = ['webzen']");
+    assert!(error.contains("unknown field `refused_name_part`"), "{error}");
 }
 
 #[test]
