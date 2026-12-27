@@ -4,10 +4,12 @@ mod monster_limits;
 
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use game::engagement::{Action, Blow, Candidate, Hunter, Mind, Mood, Quarry, Standing, Surroundings, Tempo, Turn};
+use game::engagement::{
+    Action, Blow, Candidate, EngagementRules, Hunter, Mind, Mood, Quarry, Standing, Surroundings, Tempo, Turn,
+};
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, Emotion, MapNumber, MapRules, MonsterKind, PlayerId, Spawn,
     SpawnFacing, Terrain, World, path,
@@ -653,6 +655,33 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
     let mut mind = Mind::default();
     turn(&mut mind, &standing(&kind), &terrain(&[]), &view);
     assert_eq!(mind.target(), Some(Quarry::Player(first)));
+}
+
+#[test]
+fn noticing_a_quarry_a_hit_and_an_interruption_use_the_selected_counters() {
+    let rules = EngagementRules {
+        noticed_turns: NonZeroU8::MIN.saturating_add(3),
+        hit_turns: NonZeroU8::MIN.saturating_add(4),
+        interrupted_turns: NonZeroU8::MIN.saturating_add(2),
+        ..EngagementRules::default()
+    };
+    let mut mind = Mind::with_rules(rules);
+    let kind = bull_fighter();
+    let hunter = standing(&kind);
+    let [player] = players();
+    let view = [at(player, 182, 127)];
+    let ground = terrain(&[]);
+    turn(&mut mind, &hunter, &ground, &view);
+    assert_eq!(mind.mood(), Mood::Alert { turns: 4 });
+
+    strike(&mut mind, &hunter, &ground, &view, (120, &[]));
+    assert_eq!(mind.mood(), Mood::Alert { turns: 5 });
+    mind.interrupt();
+    assert_eq!(mind.mood(), Mood::Interrupted { turns: 3 });
+    for _ in 0..4 {
+        assert_eq!(turn(&mut mind, &hunter, &ground, &view).action, Action::Hold);
+    }
+    assert_eq!(turn(&mut mind, &hunter, &ground, &view).action, Action::Rest);
 }
 
 #[test]

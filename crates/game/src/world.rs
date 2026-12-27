@@ -192,6 +192,7 @@ pub struct World {
     lifecycle: crate::LifecycleRules,
     monster_limits: Option<crate::monster::MonsterLimits>,
     hits: crate::HitRules,
+    engagement: crate::engagement::EngagementRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
     /// Numbers the loot, so its identity never repeats until restart.
@@ -229,6 +230,7 @@ impl World {
             lifecycle,
             monster_limits: None,
             hits,
+            engagement: crate::engagement::EngagementRules::default(),
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,
@@ -265,6 +267,14 @@ impl World {
     /// Sets how monsters wander; without it they stand where they were born.
     pub fn set_monster_rules(&mut self, rules: crate::MonsterRules) {
         self.wandering = Some(wandering::Wandering::new(rules));
+    }
+
+    /// Sets the counters and odds a monster uses when it notices or reacts to a quarry.
+    pub fn set_engagement_rules(&mut self, rules: crate::engagement::EngagementRules) {
+        self.engagement = rules;
+        for monster in self.monsters.values_mut() {
+            monster.hunt.set_engagement_rules(rules);
+        }
     }
 
     /// Sets the timings of death and return; call it before the world first advances.

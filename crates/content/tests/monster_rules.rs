@@ -4,12 +4,13 @@
 mod copy;
 mod support;
 
-use std::num::{NonZeroU8, NonZeroU16};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
+use game::engagement::EngagementRules;
 use game::{HitRules, LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use support::TestDirectory;
 
@@ -107,6 +108,51 @@ fn a_world_accepts_replacement_odds_for_the_excellent_mask() -> Result<(), Box<d
             error.contains("world.toml:2: loot.monsters.excellent_mask_below"),
             "{error}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_world_can_override_monster_engagement_turns_and_odds() -> io::Result<()> {
+    let defaults = EngagementRules {
+        noticed_turns: NonZeroU8::MIN.saturating_add(29),
+        hit_turns: NonZeroU8::MIN.saturating_add(9),
+        blocked_turns: NonZeroU8::MIN.saturating_add(9),
+        flee_turns: NonZeroU8::MIN.saturating_add(1),
+        interrupted_turns: NonZeroU8::MIN,
+        rest_one_in: NonZeroU32::MIN.saturating_add(1),
+        summon_neighbor_one_in: NonZeroU32::MIN.saturating_add(2),
+        interrupt_min_damage: NonZeroU32::MIN.saturating_add(4),
+        interrupt_one_in: NonZeroU32::MIN.saturating_add(25),
+    };
+    assert_eq!(
+        load_with("")?
+            .expect("bundled settings")
+            .game_rules()
+            .monster_engagement,
+        defaults
+    );
+    assert_eq!(EngagementRules::default(), defaults);
+    let generation = load_with("[monsters.engagement]\nnoticed_turns = 4\nhit_turns = 5\ninterrupt_one_in = 7\n")?
+        .expect("a world may tune engagement and interruption rules");
+    assert_eq!(
+        generation.game_rules().monster_engagement,
+        EngagementRules {
+            noticed_turns: NonZeroU8::MIN.saturating_add(3),
+            hit_turns: NonZeroU8::MIN.saturating_add(4),
+            interrupt_one_in: NonZeroU32::MIN.saturating_add(6),
+            ..defaults
+        }
+    );
+
+    for key in [
+        "noticed_turns",
+        "rest_one_in",
+        "interrupt_min_damage",
+        "interrupt_one_in",
+    ] {
+        let error = rejection(&format!("[monsters.engagement]\n{key} = 0\n"))?;
+        assert!(error.contains("world.toml:2: ") && error.contains(key), "{error}");
     }
     Ok(())
 }

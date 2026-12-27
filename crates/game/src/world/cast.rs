@@ -222,7 +222,7 @@ impl World {
             return Ok(outcome(attack));
         }
         let mut attack = match aim {
-            CastAim::Monster(aim) => resolve_skill_hit(attacker, force, aim.defender, self.hits, dice),
+            CastAim::Monster(aim) => resolve_skill_hit(attacker, force, aim.defender, (self.hits, self.engagement), dice),
             CastAim::Player { player, defense, .. } => {
                 resolve_player_skill_hit(attacker, force, (defense, self.buffs(player)), self.hits, dice)
             }

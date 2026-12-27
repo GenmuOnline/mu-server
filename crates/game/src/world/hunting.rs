@@ -10,7 +10,8 @@ use super::viewport::Subject;
 use super::wandering::{Routine, Turn};
 use super::{Map, MonsterId, MonsterSighting, PlayerId, World};
 use crate::engagement::{
-    Action, Blow, Candidate, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision, distance, heel,
+    Action, Blow, Candidate, EngagementRules, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision,
+    distance, heel,
 };
 use crate::monster::behavior::{Draw, Idle, wander};
 use crate::path::SafeGround;
@@ -99,18 +100,22 @@ impl Hunt {
         &self.kind
     }
 
-    pub(super) fn new(kind: Arc<MonsterKind>) -> Self {
+    pub(super) fn new(kind: Arc<MonsterKind>, rules: EngagementRules) -> Self {
         Self {
             kind,
-            mind: Mind::default(),
+            mind: Mind::with_rules(rules),
             unanswered: Vec::new(),
             refuge: Refuge::default(),
         }
     }
 
+    pub(super) fn set_engagement_rules(&mut self, rules: EngagementRules) {
+        self.mind.rules = rules;
+    }
+
     /// A reborn monster remembers nothing of its earlier life.
     pub(super) fn forget(&mut self) {
-        self.mind = Mind::default();
+        self.mind = Mind::with_rules(self.mind.rules);
         self.unanswered.clear();
         self.refuge = Refuge::default();
     }

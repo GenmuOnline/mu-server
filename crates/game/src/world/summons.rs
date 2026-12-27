@@ -427,7 +427,7 @@ impl World {
         }
         let percent = percent(summon.life.left(), summon.life.max());
         facts.push(Fact::SummonLife { to: owner, percent });
-        let provoked = provokes(hit, dice);
+        let provoked = provokes(hit, self.engagement, dice);
         self.queue_reaction((victim, Quarry::Monster(striker)), provoked, now);
     }
 
@@ -531,7 +531,7 @@ impl World {
                 .ok()?;
         }
         if self.living(blow.target).is_some() {
-            let provoked = provokes(hit, dice);
+            let provoked = provokes(hit, self.engagement, dice);
             self.queue_reaction((victim, Quarry::Monster(blow.summon)), provoked, blow.now);
         }
         Some(hit)

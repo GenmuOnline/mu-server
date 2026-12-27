@@ -134,6 +134,19 @@ fn a_lucky_excellent_hit_uses_the_selected_odds_and_both_damage_percentages() {
     let mut dice = Scripted::new([(100, 17)]);
     let result = resolve_hit(&attacker, defender, rules, &mut dice).expect("a miss at the threshold");
     assert_eq!(result.hit, Hit::Missed);
+}
+
+#[test]
+fn an_interruption_obeys_the_damage_threshold_and_die() {
+    let rules = EngagementRules {
+        interrupt_one_in: NonZeroU32::MIN.saturating_add(6),
+        interrupt_min_damage: NonZeroU32::MIN.saturating_add(9),
+        ..EngagementRules::default()
+    };
+    let mut dice = Scripted::new([(7, 1), (7, 0)]);
+    assert!(!provokes(damaged(9), rules, &mut dice));
+    assert!(!provokes(damaged(10), rules, &mut dice));
+    assert!(provokes(damaged(10), rules, &mut dice));
     dice.spent();
 }
 
