@@ -67,6 +67,8 @@ struct MoveActor<'a> {
 struct MoveAudit {
     world: u16,
     account: AccountId,
+    character: String,
+    arguments: String,
     player: PlayerId,
     target: String,
     map: String,
@@ -135,13 +137,18 @@ impl MoveService {
         else {
             return Flow::Ignore;
         };
-        let request = match self.parse_request(&actor, route.arguments()) {
+        let arguments = route.arguments();
+        let request = match MoveRequest::parse(arguments) {
             Ok(request) => request,
-            Err(reason) => return notice(reason.to_owned(), command.encoding),
+            Err(reason) => {
+                let mut audit = MoveAudit::new(self.world_id, &actor, arguments, None).await;
+                audit.outcome = reason;
+                return notice(reason.to_owned(), command.encoding);
+            }
         };
         let mut audit = match request {
             MoveRequest::Travel { .. } => None,
-            MoveRequest::Staff(request) => Some(MoveAudit::staff(self.world_id, &actor, request)),
+            MoveRequest::Staff(request) => Some(MoveAudit::new(self.world_id, &actor, arguments, Some(request)).await),
         };
         let result = self.run(&actor, command.text, request, &mut audit).await;
         if let Some(audit) = &mut audit {
@@ -159,19 +166,6 @@ impl MoveService {
         }
     }
 
-    fn parse_request<'a>(&self, actor: &MoveActor<'_>, arguments: &'a str) -> Result<MoveRequest<'a>, &'static str> {
-        MoveRequest::parse(arguments).inspect_err(|reason| {
-            info!(
-                world = self.world_id,
-                account = ?actor.presence.account_id(),
-                player = ?actor.connection.player,
-                ?arguments,
-                outcome = reason,
-                "invalid move command"
-            );
-        })
-    }
-
     async fn may_move(&self, actor: &MoveActor<'_>) -> Result<bool, &'static str> {
         let Some(roles) = &self.rules.staff else {
             return Ok(false);
@@ -185,15 +179,18 @@ impl MoveService {
 }
 
 impl MoveAudit {
-    fn staff(world: u16, actor: &MoveActor<'_>, request: StaffRequest<'_>) -> Self {
+    async fn new(world: u16, actor: &MoveActor<'_>, arguments: &str, request: Option<StaffRequest<'_>>) -> Self {
+        let character = actor.presence.active_character_name(actor.connection.player).await;
         Self {
             world,
             account: actor.presence.account_id(),
+            character: character.unwrap_or_else(|| "unknown".to_owned()),
+            arguments: arguments.to_owned(),
             player: actor.connection.player,
-            target: request.target.to_owned(),
-            map: request.map.to_owned(),
-            x: request.x.to_owned(),
-            y: request.y.to_owned(),
+            target: request.map_or("", |request| request.target).to_owned(),
+            map: request.map_or("", |request| request.map).to_owned(),
+            x: request.map_or("", |request| request.x).to_owned(),
+            y: request.map_or("", |request| request.y).to_owned(),
             outcome: "cancelled",
         }
     }
@@ -204,6 +201,8 @@ impl Drop for MoveAudit {
         info!(target: "audit",
             world = self.world,
             account = ?self.account,
+            character = %self.character,
+            arguments = %self.arguments,
             player = ?self.player,
             target = ?self.target,
             map = ?self.map,
