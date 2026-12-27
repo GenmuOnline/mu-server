@@ -40,7 +40,7 @@ pub(super) struct Hunt {
 /// What a hit leaves for the monster to handle later.
 #[derive(Clone, Copy)]
 pub(super) enum Message {
-    Reaction(Quarry),
+    Reaction { attacker: Quarry, summoned: bool },
     Interruption,
 }
 
@@ -107,10 +107,6 @@ impl Hunt {
             unanswered: Vec::new(),
             refuge: Refuge::default(),
         }
-    }
-
-    pub(super) fn set_engagement_rules(&mut self, rules: EngagementRules) {
-        self.mind.rules = rules;
     }
 
     /// A reborn monster remembers nothing of its earlier life.
@@ -436,13 +432,21 @@ impl Map {
             .collect();
         for pending in due {
             match pending.message {
-                Message::Reaction(attacker) => self.react_to(key, monster, attacker, turn.dice),
+                Message::Reaction { attacker, summoned } => {
+                    self.react_to(key, monster, (attacker, summoned), turn.dice)
+                }
                 Message::Interruption => monster.hunt.mind.interrupt(),
             }
         }
     }
 
-    fn react_to(&self, key: u16, monster: &mut Monster, attacker: Quarry, dice: &mut dyn crate::Dice) {
+    fn react_to(
+        &self,
+        key: u16,
+        monster: &mut Monster,
+        (attacker, summoned): (Quarry, bool),
+        dice: &mut dyn crate::Dice,
+    ) {
         let mut seen = self.seen_by(key);
         // The original only asks that the attacker be alive, listed among the viewers or not.
         if seen.iter().all(|candidate| candidate.quarry != attacker) {
@@ -455,6 +459,7 @@ impl Map {
         let hunter = hunter(&monster.hunt.kind, &self.monsters[&key], &monster.routine);
         let blow = Blow {
             attacker,
+            summoned,
             life: monster.life.left(),
             max_life: monster.life.max(),
         };

@@ -104,7 +104,11 @@ fn field_of(monster: MonsterKind) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]), crate::test_monsters::HIT_RULES);
+    let mut world = World::new(
+        BTreeMap::from([(MapNumber(0), rules)]),
+        crate::test_monsters::HIT_RULES,
+        crate::test_monsters::engagement_rules(),
+    );
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),

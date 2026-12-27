@@ -1,4 +1,4 @@
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 use std::time::Duration;
 
 use game::{Attribute, MonsterKind};
@@ -43,3 +43,17 @@ pub(crate) const HIT_RULES: game::HitRules = game::HitRules {
     lucky_damage_percent: 20,
     excellent_extra_percent: 20,
 };
+
+pub(crate) fn engagement_rules() -> game::engagement::EngagementRules {
+    game::engagement::EngagementRules {
+        noticed_turns: NonZeroU8::MIN.saturating_add(29),
+        hit_turns: NonZeroU8::MIN.saturating_add(9),
+        blocked_turns: NonZeroU8::MIN.saturating_add(9),
+        flee_turns: NonZeroU8::MIN.saturating_add(1),
+        interrupted_turns: NonZeroU8::MIN,
+        rest_one_in: NonZeroU32::MIN.saturating_add(1),
+        summon_neighbor_one_in: NonZeroU32::MIN.saturating_add(2),
+        interrupt_min_damage: NonZeroU32::MIN.saturating_add(4),
+        interrupt_one_in: NonZeroU32::MIN.saturating_add(25),
+    }
+}

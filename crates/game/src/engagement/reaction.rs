@@ -3,18 +3,18 @@
 use std::num::NonZeroU32;
 
 use super::{Candidate, Hunter, Mind, Mood, Quarry, Surroundings, reaches, sight};
-use crate::monster::SUMMON;
 use crate::{Attribute, Dice};
 
 const NEVER_REACTS: Attribute = Attribute(0);
 const NEVER_FLEES: Attribute = Attribute(2);
-const COIN: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
 /// A hit the monster survived.
 #[derive(Clone, Copy, Debug)]
 pub struct Blow {
     /// Who landed it.
     pub attacker: Quarry,
+    /// Whether the attacker is a monster with an owner.
+    pub summoned: bool,
     /// Life left when the monster reacts.
     pub life: u32,
     /// Its full life.
@@ -36,11 +36,9 @@ impl Mind {
             };
         }
         if hunter.walking {
-            // The original tosses its coin before looking at the route, which then rules out a change.
-            dice.roll(COIN);
             self.lose_heart(hunter, blow);
         } else if reaches(hunter, attacker.cell) {
-            if turns_on_neighbor(hunter, attacker.quarry, self.rules.summon_neighbor_one_in, dice) {
+            if turns_on_neighbor(blow, self.rules.summon_neighbor_one_in, dice) {
                 self.target = Some(attacker.quarry);
             }
         } else if self.target.is_none() && may_turn_on(hunter, around, attacker) {
@@ -57,12 +55,9 @@ impl Mind {
     }
 }
 
-/// Within reach only a monster draws the attention: always a summon's, and one time in three a summon's own.
-fn turns_on_neighbor(hunter: &Hunter<'_>, attacker: Quarry, one_in: NonZeroU32, dice: &mut dyn Dice) -> bool {
-    match attacker {
-        Quarry::Player(_) | Quarry::Opponent(_) => false,
-        Quarry::Monster(_) => hunter.kind.attribute != SUMMON || dice.roll(one_in) == 0,
-    }
+/// An ownerless monster needs a roll to draw attention in reach.
+fn turns_on_neighbor(blow: &Blow, one_in: NonZeroU32, dice: &mut dyn Dice) -> bool {
+    matches!(blow.attacker, Quarry::Monster(_)) && (blow.summoned || dice.roll(one_in) == 0)
 }
 
 /// An idle monster without a quarry turns on someone out of reach only in the open and in clear sight.

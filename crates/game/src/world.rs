@@ -204,8 +204,12 @@ pub struct World {
 
 impl World {
     /// Creates a world that updates visibility simultaneously for steps with equal deadlines.
-    pub fn new(maps: BTreeMap<MapNumber, MapRules>, hits: crate::HitRules) -> Self {
-        Self::with_visibility(maps, VisibilityUpdate::Simultaneous, hits)
+    pub fn new(
+        maps: BTreeMap<MapNumber, MapRules>,
+        hits: crate::HitRules,
+        engagement: crate::engagement::EngagementRules,
+    ) -> Self {
+        Self::with_visibility(maps, VisibilityUpdate::Simultaneous, hits, engagement)
     }
 
     /// Creates a world with empty maps and the selected visibility update mode.
@@ -213,6 +217,7 @@ impl World {
         maps: BTreeMap<MapNumber, MapRules>,
         visibility_update: VisibilityUpdate,
         hits: crate::HitRules,
+        engagement: crate::engagement::EngagementRules,
     ) -> Self {
         let lifecycle = crate::LifecycleRules::default();
         Self {
@@ -230,7 +235,7 @@ impl World {
             lifecycle,
             monster_limits: None,
             hits,
-            engagement: crate::engagement::EngagementRules::default(),
+            engagement,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,
@@ -267,14 +272,6 @@ impl World {
     /// Sets how monsters wander; without it they stand where they were born.
     pub fn set_monster_rules(&mut self, rules: crate::MonsterRules) {
         self.wandering = Some(wandering::Wandering::new(rules));
-    }
-
-    /// Sets the counters and odds a monster uses when it notices or reacts to a quarry.
-    pub fn set_engagement_rules(&mut self, rules: crate::engagement::EngagementRules) {
-        self.engagement = rules;
-        for monster in self.monsters.values_mut() {
-            monster.hunt.set_engagement_rules(rules);
-        }
     }
 
     /// Sets the timings of death and return; call it before the world first advances.

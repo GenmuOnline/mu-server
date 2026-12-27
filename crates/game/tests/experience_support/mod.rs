@@ -1,5 +1,7 @@
 //! One monster death with known contributors, built through the world.
 
+#[path = "../engagement_rules/mod.rs"]
+mod engagement_rules;
 #[path = "../monster_limits/mod.rs"]
 mod monster_limits;
 
@@ -33,7 +35,11 @@ pub fn arena(life: u32, classes: &[&str]) -> (World, Vec<PlayerId>) {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK);
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let at = |cell: Cell| Spawn {
         id: None,
         monster: "bull_fighter".into(),

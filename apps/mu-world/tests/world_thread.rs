@@ -1,3 +1,7 @@
+#[path = "../src/test_monsters.rs"]
+#[allow(dead_code, reason = "the fixture is also shared with library tests")]
+mod test_monsters;
+
 use std::net::SocketAddr;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
@@ -1246,6 +1250,7 @@ fn open_world() -> World {
             lucky_damage_percent: 20,
             excellent_extra_percent: 20,
         },
+        test_monsters::engagement_rules(),
     )
 }
 

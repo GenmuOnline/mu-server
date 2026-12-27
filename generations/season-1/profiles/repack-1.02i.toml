@@ -49,17 +49,6 @@ summon_roam_cells = 15 # Roaming range of a summon, whatever its species.
 summon_step_milliseconds = 200 # One step of a summon, whatever its species.
 summon_follow_milliseconds = 1000 # Wait between an idle summon's steps after its owner.
 
-[monsters.engagement]
-noticed_turns = 30
-hit_turns = 10
-blocked_turns = 10
-flee_turns = 2
-interrupted_turns = 1
-rest_one_in = 2
-summon_neighbor_one_in = 3
-interrupt_min_damage = 5
-interrupt_one_in = 26
-
 [versus]
 minimum_level = 6
 automatic_area_targets = "monsters_only"

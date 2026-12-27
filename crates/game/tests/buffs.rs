@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::BTreeMap;
@@ -37,6 +38,7 @@ fn world() -> World {
             },
         )]),
         hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
     )
 }
 

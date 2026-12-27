@@ -127,15 +127,6 @@ pub struct AttackOutcome {
 pub fn resolve_hit(
     attacker: &Attacker,
     defender: Defender,
-    rules: HitRules,
-    dice: &mut dyn Dice,
-) -> Result<AttackOutcome, DamageError> {
-    resolve_hit_for(attacker, defender, (rules, EngagementRules::default()), dice)
-}
-
-pub(crate) fn resolve_hit_for(
-    attacker: &Attacker,
-    defender: Defender,
     (rules, engagement): (HitRules, EngagementRules),
     dice: &mut dyn Dice,
 ) -> Result<AttackOutcome, DamageError> {
@@ -149,7 +140,13 @@ pub(crate) fn resolve_player_hit(
     rules: HitRules,
     dice: &mut dyn Dice,
 ) -> Result<AttackOutcome, DamageError> {
-    resolve_swing(attacker, player.defender, Some((player.reduction, guard)), (rules, None), dice)
+    resolve_swing(
+        attacker,
+        player.defender,
+        Some((player.reduction, guard)),
+        (rules, None),
+        dice,
+    )
 }
 
 fn resolve_swing(

@@ -34,28 +34,12 @@ pub struct EngagementRules {
     pub interrupted_turns: NonZeroU8,
     /// A resting monster stays in place on face zero of this roll.
     pub rest_one_in: NonZeroU32,
-    /// An invoker's monster turns on its neighboring attacker on face zero of this roll.
+    /// An ownerless monster in reach draws its victim's attention on face zero of this roll.
     pub summon_neighbor_one_in: NonZeroU32,
     /// Smallest hit that can interrupt a monster.
     pub interrupt_min_damage: NonZeroU32,
     /// A qualifying hit interrupts on face zero of this roll.
     pub interrupt_one_in: NonZeroU32,
-}
-
-impl Default for EngagementRules {
-    fn default() -> Self {
-        Self {
-            noticed_turns: NonZeroU8::MIN.saturating_add(29),
-            hit_turns: NonZeroU8::MIN.saturating_add(9),
-            blocked_turns: NonZeroU8::MIN.saturating_add(9),
-            flee_turns: NonZeroU8::MIN.saturating_add(1),
-            interrupted_turns: NonZeroU8::MIN,
-            rest_one_in: NonZeroU32::MIN.saturating_add(1),
-            summon_neighbor_one_in: NonZeroU32::MIN.saturating_add(2),
-            interrupt_min_damage: NonZeroU32::MIN.saturating_add(4),
-            interrupt_one_in: NonZeroU32::MIN.saturating_add(25),
-        }
-    }
 }
 
 /// Whom a monster can go after.
@@ -233,8 +217,8 @@ impl Turn {
     }
 }
 
-/// What a monster remembers between turns. A reborn monster starts from the default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// What a monster remembers between turns. A reborn monster keeps its selected rules and forgets its quarry and mood.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Mind {
     target: Option<Quarry>,
     mood: Mood,

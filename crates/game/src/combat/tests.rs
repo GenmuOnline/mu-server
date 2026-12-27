@@ -87,8 +87,22 @@ fn defender(evasion: u32, defense: u32) -> Defender {
     }
 }
 
+fn engagement_rules() -> EngagementRules {
+    EngagementRules {
+        noticed_turns: std::num::NonZeroU8::MIN.saturating_add(29),
+        hit_turns: std::num::NonZeroU8::MIN.saturating_add(9),
+        blocked_turns: std::num::NonZeroU8::MIN.saturating_add(9),
+        flee_turns: std::num::NonZeroU8::MIN.saturating_add(1),
+        interrupted_turns: std::num::NonZeroU8::MIN,
+        rest_one_in: NonZeroU32::MIN.saturating_add(1),
+        summon_neighbor_one_in: NonZeroU32::MIN.saturating_add(2),
+        interrupt_min_damage: NonZeroU32::MIN.saturating_add(4),
+        interrupt_one_in: NonZeroU32::MIN.saturating_add(25),
+    }
+}
+
 fn swing(attacker: &Attacker, defender: Defender, dice: &mut Scripted) -> AttackOutcome {
-    resolve_hit(attacker, defender, REPACK, dice).expect("the damage is valid")
+    resolve_hit(attacker, defender, (REPACK, engagement_rules()), dice).expect("the damage is valid")
 }
 
 fn strike(attacker: &Attacker, evasion: u32, defense: u32, dice: &mut Scripted) -> Hit {
@@ -119,7 +133,8 @@ fn a_lucky_excellent_hit_uses_the_selected_odds_and_both_damage_percentages() {
     let defender = defender(BULL_FIGHTER_EVASION, BULL_FIGHTER_DEFENSE);
 
     let mut dice = Scripted::new([(100, 16), (100, 0), (12, 0), (4, 0), (26, 1)]);
-    let result = resolve_hit(&attacker, defender, rules, &mut dice).expect("a lucky Excellent hit");
+    let result =
+        resolve_hit(&attacker, defender, (rules, engagement_rules()), &mut dice).expect("a lucky Excellent hit");
     assert_eq!(
         result.hit,
         Hit::Damaged {
@@ -132,7 +147,8 @@ fn a_lucky_excellent_hit_uses_the_selected_odds_and_both_damage_percentages() {
     dice.spent();
 
     let mut dice = Scripted::new([(100, 17)]);
-    let result = resolve_hit(&attacker, defender, rules, &mut dice).expect("a miss at the threshold");
+    let result =
+        resolve_hit(&attacker, defender, (rules, engagement_rules()), &mut dice).expect("a miss at the threshold");
     assert_eq!(result.hit, Hit::Missed);
 }
 
@@ -141,7 +157,7 @@ fn an_interruption_obeys_the_damage_threshold_and_die() {
     let rules = EngagementRules {
         interrupt_one_in: NonZeroU32::MIN.saturating_add(6),
         interrupt_min_damage: NonZeroU32::MIN.saturating_add(9),
-        ..EngagementRules::default()
+        ..engagement_rules()
     };
     let mut dice = Scripted::new([(7, 1), (7, 0)]);
     assert!(!provokes(damaged(9), rules, &mut dice));
@@ -586,7 +602,13 @@ fn a_spellcaster_deals_magic_damage_with_a_substituted_skill() {
 }
 
 fn refused_without_rolling(attacker: &Attacker) -> DamageError {
-    resolve_hit(attacker, defender(6, 0), REPACK, &mut Scripted::new([])).expect_err("the damage is invalid")
+    resolve_hit(
+        attacker,
+        defender(6, 0),
+        (REPACK, engagement_rules()),
+        &mut Scripted::new([]),
+    )
+    .expect_err("the damage is invalid")
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::BTreeMap;
@@ -246,7 +247,11 @@ impl Arena {
             };
             (number, rules)
         });
-        let mut world = World::new(BTreeMap::from(maps), hit_rules::REPACK);
+        let mut world = World::new(
+            BTreeMap::from(maps),
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let spawns: Vec<Spawn> = dens
             .iter()
             .map(|den| Spawn {

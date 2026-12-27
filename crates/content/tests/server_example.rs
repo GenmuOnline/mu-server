@@ -112,7 +112,8 @@ fn position_after_350_ms(generation: Generation) -> Option<(MapNumber, Cell)> {
         .classes
         .into_iter()
         .find(|class| class.key.0 == "fairy_elf")?;
-    let mut world = World::with_visibility(generation.maps, generation.visibility_update, hits);
+    let engagement = generation.game_rules().monster_engagement;
+    let mut world = World::with_visibility(generation.maps, generation.visibility_update, hits, engagement);
     let mut facts = Vec::new();
     let arrival = Arrival {
         name: "Walker".into(),
@@ -138,7 +139,8 @@ fn the_server_can_change_when_parallel_walkers_become_visible() -> Result<(), Co
     for (generation, expected_changes) in [(standard, 0), (custom, 4)] {
         let map = MapNumber(0);
         let hits = generation.game_rules().combat;
-        let mut world = World::with_visibility(generation.maps, generation.visibility_update, hits);
+        let engagement = generation.game_rules().monster_engagement;
+        let mut world = World::with_visibility(generation.maps, generation.visibility_update, hits, engagement);
         let mut facts = Vec::new();
         for (x, name) in [(133, "West"), (149, "East")] {
             let cell = Cell { x, y: 127 };

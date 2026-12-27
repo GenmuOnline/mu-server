@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -125,15 +126,21 @@ impl Arena {
     }
 
     fn on_map(number: MapNumber, cells: &[(u8, u8, u8)], kind: MonsterKind, view_cells: u8) -> Self {
-        Self::with_limits(number, cells, kind, view_cells, monster_limits::monster_limits())
+        Self::with_rules(
+            number,
+            cells,
+            kind,
+            view_cells,
+            (monster_limits::monster_limits(), engagement_rules::engagement_rules()),
+        )
     }
 
-    fn with_limits(
+    fn with_rules(
         number: MapNumber,
         cells: &[(u8, u8, u8)],
         kind: MonsterKind,
         view_cells: u8,
-        limits: MonsterLimits,
+        (limits, engagement): (MonsterLimits, game::engagement::EngagementRules),
     ) -> Self {
         let mut terrain: Box<[u8; 65_536]> = Box::new([0; 65_536]);
         for &(x, y, attribute) in cells {
@@ -158,7 +165,7 @@ impl Arena {
             life: None,
             respawn: None,
         };
-        let mut world = World::new(BTreeMap::from([(number, map)]), hit_rules::REPACK);
+        let mut world = World::new(BTreeMap::from([(number, map)]), hit_rules::REPACK, engagement);
         assert_eq!(
             world.set_monsters(&[kind], &[spawn], &mut Quiet::default(), limits),
             Ok(Vec::new())
@@ -726,7 +733,13 @@ fn an_interruption_needs_one_of_the_same_queue_places_its_hit_uses() {
             pending_messages: NonZeroU8::MIN.saturating_add(limit - 1),
             ..monster_limits::monster_limits()
         };
-        let mut arena = Arena::with_limits(MAP, &[], bull_fighter(), 15, limits);
+        let mut arena = Arena::with_rules(
+            MAP,
+            &[],
+            bull_fighter(),
+            15,
+            (limits, engagement_rules::engagement_rules()),
+        );
         let player = arena.enter("Alice", BESIDE);
         arena.pulse();
         for _ in 0..earlier {
@@ -805,7 +818,13 @@ fn a_one_message_queue_keeps_the_reaction_and_drops_its_interruption() {
         pending_messages: NonZeroU8::MIN,
         ..monster_limits::monster_limits()
     };
-    let mut arena = Arena::with_limits(MAP, &[], bull_fighter(), 15, limits);
+    let mut arena = Arena::with_rules(
+        MAP,
+        &[],
+        bull_fighter(),
+        15,
+        (limits, engagement_rules::engagement_rules()),
+    );
     let player = arena.enter("Archer", Cell { x: 108, y: 100 });
     arena.pulse();
     arena.swing(player, 550, (20, 0));
@@ -817,6 +836,42 @@ fn a_one_message_queue_keeps_the_reaction_and_drops_its_interruption() {
             .iter()
             .any(|fact| matches!(fact, Fact::MonsterWalking { target, .. }
         if *target == Cell { x: 107, y: 100 }))
+    );
+}
+
+#[test]
+fn a_reborn_monster_hunts_for_the_configured_four_noticed_turns() {
+    let rules = game::engagement::EngagementRules {
+        noticed_turns: NonZeroU8::MIN.saturating_add(3),
+        ..engagement_rules::engagement_rules()
+    };
+    let mut arena = Arena::with_rules(MAP, &[], bull_fighter(), 15, (monster_limits::monster_limits(), rules));
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+    let (_, index, _) = arena.monster(player);
+    let target = arena.world.monster_at(player, index).expect("alive");
+    let lethal = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 120,
+    };
+    arena
+        .world
+        .strike_monster(target, lethal, millis(1_000), &mut Vec::new())
+        .expect("it dies");
+    while arena.world.monster_at(player, index).is_none() {
+        assert!(arena.now < 13_000, "the monster is overdue to respawn");
+        assert!(arena.strikes_on(player, arena.now + 500).is_empty());
+    }
+    let reborn = arena.now;
+
+    let strikes = arena.strikes_on(player, reborn + 11_500);
+
+    // Four counted attacks, the zero-counter attack, then an idle pulse to notice the quarry again.
+    assert_eq!(
+        strikes,
+        [1_000, 3_000, 5_000, 7_000, 9_000, 11_500].map(|after| reborn + after)
     );
 }
 

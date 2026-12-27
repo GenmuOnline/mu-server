@@ -132,7 +132,6 @@ fn a_world_can_override_monster_engagement_turns_and_odds() -> io::Result<()> {
             .monster_engagement,
         defaults
     );
-    assert_eq!(EngagementRules::default(), defaults);
     let generation = load_with("[monsters.engagement]\nnoticed_turns = 4\nhit_turns = 5\ninterrupt_one_in = 7\n")?
         .expect("a world may tune engagement and interruption rules");
     assert_eq!(
@@ -374,6 +373,50 @@ fn a_declared_monsters_table_names_each_missing_limit_at_its_source() -> io::Res
         let expected = format!("{file}:{line}: missing rule monsters.{key}");
         match result {
             Ok(_) => failures.push(format!("loaded a generation without monsters.{key}")),
+            Err(error) if !error.to_string().contains(&expected) => failures.push(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}
+
+#[test]
+fn a_declared_engagement_table_requires_every_key_across_the_layers() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let declaration = ["generation.toml", "profiles/repack-1.02i.toml"]
+        .into_iter()
+        .map(|file| directory.path().join(file))
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("[monsters.engagement]")))
+        .expect("the generation declares the engagement rules");
+    let original = fs::read_to_string(&declaration)?;
+    let table_line = original
+        .lines()
+        .position(|line| line == "[monsters.engagement]")
+        .expect("rule table")
+        + 1;
+    let file = declaration.file_name().expect("file name").to_string_lossy();
+    let mut failures = Vec::new();
+    for key in [
+        "noticed_turns",
+        "hit_turns",
+        "blocked_turns",
+        "flee_turns",
+        "interrupted_turns",
+        "rest_one_in",
+        "summon_neighbor_one_in",
+        "interrupt_min_damage",
+        "interrupt_one_in",
+    ] {
+        let line = original
+            .lines()
+            .find(|line| line.starts_with(key))
+            .expect("required key");
+        fs::write(&declaration, original.replacen(line, "", 1))?;
+        let expected = format!("{file}:{table_line}: missing rule monsters.engagement.{key}");
+        match load_for_world(directory.path(), "repack-1.02i", None, None) {
+            Ok(_) => failures.push(format!("loaded a generation without monsters.engagement.{key}")),
             Err(error) if !error.to_string().contains(&expected) => failures.push(error.to_string()),
             Err(_) => {}
         }

@@ -7,7 +7,7 @@ use super::versus::{Combatants, PlayerCombatTarget, Target, player_blow};
 use super::viewport::Subject;
 use super::wandering;
 use super::{Map, MapNumber, MonsterId, MonsterTarget, PlayerId, Strike, World};
-use crate::combat::{resolve_hit_for, resolve_player_hit};
+use crate::combat::{resolve_hit, resolve_player_hit};
 use crate::engagement::Quarry;
 use crate::{
     AttackOutcome, Attacker, Cell, DamageError, Defender, Dice, Direction, Fact, Hit, Pace, ShareMode, Terrain,
@@ -128,7 +128,7 @@ impl World {
         };
         let aim = self.admit_swing((order, target), attacker, judges.pace, facts)?;
         self.point_summon(order.player, order.target);
-        let mut outcome = resolve_hit_for(attacker, aim.defender, (self.hits, self.engagement), judges.dice)?;
+        let mut outcome = resolve_hit(attacker, aim.defender, (self.hits, self.engagement), judges.dice)?;
         outcome.pace = aim.pace;
         let blow = Blow {
             player: order.player,
@@ -271,10 +271,13 @@ impl World {
         let Some(delay) = self.wandering.as_ref().map(wandering::Wandering::reaction) else {
             return;
         };
+        let summoned = matches!(by, Quarry::Monster(attacker) if self.summoner(attacker).is_some());
         if let Some(monster) = self.monsters.get_mut(struck) {
             let due = now.saturating_add(delay);
             let capacity = limits.pending_messages;
-            monster.hunt.queue(Message::Reaction(by), due, capacity);
+            monster
+                .hunt
+                .queue(Message::Reaction { attacker: by, summoned }, due, capacity);
             if provokes {
                 monster.hunt.queue(Message::Interruption, due, capacity);
             }

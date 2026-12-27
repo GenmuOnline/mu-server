@@ -1,5 +1,6 @@
 //! How idle monsters wander, as the players around them see it.
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -86,6 +87,7 @@ fn rules() -> MonsterRules {
 struct Stage {
     view_cells: u8,
     rules: MonsterRules,
+    engagement: game::engagement::EngagementRules,
     attribute: u8,
     move_range: u8,
     distance: u8,
@@ -98,6 +100,7 @@ impl Default for Stage {
         Self {
             view_cells: FAR,
             rules: rules(),
+            engagement: engagement_rules::engagement_rules(),
             attribute: 2,
             move_range: 3,
             distance: 5,
@@ -111,7 +114,7 @@ impl Stage {
     /// A world with one Bull Fighter per birthplace and count.
     fn world(self, births: &[(Cell, u16)]) -> World {
         let maps = BTreeMap::from([(MAP, open_map(self.view_cells))]);
-        let mut world = World::with_visibility(maps, self.visibility, hit_rules::REPACK);
+        let mut world = World::with_visibility(maps, self.visibility, hit_rules::REPACK, self.engagement);
         assert!(world.set_npcs(self.npcs));
         let spawns: Vec<_> = births
             .iter()
@@ -1002,6 +1005,25 @@ fn a_returned_monster_stands_at_its_new_origin_without_the_old_route() {
     assert_eq!(world.monster_origin(seen.monster), Some(cell(100, 100)));
     // It decides again at the next decision pulse.
     run(&mut world, Scripted::default().rest(), 5050, 5500);
+}
+
+#[test]
+fn an_idle_monster_rolls_the_configured_rest_die_and_stays_put_on_zero() {
+    let birth = cell(180, 127);
+    let engagement = game::engagement::EngagementRules {
+        rest_one_in: NonZeroU32::MIN.saturating_add(2),
+        ..engagement_rules::engagement_rules()
+    };
+    let mut world = Stage {
+        engagement,
+        ..Stage::default()
+    }
+    .world(&[(birth, 1)]);
+    let player = enter(&mut world, cell(100, 100));
+
+    assert!(at(&mut world, &mut Scripted(VecDeque::from([(3, 0)])), 500).is_empty());
+    assert_eq!((seen(&world, player).cell, seen(&world, player).target), (birth, birth));
+    assert!(run(&mut world, &mut Scripted::default(), 550, 950).is_empty());
 }
 
 mod hit_rules;

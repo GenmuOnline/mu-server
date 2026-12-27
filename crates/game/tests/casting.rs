@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::BTreeSet;
@@ -492,7 +493,11 @@ impl Duel {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK);
+        let mut world = World::new(
+            BTreeMap::from([(MAP, rules)]),
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let spawn = Spawn {
             id: None,
             monster: "bull_fighter".into(),

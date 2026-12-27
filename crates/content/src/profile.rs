@@ -37,7 +37,7 @@ use combat::CombatDraft;
 pub(super) use combat::CombatLayer;
 use death::DeathDraft;
 pub(super) use death::DeathLayer;
-use engagement::EngagementLayer;
+use engagement::{EngagementDraft, EngagementLayer};
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
@@ -157,7 +157,7 @@ struct Profile {
 pub(super) struct MonsterLayer {
     birth_attempts: Option<NonZeroU16>,
     pending_messages: Option<NonZeroU8>,
-    engagement: Option<Table<EngagementLayer>>,
+    engagement: Option<Spanned<Table<EngagementLayer>>>,
     decision_milliseconds: Option<NonZeroU32>,
     chase_milliseconds: Option<NonZeroU32>,
     blocked_milliseconds: Option<NonZeroU32>,
@@ -251,7 +251,7 @@ pub(super) struct GameRuleLayers {
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
     combat: CombatDraft,
-    monster_engagement: EngagementRules,
+    monster_engagement: EngagementDraft,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
@@ -413,8 +413,8 @@ impl GameRuleLayers {
             )
         });
         let Table(layer) = layer.into_inner();
-        if let Some(Table(engagement)) = layer.engagement {
-            engagement.apply(&mut self.monster_engagement);
+        if let Some(engagement) = layer.engagement {
+            self.monster_engagement.apply(source, engagement);
         }
         draft.birth_attempts = layer.birth_attempts.or(draft.birth_attempts);
         draft.pending_messages = layer.pending_messages.or(draft.pending_messages);
@@ -548,7 +548,7 @@ impl GameRuleLayers {
             loot,
             monsters,
             monster_limits,
-            monster_engagement: self.monster_engagement,
+            monster_engagement: self.monster_engagement.resolve(profile)?,
             monster_lifecycle,
             combat: self.combat.resolve(generation)?,
             attack_speed: self.attack_speed.resolve(profile)?,

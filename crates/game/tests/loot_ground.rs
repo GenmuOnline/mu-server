@@ -1,5 +1,7 @@
 //! Who may take what a monster leaves, and for how long it lies there.
 
+mod engagement_rules;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -34,6 +36,7 @@ fn world() -> World {
             },
         )]),
         hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
     )
 }
 

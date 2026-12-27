@@ -1,5 +1,6 @@
 //! The jump of a character within its map, as players see it.
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::BTreeMap;
@@ -33,7 +34,11 @@ fn world(attributes: &[(Cell, u8)]) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
+    World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    )
 }
 
 fn enter(world: &mut World, name: &str, at: Cell) -> PlayerId {
