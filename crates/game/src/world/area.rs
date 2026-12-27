@@ -1,6 +1,5 @@
 //! A skill that hits opponents around a cell, chosen by the server or listed by the client.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use super::cast::{CastAim, Charge, Projectile, Turn};
@@ -203,7 +202,7 @@ impl World {
         })
     }
 
-    /// Hits the listed targets of a live announcement; a list that belongs to none does nothing.
+    /// Batches monster hits because player deaths and armor wear must settle between hits through `Self::next_area_hit`.
     pub fn area_hits(
         &mut self,
         list: AreaList<'_>,
@@ -211,6 +210,13 @@ impl World {
         (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
+        if list
+            .targets
+            .iter()
+            .any(|target| matches!(target, Some(Target::Player(_))))
+        {
+            return Err(AttackRefusal::PlayerAreaNeedsSettlement);
+        }
         let Some(area) = self.begin_area_hits(list, caster)? else {
             return Ok(Vec::new());
         };
@@ -387,29 +393,8 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<Vec<AreaBlow>, AttackRefusal> {
         let mut blows = Vec::new();
-        let mut victims = BTreeMap::new();
         for entry in targets {
-            let target = entry.target();
-            if let Target::Player(target) = target
-                && victims
-                    .get(&target.player)
-                    .is_some_and(|vitals: &crate::recovery::Vitals| vitals.life == Default::default())
-            {
-                continue;
-            }
-            let Some(blow) = self.sweep_entry(&mut sweep, entry, (dice, combatants), facts)? else {
-                continue;
-            };
-            if let (Target::Player(target), crate::Hit::Damaged { amount, .. }) = (target, blow.attack.hit)
-                && let Some(vitals) = projected_vitals(victims.entry(target.player), combatants)
-            {
-                let (amount, mana) = self
-                    .buffs(target.player)
-                    .map_or((amount, vitals.mana), |buffs| buffs.barrier(amount, vitals.mana));
-                vitals.mana = mana;
-                vitals.take_damage(amount);
-            }
-            blows.push(blow);
+            blows.extend(self.sweep_entry(&mut sweep, entry, (dice, combatants), facts)?);
         }
         Ok(blows)
     }
@@ -512,20 +497,6 @@ impl World {
         };
         let reach = sweep.radius.saturating_mul(TENTHS_PER_CELL);
         cell.within_tenths(sweep.center, reach).then_some(aim)
-    }
-}
-
-fn projected_vitals<'a>(
-    entry: std::collections::btree_map::Entry<'a, PlayerId, crate::recovery::Vitals>,
-    combatants: &dyn Combatants,
-) -> Option<&'a mut crate::recovery::Vitals> {
-    use std::collections::btree_map::Entry;
-    match entry {
-        Entry::Occupied(entry) => Some(entry.into_mut()),
-        Entry::Vacant(entry) => {
-            let vitals = combatants.vitals(*entry.key())?;
-            Some(entry.insert(vitals))
-        }
     }
 }
 

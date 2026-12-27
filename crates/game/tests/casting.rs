@@ -1366,43 +1366,38 @@ fn a_refused_bow_skill_never_waits_for_an_arrow() {
 }
 
 #[test]
+fn a_player_list_refuses_batch_resolution_before_rolling() {
+    let mut dice = Scripted::new([(61, 3), (1, 0), (54, 0), (61, 3), (1, 0), (54, 53)]);
+    let (result, _) = with_evil_spirit_list(2, |world, list, caster, facts| {
+        world.area_hits(list, caster, (&mut dice, &KnightOpponent), facts)
+    });
+
+    assert_eq!(result, Err(AttackRefusal::PlayerAreaNeedsSettlement));
+    assert_eq!(dice.0.len(), 6);
+}
+
+#[test]
 fn a_listed_area_skill_uses_the_player_target_and_charges_only_the_announcement() {
-    let (hits, _) = evil_spirit_list(&KnightOpponent, 1, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
+    let (hits, _) = evil_spirit_list(120, 1, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].attack.hit, hit_for(66));
-    let (hits, _) = evil_spirit_list(&KnightOpponent, 1, &mut Scripted::new([(61, 3), (1, 0), (54, 53)]));
+    let (hits, _) = evil_spirit_list(120, 1, &mut Scripted::new([(61, 3), (1, 0), (54, 53)]));
     assert_eq!(hits[0].attack.hit, hit_for(119));
 }
 
 #[test]
 fn repeated_area_entries_each_hit_the_same_surviving_player() {
     let mut dice = Scripted::new([(61, 3), (1, 0), (54, 0), (61, 3), (1, 0), (54, 53)]);
-    let (hits, _) = evil_spirit_list(&KnightLife(200), 2, &mut dice);
+    let (hits, _) = evil_spirit_list(200, 2, &mut dice);
     assert_eq!(
         hits.iter().map(|blow| blow.attack.hit).collect::<Vec<_>>(),
         [hit_for(66), hit_for(119)]
     );
 }
 
-struct KnightLife(u32);
-
-impl game::Combatants for KnightLife {
-    fn defense(&self, player: PlayerId) -> Option<game::PlayerDefense> {
-        game::Combatants::defense(&KnightOpponent, player)
-    }
-
-    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
-        false
-    }
-
-    fn vitals(&self, _: PlayerId) -> Option<Vitals> {
-        Some(Vitals::new(self.0, 0, 0))
-    }
-}
-
 #[test]
 fn a_lethal_list_entry_leaves_no_second_blow_or_wear_against_that_life() {
-    let (hits, facts) = evil_spirit_list(&KnightLife(66), 2, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
+    let (hits, facts) = evil_spirit_list(66, 2, &mut Scripted::new([(61, 3), (1, 0), (54, 0)]));
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].attack.hit, hit_for(66));
     assert!(hits[0].attack.base_damaged);
@@ -1415,11 +1410,37 @@ fn a_lethal_list_entry_leaves_no_second_blow_or_wear_against_that_life() {
     );
 }
 
-fn evil_spirit_list(
-    opponent: &dyn game::Combatants,
+fn evil_spirit_list(life: u32, entries: usize, dice: &mut Scripted) -> (Vec<game::AreaBlow>, Vec<Fact>) {
+    with_evil_spirit_list(entries, |world, list, caster, facts| {
+        let mut area = world
+            .begin_area_hits(list, caster)
+            .expect("the list belongs to the announced Evil Spirit")
+            .expect("the list was accepted");
+        let mut vitals = Vitals::new(life, 0, 0);
+        let mut hits = Vec::new();
+        while let Some(blow) = world
+            .next_area_hit(&mut area, (dice, &KnightOpponent), facts)
+            .expect("a valid hit")
+        {
+            hits.push(blow);
+            if let Some(Fact::PlayerBlow {
+                target,
+                hit: Hit::Damaged { amount, .. },
+                ..
+            }) = facts.last()
+                && vitals.take_damage(*amount)
+            {
+                world.set_fallen(target.player, true);
+            }
+        }
+        hits
+    })
+}
+
+fn with_evil_spirit_list<Output>(
     entries: usize,
-    dice: &mut Scripted,
-) -> (Vec<game::AreaBlow>, Vec<Fact>) {
+    resolve: impl FnOnce(&mut World, game::AreaList<'_>, &Caster<'_>, &mut Vec<Fact>) -> Output,
+) -> (Output, Vec<Fact>) {
     let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
     let spell = kind("evil_spirit", 9, 45, [90, 0], SkillTarget::Listed { radius: 8 });
     let skill = spell.key.clone();
@@ -1474,11 +1495,8 @@ fn evil_spirit_list(
         targets: &vec![Some(target); entries],
         now: Duration::from_millis(10),
     };
-    let hits = duel
-        .world
-        .area_hits(list, &caster, (dice, opponent), &mut facts)
-        .expect("the list belongs to the announced Evil Spirit");
-    (hits, facts)
+    let result = resolve(&mut duel.world, list, &caster, &mut facts);
+    (result, facts)
 }
 
 #[test]

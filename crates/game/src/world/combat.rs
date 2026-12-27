@@ -92,6 +92,9 @@ pub enum AttackRefusal {
     /// At least one player is below the minimum level.
     #[error("a player is below the minimum combat level")]
     LevelTooLow,
+    /// An area list that includes players needs settlement after each hit.
+    #[error("settle player area hits one at a time")]
+    PlayerAreaNeedsSettlement,
     /// The target belongs to the attacker's party.
     #[error("party members cannot attack each other")]
     SameParty,
