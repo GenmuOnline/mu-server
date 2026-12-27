@@ -59,7 +59,7 @@ fn wearing_without_points(points: Option<&str>) -> io::Result<String> {
     let declaration = original
         .lines()
         .find(|line| line.starts_with("periodic_points"))
-        .expect("points");
+        .ok_or_else(|| io::Error::other("the wear fixture must declare periodic_points"))?;
     fs::write(file, original.replacen(declaration, points.unwrap_or_default(), 1))?;
     let Err(error) = content::load_for_world(directory.path(), "repack-1.02i", None, None) else {
         panic!("loaded wear.toml with periodic points set to {points:?}");
