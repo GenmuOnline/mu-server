@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use game::items::{ItemCatalog, ItemDefinition, ItemKey};
@@ -15,6 +16,8 @@ use crate::{ContentError, Source};
 pub(crate) struct RecoveryLayer {
     pulse_milliseconds: Option<Spanned<u64>>,
     equipment_every_pulses: Option<Spanned<u32>>,
+    kill_delay_milliseconds: Option<Spanned<u32>>,
+    kill_bonus_divisor: Option<NonZeroU32>,
     potion_pulse_percent: Option<Spanned<u32>>,
     refuse_full: Option<bool>,
     resources: Option<Table<ResourceLayer>>,
@@ -62,6 +65,8 @@ pub(super) struct RecoveryDraft {
     declared: bool,
     pulse: Option<u64>,
     equipment_every: Option<u32>,
+    kill_delay: Option<u32>,
+    kill_bonus_divisor: Option<NonZeroU32>,
     potion_pulse_percent: Option<u32>,
     refuse_full: Option<bool>,
     resources: ResourceLayer,
@@ -100,6 +105,13 @@ impl RecoveryDraft {
         replace(&mut self.pulse, pulse);
         let every = positive(source, layer.equipment_every_pulses, "recovery.equipment_every_pulses")?;
         replace(&mut self.equipment_every, every);
+        let kill_delay = positive(
+            source,
+            layer.kill_delay_milliseconds,
+            "recovery.kill_delay_milliseconds",
+        )?;
+        replace(&mut self.kill_delay, kill_delay);
+        replace(&mut self.kill_bonus_divisor, layer.kill_bonus_divisor);
         let percent = positive(source, layer.potion_pulse_percent, "recovery.potion_pulse_percent")?;
         replace(&mut self.potion_pulse_percent, percent);
         replace(&mut self.refuse_full, layer.refuse_full);
@@ -187,6 +199,8 @@ impl RecoveryDraft {
             resources,
             rest,
             equipment_every_pulses: need(self.equipment_every, "recovery.equipment_every_pulses")?,
+            kill_delay: Duration::from_millis(u64::from(self.kill_delay.unwrap_or(2000))),
+            kill_bonus_divisor: self.kill_bonus_divisor.unwrap_or(NonZeroU32::MIN.saturating_add(7)),
             potion_pulse_percent: need(self.potion_pulse_percent, "recovery.potion_pulse_percent")?,
             refuse_full: self
                 .refuse_full

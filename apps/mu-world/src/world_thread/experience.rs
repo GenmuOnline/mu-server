@@ -407,7 +407,16 @@ impl Simulation {
         #[cfg(test)]
         let deaths = self.with_injected(deaths);
         for death in deaths {
-            let zen = self.draw_zen(&death.kill);
+            let kill = &death.kill;
+            if !kill.finisher.summoned
+                && let Some(combat) = self
+                    .clients
+                    .get_mut(&kill.finisher.player)
+                    .and_then(super::Client::combat_mut)
+            {
+                combat.queue_kill_recovery(self.now, kill.monster_level);
+            }
+            let zen = self.draw_zen(kill);
             match (&mut self.experience, zen) {
                 (Some(experience), zen) => experience.request(&mut self.world, (death, zen)),
                 (None, zen) => self.go_without_experience(zen),

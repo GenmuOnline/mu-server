@@ -38,6 +38,8 @@ fn rules() -> Arc<RecoveryRules> {
             percent: 3,
         },
         equipment_every_pulses: 7,
+        kill_delay: Duration::from_secs(2),
+        kill_bonus_divisor: std::num::NonZeroU32::MIN.saturating_add(7),
         potion_pulse_percent: 30,
         refuse_full: false,
         potions: BTreeMap::new(),

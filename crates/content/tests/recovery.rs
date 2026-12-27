@@ -57,6 +57,8 @@ fn the_repack_profile_declares_refuse_full_off_and_keeps_the_recorded_numbers() 
     let rules = generation.game_rules().recovery.as_ref().ok_or("no recovery rules")?;
     assert!(!rules.refuse_full);
     assert_eq!(rules.pulse, Duration::from_secs(1));
+    assert_eq!(rules.kill_delay, Duration::from_millis(2000));
+    assert_eq!(rules.kill_bonus_divisor.get(), 8);
     assert_eq!((rules.resources.every_pulses, rules.resources.mana_per_mille), (3, 37));
     assert_eq!(
         rules.potions.get(&ItemKey("large_healing_potion".to_owned())),
@@ -134,5 +136,20 @@ fn refusing_full_potions_requires_a_boolean() -> Result<(), Box<dyn Error>> {
     let error = error.to_string();
 
     assert!(error.contains("server.toml:2:") && error.contains("boolean"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_world_can_override_the_kill_recovery_delay_and_share() -> Result<(), Box<dyn Error>> {
+    let directory = support::TestDirectory::new()?;
+    let settings = directory.path().join("server.toml");
+    fs::write(
+        &settings,
+        "[recovery]\nkill_delay_milliseconds = 3000\nkill_bonus_divisor = 4\n",
+    )?;
+    let generation = season_one(Some(&settings))?;
+    let rules = generation.game_rules().recovery.as_ref().ok_or("no recovery rules")?;
+    assert_eq!(rules.kill_delay, Duration::from_secs(3));
+    assert_eq!(rules.kill_bonus_divisor.get(), 4);
     Ok(())
 }

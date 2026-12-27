@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use game::items::ItemKey;
 use game::recovery::{
-    Amount, FullResources, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, ResourceRules, RestRules, Shortage,
-    Stack, Surroundings, UseRefusal, UseState, Vitals, plan_use,
+    Amount, EquipmentRecovery, FullResources, Maxima, Pool, Posture, Potion, Recovery, RecoveryRules, ResourceRules,
+    RestRules, Shortage, Stack, Surroundings, UseRefusal, UseState, Vitals, plan_use,
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -41,6 +41,8 @@ fn rules() -> RecoveryRules {
             percent: 3,
         },
         equipment_every_pulses: 7,
+        kill_delay: Duration::from_secs(2),
+        kill_bonus_divisor: std::num::NonZeroU32::MIN.saturating_add(7),
         potion_pulse_percent: 30,
         refuse_full: false,
         potions: BTreeMap::from([(ItemKey("large_healing_potion".to_owned()), large_healing())]),
@@ -486,4 +488,34 @@ fn an_amount_above_its_maximum_is_still_ten_tenths() {
 fn nothing_is_a_tenth_of_a_maximum_of_zero() {
     assert_eq!(Amount::from_units(100).tenths_of(Amount::default()), 0);
     assert_eq!(Amount::default().tenths_of(Amount::default()), 0);
+}
+
+#[test]
+fn a_kill_recovery_is_capped_at_both_resource_maxima() {
+    let mut recovery = hurt(95, 78, 10);
+    let rules = rules();
+    recovery.queue_monster_kill(Duration::ZERO, 6, &rules);
+    let gear = EquipmentRecovery {
+        life_per_kill: 1,
+        mana_per_kill: 1,
+        ..EquipmentRecovery::default()
+    };
+    recovery.recover_monster_kills(Duration::from_millis(2001), maxima(100, 80, 20), gear, &rules);
+    assert_eq!(recovery.vitals(), Vitals::new(100, 80, 10));
+}
+
+#[test]
+fn a_fall_cancels_a_kill_recovery_before_the_character_gets_back_up() {
+    let mut recovery = hurt(40, 4, 10);
+    let rules = rules();
+    recovery.queue_monster_kill(Duration::ZERO, 6, &rules);
+    recovery.set_life(Amount::default());
+    recovery.set_life(Amount::from_units(40));
+    let gear = EquipmentRecovery {
+        life_per_kill: 1,
+        mana_per_kill: 1,
+        ..EquipmentRecovery::default()
+    };
+    recovery.recover_monster_kills(Duration::from_millis(2001), maxima(110, 20, 25), gear, &rules);
+    assert_eq!(recovery.vitals(), Vitals::new(40, 4, 10));
 }

@@ -66,7 +66,7 @@ enum Calling {
 #[derive(Debug, Clone)]
 enum Resources {
     Still(Vitals),
-    Recovering(Recovery),
+    Recovering(Box<Recovery>),
 }
 
 impl PlayerCombat {
@@ -218,7 +218,7 @@ impl PlayerCombat {
     /// Starts the recovery clock on entering the world, so that earlier time gives nothing.
     pub(crate) fn start_clock(&mut self, now: Duration) {
         if let (Resources::Still(vitals), Some(rules)) = (&self.resources, &self.rules) {
-            self.resources = Resources::Recovering(Recovery::new(*vitals, now, rules));
+            self.resources = Resources::Recovering(Box::new(Recovery::new(*vitals, now, rules)));
         }
     }
 
@@ -358,13 +358,21 @@ impl PlayerCombat {
         let surroundings = Surroundings {
             safe_zone,
             knight: self.knight,
-            // Sitting and recovery options of equipment are not known to the server yet.
-            posture: Posture::Standing { equipment_percent: 0 },
+            posture: Posture::Standing {
+                equipment_percent: self.attributes.equipment_recovery.standing_life_percent,
+            },
         };
         if let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) {
             recovery.advance(now, maxima, surroundings, rules);
+            recovery.recover_monster_kills(now, maxima, self.attributes.equipment_recovery, rules);
         }
         Shown::of(self).changes_since(before)
+    }
+
+    pub(crate) fn queue_kill_recovery(&mut self, now: Duration, level: u16) {
+        if let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) {
+            recovery.queue_monster_kill(now, level, rules);
+        }
     }
 
     /// Gives a spent potion to a living character. Mana is always told, as the original does.

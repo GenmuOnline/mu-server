@@ -441,7 +441,7 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Archivos.** `crates/game/src/recovery.rs`. `protocols/custom-1.02.09/game/{mana.toml,use-item.toml}`. `crates/storage/src/items/consume.rs` y `.sqlx/`. `generations/season-1/content/{npcs.toml,shops.toml}`.
 
-**Interfaz.** `GameRules.recovery` lleva los porcentajes e intervalos de vida, maná y AG de la evidencia. El mundo valida el uso y espera que se confirme el consumo antes de aplicar el efecto. La última unidad se destruye con `InventoryOperation::spend_last_unit`.
+**Interfaz.** `GameRules.recovery` lleva los porcentajes e intervalos de vida, maná y AG de la evidencia. El mundo valida el uso y espera que se confirme el consumo antes de aplicar el efecto. La última unidad se destruye con `InventoryOperation::spend_last_unit`. El equipo en uso aporta la recuperación de pie de F32. La baja directa programa la vida del nivel del monstruo y los aportes Excellent de vida y maná (F33 y F122). El perfil `repack-1.02i` usa `kill_delay_milliseconds = 2000` y `kill_bonus_divisor = 8` bajo `[recovery]`.
 
 **Pociones con el recurso lleno.** Emanuel decidió el 26 de diciembre de 2026 que `[recovery].refuse_full` sea un booleano. Cada capa puede fijarlo: primero la generación, después el perfil y al final los ajustes de contenido del mundo. Cuando se configura la recuperación, al menos una capa debe declarar la clave. El perfil `repack-1.02i` lo declara apagado.
 

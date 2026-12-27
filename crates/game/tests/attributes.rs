@@ -824,3 +824,21 @@ fn eight_pieces_at_most_raise_zen() {
 
     assert_eq!(zen_bonus(&worn), 320);
 }
+
+#[test]
+fn standing_recovery_sums_durable_jewellery_and_life_recovery_wings() {
+    let ring = option(piece(13, 8, 20), OptionKind::Additional, 2);
+    let mut broken_ring = option(piece(13, 9, 20), OptionKind::Additional, 3);
+    broken_ring.1.durability = 0;
+    let pendant = option(piece(13, 12, 20), OptionKind::Additional, 1);
+    let wings = option(piece(12, 5, 20), OptionKind::Additional, 3);
+    let damage_wings = option(wings.clone(), OptionKind::WingSpecial, 0x20);
+    let recovery_from = |wings| {
+        let worn = [(7, wings), (9, &pendant), (10, &ring), (11, &broken_ring)];
+        of(&knight(), knight_stats(), &worn)
+            .equipment_recovery
+            .standing_life_percent
+    };
+    assert_eq!(recovery_from(&wings), 6);
+    assert_eq!(recovery_from(&damage_wings), 3);
+}
