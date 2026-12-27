@@ -346,12 +346,18 @@ async fn the_party_roster_updates_when_a_member_hides_and_returns() {
         index: GUEST,
     };
 
-    assert!(stage.sim.set_hidden(actor, true));
+    assert!(matches!(
+        stage.sim.set_hidden(actor, true),
+        crate::world_thread::VisibilityOutcome::Applied
+    ));
     let hidden = anna.packets_of(0x42).await;
     assert_eq!(hidden.len(), 1, "the hidden roster is sent immediately");
     assert_eq!(&hidden[0][29..39], b"Bruno\0\0\0\0\0");
     assert_eq!(&hidden[0][40..53], &[0; 13]);
 
-    assert!(stage.sim.set_hidden(actor, false));
+    assert!(matches!(
+        stage.sim.set_hidden(actor, false),
+        crate::world_thread::VisibilityOutcome::Applied
+    ));
     assert_eq!(anna.packets_of(0x42).await, [initial.clone()]);
 }

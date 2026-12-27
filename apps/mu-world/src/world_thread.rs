@@ -98,10 +98,12 @@ pub(crate) fn pending_introduction<T>(
     (request, Box::new(publish))
 }
 
+#[derive(Clone, Copy)]
 pub enum VisibilityOutcome {
     Applied,
     AppliedWithoutAnswer,
     Unavailable,
+    TradeSettling,
 }
 
 type VisibilityCallback = Box<dyn FnOnce(VisibilityOutcome) + Send>;
@@ -146,31 +148,27 @@ impl<T> WaitingChange<T> {
 }
 
 pub struct VisibilityAnswer {
-    applied: bool,
+    outcome: VisibilityOutcome,
     complete: Option<VisibilityCallback>,
 }
 
 impl VisibilityAnswer {
-    fn answered(mut self) -> bool {
+    fn answered(mut self) -> VisibilityOutcome {
         if let Some(complete) = self.complete.take() {
-            complete(if self.applied {
-                VisibilityOutcome::Applied
-            } else {
-                VisibilityOutcome::Unavailable
-            });
+            complete(self.outcome);
         }
-        self.applied
+        self.outcome
     }
 }
 
 impl Drop for VisibilityAnswer {
     fn drop(&mut self) {
         if let Some(complete) = self.complete.take() {
-            complete(if self.applied {
-                VisibilityOutcome::AppliedWithoutAnswer
-            } else {
-                VisibilityOutcome::Unavailable
-            });
+            let outcome = match self.outcome {
+                VisibilityOutcome::Applied => VisibilityOutcome::AppliedWithoutAnswer,
+                outcome => outcome,
+            };
+            complete(outcome);
         }
     }
 }
@@ -546,7 +544,7 @@ impl WorldHandle {
         hidden: bool,
         deadline: tokio::time::Instant,
         callback: impl FnOnce(VisibilityOutcome) + Send + 'static,
-    ) -> bool {
+    ) -> VisibilityOutcome {
         let callback: VisibilityCallback = Box::new(callback);
         let (waiting, complete) = WorldChange::prepare(callback);
         let (reply, result) = oneshot::channel();
@@ -563,7 +561,7 @@ impl WorldHandle {
                 if let Some(callback) = callback {
                     callback(VisibilityOutcome::Unavailable);
                 }
-                false
+                VisibilityOutcome::Unavailable
             }
         }
     }
@@ -1479,20 +1477,20 @@ impl Simulation {
         let Some(complete) = complete.claim(deadline) else {
             return;
         };
-        let applied = self.set_hidden(actor, hidden);
+        let outcome = self.set_hidden(actor, hidden);
         let _ = reply.send(VisibilityAnswer {
-            applied,
+            outcome,
             complete: Some(complete),
         });
     }
 
-    fn set_hidden(&mut self, actor: ConnectionIdentity, hidden: bool) -> bool {
+    fn set_hidden(&mut self, actor: ConnectionIdentity, hidden: bool) -> VisibilityOutcome {
         if self.active_connection(actor).is_none() {
-            return false;
+            return VisibilityOutcome::Unavailable;
         }
         if hidden {
             if self.trades.participants(actor.player).is_some() && !self.cancel_trade(actor.player) {
-                return false;
+                return VisibilityOutcome::TradeSettling;
             }
             self.cancel_party_invitation(actor.player);
         }
@@ -1503,7 +1501,11 @@ impl Simulation {
         if present && changed {
             self.publish_party_visibility(actor.player);
         }
-        present
+        if present {
+            VisibilityOutcome::Applied
+        } else {
+            VisibilityOutcome::Unavailable
+        }
     }
 
     fn handle_movement_message(&mut self, message: ToWorld) {
@@ -2385,7 +2387,7 @@ mod visibility_answer_tests {
     fn dropping_an_applied_visibility_answer_preserves_its_audit_outcome() {
         let (send, mut recorded) = oneshot::channel();
         let answer = VisibilityAnswer {
-            applied: true,
+            outcome: VisibilityOutcome::Applied,
             complete: Some(Box::new(move |outcome| {
                 let _ = send.send(outcome);
             })),

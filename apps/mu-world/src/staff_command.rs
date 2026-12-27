@@ -53,17 +53,13 @@ impl<'a> StaffCommand<'a> {
         let role = role.map(StaffRoleGuard::new);
         let deadline = presence.staff_role_deadline();
         let success = if hidden { "You are hidden." } else { "You are visible." };
-        let applied = world
+        let outcome = world
             .set_hidden(actor, hidden, deadline, move |outcome| {
                 audit.finish(outcome, success);
                 drop(role);
             })
             .await;
-        if applied {
-            success
-        } else {
-            "Could not change your visibility."
-        }
+        visibility_notice(outcome, success)
     }
 
     async fn authorize(
@@ -107,13 +103,18 @@ struct Audit {
     outcome: &'static str,
 }
 
+fn visibility_notice(outcome: VisibilityOutcome, success: &'static str) -> &'static str {
+    match outcome {
+        VisibilityOutcome::Applied => success,
+        VisibilityOutcome::AppliedWithoutAnswer => "applied, the answer was lost",
+        VisibilityOutcome::Unavailable => "Could not change your visibility.",
+        VisibilityOutcome::TradeSettling => "Your trade is being settled. Try again in a moment.",
+    }
+}
+
 impl Audit {
     fn finish(mut self, outcome: VisibilityOutcome, success: &'static str) {
-        self.outcome = match outcome {
-            VisibilityOutcome::Applied => success,
-            VisibilityOutcome::AppliedWithoutAnswer => "applied, the answer was lost",
-            VisibilityOutcome::Unavailable => "Could not change your visibility.",
-        };
+        self.outcome = visibility_notice(outcome, success);
     }
 }
 
