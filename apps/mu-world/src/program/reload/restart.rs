@@ -110,7 +110,7 @@ fn commands_changed(start: &Snapshot, read: &Snapshot) -> bool {
 fn changes_modality(start: &Snapshot, read: &Snapshot) -> bool {
     let moves = |config: &Config| {
         let movement = config.commands.movement.as_ref();
-        movement.map_or((false, false), |moves| (moves.travel.enabled, moves.staff.enabled))
+        movement.map(|moves| (moves.travel.enabled, moves.staff.enabled))
     };
     let fee = |config: &Config| {
         (
