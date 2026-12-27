@@ -596,6 +596,42 @@ async fn a_monster_can_choose_revealed_staff_after_revocation(pool: PgPool) -> T
 }
 
 #[sqlx::test]
+async fn a_hide_that_expires_after_the_world_checks_cannot_hide_later(pool: PgPool) -> TestResult<()> {
+    let mut config = example()?;
+    config.world.max_players = 2.try_into()?;
+    config.world.staff_role_check_seconds = 60.try_into()?;
+    config.database.acquire_seconds = 1.try_into()?;
+    let (server, simulation, address, _) = start_staff_world_with(&pool, config).await?;
+    let mut staff = create_nearby(address, "Player", KNIGHT).await?;
+    set_knight_role(&pool, Some("game_master")).await?;
+    select_knight(&mut staff).await?;
+    let mut observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
+    appearance(&mut staff, "Second").await?;
+    appearance(&mut observer, "Knight").await?;
+
+    let (paused, release) = simulation.handle.pause_next_visibility();
+    command(&mut staff, KNIGHT, "/hide").await?;
+    timeout(WAIT, paused).await??;
+    expect_notice(&mut staff, "Could not change your visibility.").await?;
+    timeout(WAIT, set_knight_role(&pool, None)).await??;
+    release.send(())?;
+    assert!(
+        timeout(Duration::from_millis(250), receive_code(&mut observer, 0x14))
+            .await
+            .is_err()
+    );
+    assert!(
+        timeout(Duration::from_millis(250), receive_code(&mut staff, 0x0d))
+            .await
+            .is_err()
+    );
+
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_stalled_visibility_request_expires_and_releases_the_role_lock(pool: PgPool) -> TestResult<()> {
     let mut config = example()?;
     config.world.max_players = 2.try_into()?;

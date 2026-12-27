@@ -415,12 +415,31 @@ pub struct WorldHandle {
 #[cfg(test)]
 #[derive(Default)]
 struct WorldTestHooks {
+    visibility_gate: std::sync::Mutex<Option<VisibilityGate>>,
     relocation_gate: std::sync::Mutex<Option<relocation::RelocationGate>>,
     #[cfg(feature = "obfuscation")]
     enqueued_returns: AtomicU64,
 }
 
+#[cfg(test)]
+struct VisibilityGate {
+    reached: oneshot::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+}
+
 impl WorldHandle {
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn pause_next_visibility(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (reached, waiting) = oneshot::channel();
+        let (resume, released) = std::sync::mpsc::channel();
+        let previous = self.test_hooks.visibility_gate.lock().unwrap().replace(VisibilityGate {
+            reached,
+            resume: released,
+        });
+        assert!(previous.is_none());
+        (waiting, resume)
+    }
+
     #[cfg(all(test, feature = "obfuscation"))]
     pub(crate) fn without_receiver_for_test(&self) -> Self {
         let (inbox, _) = mpsc::unbounded_channel();
@@ -773,6 +792,8 @@ fn simulation(
         test_hooks: Arc::default(),
     };
     let simulation = Simulation {
+        #[cfg(test)]
+        test_hooks: Arc::clone(&handle.test_hooks),
         handling,
         completion,
         world,
@@ -1111,6 +1132,8 @@ struct Moved {
 }
 
 struct Simulation {
+    #[cfg(test)]
+    test_hooks: Arc<WorldTestHooks>,
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
     world: World,
@@ -1408,6 +1431,11 @@ impl Simulation {
         if reply.is_closed() {
             complete.finish(VisibilityOutcome::Cancelled);
             return;
+        }
+        #[cfg(test)]
+        if let Some(gate) = self.test_hooks.visibility_gate.lock().unwrap().take() {
+            let _ = gate.reached.send(());
+            let _ = gate.resume.recv_timeout(Duration::from_secs(10));
         }
         let applied = self.set_hidden(actor, hidden);
         let _ = reply.send(VisibilityAnswer {
