@@ -220,6 +220,7 @@ mod tests {
         alive: true,
         busy: false,
         life: 40,
+        full: game::recovery::FullResources::Neither,
     };
 
     #[test]
