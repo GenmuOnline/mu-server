@@ -318,7 +318,7 @@ async fn an_unknown_outcome_resends_the_same_command_without_reading_again() {
     assert_eq!(wallet.reads.get(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_send_cancelled_midway_is_resent_as_it_was() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
@@ -367,7 +367,7 @@ async fn a_refusal_is_never_retried() {
     assert!(session.handle.inbox.zen_abandoned());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_death_waits_for_the_operation_already_writing_the_inventory() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
@@ -384,7 +384,7 @@ async fn a_death_waits_for_the_operation_already_writing_the_inventory() {
     assert_eq!(*wallet.dropped.borrow(), [item(14)]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_charge_that_waited_through_the_end_of_the_stay_is_left_to_the_exit() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
