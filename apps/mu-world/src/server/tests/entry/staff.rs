@@ -718,14 +718,22 @@ async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -
     let shown = appearance(&mut staff, "Second").await?;
     let observer_key = [shown.as_bytes()[5] & 0x7f, shown.as_bytes()[6]];
     appearance(&mut observer, "Knight").await?;
-    let (reply, sealed) = tokio::sync::oneshot::channel();
     send(&mut staff, Packet::encrypted_short(0x36, &observer_key)?).await;
     receive_code(&mut observer, 0x36).await;
     send(&mut observer, Packet::short(0x37, &[1])?).await;
     receive_code(&mut staff, 0x37).await;
     receive_code(&mut observer, 0x37).await;
-    simulation.handle.send(crate::world_thread::ToWorld::SealTrade(reply))?;
-    assert!(timeout(WAIT, sealed).await??);
+    let (player, index, outbox) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("online knight")?;
+    let peers = simulation
+        .handle
+        .trade_peers(player, index, outbox)
+        .await
+        .ok_or("open trade")?;
+    assert!(peers.lease.ok_or("trade reservation")?.seal());
 
     command(&mut staff, KNIGHT, "/hide").await?;
     expect_notice(&mut staff, "Your trade is being settled. Try again in a moment.").await?;

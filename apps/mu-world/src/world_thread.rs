@@ -345,8 +345,6 @@ pub enum ToWorld {
     },
     /// Starts a turn using elapsed time since the world's clock started.
     Time(Duration),
-    #[cfg(all(test, feature = "obfuscation"))]
-    SealTrade(oneshot::Sender<bool>),
     #[cfg(test)]
     Pause {
         reached: oneshot::Sender<()>,
@@ -364,8 +362,6 @@ impl ToWorld {
             Self::SetHidden { .. } => "set hidden",
             #[cfg(test)]
             Self::Pause { .. } => "test pause",
-            #[cfg(all(test, feature = "obfuscation"))]
-            Self::SealTrade(_) => "test seal trade",
             Self::StaffRoles(_) => "refresh staff roles",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
@@ -805,7 +801,6 @@ fn simulation(
     let (active_names, names) = watch::channel(Vec::new());
     let (active_count, count) = watch::channel(0);
     let movements = Arc::new(MovementSlots::default());
-    let turns = Arc::new(AtomicU64::new(0));
     let (completion, completed) = watch::channel((Instant::now(), None));
     let (handling, last_message) = watch::channel("startup");
     let (experience_stats, experience) = watch::channel(ExperienceStats::default());
@@ -816,7 +811,7 @@ fn simulation(
         inbox,
         movements: Arc::downgrade(&movements),
         stopping: Arc::default(),
-        turns: Arc::clone(&turns),
+        turns: Arc::default(),
         ground_revision: Arc::default(),
         names,
         count,
@@ -857,7 +852,7 @@ fn simulation(
         wear_due: Duration::ZERO,
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
-        turns,
+        turns: Arc::clone(&handle.turns),
         active_names,
         active_count,
     };
@@ -1355,15 +1350,6 @@ impl Simulation {
                 let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
                 let _ = reply.send(combat.map(|combat| *combat.attributes()));
             }
-            #[cfg(all(test, feature = "obfuscation"))]
-            ToWorld::SealTrade(reply) => {
-                let sealed = self
-                    .trade_reservations
-                    .values()
-                    .next()
-                    .is_some_and(|trade| trade.lease.seal());
-                let _ = reply.send(sealed);
-            }
             #[cfg(test)]
             ToWorld::Pause { reached, resume } => {
                 let _ = reached.send(());
@@ -1459,8 +1445,6 @@ impl Simulation {
             ToWorld::Time(now) => self.turn(now),
             #[cfg(test)]
             message @ (ToWorld::CombatValues { .. } | ToWorld::Pause { .. }) => self.handle(message),
-            #[cfg(all(test, feature = "obfuscation"))]
-            message @ ToWorld::SealTrade(_) => self.handle(message),
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }

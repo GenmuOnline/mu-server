@@ -1,6 +1,5 @@
 //! Keeps each player's combat values in step with what they wear and the supports on them.
 
-use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use game::recovery::Amount;
@@ -132,25 +131,24 @@ impl Simulation {
         let Some(client) = self.clients.get_mut(&player) else {
             return;
         };
-        let (concealed, ordinary): (BTreeMap<_, _>, Vec<_>) = {
-            let mut concealed = BTreeMap::new();
-            let mut ordinary = Vec::new();
-            for skill in ended {
-                if let Some(cast) = client.concealed_aid.remove(&skill) {
-                    concealed.insert(skill, cast);
-                } else {
-                    ordinary.push(skill);
-                }
-            }
-            (concealed, ordinary)
-        };
+        let mut concealed = Vec::new();
+        let mut ordinary = ended;
+        ordinary.retain(|skill| {
+            let Some(cast) = client.concealed_aid.remove(skill) else {
+                return true;
+            };
+            concealed.push((skill.clone(), cast));
+            false
+        });
         let mut deliveries = Deliveries::new(
             &self.clients,
             &self.ground_items,
             self.limits.text_encoding,
             self.skills(),
         );
-        deliveries.aid_ended(&self.world, player, &ordinary);
+        if !ordinary.is_empty() {
+            deliveries.aid_ended(&self.world, player, &ordinary);
+        }
         for (skill, (caster, outbox)) in concealed {
             if self.sees(caster, player)
                 && self
