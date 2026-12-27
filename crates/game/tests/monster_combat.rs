@@ -146,7 +146,7 @@ impl Arena {
             life: None,
             respawn: None,
         };
-        let mut world = World::new(BTreeMap::from([(number, map)]));
+        let mut world = World::new(BTreeMap::from([(number, map)]), hit_rules::REPACK);
         assert_eq!(
             world.set_monsters(&[kind], &[spawn], &mut Quiet::default()),
             Ok(Vec::new())
@@ -466,7 +466,7 @@ fn a_monster_strike_uses_the_worlds_lucky_hit_and_damage_percentages() {
     arena.world.set_hit_rules(HitRules {
         lucky_hit_percent: 17,
         lucky_damage_percent: 35,
-        ..HitRules::default()
+        ..hit_rules::REPACK
     });
     let player = arena.enter("Alice", BESIDE);
     let (monster, ..) = arena.monster(player);
@@ -778,3 +778,5 @@ fn a_wandering_route_over_safe_ground_is_dropped_on_noticing_a_player() {
 
     assert!(!trail.contains(&safe), "{trail:?}");
 }
+
+mod hit_rules;

@@ -30,3 +30,9 @@ pub(crate) fn bull_fighter() -> MonsterKind {
         resistances: [0; 4],
     }
 }
+
+pub(crate) const HIT_RULES: game::HitRules = game::HitRules {
+    lucky_hit_percent: 3,
+    lucky_damage_percent: 20,
+    excellent_extra_percent: 20,
+};

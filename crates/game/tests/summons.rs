@@ -244,7 +244,7 @@ impl Arena {
             };
             (number, rules)
         });
-        let mut world = World::new(BTreeMap::from(maps));
+        let mut world = World::new(BTreeMap::from(maps), hit_rules::REPACK);
         let spawns: Vec<Spawn> = dens
             .iter()
             .map(|den| Spawn {
@@ -1535,3 +1535,5 @@ fn a_summon_drops_a_player_who_enters_safety_or_leaves_the_owners_view() {
         );
     }
 }
+
+mod hit_rules;

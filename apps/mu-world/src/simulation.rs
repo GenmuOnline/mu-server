@@ -115,7 +115,8 @@ fn set_progression(world: &mut World, config: &Config, generation: &Generation) 
 }
 
 fn populated_world(config: &Config, generation: &mut Generation, dice: &mut SystemDice) -> std::io::Result<World> {
-    let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
+    let hits = generation.game_rules().combat;
+    let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update, hits);
     if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
@@ -136,7 +137,6 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    world.set_hit_rules(generation.game_rules().combat);
     world.set_monster_rules(generation.game_rules().monsters);
     world.set_lifecycle_rules(generation.game_rules().monster_lifecycle);
     for birth in omitted {

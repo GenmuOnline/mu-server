@@ -30,7 +30,7 @@ pub fn arena(life: u32, classes: &[&str]) -> (World, Vec<PlayerId>) {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+    let mut world = World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK);
     let at = |cell: Cell| Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -153,3 +153,6 @@ pub fn at_level(players: &[PlayerId], level: u16) -> Vec<Recipient> {
         })
         .collect()
 }
+
+#[path = "../hit_rules/mod.rs"]
+mod hit_rules;

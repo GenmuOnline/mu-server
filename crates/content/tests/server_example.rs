@@ -79,11 +79,12 @@ fn two_servers_can_give_the_same_elf_different_spawns_and_paces() -> Result<(), 
 }
 
 fn position_after_350_ms(generation: Generation) -> Option<(MapNumber, Cell)> {
+    let hits = generation.game_rules().combat;
     let elf = generation
         .classes
         .into_iter()
         .find(|class| class.key.0 == "fairy_elf")?;
-    let mut world = World::with_visibility(generation.maps, generation.visibility_update);
+    let mut world = World::with_visibility(generation.maps, generation.visibility_update, hits);
     let mut facts = Vec::new();
     let arrival = Arrival {
         name: "Walker".into(),
@@ -108,7 +109,8 @@ fn the_server_can_change_when_parallel_walkers_become_visible() -> Result<(), Co
     let (standard, custom) = load_servers()?;
     for (generation, expected_changes) in [(standard, 0), (custom, 4)] {
         let map = MapNumber(0);
-        let mut world = World::with_visibility(generation.maps, generation.visibility_update);
+        let hits = generation.game_rules().combat;
+        let mut world = World::with_visibility(generation.maps, generation.visibility_update, hits);
         let mut facts = Vec::new();
         for (x, name) in [(133, "West"), (149, "East")] {
             let cell = Cell { x, y: 127 };

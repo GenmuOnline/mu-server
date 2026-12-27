@@ -15,7 +15,6 @@ use crate::CountedHands;
 use damage::Landing;
 pub use damage::{Boost, DamageError, DamageRange, DamageSource, PhysicalDamage, Spellcasting};
 pub(crate) use damage::{resolve_monster_hit, resolve_monster_hit_reduced};
-use hit::roll_accuracy_with;
 pub use hit::{Accuracy, roll_accuracy};
 pub use magic::Wizardry;
 pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};
@@ -34,20 +33,10 @@ const PERCENT: NonZeroU32 = NonZeroU32::MIN.saturating_add(99);
 pub struct HitRules {
     /// Chance to strike when the attack rating is lower than the target's evasion.
     pub lucky_hit_percent: u8,
-    /// Share of damage a lucky hit keeps before the target's reductions.
+    /// Share of damage a lucky hit keeps after defense, before percentage reductions.
     pub lucky_damage_percent: u8,
     /// Bonus over the top of each contributing range on an Excellent hit.
     pub excellent_extra_percent: u8,
-}
-
-impl Default for HitRules {
-    fn default() -> Self {
-        Self {
-            lucky_hit_percent: 3,
-            lucky_damage_percent: 20,
-            excellent_extra_percent: 20,
-        }
-    }
 }
 
 /// What the attacker brings to one swing, read at the instant it is resolved.
@@ -138,11 +127,7 @@ pub struct AttackOutcome {
 }
 
 /// Validates the attack before rolling substitutions, accuracy, damage and the target's reaction in order.
-pub fn resolve_hit(attacker: &Attacker, defender: Defender, dice: &mut dyn Dice) -> Result<AttackOutcome, DamageError> {
-    resolve_hit_with(attacker, defender, HitRules::default(), dice)
-}
-
-pub(crate) fn resolve_hit_with(
+pub fn resolve_hit(
     attacker: &Attacker,
     defender: Defender,
     rules: HitRules,
@@ -292,7 +277,7 @@ fn strike(
     mut outcome: AttackOutcome,
     dice: &mut dyn Dice,
 ) -> Result<AttackOutcome, DamageError> {
-    landing.reduced = match roll_accuracy_with(attacker.attack_rating, evasion, landing.rules, dice) {
+    landing.reduced = match roll_accuracy(attacker.attack_rating, evasion, landing.rules, dice) {
         Accuracy::Miss => return Ok(outcome),
         Accuracy::Full => false,
         Accuracy::Reduced => true,

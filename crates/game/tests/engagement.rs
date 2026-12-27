@@ -601,7 +601,7 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
         start_tolerance_cells: 2,
         longest_path_steps: 15,
     };
-    let mut world = World::new(BTreeMap::from([(map, rules)]));
+    let mut world = World::new(BTreeMap::from([(map, rules)]), hit_rules::REPACK);
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -676,3 +676,5 @@ fn a_monster_without_a_quarry_can_be_interrupted() {
     let held = turn(&mut mind, &standing(&kind), &terrain(&[]), &view);
     assert_eq!((held.action, mind.target()), (Action::Hold, None));
 }
+
+mod hit_rules;

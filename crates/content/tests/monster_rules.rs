@@ -38,7 +38,6 @@ fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> io:
     };
     let bundled = load_with("")?.expect("bundled settings");
     assert_eq!(bundled.game_rules().combat, expect(3, 20, 20));
-    assert_eq!(HitRules::default(), expect(3, 20, 20));
 
     let changed = load_with("[combat]\nlucky_hit_percent = 0\nexcellent_extra_percent = 40\n")?
         .expect("a world may override individual settings");

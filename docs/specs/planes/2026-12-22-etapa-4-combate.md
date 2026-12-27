@@ -406,7 +406,7 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 **Alcance.** Se usa la distancia en línea recta del cliente, de 1,8 celdas en general, 2,2 con lanza y 6 con arco o ballesta. Es una decisión de implementación. El servidor original carecía de este control. Falta identificar la condición del alcance 7 y medir el ritmo del puño antes de recomendar el modo estricto.
 
-**Perfil `[combat]`.** `lucky_hit_percent = 3` y `lucky_damage_percent = 20` conservan F21. `excellent_extra_percent = 20` conserva F25. Se pueden reemplazar por separado en los ajustes del mundo; se aceptan porcentajes enteros entre 0 y 100. El mundo los toma al arrancar para los golpes de jugadores, monstruos e invocaciones.
+**Perfil `[combat]`.** `lucky_hit_percent = 3` y `lucky_damage_percent = 20` conservan F21. `excellent_extra_percent = 20` conserva F25. Se pueden reemplazar por separado en los ajustes del mundo; se aceptan porcentajes enteros entre 0 y 100. Las tres claves deben quedar definidas al combinar generación, perfil y ajustes. El mundo las toma al arrancar para los golpes de jugadores, monstruos e invocaciones. La proporción del golpe afortunado se aplica después de restar la defensa.
 
 ### 9. Matar al monstruo y hacerlo reaparecer
 

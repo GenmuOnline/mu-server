@@ -53,7 +53,7 @@ fn world_with_range(attributes: &[(Cell, u8)], view_cells: u8) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]))
+    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
 }
 
 fn kind(key: &str, number: u16, life: u32) -> MonsterKind {
@@ -700,3 +700,5 @@ fn sparse_monster_walks() {
     assert!(players.iter().all(|&id| world.monster_sightings(id).is_empty()));
     assert_eq!(world.sightings(players[25 * 50 + 25]).len(), 48);
 }
+
+mod hit_rules;

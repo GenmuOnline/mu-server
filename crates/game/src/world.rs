@@ -202,12 +202,16 @@ pub struct World {
 
 impl World {
     /// Creates a world that updates visibility simultaneously for steps with equal deadlines.
-    pub fn new(maps: BTreeMap<MapNumber, MapRules>) -> Self {
-        Self::with_visibility(maps, VisibilityUpdate::Simultaneous)
+    pub fn new(maps: BTreeMap<MapNumber, MapRules>, hits: crate::HitRules) -> Self {
+        Self::with_visibility(maps, VisibilityUpdate::Simultaneous, hits)
     }
 
     /// Creates a world with empty maps and the selected visibility update mode.
-    pub fn with_visibility(maps: BTreeMap<MapNumber, MapRules>, visibility_update: VisibilityUpdate) -> Self {
+    pub fn with_visibility(
+        maps: BTreeMap<MapNumber, MapRules>,
+        visibility_update: VisibilityUpdate,
+        hits: crate::HitRules,
+    ) -> Self {
         let lifecycle = crate::LifecycleRules::default();
         Self {
             maps: maps
@@ -222,7 +226,7 @@ impl World {
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
             lifecycle,
-            hits: crate::HitRules::default(),
+            hits,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,

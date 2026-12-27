@@ -413,7 +413,7 @@ fn refuses_a_generation_for_a_different_protocol() {
     config.world.generation = scratch.0.clone();
     scratch.write(
         "generation.toml",
-        &format!("name = \"season-1\"\nprotocol = \"different-profile\"\n{PROGRESSION}"),
+        &format!("name = \"season-1\"\nprotocol = \"different-profile\"\n{PROGRESSION}[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20\n"),
     );
     let error = config
         .load_generation()
@@ -432,7 +432,7 @@ fn accepts_the_deployed_webzen_profile_as_a_generation_alias() {
     config.world.generation = scratch.0.clone();
     scratch.write(
         "generation.toml",
-        &format!("name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n{PROGRESSION}"),
+        &format!("name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n{PROGRESSION}[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20\n"),
     );
 
     let generation = config

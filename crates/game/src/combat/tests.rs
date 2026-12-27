@@ -4,6 +4,12 @@ use std::num::NonZeroU32;
 use super::*;
 use crate::{Dice, ShareMode};
 
+const REPACK: HitRules = HitRules {
+    lucky_hit_percent: 3,
+    lucky_damage_percent: 20,
+    excellent_extra_percent: 20,
+};
+
 /// Rolls in order, each with the number of sides the game is expected to ask for.
 struct Scripted(VecDeque<(u32, u32)>);
 
@@ -82,7 +88,7 @@ fn defender(evasion: u32, defense: u32) -> Defender {
 }
 
 fn swing(attacker: &Attacker, defender: Defender, dice: &mut Scripted) -> AttackOutcome {
-    resolve_hit(attacker, defender, dice).expect("the damage is valid")
+    resolve_hit(attacker, defender, REPACK, dice).expect("the damage is valid")
 }
 
 fn strike(attacker: &Attacker, evasion: u32, defense: u32, dice: &mut Scripted) -> Hit {
@@ -113,7 +119,7 @@ fn a_lucky_excellent_hit_uses_the_selected_odds_and_both_damage_percentages() {
     let defender = defender(BULL_FIGHTER_EVASION, BULL_FIGHTER_DEFENSE);
 
     let mut dice = Scripted::new([(100, 16), (100, 0), (12, 0), (4, 0), (26, 1)]);
-    let result = resolve_hit_with(&attacker, defender, rules, &mut dice).expect("a lucky Excellent hit");
+    let result = resolve_hit(&attacker, defender, rules, &mut dice).expect("a lucky Excellent hit");
     assert_eq!(
         result.hit,
         Hit::Damaged {
@@ -126,7 +132,7 @@ fn a_lucky_excellent_hit_uses_the_selected_odds_and_both_damage_percentages() {
     dice.spent();
 
     let mut dice = Scripted::new([(100, 17)]);
-    let result = resolve_hit_with(&attacker, defender, rules, &mut dice).expect("a miss at the threshold");
+    let result = resolve_hit(&attacker, defender, rules, &mut dice).expect("a miss at the threshold");
     assert_eq!(result.hit, Hit::Missed);
     dice.spent();
 }
@@ -141,7 +147,7 @@ fn accuracy_above_evasion_compares_twice_the_roll() {
     ] {
         let mut dice = Scripted::new([(42, roll)]);
         assert_eq!(
-            roll_accuracy(42, BULL_FIGHTER_EVASION, &mut dice),
+            roll_accuracy(42, BULL_FIGHTER_EVASION, REPACK, &mut dice),
             expected,
             "roll {roll}"
         );
@@ -151,7 +157,10 @@ fn accuracy_above_evasion_compares_twice_the_roll() {
 #[test]
 fn accuracy_that_wraps_around_twice_the_rating_can_miss_again() {
     let mut dice = Scripted::new([(42, 22)]);
-    assert_eq!(roll_accuracy(42, BULL_FIGHTER_EVASION, &mut dice), Accuracy::Miss);
+    assert_eq!(
+        roll_accuracy(42, BULL_FIGHTER_EVASION, REPACK, &mut dice),
+        Accuracy::Miss
+    );
 }
 
 #[test]
@@ -159,7 +168,7 @@ fn accuracy_below_evasion_hits_three_times_in_a_hundred() {
     for (roll, expected) in [(2, Accuracy::Reduced), (3, Accuracy::Miss)] {
         let mut dice = Scripted::new([(100, roll)]);
         assert_eq!(
-            roll_accuracy(5, BULL_FIGHTER_EVASION, &mut dice),
+            roll_accuracy(5, BULL_FIGHTER_EVASION, REPACK, &mut dice),
             expected,
             "roll {roll}"
         );
@@ -168,7 +177,7 @@ fn accuracy_below_evasion_hits_three_times_in_a_hundred() {
 
 #[test]
 fn no_accuracy_against_no_evasion_misses_without_rolling() {
-    assert_eq!(roll_accuracy(0, 0, &mut Scripted::new([])), Accuracy::Miss);
+    assert_eq!(roll_accuracy(0, 0, REPACK, &mut Scripted::new([])), Accuracy::Miss);
 }
 
 #[test]
@@ -564,7 +573,7 @@ fn a_spellcaster_deals_magic_damage_with_a_substituted_skill() {
 }
 
 fn refused_without_rolling(attacker: &Attacker) -> DamageError {
-    resolve_hit(attacker, defender(6, 0), &mut Scripted::new([])).expect_err("the damage is invalid")
+    resolve_hit(attacker, defender(6, 0), REPACK, &mut Scripted::new([])).expect_err("the damage is invalid")
 }
 
 #[test]
@@ -625,4 +634,23 @@ fn a_blow_reduced_to_nothing_keeps_its_base_damage() {
         &mut dice,
     );
     assert_eq!((outcome.hit, outcome.base_damaged), (damaged(0), true));
+}
+
+#[test]
+fn an_excellent_bonus_can_put_a_valid_hand_over_the_damage_limit() {
+    let damage = PhysicalDamage {
+        right: range(3_000_000_000, 3_000_000_000),
+        excellent_rate: 1,
+        ..kris()
+    };
+    let attacker = attacker(1, 42, damage);
+    let higher = HitRules {
+        excellent_extra_percent: 50,
+        ..REPACK
+    };
+    let magic = range(3_000_000_000, 3_000_000_000);
+    assert_eq!(attacker.check_damage(higher), Err(DamageError::Overflow));
+    assert_eq!(attacker.check_damage(REPACK), Ok(()));
+    assert_eq!(attacker.check_magic(magic, 0, higher), Err(DamageError::Overflow));
+    assert_eq!(attacker.check_magic(magic, 0, REPACK), Ok(()));
 }

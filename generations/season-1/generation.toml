@@ -58,3 +58,8 @@ by_level = [{ from_level = 2, points = 7 }]
 
 [progression.stat_points.dark_lord]
 by_level = [{ from_level = 2, points = 5 }]
+
+[combat] # F21, F25. Lucky damage uses the result after defense.
+lucky_hit_percent = 3
+lucky_damage_percent = 20
+excellent_extra_percent = 20

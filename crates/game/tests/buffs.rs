@@ -23,16 +23,19 @@ const ELF: &str = "fairy_elf";
 
 fn world() -> World {
     let terrain = Terrain::new(Box::new([0; 65_536]));
-    World::new(BTreeMap::from([(
-        MAP,
-        MapRules {
-            terrain,
-            view_cells: VIEW,
-            step: Duration::from_millis(10),
-            start_tolerance_cells: 3,
-            longest_path_steps: 14,
-        },
-    )]))
+    World::new(
+        BTreeMap::from([(
+            MAP,
+            MapRules {
+                terrain,
+                view_cells: VIEW,
+                step: Duration::from_millis(10),
+                start_tolerance_cells: 3,
+                longest_path_steps: 14,
+            },
+        )]),
+        hit_rules::REPACK,
+    )
 }
 
 fn enter(world: &mut World, class: &str, x: u8) -> PlayerId {
@@ -897,3 +900,5 @@ fn a_shield_defense_removes_its_percentage_of_each_blow() {
 
     assert_eq!(softened(&world, knight, 10, 0).0, 7);
 }
+
+mod hit_rules;

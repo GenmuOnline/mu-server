@@ -91,7 +91,7 @@ struct Manifest {
     vip: Option<VipLayer>,
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
-    combat: Option<Table<CombatLayer>>,
+    combat: Option<Spanned<Table<CombatLayer>>>,
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -116,7 +116,7 @@ struct ServerSettings {
     vip: Option<VipLayer>,
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
-    combat: Option<Table<CombatLayer>>,
+    combat: Option<Spanned<Table<CombatLayer>>>,
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -466,6 +466,7 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let catalog = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
+    layers.apply_combat(&source, manifest.combat)?;
     layers.apply_monsters(&source, manifest.monsters)?;
     layers.apply_recovery(&source, manifest.recovery, &catalog)?;
     let rules = layers.resolve(&source, &catalog, &classes)?;

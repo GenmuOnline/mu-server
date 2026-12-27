@@ -2,7 +2,7 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 
-use super::{Accuracy, Attacker, CountedHands, Hit, HitRules, PERCENT, Spell, roll_accuracy_with};
+use super::{Accuracy, Attacker, CountedHands, Hit, HitRules, PERCENT, Spell, roll_accuracy};
 use crate::{Dice, MonsterKind, Victim};
 
 /// Inclusive physical damage of one hand.
@@ -354,7 +354,7 @@ pub(crate) fn resolve_monster_hit_reduced(
     if range.max < range.min {
         return None;
     }
-    let accuracy = roll_accuracy_with(kind.accuracy, victim.evasion, rules, dice);
+    let accuracy = roll_accuracy(kind.accuracy, victim.evasion, rules, dice);
     if accuracy == Accuracy::Miss {
         return Some(Hit::Missed);
     }

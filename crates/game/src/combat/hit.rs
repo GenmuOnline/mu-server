@@ -15,11 +15,7 @@ pub enum Accuracy {
 }
 
 /// Rolls a swing of the given attack success rate against the given block rate.
-pub fn roll_accuracy(attack_rating: u32, evasion: u32, dice: &mut dyn Dice) -> Accuracy {
-    roll_accuracy_with(attack_rating, evasion, HitRules::default(), dice)
-}
-
-pub(super) fn roll_accuracy_with(attack_rating: u32, evasion: u32, rules: HitRules, dice: &mut dyn Dice) -> Accuracy {
+pub fn roll_accuracy(attack_rating: u32, evasion: u32, rules: HitRules, dice: &mut dyn Dice) -> Accuracy {
     if attack_rating < evasion {
         return match dice.roll(PERCENT) < u32::from(rules.lucky_hit_percent) {
             true => Accuracy::Reduced,
