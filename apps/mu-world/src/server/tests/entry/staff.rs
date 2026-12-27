@@ -569,7 +569,7 @@ async fn after_the_grace_a_hidden_character_enters_visible(pool: PgPool) -> Test
 }
 
 #[sqlx::test]
-async fn hide_waits_for_the_same_revocation_as_the_periodic_role_check(pool: PgPool) -> TestResult<()> {
+async fn hide_waits_for_revocation_and_the_periodic_check_updates_the_mark(pool: PgPool) -> TestResult<()> {
     let (server, simulation, _, _, mut staff, mut observer) = staff_pair(&pool, Some("game_master")).await?;
     let mut revocation = pool.begin().await?;
     let blocker = sqlx::query_scalar::<_, i32>(
@@ -577,8 +577,8 @@ async fn hide_waits_for_the_same_revocation_as_the_periodic_role_check(pool: PgP
     )
     .fetch_one(&mut *revocation)
     .await?;
-    super::reconcile::wait_for_session_lock(&pool, blocker).await;
     command(&mut staff, KNIGHT, "/hide").await?;
+    super::reconcile::wait_for_session_lock(&pool, blocker).await;
     assert!(
         timeout(Duration::from_millis(100), receive_code(&mut staff, 0x0d))
             .await
@@ -751,6 +751,89 @@ async fn refresh_does_not_lock_characters_whose_staff_mark_matches_the_database(
         () = super::reconcile::wait_for_session_lock(&pool, blocker[0]) => panic!("refresh locked an unchanged role"),
     }
     held.rollback().await?;
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_staff_answer_bound_to_an_old_socket_cannot_mark_a_returned_player(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, account, staff, mut observer) = staff_pair_with_period(&pool, None, 60).await?;
+    let (player, old_index, old_outbox) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("first connection")?;
+    drop(staff);
+    await_staff_reservation(&server, account).await?;
+    let staff = return_to_the_knight(address).await?;
+    let (returned, new_index, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("returned connection")?;
+    assert_eq!(returned, player);
+    set_knight_role(&pool, Some("game_master")).await?;
+    for index in [old_index, new_index] {
+        let mut late = server
+            .presence
+            .capture_staff_change_for_test(player)
+            .await
+            .ok_or("locked role")?;
+        late.actor.index = index;
+        late.outbox = old_outbox.clone();
+        simulation.handle.apply_staff_role(late).await?;
+        assert!(!simulation.handle.marked_staff(WAIT).await?.contains(&player));
+    }
+    assert_no_appearance(&mut observer, "Knight").await?;
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_staff_answer_follows_the_same_connection_to_its_new_map(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, _, _, staff, observer) = staff_pair_with_period(&pool, None, 60).await?;
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("online knight")?;
+    set_knight_role(&pool, Some("game_master")).await?;
+    let change = server
+        .presence
+        .capture_staff_change_for_test(player)
+        .await
+        .ok_or("locked role")?;
+    let world = &simulation.handle;
+    let target = world
+        .online_target(change.actor, None)
+        .await?
+        .ok_or("current connection")?;
+    let map = MapNumber(3);
+    assert!(world.relocate(target, map, Cell { x: 175, y: 112 }, None).await?);
+    world.apply_staff_role(change).await?;
+    assert!(world.marked_staff(WAIT).await?.contains(&player));
+    assert_eq!(world.position(player).await.ok_or("current cell")?.map, map);
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_replaced_world_cannot_refresh_its_old_characters_staff_role(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, _, _, staff, mut observer) =
+        staff_pair_with_period(&pool, Some("game_master"), 60).await?;
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("online knight")?;
+    set_knight_role(&pool, None).await?;
+    server.presence.replace_world_run_for_test().await;
+    assert!(server.presence.refresh_staff_roles_for_test().await);
+    assert!(simulation.handle.marked_staff(WAIT).await?.contains(&player));
+    assert_no_appearance(&mut observer, "Knight").await?;
     drop((staff, observer));
     stop(server, simulation).await;
     Ok(())

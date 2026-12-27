@@ -45,6 +45,57 @@ impl Presence {
         self.0.refresh_staff_roles().await.is_ok()
     }
 
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) async fn capture_staff_change_for_test(&self, player: game::PlayerId) -> Option<StaffChange> {
+        for account in self.0.accounts.live() {
+            let Some((token, link, actor)) = connected_character(&account) else {
+                continue;
+            };
+            if actor.player != player {
+                continue;
+            }
+            let role = self
+                .0
+                .database
+                .lock_active_session_role(account.id, self.0.world_id, self.0.run, token)
+                .await
+                .unwrap()?;
+            let marked = matches!(
+                role.role(),
+                Some(CharacterRole::GameMaster | CharacterRole::Administrator)
+            );
+            return Some(StaffChange {
+                actor,
+                outbox: link.outbox.clone(),
+                world: self.0.world_id,
+                account: account.id,
+                marked,
+                deadline: Instant::now() + self.0.limits.database_timeout,
+                role: StaffRoleGuard::new(role),
+            });
+        }
+        None
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) async fn replace_world_run_for_test(&self) {
+        let announcement = storage::WorldAnnouncement {
+            id: self.0.world_id,
+            name: "Replacement".to_owned(),
+            address: "192.0.2.10".to_owned(),
+            port: 55901,
+            max_players: 2,
+            is_listed: true,
+        };
+        let replaced = self
+            .0
+            .database
+            .announce_world(&announcement, Duration::ZERO)
+            .await
+            .unwrap();
+        assert!(matches!(replaced, storage::Announcement::Started(run) if run != self.0.run));
+    }
+
     pub(super) fn watch_staff_roles(&self) {
         let world = Arc::downgrade(&self.0);
         let shutdown = self.0.jobs.shutdown.clone();
