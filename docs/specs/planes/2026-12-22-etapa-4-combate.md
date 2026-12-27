@@ -844,7 +844,7 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 - **El servidor elige** en las habilidades 38 a 42, 56 y 65. Al recibir el anuncio toma una vez los monstruos vivos del mismo mapa y en la vista. Con `monsters_and_players` también puede elegir jugadores elegibles. Considera los blancos con `dx² + dy² ≤ radio²` desde la celda anunciada, y da un golpe a cada uno en esa vuelta. El radio es 4 para 38, 39, 41, 42 y 65, 5 para 56 y 10 para 40. No hay tope de blancos. El cliente no manda lista y una lista para estas habilidades se ignora.
 - **El cliente lista** en las demás. Para `listed` manda primero el anuncio de área. Para `enemy_then_listed` empieza con un golpe dirigido a un monstruo o un jugador elegible. En ambos casos el servidor comprueba los blancos de las listas siguientes.
 
-[`World::cast_area`](../../../crates/game/src/world/area.rs) cobra una vez. Para las habilidades con lista, el mundo recuerda la habilidad, la celda y el instante del lanzamiento. `World::area_hits` comprueba cada entrada sin volver a cobrar. Las dos mecánicas usan la cuenta de la tarea 22.
+[`World::cast_area`](../../../crates/game/src/world/area.rs) cobra una vez. Para las habilidades con lista, el mundo recuerda la habilidad, la celda y el instante del lanzamiento. `World::area_hits` comprueba las listas de monstruos sin volver a cobrar. Si la lista incluye jugadores, `begin_area_hits` abre el recorrido y el mundo aplica los efectos de cada `next_area_hit` antes de resolver la entrada siguiente. Las dos mecánicas usan la cuenta de la tarea 22.
 
 Las [pruebas de sesión](../../../apps/mu-world/tests/behavior/area_skills.rs) usan Twisting Slash y Evil Spirit ya aprendidas y Triple Shot otorgada por un arco. La incorporación de los orbes y pergaminos al catálogo corresponde a [E9](2026-12-24-catalogo-de-datos.md#e9-los-datos).
 
@@ -950,7 +950,7 @@ Emanuel sumó este bloque el 2026-12-22. El GameServer reconstruido no muestra u
 - [x] El acierto y el daño entre dos jugadores usan la cuenta de la evidencia, con golpe básico, habilidad con blanco y habilidad de área.
 - [x] Una invocación sigue la regla de su dueño. A un personaje sin conexión se le puede pegar durante sus 60 s.
 
-Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra el intento de golpe básico o habilidad dirigida y se conservan las flechas, el maná y el AG. Una invocación suelta al jugador si entra a una zona segura, sale de la vista del dueño o deja de cumplir las reglas de PvP al resolver el golpe. Una muerte por otro jugador conserva la identidad del matador y no cobra experiencia ni Zen. La [tirada de reacción del jugador](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) sigue pendiente de interpretación.
+Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra el intento de golpe básico o habilidad dirigida y se conservan las flechas, el maná y el AG. Una invocación suelta al jugador antes del golpe si pasa al mismo grupo que el dueño o si empieza a salir del mundo. También lo suelta si entra a una zona segura, sale de la vista del dueño o el golpe se rechaza al resolverlo. Una muerte por otro jugador conserva la identidad del matador y no cobra experiencia ni Zen. La [tirada de reacción del jugador](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) sigue pendiente de interpretación.
 
 ### 29b. Atacar una invocación ajena
 
