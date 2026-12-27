@@ -35,6 +35,7 @@ pub(crate) mod reload;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+mod staff_roles;
 pub(crate) mod stats;
 mod summons;
 mod teleport;
@@ -72,6 +73,7 @@ pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
 pub use snapshot::SaveSnapshot;
+pub(crate) use staff_roles::StaffChange;
 pub use teleport::{Jump, TeleportSkill};
 pub use trade::{TradeBalanceCandidate, TradeCommand, TradeItemCandidate, TradeItemSnapshot, TradePeers};
 
@@ -159,6 +161,7 @@ pub enum ToWorld {
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
+    StaffRoles(staff_roles::StaffRequest),
     SetHidden {
         actor: ConnectionIdentity,
         hidden: bool,
@@ -309,6 +312,7 @@ impl ToWorld {
             Self::Join { .. } => "join",
             Self::ValidateArrival { .. } => "validate arrival",
             Self::SetHidden { .. } => "set hidden",
+            Self::StaffRoles(_) => "refresh staff roles",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
@@ -1245,6 +1249,7 @@ impl Simulation {
                 self.enter(arrival, output, entered, introduce);
             }
             ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
+            ToWorld::StaffRoles(request) => self.handle_staff_roles(request),
             ToWorld::SetHidden {
                 actor,
                 hidden,
@@ -1290,7 +1295,7 @@ impl Simulation {
             ToWorld::ValidateArrival { map, cell, checked } => {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
             }
-            message @ ToWorld::SetHidden { .. } => self.handle(message),
+            message @ (ToWorld::SetHidden { .. } | ToWorld::StaffRoles(_)) => self.handle(message),
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             reattach @ ToWorld::Reattach { .. } => self.handle_reattach(reattach),
             message @ (ToWorld::Walk { .. }

@@ -638,3 +638,102 @@ async fn warn_level_omits_staff_chat_and_move_audits(pool: PgPool) {
     assert!(!log.contains("staff chat command"), "{log}");
     assert!(!log.contains("staff move command"), "{log}");
 }
+
+#[sqlx::test]
+async fn a_visible_player_without_a_role_can_unhide_and_writes_one_audit_line(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    let mut running = start(
+        &pool,
+        "unhide-audit",
+        "[log]\ndirectory = 'logs'",
+        crate::support::delay_resources,
+    )
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let mut observer = Player::login(&running, "Second", false).await;
+    observer.enter("Watcher", [178, 117]).await;
+    assert_eq!(observer.client.receive().await.code(), 0x12);
+    assert_eq!(player.client.receive().await.code(), 0x12);
+
+    player
+        .client
+        .send(Packet::short(0, b"Knight\0\0\0\0/unhide\0").unwrap())
+        .await;
+    let notice = player.client.receive().await;
+    let decoded = protocol::profiles::custom_1_02_09::game::Notice::read(&notice, protocol::TextEncoding::Ascii)
+        .unwrap()
+        .expect("notice");
+    assert_eq!(decoded.text, "You are visible.");
+    observer
+        .client
+        .expect_none_of(&[0x12, 0x14], Duration::from_millis(200))
+        .await;
+
+    drop((player, observer));
+    crate::program::type_into(&mut running, "quit\n");
+    assert!(crate::program::wait_for_exit(&mut running).success());
+    assert_eq!(
+        crate::login::log_text(&running)
+            .lines()
+            .filter(|line| line.contains(r#""command":"/unhide""#))
+            .count(),
+        1
+    );
+}
+
+#[sqlx::test]
+async fn a_role_check_outage_preserves_hidden_state_and_warns_once_until_recovery(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut running = start(&pool, "role-check-outage", "[log]\ndirectory = 'logs'", |config| {
+        crate::support::delay_resources(config.replace("staff_role_check_seconds = 10", "staff_role_check_seconds = 1"))
+    })
+    .await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let mut observer = Player::login(&running, "Second", false).await;
+    observer.enter("Watcher", [178, 117]).await;
+    assert_eq!(observer.client.receive().await.code(), 0x12);
+    assert_eq!(player.client.receive().await.code(), 0x12);
+    player
+        .client
+        .send(Packet::short(0, b"Knight\0\0\0\0/hide\0").unwrap())
+        .await;
+    assert_eq!(player.client.receive().await.code(), 0x0d);
+    assert_eq!(observer.client.receive().await.code(), 0x14);
+
+    sqlx::query("ALTER TABLE characters RENAME TO unavailable_characters")
+        .execute(&pool)
+        .await
+        .unwrap();
+    observer
+        .client
+        .expect_none_of(&[0x12], Duration::from_millis(2400))
+        .await;
+    sqlx::query("UPDATE unavailable_characters SET staff_role = NULL WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("ALTER TABLE unavailable_characters RENAME TO characters")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(observer.client.receive().await.code(), 0x12);
+
+    drop((player, observer));
+    crate::program::type_into(&mut running, "quit\n");
+    assert!(crate::program::wait_for_exit(&mut running).success());
+    let log = crate::login::log_text(&running);
+    assert_eq!(log.matches("cannot refresh character staff roles").count(), 1, "{log}");
+    assert_eq!(
+        log.matches("staff role revoked; character revealed").count(),
+        1,
+        "{log}"
+    );
+}

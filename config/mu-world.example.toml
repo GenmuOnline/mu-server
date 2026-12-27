@@ -9,6 +9,7 @@ ground_item_lifetime_seconds = 120 # ordinary dropped player items
 pvp = false
 
 generation = "../generations/season-1" # relative to this file
+staff_role_check_seconds = 10    # how often the world refreshes active character staff roles
 game_profile = "repack-1.02i"    # selects the game rules in the generation's profiles/<name>.toml
 # content_settings = "season-1-settings.toml" # optional overrides, also relative to this file
 

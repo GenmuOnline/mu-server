@@ -23,6 +23,7 @@ pub(crate) use trade_settlement::TradeSubmission;
 pub(crate) use vault::{VaultActionGuard, VaultPlayerUnavailable};
 mod schedule;
 pub(crate) mod shop;
+mod staff_roles;
 mod stats;
 
 #[cfg(test)]
@@ -66,6 +67,7 @@ use self::probe::Answer;
 
 #[derive(Clone, Copy)]
 pub(crate) struct PresenceLimits {
+    pub(crate) staff_role_check: Duration,
     pub(crate) ground_lifetime: Duration,
     pub(crate) ping_wait: Duration,
     pub(crate) save_interval: Duration,
@@ -159,7 +161,7 @@ impl Presence {
         let connections = usize::try_from(limits.database_connections.get())
             .unwrap_or(Semaphore::MAX_PERMITS)
             .min(Semaphore::MAX_PERMITS);
-        Self(Arc::new(WorldPresence {
+        let presence = Self(Arc::new(WorldPresence {
             heartbeats: Heartbeats::watch(database.clone(), limits, &jobs),
             database,
             world_id,
@@ -175,7 +177,9 @@ impl Presence {
             expiry_writes: Semaphore::new(1),
             world_taken: Once::new(),
             simulation_lost: CancellationToken::new(),
-        }))
+        }));
+        presence.watch_staff_roles();
+        presence
     }
 
     pub(crate) fn economy_open(&self) -> bool {
@@ -1163,12 +1167,7 @@ impl PresenceSession {
     }
 
     pub(crate) fn hold_staff_role(&self, role: storage::LockedSessionRole) -> Option<tokio::sync::oneshot::Sender<()>> {
-        let (release, held) = tokio::sync::oneshot::channel();
-        self.presence.0.jobs.spawn(async move {
-            let _ = held.await;
-            drop(role);
-        })?;
-        Some(release)
+        self.presence.0.hold_staff_role(role)
     }
 
     /// Whether the selected character has a game master or administrator role.

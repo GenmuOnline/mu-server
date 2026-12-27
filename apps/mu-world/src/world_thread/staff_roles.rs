@@ -1,0 +1,89 @@
+use std::collections::BTreeSet;
+
+use game::PlayerId;
+use runtime::Outbox;
+use storage::{AccountId, WorldId};
+use tokio::sync::oneshot;
+use tracing::info;
+
+use super::{ConnectionIdentity, Simulation, ToWorld, WorldGone, WorldHandle};
+
+pub enum StaffRequest {
+    Marked(oneshot::Sender<BTreeSet<PlayerId>>),
+    Apply {
+        staff: StaffChange,
+        reply: oneshot::Sender<()>,
+    },
+}
+
+pub struct StaffChange {
+    pub(crate) actor: ConnectionIdentity,
+    pub(crate) outbox: Outbox,
+    pub(crate) world: WorldId,
+    pub(crate) account: AccountId,
+    pub(crate) marked: bool,
+    pub(crate) release: oneshot::Sender<()>,
+}
+
+impl WorldHandle {
+    pub(crate) async fn marked_staff(&self) -> Result<BTreeSet<PlayerId>, WorldGone> {
+        let (reply, result) = oneshot::channel();
+        self.send(ToWorld::StaffRoles(StaffRequest::Marked(reply)))?;
+        result.await.map_err(|_| WorldGone)
+    }
+
+    pub(crate) async fn apply_staff_role(&self, staff: StaffChange) -> Result<(), WorldGone> {
+        let (reply, result) = oneshot::channel();
+        self.send(ToWorld::StaffRoles(StaffRequest::Apply { staff, reply }))?;
+        result.await.map_err(|_| WorldGone)
+    }
+}
+
+impl Simulation {
+    pub(super) fn handle_staff_roles(&mut self, request: StaffRequest) {
+        match request {
+            StaffRequest::Marked(reply) => {
+                let marked = self
+                    .clients
+                    .iter()
+                    .filter_map(|(&player, client)| {
+                        client.online_connection()?;
+                        (self.world.is_game_master(player) || self.world.is_hidden(player)).then_some(player)
+                    })
+                    .collect();
+                let _ = reply.send(marked);
+            }
+            StaffRequest::Apply { staff, reply } => {
+                if !reply.is_closed() {
+                    self.apply_staff_change(staff);
+                    let _ = reply.send(());
+                }
+            }
+        }
+    }
+
+    fn apply_staff_change(&mut self, staff: StaffChange) {
+        let StaffChange {
+            actor,
+            outbox,
+            world,
+            account,
+            marked,
+            release,
+        } = staff;
+        if !self
+            .active_connection(actor)
+            .is_some_and(|active| active.outbox.same_connection(&outbox))
+        {
+            return;
+        }
+        let revealed = self.world.is_hidden(actor.player) && !marked;
+        let mut facts = Vec::new();
+        self.world.restore_staff_role(actor.player, marked, &mut facts);
+        self.send_facts(facts, None);
+        if revealed && let Some(client) = self.clients.get(&actor.player) {
+            info!(world = world.number(), ?account, character = %client.name, "staff role revoked; character revealed");
+        }
+        drop(release);
+    }
+}

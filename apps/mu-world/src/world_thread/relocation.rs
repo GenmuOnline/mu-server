@@ -127,7 +127,7 @@ impl WorldHandle {
 }
 
 impl Client {
-    fn online_connection(&self) -> Option<&Connection> {
+    pub(super) fn online_connection(&self) -> Option<&Connection> {
         match &self.attachment {
             Attachment::Online(connection) if !connection.outbox.is_closed() => Some(connection),
             _ => None,
