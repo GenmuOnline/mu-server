@@ -1454,6 +1454,8 @@ impl Simulation {
             ToWorld::Time(now) => self.turn(now),
             #[cfg(test)]
             message @ (ToWorld::CombatValues { .. } | ToWorld::Pause { .. }) => self.handle(message),
+            #[cfg(all(test, feature = "obfuscation"))]
+            message @ ToWorld::SealTrade(_) => self.handle(message),
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
