@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use game::{
     Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
-    Direction, Fact, Hit, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path,
+    Direction, Fact, Hit, HitRules, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path,
     PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
     TeleportOrder, Terrain, Victim, World,
 };
@@ -458,6 +458,37 @@ fn a_strike_uses_the_shared_accuracy_and_takes_defense_from_19_to_26() {
         };
         assert_eq!(facts, [told]);
     }
+}
+
+#[test]
+fn a_monster_strike_uses_the_worlds_lucky_hit_and_damage_percentages() {
+    let mut arena = Arena::new(&[]);
+    arena.world.set_hit_rules(HitRules {
+        lucky_hit_percent: 17,
+        lucky_damage_percent: 35,
+        ..HitRules::default()
+    });
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, ..) = arena.monster(player);
+    let victim = Victim {
+        evasion: 31,
+        defense: 3,
+    };
+    let mut dice = Quiet::script([(100, 16), (8, 7)]);
+    let hit = arena
+        .world
+        .monster_strike((monster, player), victim, &mut dice, &mut Vec::new());
+
+    assert_eq!(
+        hit,
+        Some(Hit::Damaged {
+            amount: 8,
+            critical: false,
+            excellent: false,
+            ignored_defense: false
+        })
+    );
+    assert!(dice.0.is_empty());
 }
 
 #[test]

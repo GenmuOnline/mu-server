@@ -52,6 +52,11 @@ summon_follow_milliseconds = 1000 # Wait between an idle summon's steps after it
 minimum_level = 6
 automatic_area_targets = "monsters_only"
 
+[combat] # F21, F25. Percentages before the defender's reductions.
+lucky_hit_percent = 3
+lucky_damage_percent = 20
+excellent_extra_percent = 20
+
 [attack_speed] # V speed values; a burst of two replaces its fault counters, and nothing is punished.
 mode = "observe"
 credits = 2

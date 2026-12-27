@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::{LifecycleRules, MonsterRules, SummonRules};
+use game::{HitRules, LifecycleRules, MonsterRules, SummonRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -27,6 +27,29 @@ fn rejection(settings: &str) -> io::Result<String> {
         panic!("the settings should be rejected: {settings}");
     };
     Ok(error.to_string())
+}
+
+#[test]
+fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> io::Result<()> {
+    let expect = |lucky_hit_percent, lucky_damage_percent, excellent_extra_percent| HitRules {
+        lucky_hit_percent,
+        lucky_damage_percent,
+        excellent_extra_percent,
+    };
+    let bundled = load_with("")?.expect("bundled settings");
+    assert_eq!(bundled.game_rules().combat, expect(3, 20, 20));
+    assert_eq!(HitRules::default(), expect(3, 20, 20));
+
+    let changed = load_with("[combat]\nlucky_hit_percent = 0\nexcellent_extra_percent = 40\n")?
+        .expect("a world may override individual settings");
+    assert_eq!(changed.game_rules().combat, expect(0, 20, 40));
+
+    for field in ["lucky_hit_percent", "lucky_damage_percent", "excellent_extra_percent"] {
+        let error = rejection(&format!("[combat]\n{field} = 101\n"))?;
+        let expected = format!("world.toml:2: combat.{field} must be between 0 and 100, got 101");
+        assert!(error.contains(&expected), "{error}");
+    }
+    Ok(())
 }
 
 #[test]

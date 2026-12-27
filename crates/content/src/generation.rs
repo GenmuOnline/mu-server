@@ -16,8 +16,8 @@ use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::muna::{MunaSection, MunaSettings};
 use crate::profile::{
-    self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
-    PartyLayer, ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table, VersusLayer,
+    self, AttackReachLayer, AttackSpeedLayer, CombatLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer,
+    MonsterLayer, PartyLayer, ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table, VersusLayer,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
@@ -91,6 +91,7 @@ struct Manifest {
     vip: Option<VipLayer>,
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
+    combat: Option<Table<CombatLayer>>,
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -115,6 +116,7 @@ struct ServerSettings {
     vip: Option<VipLayer>,
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
+    combat: Option<Table<CombatLayer>>,
     monsters: Option<Table<MonsterLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -235,6 +237,7 @@ fn generation_rules(
 ) -> Result<GameRuleLayers, ContentError> {
     let mut rules = GameRuleLayers::default();
     rules.apply(source, manifest.rewards, manifest.loot, items)?;
+    rules.apply_combat(source, manifest.combat)?;
     rules.apply_monsters(source, manifest.monsters)?;
     rules.apply_attack_speed(source, manifest.attack_speed)?;
     rules.apply_attack_reach(manifest.attack_reach);
@@ -275,6 +278,7 @@ impl ServerSettings {
         files.record_without_reloadable(&source);
         let mut settings: Self = source.parse()?;
         rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
+        rules.apply_combat(&source, settings.combat.take())?;
         rules.apply_attack_speed(&source, settings.attack_speed.take())?;
         rules.apply_attack_reach(settings.attack_reach.take());
         rules.apply_skills(settings.skills.take());

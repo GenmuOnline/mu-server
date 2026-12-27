@@ -136,6 +136,7 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     let omitted = world
         .set_monsters(&generation.monsters, &generation.spawns, dice)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
+    world.set_hit_rules(generation.game_rules().combat);
     world.set_monster_rules(generation.game_rules().monsters);
     world.set_lifecycle_rules(generation.game_rules().monster_lifecycle);
     for birth in omitted {

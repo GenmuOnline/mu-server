@@ -1,5 +1,6 @@
 mod attack_reach;
 mod attack_speed;
+mod combat;
 mod death;
 mod loot;
 mod monster_drops;
@@ -30,6 +31,7 @@ use attack_reach::AttackReachDraft;
 pub(super) use attack_reach::AttackReachLayer;
 use attack_speed::AttackSpeedDraft;
 pub(super) use attack_speed::AttackSpeedLayer;
+pub(super) use combat::CombatLayer;
 use death::DeathDraft;
 pub(super) use death::DeathLayer;
 use loot::LootDraft;
@@ -61,6 +63,8 @@ pub struct GameRules {
     pub monsters: MonsterRules,
     /// When dead monsters return and which attackers still count.
     pub monster_lifecycle: LifecycleRules,
+    /// How lucky hits and Excellent damage are resolved.
+    pub combat: game::HitRules,
     /// Attack pace control; absent when no layer declares it.
     pub attack_speed: Option<game::AttackSpeedRules>,
     /// How far each kind of weapon reaches; absent when no layer declares it.
@@ -131,6 +135,7 @@ struct Profile {
     death: Option<Table<DeathLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     monsters: Option<Table<MonsterLayer>>,
+    combat: Option<Table<CombatLayer>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
@@ -234,6 +239,7 @@ pub(super) struct GameRuleLayers {
     death: DeathDraft,
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
+    combat: game::HitRules,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
@@ -328,10 +334,19 @@ impl GameRuleLayers {
         self.apply_skills(profile.skills);
         self.apply_party(source, profile.party)?;
         self.apply_versus(source, profile.versus)?;
+        self.apply_combat(source, profile.combat)?;
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
         self.apply_death(source, profile.death)
+    }
+
+    pub(super) fn apply_combat(
+        &mut self,
+        source: &Source,
+        layer: Option<Table<CombatLayer>>,
+    ) -> Result<(), ContentError> {
+        layer.map_or(Ok(()), |Table(layer)| layer.apply(source, &mut self.combat))
     }
 
     pub(super) fn apply_progression(
@@ -493,6 +508,7 @@ impl GameRuleLayers {
             loot,
             monsters,
             monster_lifecycle,
+            combat: self.combat,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
             area_skills: self.area_skills.resolve(profile)?,

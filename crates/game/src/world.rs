@@ -190,6 +190,7 @@ pub struct World {
     respawns: BTreeSet<(Duration, MonsterId)>,
     states: wandering::Pulse,
     lifecycle: crate::LifecycleRules,
+    hits: crate::HitRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
     /// Numbers the loot, so its identity never repeats until restart.
@@ -221,6 +222,7 @@ impl World {
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
             lifecycle,
+            hits: crate::HitRules::default(),
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,
@@ -263,6 +265,11 @@ impl World {
     pub fn set_lifecycle_rules(&mut self, rules: crate::LifecycleRules) {
         self.states = wandering::Pulse::new(rules.state_pulse);
         self.lifecycle = rules;
+    }
+
+    /// Installs the percentages used when resolving or validating hits.
+    pub fn set_hit_rules(&mut self, rules: crate::HitRules) {
+        self.hits = rules;
     }
 
     /// Looks up a stationary NPC by its wire index.

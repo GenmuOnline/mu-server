@@ -222,9 +222,9 @@ impl World {
             return Ok(outcome(attack));
         }
         let mut attack = match aim {
-            CastAim::Monster(aim) => resolve_skill_hit(attacker, force, aim.defender, dice),
+            CastAim::Monster(aim) => resolve_skill_hit(attacker, force, aim.defender, self.hits, dice),
             CastAim::Player { player, defense, .. } => {
-                resolve_player_skill_hit(attacker, force, (defense, self.buffs(player)), dice)
+                resolve_player_skill_hit(attacker, force, (defense, self.buffs(player)), self.hits, dice)
             }
         }
         .map_err(AttackRefusal::from)?;
@@ -331,9 +331,10 @@ impl World {
                     self.show_cast(cast, 0, None, facts);
                 }
             })?;
+        let rules = self.hits;
         let (_, map) = self.map_of_player(cast.player)?;
         let force = caster.force(damage, map.class_for(cast.player, skill)?);
-        caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
+        caster.attacker.check_skill(force, rules).map_err(AttackRefusal::from)?;
         let turn = Turn {
             player: cast.player,
             now: cast.now,

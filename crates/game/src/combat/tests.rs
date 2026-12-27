@@ -99,6 +99,39 @@ fn damaged(amount: u32) -> Hit {
 }
 
 #[test]
+fn a_lucky_excellent_hit_uses_the_selected_odds_and_both_damage_percentages() {
+    let rules = HitRules {
+        lucky_hit_percent: 17,
+        lucky_damage_percent: 35,
+        excellent_extra_percent: 40,
+    };
+    let damage = PhysicalDamage {
+        excellent_rate: 10,
+        ..kris()
+    };
+    let attacker = attacker(1, 5, damage);
+    let defender = defender(BULL_FIGHTER_EVASION, BULL_FIGHTER_DEFENSE);
+
+    let mut dice = Scripted::new([(100, 16), (100, 0), (12, 0), (4, 0), (26, 1)]);
+    let result = resolve_hit_with(&attacker, defender, rules, &mut dice).expect("a lucky Excellent hit");
+    assert_eq!(
+        result.hit,
+        Hit::Damaged {
+            amount: 24,
+            critical: false,
+            excellent: true,
+            ignored_defense: false,
+        }
+    );
+    dice.spent();
+
+    let mut dice = Scripted::new([(100, 17)]);
+    let result = resolve_hit_with(&attacker, defender, rules, &mut dice).expect("a miss at the threshold");
+    assert_eq!(result.hit, Hit::Missed);
+    dice.spent();
+}
+
+#[test]
 fn accuracy_above_evasion_compares_twice_the_roll() {
     for (roll, expected) in [
         (2, Accuracy::Miss),
