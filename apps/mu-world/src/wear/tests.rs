@@ -19,7 +19,7 @@ fn rules() -> WearRules {
         staff_limit: 1050,
         armor_limit: 69,
         periodic_limit: 2,
-        periodic_points: 1,
+        periodic_points: std::num::NonZeroU32::MIN,
         periodic_interval: NonZeroU8::new(10).unwrap(),
         shield_factor: 5,
         armor_factors: vec![(ClassKey("dark_knight".to_owned()), 3)],
@@ -138,7 +138,7 @@ fn a_periodic_step_adds_the_selected_number_of_points() {
     let mut ledger = Ledger::default();
     let mut durability = 22;
     let wear = WearRules {
-        periodic_points: 3,
+        periodic_points: std::num::NonZeroU32::MIN.saturating_add(2),
         ..rules()
     };
     assert!(ledger.wear_periodically(&wear, 7_u8, &mut durability));

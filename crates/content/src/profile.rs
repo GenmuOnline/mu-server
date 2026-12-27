@@ -13,7 +13,7 @@ use std::fmt;
 use std::io;
 use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use game::items::ItemCatalog;
@@ -132,7 +132,7 @@ struct Profile {
     loot: Option<Table<LootLayer>>,
     death: Option<Table<DeathLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
-    monsters: Option<Table<MonsterLayer>>,
+    monsters: Option<Spanned<Table<MonsterLayer>>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
@@ -238,7 +238,6 @@ pub(super) struct GameRuleLayers {
     death: DeathDraft,
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
-    monster_limits: MonsterLimits,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
@@ -249,6 +248,9 @@ pub(super) struct GameRuleLayers {
 
 #[derive(Default)]
 struct MonsterDraft {
+    declaration: Option<(PathBuf, usize)>,
+    birth_attempts: Option<NonZeroU16>,
+    pending_messages: Option<NonZeroU8>,
     decision: Option<NonZeroU32>,
     chase: Option<NonZeroU32>,
     blocked: Option<NonZeroU32>,
@@ -273,7 +275,19 @@ struct MonsterDraft {
 }
 
 impl MonsterDraft {
-    fn resolve(self, profile: &Source) -> Result<(MonsterRules, LifecycleRules), ContentError> {
+    fn limits(&self, profile: &Source) -> Result<MonsterLimits, ContentError> {
+        let (path, line) = self
+            .declaration
+            .as_ref()
+            .map_or((profile.path.as_path(), 1), |(path, line)| (path.as_path(), *line));
+        let missing = |key| ContentError::new(path, line, format!("missing rule monsters.{key}"));
+        Ok(MonsterLimits {
+            birth_attempts: self.birth_attempts.ok_or_else(|| missing("birth_attempts"))?,
+            pending_messages: self.pending_messages.ok_or_else(|| missing("pending_messages"))?,
+        })
+    }
+
+    fn resolve(&self, profile: &Source) -> Result<(MonsterRules, LifecycleRules), ContentError> {
         let absent = |field| missing(profile, field);
         let period = |value: Option<NonZeroU32>, field| {
             let milliseconds = value.ok_or_else(|| missing(profile, field))?;
@@ -363,15 +377,21 @@ impl GameRuleLayers {
     pub(super) fn apply_monsters(
         &mut self,
         source: &Source,
-        layer: Option<Table<MonsterLayer>>,
+        layer: Option<Spanned<Table<MonsterLayer>>>,
     ) -> Result<(), ContentError> {
-        let Some(Table(layer)) = layer else {
+        let Some(layer) = layer else {
             return Ok(());
         };
-        let limits = &mut self.monster_limits;
-        limits.birth_attempts = layer.birth_attempts.unwrap_or(limits.birth_attempts);
-        limits.pending_messages = layer.pending_messages.unwrap_or(limits.pending_messages);
         let draft = &mut self.monsters;
+        draft.declaration.get_or_insert_with(|| {
+            (
+                source.path.clone(),
+                crate::line_at(source.text.as_bytes(), layer.span().start),
+            )
+        });
+        let Table(layer) = layer.into_inner();
+        draft.birth_attempts = layer.birth_attempts.or(draft.birth_attempts);
+        draft.pending_messages = layer.pending_messages.or(draft.pending_messages);
         draft.decision = layer.decision_milliseconds.or(draft.decision);
         draft.chase = layer.chase_milliseconds.or(draft.chase);
         draft.blocked = layer.blocked_milliseconds.or(draft.blocked);
@@ -496,11 +516,12 @@ impl GameRuleLayers {
         };
         let loot = self.loot.resolve(profile, catalog)?;
         let (monsters, monster_lifecycle) = self.monsters.resolve(profile)?;
+        let monster_limits = self.monsters.limits(profile)?;
         Ok(GameRules {
             rewards,
             loot,
             monsters,
-            monster_limits: self.monster_limits,
+            monster_limits,
             monster_lifecycle,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,

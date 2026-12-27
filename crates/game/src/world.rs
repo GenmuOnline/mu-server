@@ -190,7 +190,7 @@ pub struct World {
     respawns: BTreeSet<(Duration, MonsterId)>,
     states: wandering::Pulse,
     lifecycle: crate::LifecycleRules,
-    monster_limits: crate::monster::MonsterLimits,
+    monster_limits: Option<crate::monster::MonsterLimits>,
     kill_rates: KillRates,
     confirmed_kills: u64,
     /// Numbers the loot, so its identity never repeats until restart.
@@ -222,7 +222,7 @@ impl World {
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
             lifecycle,
-            monster_limits: crate::monster::MonsterLimits::default(),
+            monster_limits: None,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,
@@ -259,11 +259,6 @@ impl World {
     /// Sets how monsters wander; without it they stand where they were born.
     pub fn set_monster_rules(&mut self, rules: crate::MonsterRules) {
         self.wandering = Some(wandering::Wandering::new(rules));
-    }
-
-    /// Sets the bounds for births and delayed messages before putting monsters in the world.
-    pub fn set_monster_limits(&mut self, limits: crate::monster::MonsterLimits) {
-        self.monster_limits = limits;
     }
 
     /// Sets the timings of death and return; call it before the world first advances.

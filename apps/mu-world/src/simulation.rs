@@ -114,7 +114,11 @@ fn set_progression(world: &mut World, config: &Config, generation: &Generation) 
     world.set_progression_rules(rules, waiting);
 }
 
-fn populated_world(config: &Config, generation: &mut Generation, dice: &mut SystemDice) -> std::io::Result<World> {
+pub(crate) fn populated_world(
+    config: &Config,
+    generation: &mut Generation,
+    dice: &mut SystemDice,
+) -> std::io::Result<World> {
     let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
     if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
         return Err(std::io::Error::new(
@@ -133,9 +137,13 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
     world.set_kill_rates(rates);
     world.set_versus_rules(generation.game_rules().versus.filter(|_| config.world.pvp));
     set_progression(&mut world, config, generation);
-    world.set_monster_limits(generation.game_rules().monster_limits);
     let omitted = world
-        .set_monsters(&generation.monsters, &generation.spawns, dice)
+        .set_monsters(
+            &generation.monsters,
+            &generation.spawns,
+            dice,
+            generation.game_rules().monster_limits,
+        )
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     world.set_monster_rules(generation.game_rules().monsters);
     world.set_lifecycle_rules(generation.game_rules().monster_lifecycle);

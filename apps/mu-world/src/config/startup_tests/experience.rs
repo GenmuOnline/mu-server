@@ -211,7 +211,12 @@ fn felled_bull_fighter(world: &mut World) -> (Kill, PlayerId) {
     };
     // The database generation leaves monsters to the database, so the files supply this one.
     let monsters = example_config().load_generation().expect("season 1").monsters;
-    let Ok(_) = world.set_monsters(&monsters, &[spawn], &mut ZeroDraw) else {
+    let Ok(_) = world.set_monsters(
+        &monsters,
+        &[spawn],
+        &mut ZeroDraw,
+        crate::test_monsters::monster_limits(),
+    ) else {
         panic!("invalid spawn");
     };
     let mut facts = Vec::new();

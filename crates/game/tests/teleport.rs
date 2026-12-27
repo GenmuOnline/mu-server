@@ -1,5 +1,7 @@
 //! The jump of a character within its map, as players see it.
 
+mod monster_limits;
+
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -158,7 +160,10 @@ fn furnished_world() -> (World, PlayerId, Furniture) {
     let mut world = world(&[]);
     assert!(world.set_npcs(vec![npc(NEAR), npc(LOST), npc(FOUND)]));
     let spawns = [dragon_at(LOST), dragon_at(FOUND), dragon_at(KEPT)];
-    assert_eq!(world.set_monsters(&[dragon()], &spawns, &mut NoRolls), Ok(Vec::new()));
+    assert_eq!(
+        world.set_monsters(&[dragon()], &spawns, &mut NoRolls, monster_limits::monster_limits()),
+        Ok(Vec::new())
+    );
     let wizard = enter(&mut world, "wizard", START);
     let lost_monster = monster_on(&world, wizard, LOST);
     let kept_monster = monster_on(&world, wizard, KEPT);

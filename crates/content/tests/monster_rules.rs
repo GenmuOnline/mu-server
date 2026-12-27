@@ -1,5 +1,7 @@
 //! The pulses and route limit a world's monsters wander with.
 
+#[path = "support/copy.rs"]
+mod copy;
 mod support;
 
 use std::num::{NonZeroU8, NonZeroU16};
@@ -243,5 +245,37 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
 
         assert!(error.contains("world.toml:2: "), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_declared_monsters_table_names_each_missing_limit_at_its_source() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let path = ["generation.toml", "profiles/repack-1.02i.toml"]
+        .into_iter()
+        .map(|file| directory.path().join(file))
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("birth_attempts = ")))
+        .expect("the shipped content declares the limits");
+    let original = fs::read_to_string(&path)?;
+    let line = original
+        .lines()
+        .position(|line| line == "[monsters]")
+        .expect("monsters table")
+        + 1;
+    let file = path.file_name().expect("file name").to_string_lossy();
+    let mut failures = Vec::new();
+    for key in ["birth_attempts", "pending_messages"] {
+        let declaration = original.lines().find(|line| line.starts_with(key)).expect("limit");
+        fs::write(&path, original.replacen(declaration, "", 1))?;
+        let result = load_for_world(directory.path(), "repack-1.02i", None, None);
+        let expected = format!("{file}:{line}: missing rule monsters.{key}");
+        match result {
+            Ok(_) => failures.push(format!("loaded a generation without monsters.{key}")),
+            Err(error) if !error.to_string().contains(&expected) => failures.push(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
     Ok(())
 }

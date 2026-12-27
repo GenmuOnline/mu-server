@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod monster_limits;
+
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
@@ -503,7 +505,12 @@ impl Duel {
             life: None,
             respawn: None,
         };
-        let omitted = world.set_monsters(&[kind], &[spawn], &mut Scripted::new([]));
+        let omitted = world.set_monsters(
+            &[kind],
+            &[spawn],
+            &mut Scripted::new([]),
+            monster_limits::monster_limits(),
+        );
         assert_eq!(omitted, Ok(Vec::new()));
         let player = enter(&mut world, "Caster", cell(100, 100));
         let index = world.monster_sightings(player).first().expect("in view").index;

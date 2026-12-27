@@ -143,7 +143,12 @@ fn crowded_world(heroes: usize) -> (World, Vec<PlayerId>) {
     };
     super::tests::await_experience(&mut world);
     let mut dice = SystemDice::from_system().expect("dice");
-    assert!(world.set_monsters(&[kind], &[spawn], &mut dice).is_ok(), "spawn");
+    assert!(
+        world
+            .set_monsters(&[kind], &[spawn], &mut dice, crate::test_monsters::monster_limits())
+            .is_ok(),
+        "spawn"
+    );
     let players = (0..heroes)
         .map(|_| {
             let arrival = Arrival {

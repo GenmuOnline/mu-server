@@ -235,7 +235,12 @@ mod tests {
             respawn: None,
         };
         let omitted = world
-            .set_monsters(&[one_life_bull_fighter()], &[spawn], &mut NoDice)
+            .set_monsters(
+                &[one_life_bull_fighter()],
+                &[spawn],
+                &mut NoDice,
+                crate::test_monsters::monster_limits(),
+            )
             .expect("spawn");
         assert!(omitted.is_empty());
         world

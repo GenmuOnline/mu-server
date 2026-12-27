@@ -117,7 +117,12 @@ fn field_of(monster: MonsterKind) -> World {
         life: None,
         respawn: None,
     };
-    let Ok(_) = world.set_monsters(&[monster], &[spawn], &mut Scripted::new([])) else {
+    let Ok(_) = world.set_monsters(
+        &[monster],
+        &[spawn],
+        &mut Scripted::new([]),
+        crate::test_monsters::monster_limits(),
+    ) else {
         panic!("invalid spawn");
     };
     world

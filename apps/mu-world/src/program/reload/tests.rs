@@ -344,3 +344,158 @@ async fn an_accepted_countdown_cancels_a_read_and_refuses_the_next_order() -> Te
     assert_eq!(reloads.published.current().number, 1);
     Ok(())
 }
+
+type LimitEdit = (&'static str, &'static str, &'static str, &'static str);
+
+const LIMIT_EDITS: [LimitEdit; 3] = [
+    (
+        "settings.toml",
+        "birth_attempts = 100",
+        "birth_attempts = 1",
+        "generation",
+    ),
+    (
+        "generation/content/wear.toml",
+        "periodic_points = 1",
+        "periodic_points = 565",
+        "generation",
+    ),
+    (
+        "world.toml",
+        "receipt_resend_seconds = 43195",
+        "receipt_resend_seconds = 240",
+        "presence",
+    ),
+];
+
+fn change_limit(folder: &Folder, (file, old, new, _): LimitEdit) -> Result<String, Box<dyn Error>> {
+    let before = folder.read(file)?;
+    let after = before.replacen(old, new, 1);
+    assert_ne!(after, before, "{file} does not declare {old}");
+    folder.write(file, &after)?;
+    Ok(before)
+}
+
+fn limit_folder() -> Result<Folder, Box<dyn Error>> {
+    let folder = Folder::new("mu-reload-combat-limits")?;
+    let config = folder
+        .read("world.toml")?
+        .replace("[world]", "[world]\ncontent_settings = 'settings.toml'");
+    let config = config
+        .replace("# receipt_resend_seconds = 43195", "receipt_resend_seconds = 43195")
+        .replace("receipt_resend_seconds = 43200", "receipt_resend_seconds = 43195");
+    folder.write("world.toml", &config)?;
+    folder.write("settings.toml", "[monsters]\nbirth_attempts = 100\n")?;
+    Ok(folder)
+}
+
+struct LimitWorld {
+    reloads: Reloads,
+    simulation: Simulation,
+    config: Config,
+    generation: content::Generation,
+}
+
+fn start_limits(folder: &Folder) -> Result<LimitWorld, Box<dyn Error>> {
+    let config = folder.config()?;
+    let PreparedWorld {
+        generation,
+        startup,
+        rules,
+    } = PreparedWorld::of(&config)?;
+    let mut live_copy = generation.clone();
+    let simulation = Simulation::start(&config, &mut live_copy, rules.experience_rule())?;
+    let database = Database::connect_lazy("postgres://nobody@127.0.0.1:1/mu", (&config.database).into())?;
+    let game = GameServices::new(&config, &live_copy, database, simulation.handle.clone(), rules)?;
+    let reloads = Reloads::new(startup, game.published(), simulation.handle.clone());
+    Ok(LimitWorld {
+        reloads,
+        simulation,
+        config,
+        generation,
+    })
+}
+
+fn observed_birth(config: &Config, generation: &mut content::Generation) -> Result<usize, Box<dyn Error>> {
+    use game::{Arrival, Cell, ClassKey, Direction, MapNumber, Spawn, SpawnFacing, Terrain};
+
+    let number = MapNumber(0);
+    let blocked = Cell { x: 100, y: 100 };
+    let open = Cell { x: 101, y: 100 };
+    let mut terrain = Box::new([0; 65_536]);
+    terrain[100 * 256 + 100] = 4;
+    let map = generation.maps.get_mut(&number).ok_or("no Lorencia")?;
+    map.terrain = Terrain::new(terrain);
+    generation.npcs.clear();
+    let kind = crate::test_monsters::bull_fighter();
+    generation.spawns = vec![Spawn {
+        id: None,
+        monster: kind.key.clone(),
+        map: number,
+        start: blocked,
+        end: open,
+        distance: 5,
+        facing: SpawnFacing::from(0),
+        count: std::num::NonZeroU16::MIN,
+        life: None,
+        respawn: None,
+    }];
+    generation.monsters = vec![kind];
+    let mut dice = crate::dice::SystemDice::from_system()?;
+    dice.script([(2, 0), (1, 0), (2, 1), (1, 0)]);
+    let mut world = crate::simulation::populated_world(config, generation, &mut dice)?;
+    let arrival = Arrival {
+        name: "Observer".into(),
+        class: ClassKey("dark_knight".into()),
+        map: number,
+        cell: open,
+        facing: Direction::South,
+    };
+    let player = world
+        .enter(arrival, &mut Vec::new())
+        .map_err(|error| error.to_string())?;
+    Ok(world.monster_sightings(player).len())
+}
+
+fn observed_limits(config: &Config, mut generation: content::Generation) -> Result<(usize, u8, u64), Box<dyn Error>> {
+    let mut durability = 22;
+    let mut ledger = crate::wear::Ledger::default();
+    let wear = &generation.wear.as_ref().ok_or("no wear rules")?.wear;
+    ledger.wear_periodically(wear, 7_u8, &mut durability);
+    let resend = crate::presence::PresenceLimits::from(config).receipt_resend.as_secs();
+    Ok((observed_birth(config, &mut generation)?, durability, resend))
+}
+
+#[tokio::test]
+async fn each_combat_limit_edit_is_reported_and_takes_effect_after_restart() -> TestResult {
+    let folder = limit_folder()?;
+    let LimitWorld {
+        mut reloads,
+        simulation: running,
+        config,
+        generation,
+    } = start_limits(&folder)?;
+    assert_eq!(observed_limits(&config, generation)?, (1, 22, 43_195));
+    for edit @ (file, _, _, section) in LIMIT_EDITS {
+        let before = change_limit(&folder, edit)?;
+        assert_eq!(reloads.request(), None);
+        let answer = timeout(Duration::from_secs(30), reloads.answer()).await?;
+        assert_eq!(answer, format!("{}\nrestart to apply: {section}", report::UNCHANGED));
+        folder.write(file, &before)?;
+    }
+
+    for edit in LIMIT_EDITS {
+        change_limit(&folder, edit)?;
+    }
+    assert!(running.stop().await);
+    let LimitWorld {
+        simulation: restarted,
+        config,
+        generation,
+        ..
+    } = start_limits(&folder)?;
+
+    assert_eq!(observed_limits(&config, generation)?, (0, 21, 240));
+    assert!(restarted.stop().await);
+    Ok(())
+}

@@ -1,4 +1,4 @@
-use std::num::{NonZeroU8, NonZeroU16};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::Path;
 
 use game::ClassKey;
@@ -34,7 +34,7 @@ struct WearRecord {
     staff_limit: u32,
     armor_limit: u32,
     periodic_limit: u32,
-    periodic_points: Option<u32>,
+    periodic_points: NonZeroU32,
     periodic_interval: NonZeroU8,
     shield_factor: u32,
     armor_factors: Vec<(String, u32)>,
@@ -84,7 +84,7 @@ pub(crate) fn load(files: &mut Reader, content: &Path) -> Result<Option<WearSett
             staff_limit: wear.staff_limit,
             armor_limit: wear.armor_limit,
             periodic_limit: wear.periodic_limit,
-            periodic_points: wear.periodic_points.unwrap_or(1),
+            periodic_points: wear.periodic_points,
             periodic_interval: wear.periodic_interval,
             shield_factor: wear.shield_factor,
             armor_factors: armor_factors.collect(),

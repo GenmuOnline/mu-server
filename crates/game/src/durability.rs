@@ -43,7 +43,7 @@ pub struct WearRules {
     /// Meter wings, rings and pendants must exceed to lose a unit.
     pub periodic_limit: u32,
     /// Points added to the meter on each periodic wear step.
-    pub periodic_points: u32,
+    pub periodic_points: NonZeroU32,
     /// Seconds between two periodic wear steps.
     pub periodic_interval: NonZeroU8,
     /// Defense multiplier of a shield.

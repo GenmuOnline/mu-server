@@ -46,7 +46,7 @@ fn rules() -> WearRules {
         staff_limit: 1_050,
         armor_limit: 69,
         periodic_limit: 564,
-        periodic_points: 1,
+        periodic_points: std::num::NonZeroU32::MIN,
         periodic_interval: NonZeroU8::MIN.saturating_add(9),
         shield_factor: 5,
         armor_factors: vec![(ClassKey("dark_knight".into()), 3)],

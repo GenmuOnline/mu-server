@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod monster_limits;
+
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::LazyLock;
@@ -446,7 +448,12 @@ fn a_defense_buff_lowers_the_damage_received_while_it_lasts() {
         respawn: None,
     };
     world
-        .set_monsters(&[bull_fighter()], &[spawn], &mut Highest)
+        .set_monsters(
+            &[bull_fighter()],
+            &[spawn],
+            &mut Highest,
+            monster_limits::monster_limits(),
+        )
         .expect("a free cell");
     let elf = enter(&mut world, ELF, 100);
 

@@ -189,7 +189,7 @@ fn one_monster() -> Result<World, String> {
         respawn: None,
     };
     world
-        .set_monsters(&[bull_fighter()], &[spawn], &mut Lowest)
+        .set_monsters(&[bull_fighter()], &[spawn], &mut Lowest, measurement_limits())
         .map_err(|error| format!("{error:?}"))?;
     Ok(world)
 }
@@ -219,6 +219,13 @@ fn bull_fighter() -> MonsterKind {
         max_item_level: 5,
         skill: 0,
         resistances: [0; 4],
+    }
+}
+
+fn measurement_limits() -> game::MonsterLimits {
+    game::MonsterLimits {
+        birth_attempts: std::num::NonZeroU16::MIN,
+        pending_messages: NonZeroU8::MIN,
     }
 }
 

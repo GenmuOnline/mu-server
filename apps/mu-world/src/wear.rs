@@ -142,7 +142,7 @@ impl<K: Ord + Copy> Ledger<K> {
 
     /// Wears the item of a slot returned by [`Ledger::second`].
     pub(crate) fn wear_periodically(&mut self, rules: &WearRules, key: K, durability: &mut u8) -> bool {
-        self.take_unit(key, durability, rules.periodic_points, rules.periodic_limit)
+        self.take_unit(key, durability, rules.periodic_points.get(), rules.periodic_limit)
     }
 }
 

@@ -123,8 +123,10 @@ impl World {
         kinds: &[MonsterKind],
         spawns: &[Spawn],
         dice: &mut dyn Dice,
+        limits: crate::MonsterLimits,
     ) -> Result<Vec<OmittedBirth>, SpawnError> {
         let rows = self.checked_rows(kinds, spawns)?;
+        self.monster_limits = Some(limits);
         self.monsters.clear();
         self.respawns.clear();
         for map in self.maps.values_mut() {
@@ -151,7 +153,7 @@ impl World {
                     index,
                     facing,
                 };
-                let born = self.give_birth(birth, dice);
+                let born = self.give_birth(birth, dice, limits.birth_attempts);
                 omitted.extend((!born).then_some(OmittedBirth { row, ordinal }));
             }
         }
@@ -216,16 +218,11 @@ impl World {
         Ok((spawn, kind))
     }
 
-    fn give_birth(&mut self, birth: Birth<'_>, dice: &mut dyn Dice) -> bool {
+    fn give_birth(&mut self, birth: Birth<'_>, dice: &mut dyn Dice, attempts: NonZeroU16) -> bool {
         let Some(map) = self.maps.get(&birth.spawn.map) else {
             return false;
         };
-        let Some(cell) = birth_cell(
-            birth.spawn,
-            &map.rules.terrain,
-            self.monster_limits.birth_attempts,
-            dice,
-        ) else {
+        let Some(cell) = birth_cell(birth.spawn, &map.rules.terrain, attempts, dice) else {
             return false;
         };
         self.install(birth, cell);

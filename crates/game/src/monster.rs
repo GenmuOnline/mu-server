@@ -35,15 +35,6 @@ pub struct MonsterLimits {
     pub pending_messages: NonZeroU8,
 }
 
-impl Default for MonsterLimits {
-    fn default() -> Self {
-        Self {
-            birth_attempts: NonZeroU16::MIN.saturating_add(99),
-            pending_messages: NonZeroU8::MIN.saturating_add(9),
-        }
-    }
-}
-
 /// The catalog values shared by every monster of one species.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MonsterKind {

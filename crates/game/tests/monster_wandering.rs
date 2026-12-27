@@ -1,5 +1,7 @@
 //! How idle monsters wander, as the players around them see it.
 
+mod monster_limits;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -119,7 +121,12 @@ impl Stage {
             attribute: Attribute(self.attribute),
             ..bull_fighter(self.move_range)
         };
-        let omitted = world.set_monsters(&[kind], &spawns, &mut Scripted::default());
+        let omitted = world.set_monsters(
+            &[kind],
+            &spawns,
+            &mut Scripted::default(),
+            monster_limits::monster_limits(),
+        );
         assert_eq!(omitted, Ok(Vec::new()));
         world.set_monster_rules(self.rules);
         world
