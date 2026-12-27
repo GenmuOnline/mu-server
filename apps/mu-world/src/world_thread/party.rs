@@ -126,6 +126,14 @@ impl Simulation {
         }
     }
 
+    pub(super) fn publish_party_visibility(&self, player: PlayerId) {
+        if let Some(slots) = self.party_slots(player) {
+            for member in slots.into_iter().flatten().filter(|&member| member != player) {
+                self.party_list(member, Some(slots));
+            }
+        }
+    }
+
     fn party_slots(&self, player: PlayerId) -> Option<PartySlots> {
         self.parties.as_ref()?.slots_of(player)
     }

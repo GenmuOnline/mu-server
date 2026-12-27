@@ -1375,9 +1375,14 @@ impl Simulation {
         let returned = self.reattach(player, connection, introduce, attached);
         // No tick runs before this, so no monster sees the player with the previous role.
         if let Some(game_master) = game_master.filter(|_| returned) {
+            let revealed = self.world.is_hidden(player) && !game_master;
             let mut facts = Vec::new();
             self.world.restore_staff_role(player, game_master, &mut facts);
             self.send_facts(facts, None);
+            if revealed {
+                self.publish_party_visibility(player);
+                self.restore_party_list(player);
+            }
         }
     }
 
@@ -1476,9 +1481,13 @@ impl Simulation {
             }
             self.cancel_party_invitation(actor.player);
         }
+        let changed = self.world.is_hidden(actor.player) != hidden;
         let mut facts = Vec::new();
         let present = self.world.set_hidden(actor.player, hidden, &mut facts);
         self.send_facts(facts, None);
+        if present && changed {
+            self.publish_party_visibility(actor.player);
+        }
         present
     }
 

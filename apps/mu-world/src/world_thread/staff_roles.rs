@@ -92,6 +92,9 @@ impl Simulation {
         let mut facts = Vec::new();
         self.world.restore_staff_role(actor.player, marked, &mut facts);
         self.send_facts(facts, None);
+        if revealed {
+            self.publish_party_visibility(actor.player);
+        }
         if revealed && let Some(client) = self.clients.get(&actor.player) {
             info!(target: "audit", world = world.number(), ?account, character = %client.name, "staff role revoked; character revealed");
         }
