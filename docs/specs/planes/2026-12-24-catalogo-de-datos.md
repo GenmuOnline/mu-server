@@ -413,10 +413,18 @@ Es la «17 parte 2» completa. Cuatro partes, cada una con su pull request.
 
 Llena las listas que la tarea 18 dejó vacías, con los [pesos](../items.md#qué-dejan-los-monstruos), y escribe `drops` en cada ítem. La pantalla de botín del panel va en un segundo pull request.
 
+**Comprobaciones que toma E10 del plan de combate**
+
+- [Tarea 18](2026-12-22-etapa-4-combate.md#18-sortear-el-botín-ordinario-y-el-zen), extras con ítem y dos respuestas tardías tras vencer la espera de XP. Queda un ítem y ningún montón. Se cuenta una muerte sin XP, una pérdida de Zen y un descarte.
+- Tarea 18, grupo sin elegibles con lista vacía y `party_total = 0`. El ítem conserva al mayor aportante como titular y no cae Zen ni se cuenta una pérdida.
+- Tarea 18, ítem válido sin extras al vencer la espera de XP. El ítem sigue disponible y se cuenta una muerte sin XP y ninguna pérdida de Zen.
+- [Tarea 19](2026-12-22-etapa-4-combate.md#19-aplicar-prioridad-vida-y-recogida-única), grupo sin elegibles. El ítem conserva su titular y los plazos de la caída y no se cuenta una pérdida de Zen.
+
 - [ ] Un monstruo de nivel 6 solo deja ítems de su lista. Es la comprobación que sale de la tarea 18.
 - [ ] En un sorteo largo con dado de ensayo, la proporción de cada tabla y de cada joya es la de los pesos.
 - [ ] Una pieza que no se puede equipar y lleva `drops` es un error al publicar.
 - [ ] Un ítem caído tiene los plazos de la tarea 19, y al recogerlo queda guardado con su procedencia.
+- [ ] Cada ítem que sale en el sorteo se coloca con los plazos de prioridad y vida de la tarea 19. Si no puede colocarse, se registra la caída perdida. Hoy [`draw_zen`](../../../apps/mu-world/src/world_thread/loot.rs#L136) conserva solo el Zen del sorteo.
 - [ ] La frecuencia del Zen ordinario baja a la del 1.02i, porque vuelve a depender de que no haya salido un ítem.
 - [ ] Un cambio de botín publicado en el panel rige desde el próximo arranque.
 

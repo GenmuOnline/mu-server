@@ -194,7 +194,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Zen al morir por un monstruo | Mochila al 1 % en niveles 1–99, 2 % en 100–199, 0 % en 200 y 3 % desde 201. Los baúles empiezan en 0 % | `user.cpp:4387-4430` para los tramos y [perfil jugable](../../../generations/season-1/profiles/repack-1.02i.toml) para los saldos |
 | Ítem que tira al morir | 1 de cada 32 muertes, de una casilla al azar de la mochila. Sin `ApplyHeroSystem`, 1 de cada 16 | `user.cpp:4240-4326` |
 | Ruta Excelente del botín | Entra 1 de cada 60 muertes | `gObjMonster.cpp:3218` |
-| Opciones de un ítem común | Suerte 6 %, habilidad 4 %, adicional 4, 8 o 12 % según un sorteo de tres | `gObjMonster.cpp:3305-3336` |
+| Opciones de un ítem común | Habilidad 6 %, suerte 4 %, adicional 4, 8 o 12 % según un sorteo de tres | `gObjMonster.cpp:3305-3336` |
 | Montón ordinario de Zen en el original | En individual suma los abonos positivos de XP. En grupo multiplica el total común por la tasa de XP y trunca. Sin ítem, con base positiva y `rand() % MoneyRate < 10`, suma el porcentaje de dinero y 7 y trunca | [F82–F84](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L301-L303) |
 | Prioridad y vida del botín | Equipo: 30 s de prioridad en la VM y 60 s de vida en la imagen A. Zen: 0 s y 30 s. El original retira en un barrido posterior | [F85](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L304) |
 | Grupo | Cinco miembros. Diferencia de nivel de 130 como máximo. Invitación de 5 s | `Party.cpp`, `protocol.cpp:4101-4284` |
@@ -256,7 +256,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 
 **Interfaz.** `pub trait Dice { fn roll(&mut self, sides: NonZeroU32) -> u32; }` devuelve un valor entre 0 y `sides − 1`, igual que `rand() % sides`. `World::advance` recibe `&mut dyn Dice`. `mu-world` lo implementa con `rand::rngs::StdRng` sembrado por el sistema. Cada crate define dentro de sus pruebas los dados que necesita: en esta tarea, el que entra en pánico si lo tiran; el guionado, en la primera prueba que pida valores fijos.
 
-La [prueba de la tarea 6](../../../crates/game/tests/monster_wandering.rs#L332) reproduce los mismos hechos con el mismo dado guionado, reloj y órdenes.
+La [prueba de la tarea 6](../../../crates/game/tests/monster_wandering.rs#L338) reproduce los mismos hechos con el mismo dado guionado, reloj y órdenes.
 
 - [x] El [dado de `mu-world`](../../../apps/mu-world/src/dice.rs#L49-L60) respeta el intervalo en 10.000 tiradas de 1, 2, 100 y 32.768 caras.
 - [x] Las [pruebas de arquitectura](../../../tests/architecture/tests/dependencies.rs#L151-L169) comprueban que `game`, `protocol` y `obfuscation` siguen sin depender de `rand`.
@@ -365,7 +365,7 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 - [x] Sin observadores ni camino activo durante 60 s, no hay movimiento ni sorteos. Con dos jugadores, retirar uno y comprobar que el monstruo sigue decidiendo. Repetir con el jugador 21 como único observador directo. Al volver el primero tras una pausa, decidir una sola vez en el primer pulso habilitado por F07.
 - [x] Si se pierde el último observador a mitad de un camino, completar los pasos pendientes a su ritmo salvo impedimento. No elegir otro destino. Al volver, el jugador recibe la posición alcanzada. Registrar las diferencias con sus pruebas en [differences.md](../../differences.md).
 
-**Comprobado.** Las casillas marcadas tienen prueba en `game` (`monster_paths.rs`, `monster_wandering.rs`), `content` (`monster_rules.rs`) y `mu-world`; una usa el cable. La emoción 1 se probó sobre la comprobación de destino: ningún monstruo la toma todavía. La primera casilla queda abierta porque el blanco, el ataque y la emoción que ahí se borran recién existen con la persecución (tarea 10); el descanso, los 10 intentos y los plazos están probados.
+**Comprobado.** Las casillas marcadas tienen prueba en `game` (`monster_paths.rs`, `monster_wandering.rs`), `content` (`monster_rules.rs`) y `mu-world`. Una usa el cable. Las pruebas de esta tarea cubren el reposo, los intentos de destino, los plazos y el control de distancia en emoción 1. La tarea 10 añade la persecución. Sus [pruebas de combate](../../../crates/game/tests/monster_combat.rs#L463) comprueban que el monstruo persigue y golpea al entrar en alcance, incluso si el jugador está en el período de gracia.
 
 **Precisiones de la implementación, contrastadas con el fuente.** Al preparar un camino el monstruo gira hacia la dirección del último paso y después sigue la de cada paso. El caminante no mantiene el rumbo anterior: la condición del original compara el largo de un paso (1 o 2) con 25 y nunca se cumple. La búsqueda admite 14 celdas previas antes de retroceder y la ruta final sigue limitada a 14 nodos. Una especie de atributo 0 no sortea ni decide. Con atributo 100 el sorteo de descanso se consume y, sin dueño, queda quieto sin sortear destino; seguir al dueño queda para la tarea 25. Con radio de movimiento 0 no busca destino y conserva el plazo anterior.
 
@@ -399,7 +399,7 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 - [x] Los bytes del golpe y de su resultado salen de la captura. El fallo viaja como daño 0 con su marca.
 - [x] Contra el Bull Fighter (esquive 6) con puntería 42, el dado bruto 2 falla y el 3 acierta. Los restos son 4 y 6, porque primero se duplica el dado (F21 y F22). Con puntería menor que el esquive, el dado 2 acierta con el 20 % del daño y el 3 falla.
-- [x] El daño nunca baja del mínimo de la evidencia. Crítico y excelente usan el daño máximo y su extra.
+- [x] El daño nunca baja del mínimo de la evidencia. Crítico y Excelente usan el daño máximo. Solo Excelente suma un 20 % a ese máximo.
 - [x] Se rechazan sin daño un blanco a dos celdas con alcance 1, un blanco fuera de la vista, un monstruo muerto y un golpe desde o hacia zona segura. Hasta la tarea 29, un jugador no puede dañar a otro jugador.
 
 **Decisión del dueño sobre la cadencia.** Seguir el enfoque de OpenMU. Cada personaje conserva hasta dos golpes disponibles. Se mide el tiempo de llegada a la sesión y se conserva el saldo al reingresar durante la gracia. Con `observe`, el mundo registra los excesos y procesa el golpe. Con `limit`, descarta el golpe sin crédito sin mostrarlo ni dejarlo en espera. El perfil inicial usa `observe`. Las sanciones corresponden a la tarea 35.
@@ -414,7 +414,7 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 
 En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::KillRates`, con tres números `f64` finitos y no negativos (`monster_experience_multiplier`, `common_chance_multiplier` y `zen_amount_multiplier`). `mu-world` los obtiene con `RewardRate::get` de `generation.game_rules().rewards` y se los pasa a `World` al arrancar. La muerte libera el lugar en la vista y el monstruo deja de ser blanco. El cliente conserva el modelo hasta que [termina la animación](../evidencia/animacion-de-muerte.md). Cuando vence su tiempo, el monstruo reaparece en su zona con la vida llena y la lista vacía. El plazo efectivo se obtiene con `spawn.respawn(kind)` y la vida máxima con `spawn.life(kind)`.
 
-- [x] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Esto garantiza una sola baja. El cálculo y la entrega de recompensas siguen pendientes.
+- [x] Dos golpes que llegan en la misma vuelta sobre un monstruo con 1 de vida producen un solo `Kill`. El segundo golpe se rechaza como blanco muerto. Las tareas 14, 15 y 18 calculan y entregan la XP y el Zen que correspondan.
 - [x] Un Bull Fighter reaparece pasados los 11 s y no antes, incluso sin observadores. Si agota los intentos, sigue muerto y espera otro período completo antes de volver a probar en la misma fila. Tras reaparecer, una muerte nueva produce otro `KillId`.
 - [x] Con 41 atacantes, la lista conserva 40. Si la limpieza no libera un lugar, el 41 queda fuera aunque remate ([F11–F12](https://github.com/GenmuOnline/mu-server/blob/f645581777c87306873d6d95ca9264f92c1c5e99/docs/specs/evidencia/etapa-4.md#L169-L170)). `Kill` conserva su identidad, nivel y modo de reparto. Un atacante que sale del mapa deja de contar según esa misma regla.
 - [x] Cada observador recibe la muerte (`17`) una sola vez. El servidor omite el retiro (`14`) de ese muerto, incluso si otro monstruo ocupa el lugar que dejó libre en la vista.
@@ -425,7 +425,7 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Archivos.** `crates/game/src/engagement.rs` y `world/hunting.rs`. `apps/mu-world/src/world_thread/monster_strikes.rs`.
 
-**Interfaz.** El monstruo en reposo busca al jugador vivo más cercano dentro de su vista. Lo persigue con el caminante, lo ataca cuando está en alcance y sin pared en medio, y lo abandona si sale de la vista, muere o entra a zona segura. Al recibir daño puede cambiar de blanco con la regla de la evidencia. `Fact::PlayerDamaged` lleva el daño al jugador y a los observadores.
+**Interfaz.** El monstruo en reposo busca al jugador vivo más cercano dentro de su vista. Lo persigue con el caminante, lo ataca cuando está en alcance y sin pared en medio, y lo abandona si sale de la vista, muere o entra a zona segura. Al recibir daño puede cambiar de blanco con la regla de la evidencia. Los observadores reciben la animación por `Fact::MonsterAttacked`. La víctima recibe el daño por `Fact::PlayerDamaged`.
 
 - [x] Con vista 5, un Bull Fighter detecta al jugador a 4 celdas y lo excluye a 5. F05 usa distancia truncada estrictamente menor que la vista. La evidencia fija a quién saltea: el 1.02i no elige a un GM ni a quien se está teletransportando.
 - [x] En el primer ataque tras una marcha, cada observador recibe [la posición y la orientación del golpe](../evidencia/giro-al-atacar.md). Al girar quieto, en Chaos Castle y en los modelos con efectos de posición especiales se conserva el aviso de ataque solo.
@@ -461,7 +461,7 @@ Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máxi
 
 **Archivos.** `crates/game/src/death.rs`. `protocols/custom-1.02.09/game/respawn.toml`. `crates/storage/src/characters/death.rs` y `.sqlx/`. `apps/mu-world/src/world_thread/death.rs`.
 
-**Interfaz.** `GameRules.death` lleva el tiempo de reaparición, los tramos de pérdida de XP y de Zen, la pérdida opcional del baúl principal y la probabilidad de tirar un ítem, todo por reputación. El perfil del repack carga para el personaje común los números de héroe, porque la VM usa `ApplyHeroSystem = 1`. Al morir, el personaje deja de ser blanco, se cierran sus ventanas y a los 5 s reaparece con vida y maná completos en la zona segura que la evidencia asigna a su mapa. `Database::apply_death_penalty` descuenta el Zen de la mochila y de los baúles que correspondan en una transacción.
+**Interfaz.** `GameRules.death` lleva el tiempo de reaparición, los tramos de pérdida de XP y de Zen, la pérdida opcional del baúl principal y la probabilidad de tirar un ítem, todo por reputación. El perfil del repack carga para el personaje común los números de héroe, porque la VM usa `ApplyHeroSystem = 1`. Al morir, el personaje deja de ser blanco y se cierran sus ventanas. Reaparece con vida y maná completos en la zona segura que la evidencia asigna a su mapa. Puede volver desde el primer pulso posterior a los 5 s, siempre que se haya resuelto el cobro de Zen. `Database::apply_death_penalty` descuenta el Zen de la mochila y de los baúles que correspondan en una transacción.
 
 - [x] Un personaje de nivel 50 con la mitad del tramo de XP pierde el 2 % del tramo. Uno de nivel 5 no pierde. Uno con menos XP que la pérdida queda en el mínimo de su nivel y no baja.
 - [x] Con 10.000 de Zen en la mochila, el perfil inicial cobra 100 a nivel 50, 200 a nivel 150, nada a nivel 200 y 300 a nivel 250. Ningún baúl pierde Zen por defecto. Si el operador configura los mismos tramos en `main_vault_zen`, sobre 50.000 del principal se cobran 500, 1.000, 0 y 1.500 respectivamente.
@@ -475,9 +475,9 @@ Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máxi
 
 **Archivos.** `crates/game/src/durability.rs`. `protocols/custom-1.02.09/game/{repair-item.toml,repair-result.toml,item-durability.toml}`. `crates/storage/src/items/repair.rs` y `.sqlx/`.
 
-**Interfaz.** El desgaste del arma exige daño físico base positivo antes del mínimo y las reducciones. El de una pieza de armadura al azar exige daño recibido positivo. Un ítem en 0 deja de aportar a los atributos. `plan_repairs` calcula el precio de la evidencia y `Database::repair_item` lo confirma con el Zen en una transacción.
+**Interfaz.** El desgaste del arma exige daño físico base positivo antes del mínimo y las reducciones. El de una pieza de armadura al azar exige daño recibido positivo. Con durabilidad 0 se pierden los aportes sujetos al deterioro, como el daño y la velocidad de un arma. El tipo de la pieza sigue contando para reglas como la elección de mano o el conjunto de armadura. `plan_repairs` calcula el precio de la evidencia y `Database::repair_item` lo confirma con el Zen en una transacción.
 
-- [x] Con el dado guionado, la pieza elegida pierde la durabilidad esperada. Al llegar a 0 los atributos del personaje se recalculan sin ella.
+- [x] Con el dado guionado, la pieza elegida pierde la durabilidad esperada. Al llegar a 0 se recalculan los atributos afectados. Un arma rota pierde su daño y velocidad, pero conserva su tipo para la elección de mano.
 - [x] Reparar cobra el precio de la evidencia para un ítem de ejemplo, en el NPC y desde la mochila. Sin Zen suficiente se rechaza sin cambios.
 - [x] La durabilidad viaja con el guardado periódico. La reparación se guarda en el momento. Un corte no cobra dos veces.
 
@@ -559,17 +559,17 @@ Para `/move`, `commands.move.aliases` del TOML en uso reemplaza la lista de la f
 
 **Diagnóstico.** Conservar el error de arranque, con archivo, motivo, campo y posición cuando existan. Para cada módulo configurado, conservar además archivo TOML, clave y línea de su declaración. Mostrar la ruta de la fuente y la línea de Luau si existe; si falta, agregar la ubicación de la declaración. Para la fórmula obligatoria sin declaración, dar perfil, ruta y fase sin inventar una línea. Identificar el módulo, la clase si corresponde y el nombre y valor del límite agotado.
 
-- [ ] Sin módulo de puntos, la tabla preparada es la del TOML: con `repack-1.02i`, un Dark Knight tiene 5 en el nivel 220 y 6 en el 221.
-- [ ] Con un módulo que suma 1 a `default_points` del Dark Knight desde el nivel 221, esa fila queda en 7 y la de 220 en 5. Un error que solo aparece en el nivel 400 impide arrancar.
-- [ ] Sin módulos de kits y con XP ×1, el Bull Fighter individual da 24 al arrancar con la fórmula del repositorio y 30 al arrancar con la modificada.
-- [ ] Una tasa negativa, infinita o `NaN` en cualquier capa impide arrancar aunque otra la reemplace. `zen_amount_multipler` en la línea 2 de `world-settings.toml` da la ruta, `:2:` y la clave desconocida.
-- [ ] Un perfil ausente señala archivo del mundo, `world.game_profile`, nombre y ruta ausente. Una tasa sin definir señala perfil y campo. Un `world.id` negativo o un archivo ilegible conservan su diagnóstico sin exigir línea.
-- [ ] Un error de sintaxis en la línea 3 de `monster_experience.luau` señala esa ruta, `:3:` y la causa. Una fórmula que compila y falla al invocar el caso individual también impide arrancar.
-- [ ] Agotar el tiempo durante la llamada individual y la memoria durante la llamada de grupo, por separado. El error nombra `monster_experience.luau`, la fase y el límite vigente de `execution_milliseconds` o `memory_bytes` con su valor.
-- [ ] Un kit con una clave desconocida identifica módulo, clase y origen. Con los [dos anillos](../muna.md#cómo-se-configura) válidos, el Dark Lord nace con ambos.
+- [x] Sin módulo de puntos, la tabla preparada es la del TOML: con `repack-1.02i`, un Dark Knight tiene 5 en el nivel 220 y 6 en el 221.
+- [x] Con un módulo que suma 1 a `default_points` del Dark Knight desde el nivel 221, esa fila queda en 7 y la de 220 en 5. Un error que solo aparece en el nivel 400 impide arrancar.
+- [x] Sin módulos de kits y con XP ×1, el Bull Fighter individual da 24 al arrancar con la fórmula del repositorio y 30 al arrancar con la modificada.
+- [x] Una tasa negativa, infinita o `NaN` en cualquier capa impide arrancar aunque otra la reemplace. `zen_amount_multipler` en la línea 2 de `world-settings.toml` da la ruta, `:2:` y la clave desconocida.
+- [x] Un perfil ausente señala archivo del mundo, `world.game_profile`, nombre y ruta ausente. Una tasa sin definir señala perfil y campo. Un `world.id` negativo o un archivo ilegible conservan su diagnóstico sin exigir línea.
+- [x] Un error de sintaxis en la línea 3 de `monster_experience.luau` señala esa ruta, `:3:` y la causa. Una fórmula que compila y falla al invocar el caso individual también impide arrancar.
+- [x] Agotar el tiempo durante la llamada individual y la memoria durante la llamada de grupo, por separado. El error nombra `monster_experience.luau`, la fase y el límite vigente de `execution_milliseconds` o `memory_bytes` con su valor.
+- [x] Un kit con una clave desconocida identifica módulo, clase y origen. Con los [dos anillos](../muna.md#cómo-se-configura) válidos, el Dark Lord nace con ambos.
 - [ ] Un filtro que falla solo al viajar y una comisión que falla solo al cotizar Zen impiden arrancar. Sin posición de Luau se ve la declaración TOML de cada módulo.
-- [ ] Con `/move` activo, probar `vault`, `VaUlT`, `wh` y `WH` por separado como alias efectivos, tanto heredados del módulo como definidos en TOML. El arranque falla e identifica el alias y su origen.
-- [ ] Con alias `viaje` en el módulo y `aliases = ["viajar"]` en TOML, solo `/viajar` acompaña a `/move`. Con `[]` solo funciona `/move`. `/vault` y `/wh` siguen seleccionando el baúl.
+- [x] Con `/move` activo, probar `vault`, `VaUlT`, `wh` y `WH` por separado como alias efectivos, tanto heredados del módulo como definidos en TOML. El arranque falla e identifica el alias y su origen.
+- [x] Con alias `viaje` en el módulo y `aliases = ["viajar"]` en TOML, solo `/viajar` acompaña a `/move`. Con `[]` solo funciona `/move`. `/vault` y `/wh` siguen seleccionando el baúl.
 
 ### 15b. Publicar las tasas y las reglas en caliente
 
@@ -686,7 +686,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 **Interrupciones**
 
-- [ ] Si la preparación entra en pánico, `reload refused: the reload task stopped without replying` libera la reserva para la orden siguiente.
+- [x] Si la preparación entra en pánico, `reload refused: the reload task stopped without replying` libera la reserva para la orden siguiente.
 - [ ] Preparar dos anillos con `muna check`, aceptar `shutdown 30` y pedir `muna apply` con ese identificador. Se invalida la vista previa. Esa orden, un nuevo `muna check` y `reload` reciben cada una el rechazo por apagado. Ninguna inicia trabajo.
 - [ ] Hacer ganar la cancelación con `shutdown 30`, `shutdown 0` y cada salida inmediata de la tabla. Interrumpir `check` y `reload` durante la lectura y, por separado, `reload` y `apply` ya enviados al hilo. Verificar la respuesta o el silencio previstos. Al liberar el trabajo tardío no reaparece la vista previa ni cambian kits, tasas o capas.
 - [ ] Por tubería, enviar `shutdown N` con `N` mayor que `shutdown.longest_countdown_seconds` mientras está pendiente `reload`, `muna check` o `muna apply`, en ensayos separados. Se rechaza la cuenta y cada operación termina normalmente.
@@ -711,7 +711,7 @@ En `applied_zen` y en los demás multiplicadores, la consola muestra el [decimal
 
 ### 17. Completar el catálogo de ítems que caen
 
-**Propuesta de integración.** La rama [`feat/droppable-item-catalog`](https://github.com/GenmuOnline/mu-server/tree/3d60d370e2036910604f8a6e1f327887f9a8fdf1) está publicada como respaldo. Conserva dos paquetes de 348 y 363 ítems en el formato de las tablas del repack. El [plan del catálogo](2026-12-24-catalogo-de-datos.md#las-ramas-en-curso) propone dejar esa rama fuera de la secuencia de integración y [reutilizar sus datos, lectores y pruebas](2026-12-24-catalogo-de-datos.md#qué-se-rescata-de-la-tarea-17) en las unidades que siguen.
+**Integración.** El [plan del catálogo](2026-12-24-catalogo-de-datos.md) reemplaza esta tarea y reparte sus comprobaciones entre E4, P1 y E9. La rama [`feat/droppable-item-catalog`](https://github.com/GenmuOnline/mu-server/tree/3d60d370e2036910604f8a6e1f327887f9a8fdf1) queda publicada como respaldo, con dos paquetes de 348 y 363 ítems. El catálogo [reutiliza los datos, lectores y pruebas seleccionados](2026-12-24-catalogo-de-datos.md#qué-se-rescata-de-la-tarea-17). E10 activa la caída de ítems y toma las comprobaciones de las tareas 18 y 19 que requieren esa caída.
 
 **Quién toma cada comprobación.** Las unidades están en el [catálogo de datos](2026-12-24-catalogo-de-datos.md#las-unidades).
 
@@ -753,11 +753,11 @@ Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida po
 - [x] Con el dado guionado: la ruta Excelente entra con 1 sobre 60. En un ítem común se sortea primero la habilidad, que sale si el dado da menos de 6 sobre 100, y después la suerte, que sale si da menos de 4.
 - [x] Con las listas vacías ninguna muerte deja un ítem, y el Zen ordinario y los extras siguen saliendo según sus compuertas.
 - [x] Sin candidato válido y con `money_rate` de ensayo 20, el resto 9 permite Zen y 10 lo impide. Que un monstruo de nivel 6 solo deje ítems de su lista se comprueba en E10.
-- [ ] Cargar `money_rate = 0` como en la tarea 4. Sin ítem, con base 3, Zen ×1 y sin bono, el resto con divisor 1 siempre es 0 y caen 10 de Zen.
+- [x] Cargar `money_rate = 0` como en la tarea 4. Sin ítem, con base 3, Zen ×1 y sin bono, el resto con divisor 1 siempre es 0 y caen 10 de Zen.
 - [x] Con el mismo catálogo y `zen_amount_multiplier = 0.0`, no cae Zen y no se consume el dado de ninguna de las dos compuertas. Comprobar con el dado guionado que la tirada siguiente sigue disponible.
 - [ ] Con ítem válido, parte o total 24, Zen ×1, dado del extra 1 y los pares `(0,0)`, `(0,1)`, `(1,2)`, `(2,2)` desde `(100,100)`, caen el ítem y cuatro montones de 24 en `(98,98)`, `(98,99)`, `(99,100)` y `(100,100)`.
 - [x] Con los mismos datos, sin ítem y con el ordinario favorable, caen 31 y cuatro de 24: 127 en total. Con resto extra 0 o 2 queda solo el ordinario.
-- [ ] Forzar los extras con ítem, vencer la espera de XP y devolver dos respuestas: un ítem, ningún montón, una muerte sin XP, una pérdida de Zen y un descarte.
+- [ ] Forzar los extras con ítem, vencer la espera de XP y devolver dos respuestas: un ítem, ningún montón, una muerte sin XP, una pérdida de Zen y un descarte. **Lo toma [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).**
 - [x] Con A y B de la tarea 15b, umbral común 40 sobre 100 y candidato válido, 39 pasa y 40 falla para A. El mismo 50 falla para A y pasa para B. Para B pasa 59 y falla 60.
 - [x] Forzar en ambas muertes la ruta sin ítem y el sorteo favorable de Zen. Con parte individual 3 y sin bonos, los abonos de XP son 4 y 15. Aunque A se resuelva después del cambio, deja `3 × 1 + 7 = 10` de Zen y B deja `3 × 2500 + 7 = 7.507`.
 - [ ] Repetir con la tasa de Zen fija en 2500. Subir solo la tasa de XP de 1,5 a 5 con `reload`: la XP pasa de 4 a 15 y ambas muertes dejan 7.507 de Zen. Agregar solo un bono de XP también conserva los 7.507.
@@ -766,14 +766,14 @@ Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida po
 - [x] Con base 100 y Zen ×0,29, sin bono, el producto truncado es 29 y caen 36. Con base 20.000.000 y Zen ×1 caen exactamente 20.000.007.
 - [ ] En dos ensayos desde Zen ×1, aplicar con `reload` las tasas `2.9802322387695312e-8` y `2.9802322387695313e-8`, una por ensayo. Ambas recuperan `2⁻²⁵` con 17 cifras significativas y están a igual distancia. En ambos casos la consola muestra `applied_zen=2.9802322387695312e-8` por la última cifra par. Con Zen sorteado, `B = 33.554.432`, `P = 0` y `E = 7`, la misma tasa da `M = trunc(0,999999999999999983222784) = 0` y no aparece ningún montón. Elegir la otra daría 8 de Zen.
 - [ ] Con `M = 60.000` y `E = 7`, una pieza con el bit `01` solo en el rematador deja un ordinario de 84.007. La misma pieza solo en el mayor aportante deja 60.007.
-- [ ] Con la reserva Excelente vacía, tasa de Zen positiva y las dos compuertas ganadoras, no sale ítem y caen el ordinario y los cuatro extras.
-- [ ] Un grupo sin elegibles, con `top_damager` presente, da lista vacía y `party_total = 0`: el equipo conserva su titular, no cae Zen y no se cuenta una pérdida.
+- [x] Con la reserva Excelente vacía, tasa de Zen positiva y las dos compuertas ganadoras, no sale ítem y caen el ordinario y los cuatro extras.
+- [ ] Un grupo sin elegibles, con `top_damager` presente, da lista vacía y `party_total = 0`: el equipo conserva su titular, no cae Zen y no se cuenta una pérdida. **Lo toma [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).**
 - [x] Con `M = 1`, `P = 50` y `E = 7,5`, caen `trunc(1 + 0,5 + 7,5) = 9` de Zen. Truncar el bono antes de sumar el extra daría 8.
 - [x] Ni base cero, ni tasa `0.0`, ni producto truncado a cero generan un montón, aun con el extra de 7.
 - [ ] Con solo el ordinario sorteado, usar propuestas individuales de ensayo para jugadores de nivel 1 con XP inicial 0, XP ×1, sin bonos y extra 7. Probar por separado cuatro partes de `2^62` y Zen ×1 (suma `2^64`), una de `2^62` y Zen ×4 (producto `2^64`) y una de 1.999.999.994 y Zen ×1 (importe 2.000.000.001). En cada caso registrar la operación y los valores con `KillId`, perder un solo montón y conservar 100 de XP por destinatario tras el tope.
 - [x] Con el ordinario y los extras sorteados, `M = 1.999.999.994`, `P = 0` y `E = 7`: el ordinario de 2.000.000.001 se descarta y cuenta una caída perdida, y los cuatro extras de 1.999.999.994 se conservan.
 - [ ] Con Zen sorteado, probar cola llena, propuesta inválida, error de la regla y vencimiento sin respuesta. En cada caso hay una muerte sin XP y una pérdida de Zen. Dos respuestas posteriores cuentan un solo descarte y dejan el piso vacío.
-- [ ] Con ítem válido en el piso y sin extras, dejar vencer la espera del trabajador de XP. El ítem sigue disponible, se cuenta una muerte sin XP y ninguna pérdida de Zen.
+- [ ] Con ítem válido en el piso y sin extras, dejar vencer la espera del trabajador de XP. El ítem sigue disponible, se cuenta una muerte sin XP y ninguna pérdida de Zen. **Lo toma [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).**
 - [ ] Cada `KillId` sortea una vez, aunque no haya salido nada. Con el piso del mapa lleno, la caída se descarta y se cuenta.
 
 - [ ] Con un paquete de ensayo con bono de botín de +0,2, umbral común 40 sobre 100 y multiplicador 1, pasa 47 y falla 48. Con V1, que está en +0, el umbral efectivo no cambia y sigue la regla del umbral del plan de recompensas.
@@ -786,14 +786,14 @@ Sin propuesta válida se pierde el Zen sorteado y se cuenta una sola pérdida po
 
 El Zen levantado se suma al saldo con su propia operación. Si el saldo resultante superaría `MAX_CARRIED_ZEN` (2.000.000.000), rechazar la recogida completa, liberar la reserva y respetar los vencimientos originales. El rechazo no cuenta como caída perdida.
 
-- [ ] Para equipo, las comprobaciones de «Aplicar los dos plazos» del plan de botín a 29,999 s, 30 s, 59,999 s y 60 s, para el dueño y para un tercero, en los modos individual y público.
+- [x] Para equipo, las comprobaciones de «Aplicar los dos plazos» del plan de botín a 29,999 s, 30 s, 59,999 s y 60 s, para el dueño y para un tercero, en los modos individual y público.
 - [ ] Con espera de propuesta de ensayo de 3 s, hacer aparecer Zen 2 s después de la muerte. Un tercero puede recogerlo desde que aparece. Con reloj controlado, sigue disponible a los 29,999 s **de aparecer** y a los 30 s se retira y se avisa una sola vez. Probar aparte la reserva previa y un pedido nuevo simultáneo al vencimiento.
 - [x] Bajar solo la vida del Zen a 20 s en otro mundo deja al equipo en 30/60 s. Rechazar vida cero, prioridad mayor que la vida y prioridad positiva con acceso público.
 - [x] En los ajustes del mundo, subir la XP de 1,5 a 5 y bajar la prioridad del equipo de 30 a 20 s. Tras `reload`, una parte de 3 da 15 de XP y se ve `restart to apply: generation`. Un tercero ajeno al grupo aún no puede recoger el equipo a los 25 s.
 - [ ] Las comprobaciones de «Confirmar una sola recogida» del plan de botín, con sus dos cortes.
 - [x] El titular se reconecta antes de vencer: la caída conserva sus plazos. Aparte, el titular sale del mundo: la caída tampoco cambia de plazos y vence a su hora.
 - [x] Una caída que nace sin titular la puede recoger cualquiera desde que aparece.
-- [ ] Con un grupo sin elegibles, el equipo conserva su titular y sus plazos y no se cuenta ninguna pérdida de Zen.
+- [ ] Con un grupo sin elegibles, el equipo conserva su titular y sus plazos y no se cuenta ninguna pérdida de Zen. **Lo toma [E10](2026-12-24-catalogo-de-datos.md#e10-la-caída-de-ítems).**
 - [ ] Levantar Zen suma el importe una vez. Con la mochila llena, el ítem sigue en el piso y conserva sus plazos.
 - [x] Con saldo 1.999.999.999, intentar recoger un montón de 10. El saldo queda igual y el mismo montón de 10 sigue en el piso con sus dos plazos intactos. Otro jugador habilitado con saldo 1.999.999.990 puede recogerlo y llega a 2.000.000.000.
 
@@ -803,23 +803,23 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 ### 20. Cargar las habilidades y la lista del personaje
 
-**Archivos.** `crates/content/src/skills.rs`. `generations/season-1/content/skills.toml`. `crates/game/src/skill.rs`. Migración `0010_character_skills.sql` con su SHA-384. `crates/storage/src/characters/skills.rs` y `.sqlx/`. `protocols/custom-1.02.09/game/skill-list.toml`.
+**Archivos.** `crates/content/src/skills.rs`. `generations/season-1/content/skills.toml`. `crates/game/src/skills.rs`. Migración `0011_character_skills.sql` con su SHA-384. `crates/storage/src/characters/skills.rs` y `.sqlx/`. `protocols/custom-1.02.09/game/skill-list.toml`.
 
-**Interfaz.** `game::SkillKind` lleva clave, número, nivel requerido, daño, costo de maná y de AG, alcance, clases y tipo de efecto. `Database::load_skills` y `Database::learn_skill`. Al entrar, el cliente recibe su lista en los dos momentos que muestra la captura, antes y después del inventario.
+**Interfaz.** `game::skills::SkillKind` lleva la clave, los datos del cliente, los requisitos, los costos, el alcance, el blanco y el efecto. `Database::load_skills` lee las habilidades guardadas por `skill_key`. Al entrar, primero se envían las altas `F3 11` de las habilidades que da el equipo si las hay. Después salen la entrada, el inventario y la lista completa `F3 11`, incluso si está vacía.
 
-- [ ] Los bytes de `skill-list` salen de la captura, en su forma corta. Un personaje sin habilidades recibe la lista vacía.
-- [ ] El catálogo trae Energy Ball con daño 3 y maná 1, y Fire Ball con nivel requerido 5, daño 8 y maná 3. Una habilidad repetida o con una clase desconocida se rechaza.
-- [ ] Un personaje nuevo nace con las habilidades iniciales de su clase que dice la evidencia.
+- [x] Los bytes de `skill-list` salen de la captura, en su forma corta. Un personaje sin habilidades recibe la lista vacía.
+- [x] El catálogo trae Energy Ball con daño 3 y maná 1, y Fire Ball con 40 de energía y sin requisito de nivel, daño 8 y maná 3. Una habilidad repetida o con una clase desconocida se rechaza.
+- [x] Un personaje nuevo nace con las habilidades iniciales de su clase que dice la evidencia.
 
 ### 21. Aprender una habilidad con su ítem
 
-**Archivos.** `crates/game/src/skill.rs`. `crates/storage/src/characters/skills.rs` y `.sqlx/`. `protocols/custom-1.02.09/game/skill-learned.toml`.
+**Archivos.** `crates/game/src/skills.rs`. `crates/storage/src/characters/skills.rs` y `.sqlx/`. `apps/mu-world/src/presence/learn.rs`. `protocols/custom-1.02.09/game/skill-list.toml`.
 
-**Interfaz.** Usar un orbe o un pergamino llama a `World::learn_skill(player, slot)`. `Database::learn_skill_from_item` destruye el ítem y agrega la habilidad en una transacción, con su entrada de historial.
+**Interfaz.** Ante el uso de un orbe o pergamino, el servidor confirma el nivel y los puntos guardados y prepara la lección con `plan_learning`. `InventoryOperation::learn_from_item` consume el ítem y guarda la habilidad y el historial en la misma transacción. Tras confirmar, el mundo incorpora la habilidad y envía el alta `F3 11 FE` junto con el retiro del ítem. La habilidad figura en la lista completa `F3 11` al entrar de nuevo.
 
-- [ ] Un Dark Wizard con la energía requerida aprende Fire Ball: el pergamino desaparece, la habilidad queda en su lista y el hito está guardado.
-- [ ] Se rechaza sin consumir el ítem si la clase no puede, si falta nivel o energía, o si ya la conoce.
-- [ ] Un corte después de confirmar deja la habilidad y no deja el ítem. Un corte antes deja el ítem y no la habilidad. El reintento devuelve el resultado original.
+- [x] Un Dark Wizard con la energía requerida aprende Fire Ball: el pergamino desaparece, la habilidad queda en su lista y el hito está guardado.
+- [x] Se rechaza sin consumir el ítem si la clase no puede, si falta nivel o energía, o si ya la conoce.
+- [x] Un corte después de confirmar deja la habilidad y no deja el ítem. Un corte antes deja el ítem y no la habilidad. El reintento devuelve el resultado original.
 
 ### 22. Usar habilidades con un blanco
 
@@ -1036,7 +1036,7 @@ Emanuel sumó este bloque el 2026-12-22. **El 1.02i no tiene duelo:** ninguna fu
 ## Cuándo está terminada
 
 - Las 38 tareas que quedan en este plan, incluidas la 15a y la 15b en PR separados, están mergeadas, cada una con sus controles de `AGENTS.md` en verde.
-- La caída de ítems está activada con la unidad E10 del [catálogo de datos](2026-12-24-catalogo-de-datos.md), que reemplaza a la tarea 17. El editor del panel, P4 y P5, no frena el cierre.
+- El [plan del catálogo](2026-12-24-catalogo-de-datos.md) reemplaza la tarea 17, con sus comprobaciones repartidas entre E4, P1 y E9. E10 activa la caída de ítems. Sus comprobaciones incluyen las que toma de las tareas 18 y 19. El editor del panel, P4 y P5, no frena el cierre.
 - Arranque y recarga validan las mismas reglas. Con jugadores en línea se comprueban la publicación conjunta, la continuidad de las operaciones y los avisos de reinicio.
 - Las siete revisiones de tramo y el cierre de etapa están publicados en GitHub.
 - El banco de paridad pasa y la prueba de carga está anotada con su conclusión.

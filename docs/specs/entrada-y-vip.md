@@ -80,7 +80,7 @@ En la consola local de `mu-world`, `vip grant Nora gold 30` agrega 30 días en e
 
 `vip status Nora` muestra los períodos activos y programados que aplican al mundo, además de los bonos que resultan de los paquetes vigentes. Los períodos se guardan en PostgreSQL y se evalúan con un inicio incluyente y un fin excluyente. Cada día concedido equivale a 24 horas.
 
-V1 controla el ingreso y permite consultar los bonos calculados desde la consola. La aplicación de los bonos a las recompensas, los avisos durante la partida y la integración con MUna están en V2 y V3.
+V1 controla el ingreso y permite consultar los bonos calculados desde la consola. Al resolver cada muerte de monstruo, los bonos fijos de XP y de botín se suman a las tasas respectivas del mundo, según la [decisión de la etapa 4](planes/2026-12-22-etapa-4-combate.md#decisiones). Los avisos durante la partida y la integración con MUna quedan para V2 y V3.
 
 ### A futuro: canal con tiempo
 Usa el mismo permiso, así que **no hay que rehacer nada**. Se agregan dos cosas:
