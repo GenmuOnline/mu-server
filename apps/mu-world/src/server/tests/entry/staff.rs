@@ -511,6 +511,7 @@ async fn connected_hidden_staff_reappears_after_sql_revokes_its_role(pool: PgPoo
     set_knight_role(&pool, None).await?;
     let shown = timeout(Duration::from_secs(3), appearance(&mut observer, "Knight")).await??;
     assert_eq!(&shown.as_bytes()[29..33], &[0; 4]);
+    expect_notice(&mut staff, "You are visible: your staff level changed.").await?;
     drop((staff, observer));
     stop(server, simulation).await;
     Ok(())
