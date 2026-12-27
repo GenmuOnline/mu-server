@@ -25,6 +25,7 @@ serial = "MULORDSVERSAO102"
 text_encoding = "windows-1252"   # "ascii", "windows-1252" or "utf-8"
 
 [limits]
+saved_skill_diagnostic_rows = 20 # maximum rows shown when an incompatible saved skill prevents startup
 listen_backlog = 1024            # pending TCP connections before accept; the OS may cap this
 connections = 10000              # simultaneous network connections
 connections_per_address = 30
@@ -59,6 +60,8 @@ concurrent_password_checks = 4
 database_notice = "The database cannot check your account right now"
 
 [presence]
+receipt_retention_floor_seconds = 86400 # conservative retention floor used for retries, at most one day
+receipt_resend_seconds = 43200          # upper age for resending a command, below the retention floor
 ping_wait_seconds = 3         # two probes before replacing an unresponsive connection
 world_stale_seconds = 120     # observe missing heartbeats with the local database connection healthy
 reconnect_seconds = 60        # keep a disconnected character visible and stationary

@@ -369,6 +369,10 @@ pub enum ConfigProblem {
     ListenBacklogTooLarge(u32),
     #[error("limits.connections is {0}: the profile supports at most {MAX_CONNECTIONS} connections")]
     TooManyConnections(usize),
+    #[error("presence.receipt_retention_floor_seconds is {0}: the maximum guaranteed floor is {maximum}", maximum = presence::MAX_RECEIPT_FLOOR_SECONDS)]
+    ReceiptFloorTooLong(u64),
+    #[error("presence.receipt_resend_seconds must be below presence.receipt_retention_floor_seconds")]
+    ReceiptResendTooLong,
     #[error("vaults.extra_count is {0}: PostgreSQL supports positions only through {max}", max = i16::MAX)]
     TooManyVaults(u16),
     #[error("vaults.fee_module and vaults.withdrawal_fee_zen cannot both be set")]
@@ -447,6 +451,13 @@ fn check(config: &Config) -> Result<(), ConfigProblem> {
     check_world(&config.world)?;
     check_vaults(config)?;
     check_registry(&config.registry)?;
+    let receipt_floor = config.presence.receipt_retention_floor_seconds.get();
+    if receipt_floor > presence::MAX_RECEIPT_FLOOR_SECONDS {
+        return Err(ConfigProblem::ReceiptFloorTooLong(receipt_floor));
+    }
+    if config.presence.receipt_resend_seconds.get() >= receipt_floor {
+        return Err(ConfigProblem::ReceiptResendTooLong);
+    }
     config.client.check()?;
     config.login.check(config.client.text_encoding)?;
     if config.presence.duplicate_notice.trim().is_empty() {
@@ -706,6 +717,35 @@ mod tests {
         );
         let settings = example_with("ground_item_lifetime_seconds = 120", "ground_item_lifetime_seconds = 0");
         assert!(parse_example(&settings).is_err());
+    }
+
+    #[test]
+    fn accepts_receipt_windows_and_the_saved_skill_diagnostic_limit() {
+        let text = EXAMPLE
+            .replacen(
+                "receipt_retention_floor_seconds = 86400",
+                "receipt_retention_floor_seconds = 600",
+                1,
+            )
+            .replacen("receipt_resend_seconds = 43200", "receipt_resend_seconds = 240", 1)
+            .replacen("saved_skill_diagnostic_rows = 20", "saved_skill_diagnostic_rows = 2", 1);
+        let config = parse_example(&text).expect("a world may set shorter receipt windows and limit skill diagnostics");
+        assert_eq!(config.presence.receipt_retention_floor_seconds.get(), 600);
+        assert_eq!(config.presence.receipt_resend_seconds.get(), 240);
+        assert_eq!(config.limits.saved_skill_diagnostic_rows.get(), 2);
+
+        let too_long = message_of(&text.replace(
+            "receipt_retention_floor_seconds = 600",
+            "receipt_retention_floor_seconds = 86401",
+        ));
+        assert!(
+            too_long.contains("presence.receipt_retention_floor_seconds"),
+            "{too_long}"
+        );
+        let equal = message_of(&text.replace("receipt_resend_seconds = 240", "receipt_resend_seconds = 600"));
+        assert!(equal.contains("presence.receipt_resend_seconds"), "{equal}");
+        let no_rows = message_of(&text.replace("saved_skill_diagnostic_rows = 2", "saved_skill_diagnostic_rows = 0"));
+        assert!(no_rows.contains("saved_skill_diagnostic_rows"), "{no_rows}");
     }
 
     #[test]

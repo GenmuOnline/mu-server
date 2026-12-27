@@ -11,9 +11,8 @@ use game::{Cell, DeathRules, LevelTier, LevelTiers, MapNumber, PenaltyReply, Ran
 use storage::{InventoryOutcome, InventoryRecovery, ItemId, OperationId};
 
 use super::{
-    Charge, Charging, DeathDrop, DeathSession, Forfeited, MINIMUM_RECEIPT_RETENTION, PlannedVaults, VaultRead, Vaults,
-    Wallet, ZenState, forfeit, left_unpaid, may_charge, recorded_reply, retry_window_of, round, settle_within,
-    zen_unpaid,
+    Charge, Charging, DeathDrop, DeathSession, Forfeited, PlannedVaults, VaultRead, Vaults, Wallet, ZenState, forfeit,
+    left_unpaid, may_charge, recorded_reply, retry_window_of, round, settle_within, zen_unpaid,
 };
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::death_zen::DeathZen;
@@ -418,10 +417,15 @@ fn a_session_that_may_not_write_keeps_an_unrecorded_charge() {
 fn item_retries_stop_with_the_grace_period_and_before_the_receipt_can_be_gone() {
     let timeout = Duration::from_secs(5);
     let grace = Duration::from_secs(30);
-    assert_eq!(retry_window_of(grace, timeout), grace);
+    let floor = Duration::from_secs(86_400);
+    assert_eq!(retry_window_of(grace, floor, timeout), grace);
     assert_eq!(
-        retry_window_of(Duration::MAX, timeout),
-        MINIMUM_RECEIPT_RETENTION - timeout
+        retry_window_of(Duration::MAX, floor, timeout),
+        Duration::from_secs(86_395)
+    );
+    assert_eq!(
+        retry_window_of(grace, Duration::from_secs(12), timeout),
+        Duration::from_secs(7)
     );
 }
 
