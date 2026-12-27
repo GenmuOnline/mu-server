@@ -443,12 +443,12 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 }
 
 fn parse(text: &str) -> Result<Config, ConfigProblem> {
-    let mut config: Config = toml::from_str(text)?;
-    check(&mut config, text)?;
+    let config: Config = toml::from_str(text)?;
+    check(&config, text)?;
     Ok(config)
 }
 
-fn check(config: &mut Config, text: &str) -> Result<(), ConfigProblem> {
+fn check(config: &Config, text: &str) -> Result<(), ConfigProblem> {
     check_world(&config.world)?;
     check_vaults(config)?;
     check_registry(&config.registry)?;
@@ -826,7 +826,7 @@ mod tests {
             .replacen("saved_skill_diagnostic_rows = 20", "saved_skill_diagnostic_rows = 2", 1);
         let config = parse_example(&text).expect("a world may set shorter receipt windows and limit skill diagnostics");
         assert_eq!(config.presence.receipt_retention_floor_seconds.get(), 600);
-        assert_eq!(config.presence.receipt_resend_seconds.get(), 240);
+        assert_eq!(config.presence.receipt_resend_seconds.map(NonZeroU64::get), Some(240));
         assert_eq!(config.limits.saved_skill_diagnostic_rows.get(), 2);
 
         let too_long = message_of(&text.replace(

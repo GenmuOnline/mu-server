@@ -220,7 +220,7 @@ mod tests {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]));
+        let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]), crate::test_monsters::HIT_RULES);
         let home = Cell { x: 100, y: 100 };
         let spawn = Spawn {
             id: None,

@@ -56,7 +56,7 @@ fn world_with_range(attributes: &[(Cell, u8)], view_cells: u8) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]))
+    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
 }
 
 fn kind(key: &str, number: u16, life: u32) -> MonsterKind {
@@ -125,7 +125,10 @@ fn two_maps() -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules()), (OTHER_MAP, rules())]))
+    World::new(
+        BTreeMap::from([(MAP, rules()), (OTHER_MAP, rules())]),
+        hit_rules::REPACK,
+    )
 }
 
 fn enter(world: &mut World, at: Cell) -> (PlayerId, Vec<Fact>) {
@@ -885,3 +888,5 @@ fn a_group_death_drops_stale_attackers_before_naming_the_top_one() {
     let kill = kill_in(&hit(&mut world, monster, in_party(finisher, 2), secs(22)));
     assert_eq!(kill.top_damager, Some(finisher));
 }
+
+mod hit_rules;

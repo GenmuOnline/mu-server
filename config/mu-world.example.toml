@@ -61,9 +61,7 @@ database_notice = "The database cannot check your account right now"
 
 [presence]
 receipt_retention_floor_seconds = 86400 # conservative retention floor used for retries, at most one day
-# receipt_resend_seconds = 43195         # example with a 5-second database timeout
-
-# With the default floor, omission reserves the database timeout within the 43200-second resend budget.
+# receipt_resend_seconds = 43195 # omit with the default floor to use 43200 minus the database timeout (5 seconds here)
 ping_wait_seconds = 3         # two probes before replacing an unresponsive connection
 world_stale_seconds = 120     # observe missing heartbeats with the local database connection healthy
 reconnect_seconds = 60        # keep a disconnected character visible and stationary

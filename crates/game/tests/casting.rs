@@ -492,7 +492,7 @@ impl Duel {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+        let mut world = World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK);
         let spawn = Spawn {
             id: None,
             monster: "bull_fighter".into(),
@@ -1741,3 +1741,5 @@ fn check_costly_targeted_refusal(
             .all(|fact| matches!(fact, Fact::SkillCast { succeeded: false, .. }))
     );
 }
+
+mod hit_rules;

@@ -16,8 +16,8 @@ use crate::items;
 use crate::maps::{self, MapContent, VisibilitySetting};
 use crate::muna::{MunaSection, MunaSettings};
 use crate::profile::{
-    self, AttackReachLayer, AttackSpeedLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer, MonsterLayer,
-    PartyLayer, ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table, VersusLayer,
+    self, AttackReachLayer, AttackSpeedLayer, CombatLayer, DeathLayer, GameRuleLayers, GameRules, LootLayer,
+    MonsterLayer, PartyLayer, ProgressionLayer, RecoveryLayer, RewardLayer, SkillsLayer, Table, VersusLayer,
 };
 use crate::vip::{VipLayer, VipProfile};
 use crate::{ContentError, Source, StarterAddition, VipCatalog};
@@ -91,6 +91,7 @@ struct Manifest {
     vip: Option<VipLayer>,
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
+    combat: Option<Spanned<Table<CombatLayer>>>,
     monsters: Option<Spanned<Table<MonsterLayer>>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -115,6 +116,7 @@ struct ServerSettings {
     vip: Option<VipLayer>,
     rewards: Option<Table<RewardLayer>>,
     loot: Option<Table<LootLayer>>,
+    combat: Option<Spanned<Table<CombatLayer>>>,
     monsters: Option<Spanned<Table<MonsterLayer>>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -180,7 +182,7 @@ pub fn load_for_database(
     let shops = shops::load(&mut files, &content, &items, &npcs)?;
     let rules = generation_rules(&source, manifest, (&items, &classes))?;
     let catalogs = (&items, classes.as_slice());
-    let (game_rules, settings) = resolve_rules(&mut files, rules, &game_profile_source, settings, catalogs)?;
+    let (game_rules, settings) = resolve_rules(&mut files, rules, (&source, &game_profile_source), settings, catalogs)?;
     check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
     let mut generation = Generation {
         name,
@@ -235,6 +237,7 @@ fn generation_rules(
 ) -> Result<GameRuleLayers, ContentError> {
     let mut rules = GameRuleLayers::default();
     rules.apply(source, manifest.rewards, manifest.loot, items)?;
+    rules.apply_combat(source, manifest.combat)?;
     rules.apply_monsters(source, manifest.monsters)?;
     rules.apply_attack_speed(source, manifest.attack_speed)?;
     rules.apply_attack_reach(manifest.attack_reach);
@@ -275,6 +278,7 @@ impl ServerSettings {
         files.record_without_reloadable(&source);
         let mut settings: Self = source.parse()?;
         rules.apply(&source, settings.rewards.take(), settings.loot.take(), items)?;
+        rules.apply_combat(&source, settings.combat.take())?;
         rules.apply_attack_speed(&source, settings.attack_speed.take())?;
         rules.apply_attack_reach(settings.attack_reach.take());
         rules.apply_skills(settings.skills.take());
@@ -294,7 +298,7 @@ type Settings = Option<(Source, ServerSettings)>;
 fn resolve_rules(
     files: &mut Reader,
     mut rules: GameRuleLayers,
-    profile: &Source,
+    (generation, profile): (&Source, &Source),
     settings: Option<&Path>,
     (items, classes): (&ItemCatalog, &[ClassData]),
 ) -> Result<(GameRules, Settings), ContentError> {
@@ -302,7 +306,7 @@ fn resolve_rules(
     let settings = settings
         .map(|path| ServerSettings::load(files, path, &mut rules, items, classes))
         .transpose()?;
-    let game_rules = rules.resolve(profile, items, classes)?;
+    let game_rules = rules.resolve((generation, profile), items, classes)?;
     Ok((game_rules, settings))
 }
 
@@ -462,9 +466,10 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let catalog = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
+    layers.apply_combat(&source, manifest.combat)?;
     layers.apply_monsters(&source, manifest.monsters)?;
     layers.apply_recovery(&source, manifest.recovery, &catalog)?;
-    let rules = layers.resolve(&source, &catalog, &classes)?;
+    let rules = layers.resolve((&source, &source), &catalog, &classes)?;
 
     let rates = rules.rewards;
     let actual = [

@@ -1239,7 +1239,14 @@ fn open_world() -> World {
         start_tolerance_cells: 1,
         longest_path_steps: 14,
     };
-    World::new([(MapNumber(0), rules)].into())
+    World::new(
+        [(MapNumber(0), rules)].into(),
+        game::HitRules {
+            lucky_hit_percent: 3,
+            lucky_damage_percent: 20,
+            excellent_extra_percent: 20,
+        },
+    )
 }
 
 /// A point birth with a fixed facing asks for no roll.

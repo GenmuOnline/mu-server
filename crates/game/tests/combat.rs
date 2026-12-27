@@ -65,7 +65,7 @@ fn world(view_cells: u8, attributes: &[(Cell, u8)]) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]))
+    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
 }
 
 fn bull_fighter() -> MonsterKind {
@@ -1021,3 +1021,5 @@ fn the_same_player_can_be_hit_during_a_disconnect_but_not_in_a_new_life() {
     assert_eq!(result, Err(AttackRefusal::TargetDead));
     assert!(facts.is_empty());
 }
+
+mod hit_rules;

@@ -110,7 +110,8 @@ async fn repack(pool: &PgPool) -> content::Generation {
 async fn the_first_nine_published_areas_each_allow_fifteen_monsters_on_the_same_cell(pool: PgPool) {
     let generation = repack(&pool).await;
     let monster_limits = generation.game_rules().monster_limits;
-    let mut world = game::World::new(generation.maps);
+    let hits = generation.game_rules().combat;
+    let mut world = game::World::new(generation.maps, hits);
     assert!(world.set_npcs(generation.npcs));
     let areas = &generation.spawns[..9];
     let mut dice = LowerBounds { wide_attempts: 0 };
@@ -152,7 +153,8 @@ async fn the_first_nine_published_areas_each_allow_fifteen_monsters_on_the_same_
 async fn the_first_hound_fails_on_the_wall_and_leaves_its_number_unused(pool: PgPool) {
     let generation = repack(&pool).await;
     let monster_limits = generation.game_rules().monster_limits;
-    let mut world = game::World::new(generation.maps);
+    let hits = generation.game_rules().combat;
+    let mut world = game::World::new(generation.maps, hits);
     assert!(world.set_npcs(generation.npcs));
     let mut dice = LowerBounds { wide_attempts: 0 };
     let omitted = world

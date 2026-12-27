@@ -111,7 +111,7 @@ impl Stage {
             trade_invite_duration: Duration::from_secs(30),
         };
         let dice = SystemDice::from_system().expect("dice");
-        let world = World::new([(MapNumber(0), map)].into());
+        let world = World::new([(MapNumber(0), map)].into(), crate::test_monsters::HIT_RULES);
         let (_, mut sim, _) = simulation(world, limits, dice, Features::default());
         sim.attacks.rules = Some(rules());
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

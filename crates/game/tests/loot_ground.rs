@@ -22,16 +22,19 @@ fn world() -> World {
         panic!("terrain must have 65,536 cells");
     };
     cells[usize::from(BLOCKED.y) * 256 + usize::from(BLOCKED.x)] = 0x04;
-    World::new(BTreeMap::from([(
-        MAP,
-        MapRules {
-            terrain: Terrain::new(cells),
-            view_cells: 7,
-            step: at(10),
-            start_tolerance_cells: 3,
-            longest_path_steps: 14,
-        },
-    )]))
+    World::new(
+        BTreeMap::from([(
+            MAP,
+            MapRules {
+                terrain: Terrain::new(cells),
+                view_cells: 7,
+                step: at(10),
+                start_tolerance_cells: 3,
+                longest_path_steps: 14,
+            },
+        )]),
+        hit_rules::REPACK,
+    )
 }
 
 fn enter(world: &mut World, name: &str) -> PlayerId {
@@ -311,3 +314,5 @@ fn a_blocked_cell_or_a_full_floor_takes_no_loot() {
         Err(LootRefusal::Full)
     );
 }
+
+mod hit_rules;

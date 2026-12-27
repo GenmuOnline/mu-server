@@ -122,12 +122,9 @@ fn set_progression(world: &mut World, config: &Config, generation: &Generation) 
     world.set_progression_rules(rules, waiting);
 }
 
-pub(crate) fn populated_world(
-    config: &Config,
-    generation: &mut Generation,
-    dice: &mut SystemDice,
-) -> std::io::Result<World> {
-    let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update);
+fn populated_world(config: &Config, generation: &mut Generation, dice: &mut SystemDice) -> std::io::Result<World> {
+    let hits = generation.game_rules().combat;
+    let mut world = World::with_visibility(std::mem::take(&mut generation.maps), generation.visibility_update, hits);
     if !world.set_npcs(std::mem::take(&mut generation.npcs)) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidInput,

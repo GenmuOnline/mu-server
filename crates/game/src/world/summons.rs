@@ -442,7 +442,7 @@ impl World {
             evasion: victim.defender.evasion,
             defense: victim.defender.defense,
         };
-        let hit = resolve_monster_hit(striker.hunt.kind(), defense, dice)?;
+        let hit = resolve_monster_hit(striker.hunt.kind(), defense, self.hits, dice)?;
         match hit {
             Hit::Damaged { amount, .. } => Some((hit, amount)),
             Hit::Missed => None,
@@ -481,7 +481,7 @@ impl World {
             evasion: defense.defender.evasion,
             defense: defense.defender.defense,
         };
-        let mut hit = resolve_monster_hit_reduced(kind, victim, defense.reduction, dice)?;
+        let mut hit = resolve_monster_hit_reduced(kind, victim, defense.reduction, self.hits, dice)?;
         if let (Hit::Damaged { amount, .. }, Some(buffs)) = (&mut hit, self.buffs(target.player)) {
             *amount = buffs.guard(*amount);
         }

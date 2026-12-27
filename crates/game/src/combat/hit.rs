@@ -1,9 +1,7 @@
 use std::num::NonZeroU32;
 
-use super::PERCENT;
+use super::{HitRules, PERCENT};
 use crate::Dice;
-
-const LUCKY_PERCENT: u32 = 3;
 
 /// Whether a swing connects.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -12,14 +10,14 @@ pub enum Accuracy {
     Miss,
     /// The swing connects.
     Full,
-    /// A lucky swing against a target too evasive for the attacker, at a fifth of the damage.
+    /// A lucky swing against a target too evasive for the attacker, at a share of the damage.
     Reduced,
 }
 
 /// Rolls a swing of the given attack success rate against the given block rate.
-pub fn roll_accuracy(attack_rating: u32, evasion: u32, dice: &mut dyn Dice) -> Accuracy {
+pub fn roll_accuracy(attack_rating: u32, evasion: u32, rules: HitRules, dice: &mut dyn Dice) -> Accuracy {
     if attack_rating < evasion {
-        return match dice.roll(PERCENT) < LUCKY_PERCENT {
+        return match dice.roll(PERCENT) < u32::from(rules.lucky_hit_percent) {
             true => Accuracy::Reduced,
             false => Accuracy::Miss,
         };

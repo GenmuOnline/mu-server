@@ -358,6 +358,7 @@ impl World {
             return;
         }
         let Some(limits) = self.monster_limits else {
+            debug_assert!(self.respawns.is_empty(), "a queued monster respawn requires limits");
             return;
         };
         let due: Vec<_> = self
