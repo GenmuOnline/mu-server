@@ -32,6 +32,13 @@ impl super::Presence {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    pub(crate) async fn fail_staff_role_reads_for_test(&self) {
+        self.only_online_link()
+            .await
+            .fail_staff_role_reads
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub(crate) async fn trade_inventories_for_test(
         &self,
         participants: &[storage::InventoryParticipant; 2],

@@ -8,6 +8,8 @@ use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Metadata, Subscriber};
 
 use super::*;
+use crate::luau_module::Scripts;
+use crate::move_command::{ChatCommand, MoveService};
 use crate::presence::{PresenceSession, Resume};
 use crate::staff_command::StaffCommand;
 use crate::world_thread::{ConnectionIdentity, WorldHandle};
@@ -73,6 +75,11 @@ impl Subscriber for Capture {
         }
         if fields.message.as_deref() == Some("still waiting for trade settlement before saving the exit") {
             self.write(&serde_json::json!(["trade exit", fields.character]));
+        }
+        if *event.metadata().level() == tracing::Level::WARN
+            && fields.message.as_deref() == Some("cannot read the staff level for movement syntax audit")
+        {
+            self.write(&serde_json::json!(["move syntax", fields.problem]));
         }
         if let (Some(character), Some(outcome)) = (fields.character, fields.outcome)
             && let Ok(mut lines) = self.0.lock()
@@ -301,6 +308,70 @@ async fn reach_audit_pause(
             Ok(Some(outcome))
         }
     }
+}
+
+#[sqlx::test]
+async fn a_failed_move_syntax_role_read_consumes_one_audit_interval(pool: PgPool) -> TestResult<()> {
+    let (log, capture) = AuditFile::new()?;
+    let (server, simulation, wire, session, actor) = resumed_staff(&pool, capture.clone()).await?;
+    let (moves, interval) = move_for_audit()?;
+    let before = server.presence.staff_role_reads_for_test().await;
+    server.presence.fail_staff_role_reads_for_test().await;
+
+    let millisecond = Duration::from_millis(1);
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    for (at, expected_reads) in [(Duration::ZERO, 1), (interval - millisecond, 1), (interval, 2)] {
+        tokio::time::advance(at - started.elapsed()).await;
+        let command = ChatCommand {
+            actor,
+            text: "/move Alice lorencia 1",
+            encoding: TextEncoding::Ascii,
+        };
+        let answer = moves
+            .chat(&simulation.handle, &session, command)
+            .with_subscriber(capture.clone())
+            .await;
+        expect_syntax_notice(answer)?;
+        assert_eq!(started.elapsed(), at);
+        assert_eq!(
+            server.presence.staff_role_reads_for_test().await,
+            before + expected_reads
+        );
+        let records = log.records()?;
+        assert_eq!(records.len(), expected_reads);
+        assert!(
+            records
+                .iter()
+                .all(|(kind, reason)| { kind == "move syntax" && reason.contains("injected staff role read failure") })
+        );
+    }
+    tokio::time::resume();
+
+    drop((wire, session));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+fn move_for_audit() -> TestResult<(MoveService, Duration)> {
+    let mut config = example()?;
+    let generation = config.load_database_generation()?;
+    let movement = config.commands.movement.as_mut().ok_or("missing move configuration")?;
+    movement.staff.enabled = true;
+    let scripts = Scripts::of(&config.world.generation);
+    let moves =
+        MoveService::prepare(movement, &scripts, &generation, 0, TextEncoding::Ascii)?.ok_or("missing move service")?;
+    Ok((moves, Duration::from_secs(config.database.acquire_seconds.get())))
+}
+
+fn expect_syntax_notice(answer: runtime::Flow) -> TestResult<()> {
+    let runtime::Flow::Reply(packets) = answer else {
+        return Err("expected a move syntax reply".into());
+    };
+    let [packet] = packets.as_slice() else {
+        return Err("expected one move syntax notice".into());
+    };
+    super::super::moves::check_notice(packet, "Use /move <map> or /move <character> <map> <x> <y>.")
 }
 
 #[sqlx::test]

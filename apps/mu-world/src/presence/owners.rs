@@ -179,6 +179,8 @@ pub(super) struct Link {
     last_message: AtomicU16,
     #[cfg(test)]
     pub(super) staff_role_reads: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    pub(super) fail_staff_role_reads: std::sync::atomic::AtomicBool,
     next_move_syntax_audit: Mutex<Option<Instant>>,
     cut: Mutex<Option<(Cut, Instant)>>,
 }
@@ -194,6 +196,8 @@ impl Link {
             last_message: AtomicU16::new(u16::MAX),
             #[cfg(test)]
             staff_role_reads: Default::default(),
+            #[cfg(test)]
+            fail_staff_role_reads: Default::default(),
             next_move_syntax_audit: Mutex::default(),
             cut: Mutex::default(),
         }
@@ -305,22 +309,5 @@ mod tests {
         assert!(!first.allow_move_syntax_audit(interval));
         tokio::time::advance(millisecond).await;
         assert!(first.allow_move_syntax_audit(interval));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_failed_role_read_still_consumes_its_audit_slot() {
-        let (link, _) = audit_links().await;
-        let interval = Duration::from_secs(5);
-        let millisecond = Duration::from_millis(1);
-        let read = || {
-            link.allow_move_syntax_audit(interval)
-                .then_some(Err::<(), _>("role read failed"))
-        };
-        assert_eq!(read(), Some(Err("role read failed")));
-        assert_eq!(read(), None);
-        tokio::time::advance(interval - millisecond).await;
-        assert_eq!(read(), None);
-        tokio::time::advance(millisecond).await;
-        assert_eq!(read(), Some(Err("role read failed")));
     }
 }

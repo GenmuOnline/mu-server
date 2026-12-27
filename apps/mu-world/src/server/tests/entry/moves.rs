@@ -609,8 +609,11 @@ async fn send_unusable_chat(client: &mut Wire) -> Result<(), protocol::PacketErr
 }
 
 pub(super) async fn expect_notice(client: &mut Wire, text: &str) -> TestResult<()> {
-    let packet = receive(client).await;
-    let notice = Notice::read(&packet, TextEncoding::Ascii)?
+    check_notice(&receive(client).await, text)
+}
+
+pub(super) fn check_notice(packet: &Packet, text: &str) -> TestResult<()> {
+    let notice = Notice::read(packet, TextEncoding::Ascii)?
         .ok_or_else(|| format!("expected notice {text:?}, received {packet:?}"))?;
     assert_eq!(notice.text, text);
     Ok(())
