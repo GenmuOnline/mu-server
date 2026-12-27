@@ -688,6 +688,23 @@ async fn a_hidden_staff_move_target_is_absent_at_lookup_and_commit(pool: PgPool)
 }
 
 #[sqlx::test]
+async fn a_staff_move_to_a_disconnected_target_answers_as_if_it_had_hidden(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, mut target, _) = enter_staff_pair(&pool, address).await?;
+    let (paused, resume) = simulation.handle.pause_next_relocation();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+    return_to_selection(&mut target).await?;
+    resume.send(()).map_err(|()| "relocation stopped while paused")?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
 async fn ordinary_map_travel_does_not_reveal_hidden_staff(pool: PgPool) -> TestResult<()> {
     hidden_travel(&pool, "/move noria").await
 }
