@@ -237,6 +237,20 @@ fn measurement_limits() -> game::MonsterLimits {
     }
 }
 
+fn measure_engagement() -> game::engagement::EngagementRules {
+    game::engagement::EngagementRules {
+        noticed_turns: std::num::NonZeroU8::MIN,
+        hit_turns: std::num::NonZeroU8::MIN,
+        blocked_turns: std::num::NonZeroU8::MIN,
+        flee_turns: std::num::NonZeroU8::MIN,
+        interrupted_turns: std::num::NonZeroU8::MIN,
+        rest_one_in: std::num::NonZeroU32::MIN,
+        summon_neighbor_one_in: std::num::NonZeroU32::MIN,
+        interrupt_min_damage: std::num::NonZeroU32::MIN,
+        interrupt_one_in: std::num::NonZeroU32::MIN,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::new_folder;
@@ -256,19 +270,5 @@ mod tests {
             "kept"
         );
         std::fs::remove_dir_all(&left).expect("clean up");
-    }
-}
-
-fn measure_engagement() -> game::engagement::EngagementRules {
-    game::engagement::EngagementRules {
-        noticed_turns: std::num::NonZeroU8::MIN,
-        hit_turns: std::num::NonZeroU8::MIN,
-        blocked_turns: std::num::NonZeroU8::MIN,
-        flee_turns: std::num::NonZeroU8::MIN,
-        interrupted_turns: std::num::NonZeroU8::MIN,
-        rest_one_in: std::num::NonZeroU32::MIN,
-        summon_neighbor_one_in: std::num::NonZeroU32::MIN,
-        interrupt_min_damage: std::num::NonZeroU32::MIN,
-        interrupt_one_in: std::num::NonZeroU32::MIN,
     }
 }
