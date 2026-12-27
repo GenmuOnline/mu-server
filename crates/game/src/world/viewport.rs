@@ -61,10 +61,36 @@ impl World {
         else {
             return false;
         };
-        if map.set_hidden(player, hidden, facts) && hidden {
-            self.release_hunters(player);
+        if map.set_hidden(player, hidden, facts) {
+            if hidden {
+                self.release_hunters(player);
+            }
+            self.reshow_summon(player, facts);
         }
         true
+    }
+
+    fn reshow_summon(&self, owner: PlayerId, facts: &mut Vec<Fact>) {
+        let Some(summon) = self.summon_of(owner).and_then(|id| self.monsters.get(id)) else {
+            return;
+        };
+        let map = &self.maps[&summon.map];
+        let Some(sighting) = map.monsters.get(&summon.index).copied() else {
+            return;
+        };
+        for to in map.monster_watchers(summon.index).into_iter().filter(|&to| to != owner) {
+            facts.push(Fact::MonstersDisappeared {
+                to,
+                keys: vec![summon.index],
+            });
+            facts.push(Fact::MonstersAppeared {
+                to,
+                monsters: vec![MonsterSighting {
+                    newborn: false,
+                    ..sighting
+                }],
+            });
+        }
     }
 
     /// Whether the player's appearance carries the staff mark.
@@ -198,6 +224,9 @@ impl Map {
             return false;
         }
         let at = player.cell;
+        if player.connected {
+            self.change_monster_watches(id, !hidden);
+        }
         if hidden {
             for to in self.player_observers(id, at) {
                 self.release_slot(to, Subject::Player(id));
@@ -302,7 +331,7 @@ impl Map {
             return false;
         }
         if let Subject::Monster(key) = object
-            && self.players[to].connected
+            && self.players[to].watches_monsters()
         {
             self.watch(key);
         }
@@ -352,7 +381,13 @@ impl Map {
             player.held_swing = None;
             player.held = None;
         }
-        let monsters: Vec<u16> = player
+        if !player.is_hidden() {
+            self.change_monster_watches(id, connected);
+        }
+    }
+
+    fn change_monster_watches(&mut self, id: PlayerId, watching: bool) {
+        let monsters: Vec<u16> = self.players[id]
             .view
             .entries()
             .filter_map(|subject| match subject {
@@ -361,7 +396,7 @@ impl Map {
             })
             .collect();
         for key in monsters {
-            if connected {
+            if watching {
                 self.watch(key);
             } else {
                 self.unwatch(key);
@@ -452,7 +487,7 @@ impl Map {
     /// Takes the object out of one view without telling its screen.
     pub(super) fn release_slot(&mut self, to: PlayerId, object: Subject) {
         self.players[to].view.remove(object);
-        self.forget(to, object, self.players[to].connected);
+        self.forget(to, object, self.players[to].watches_monsters());
     }
 
     fn admit_candidates(&mut self, to: PlayerId) -> Changes {

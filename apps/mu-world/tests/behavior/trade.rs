@@ -961,3 +961,67 @@ async fn cancelling_a_trade_restores_the_inventory_as_worn_by_then(pool: PgPool)
     let ring = restored.as_bytes()[6..].chunks_exact(8).find(|entry| entry[0] == 10);
     assert_eq!(ring.expect("the ring is listed")[3], worn);
 }
+
+#[sqlx::test]
+async fn hiding_cancels_an_open_trade(pool: PgPool) {
+    use crate::login::start;
+    use crate::world::{Player, seed};
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", [178, 117]).await;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE characters SET zen = 100")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "hide-cancels-trade", "", crate::support::delay_resources).await;
+    let mut first = Player::login(&running, "Player", false).await;
+    first.enter("Knight", OPEN_CELL).await;
+    let mut second = Player::login(&running, "Second", false).await;
+    second.enter("Watcher", [178, 117]).await;
+    assert_eq!(first.client.receive().await.code(), 0x12);
+    assert_eq!(second.client.receive().await.code(), 0x12);
+    first
+        .client
+        .send(Packet::encrypted_short(0x36, &second.key).unwrap())
+        .await;
+    assert_eq!(second.client.receive().await.code(), 0x36);
+    second.client.send(Packet::short(0x37, &[1]).unwrap()).await;
+    assert_eq!(first.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+    assert_eq!(second.client.receive().await.as_bytes()[2..4], [0x37, 1]);
+
+    first.client.send(Packet::short(0x3a, &[0, 10, 0, 0, 0]).unwrap()).await;
+    assert_eq!(first.client.receive().await.code(), 0x22);
+    assert_eq!(first.client.receive().await.code(), 0x3a);
+    assert_eq!(second.client.receive().await.code(), 0x3b);
+
+    first
+        .client
+        .send(Packet::short(0, b"Knight\0\0\0\0/hide\0").unwrap())
+        .await;
+    for player in [&mut first, &mut second] {
+        assert_eq!(player.client.receive().await.as_bytes(), [0xc4, 0, 6, 0xf3, 0x10, 0]);
+        assert_eq!(
+            player.client.receive().await.as_bytes(),
+            [0xc3, 9, 0x22, 0xfe, 0, 0, 0, 100, 0]
+        );
+        assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 4, 0x3d, 0]);
+    }
+    second
+        .client
+        .send(Packet::short(0x3a, &[0, 20, 0, 0, 0]).unwrap())
+        .await;
+    for player in [&mut first, &mut second] {
+        player
+            .client
+            .expect_none_of(&[0x22, 0x39, 0x3a, 0x3b, 0x3d], std::time::Duration::from_millis(200))
+            .await;
+    }
+    let balances: Vec<i64> = sqlx::query_scalar("SELECT zen FROM characters ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(balances, [100, 100]);
+}

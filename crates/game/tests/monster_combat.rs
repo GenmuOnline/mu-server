@@ -934,4 +934,28 @@ fn a_hit_landed_while_hidden_does_not_provoke_after_unhiding() {
     assert_eq!(arena.monster(player).2, DEN);
 }
 
+#[test]
+fn a_hidden_view_does_not_wake_a_monster_even_during_grace() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", Cell { x: 108, y: 100 });
+    assert!(arena.world.set_hidden(player, true, &mut Vec::new()));
+    arena.dice = Quiet::script([(2, 1), (7, 6), (7, 3)]);
+
+    assert!(arena.pulse().is_empty());
+    assert_eq!(arena.dice.0.len(), 3);
+    arena.world.set_connected(player, false);
+    assert!(arena.pulse().is_empty());
+    assert_eq!(arena.dice.0.len(), 3);
+
+    arena.world.set_connected(player, true);
+    assert!(arena.world.set_hidden(player, false, &mut Vec::new()));
+    assert!(
+        arena
+            .pulse()
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { .. }))
+    );
+    assert!(arena.dice.0.is_empty());
+}
+
 mod hit_rules;

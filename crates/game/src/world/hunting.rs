@@ -484,7 +484,7 @@ impl Map {
     pub(super) fn held_views(&self) -> impl Iterator<Item = u16> + '_ {
         self.players
             .values()
-            .filter(|player| !player.connected)
+            .filter(|player| !player.connected && !player.is_hidden())
             .flat_map(|player| player.view.entries())
             .filter_map(|subject| match subject {
                 Subject::Monster(key) => Some(key),

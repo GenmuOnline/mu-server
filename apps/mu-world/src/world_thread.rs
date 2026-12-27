@@ -1373,6 +1373,12 @@ impl Simulation {
         if self.active_connection(actor).is_none() {
             return false;
         }
+        if hidden {
+            if self.trades.participants(actor.player).is_some() && !self.cancel_trade(actor.player) {
+                return false;
+            }
+            self.cancel_party_invitation(actor.player);
+        }
         let mut facts = Vec::new();
         let present = self.world.set_hidden(actor.player, hidden, &mut facts);
         self.send_facts(facts, None);

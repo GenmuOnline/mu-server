@@ -699,6 +699,10 @@ enum Visibility {
 }
 
 impl Player {
+    fn watches_monsters(&self) -> bool {
+        self.connected && !self.is_hidden()
+    }
+
     fn is_hidden(&self) -> bool {
         self.visibility == Visibility::Hidden
     }
@@ -771,7 +775,8 @@ impl Map {
             self.due.remove(&(due, id));
         }
         self.grid.remove(player.cell, id);
-        self.release_view(id, std::mem::take(&mut player.view), player.connected);
+        let watched_monsters = player.watches_monsters();
+        self.release_view(id, std::mem::take(&mut player.view), watched_monsters);
         for observer in self.nearby_players(id, player.cell) {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;

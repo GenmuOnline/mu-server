@@ -318,3 +318,16 @@ async fn a_disbanded_party_hears_no_more_of_anyone() {
     assert!(anna.life_packets().await.is_empty());
     assert!(bruno.life_packets().await.is_empty());
 }
+
+#[tokio::test]
+async fn a_hidden_members_life_changes_only_on_its_own_screen() {
+    let (mut stage, mut anna, mut bruno) = pair().await;
+    assert!(stage.sim.world.set_hidden(bruno.player, true, &mut Vec::new()));
+    let slots = stage.sim.party_slots(bruno.player).expect("party");
+    for (life, tenths) in [(55.0, 5), (22.0, 2)] {
+        set_life(&mut stage.sim, &bruno, life, 110.0);
+        stage.sim.party_life(slots);
+        assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x10])]);
+        assert_eq!(bruno.life_packets().await, [life_of(&[0x0a, 0x10 | tenths])]);
+    }
+}

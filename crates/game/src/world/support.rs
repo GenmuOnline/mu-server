@@ -88,6 +88,9 @@ pub enum Aid {
 /// Why a support cast did nothing, so that nothing is spent.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
 pub enum SupportRefusal {
+    /// A hidden caster cannot send a support animation to another player.
+    #[error("the caster is hidden")]
+    HiddenCaster,
     /// The caster is dead or gone.
     #[error("the caster cannot act")]
     CasterDead,
@@ -281,6 +284,9 @@ impl World {
             .ok_or(SupportRefusal::CasterDead)?;
         if !casting.connected {
             return Err(SupportRefusal::CasterDisconnected);
+        }
+        if caster != receiver && casting.is_hidden() {
+            return Err(SupportRefusal::HiddenCaster);
         }
         if caster != receiver && !casting.view.contains(Subject::Player(receiver)) {
             return Err(SupportRefusal::OutOfView);
