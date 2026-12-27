@@ -109,6 +109,7 @@ async fn repack(pool: &PgPool) -> content::Generation {
 #[sqlx::test]
 async fn the_first_nine_published_areas_each_allow_fifteen_monsters_on_the_same_cell(pool: PgPool) {
     let generation = repack(&pool).await;
+    let monster_limits = generation.game_rules().monster_limits;
     let hits = generation.game_rules().combat;
     let mut world = game::World::new(generation.maps, hits);
     assert!(world.set_npcs(generation.npcs));
@@ -116,7 +117,7 @@ async fn the_first_nine_published_areas_each_allow_fifteen_monsters_on_the_same_
     let mut dice = LowerBounds { wide_attempts: 0 };
     assert!(
         world
-            .set_monsters(&generation.monsters, areas, &mut dice)
+            .set_monsters(&generation.monsters, areas, &mut dice, monster_limits)
             .unwrap()
             .is_empty()
     );
@@ -151,12 +152,18 @@ async fn the_first_nine_published_areas_each_allow_fifteen_monsters_on_the_same_
 #[sqlx::test]
 async fn the_first_hound_fails_on_the_wall_and_leaves_its_number_unused(pool: PgPool) {
     let generation = repack(&pool).await;
+    let monster_limits = generation.game_rules().monster_limits;
     let hits = generation.game_rules().combat;
     let mut world = game::World::new(generation.maps, hits);
     assert!(world.set_npcs(generation.npcs));
     let mut dice = LowerBounds { wide_attempts: 0 };
     let omitted = world
-        .set_monsters(&generation.monsters, &generation.spawns[..17], &mut dice)
+        .set_monsters(
+            &generation.monsters,
+            &generation.spawns[..17],
+            &mut dice,
+            monster_limits,
+        )
         .unwrap();
     assert_eq!(omitted, [game::OmittedBirth { row: 16, ordinal: 1 }]);
     assert_eq!(dice.wide_attempts, 100 + 44 + 45);

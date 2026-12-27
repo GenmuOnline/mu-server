@@ -1,5 +1,7 @@
 //! The pulses and route limit a world's monsters wander with.
 
+#[path = "support/copy.rs"]
+mod copy;
 mod support;
 
 use std::num::{NonZeroU8, NonZeroU16};
@@ -8,7 +10,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::{HitRules, LifecycleRules, MonsterRules, SummonRules};
+use game::{HitRules, LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -27,6 +29,30 @@ fn rejection(settings: &str) -> io::Result<String> {
         panic!("the settings should be rejected: {settings}");
     };
     Ok(error.to_string())
+}
+
+#[test]
+fn a_world_can_limit_birth_attempts_and_pending_monster_messages() -> io::Result<()> {
+    let defaults = MonsterLimits {
+        birth_attempts: NonZeroU16::MIN.saturating_add(99),
+        pending_messages: NonZeroU8::MIN.saturating_add(9),
+    };
+    assert_eq!(load_with("")?.expect("defaults").game_rules().monster_limits, defaults);
+
+    let changed = load_with("[monsters]\nbirth_attempts = 2\npending_messages = 3\n")?
+        .expect("a world may choose its birth and monster message limits");
+    assert_eq!(
+        changed.game_rules().monster_limits,
+        MonsterLimits {
+            birth_attempts: NonZeroU16::MIN.saturating_add(1),
+            pending_messages: NonZeroU8::MIN.saturating_add(2),
+        }
+    );
+    for key in ["birth_attempts", "pending_messages"] {
+        let error = rejection(&format!("[monsters]\n{key} = 0\n"))?;
+        assert!(error.contains("world.toml:2: ") && error.contains(key), "{error}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -275,5 +301,37 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
 
         assert!(error.contains("world.toml:2: "), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_declared_monsters_table_names_each_missing_limit_at_its_source() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let path = ["generation.toml", "profiles/repack-1.02i.toml"]
+        .into_iter()
+        .map(|file| directory.path().join(file))
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("birth_attempts = ")))
+        .expect("the shipped content declares the limits");
+    let original = fs::read_to_string(&path)?;
+    let line = original
+        .lines()
+        .position(|line| line == "[monsters]")
+        .expect("monsters table")
+        + 1;
+    let file = path.file_name().expect("file name").to_string_lossy();
+    let mut failures = Vec::new();
+    for key in ["birth_attempts", "pending_messages"] {
+        let declaration = original.lines().find(|line| line.starts_with(key)).expect("limit");
+        fs::write(&path, original.replacen(declaration, "", 1))?;
+        let result = load_for_world(directory.path(), "repack-1.02i", None, None);
+        let expected = format!("{file}:{line}: missing rule monsters.{key}");
+        match result {
+            Ok(_) => failures.push(format!("loaded a generation without monsters.{key}")),
+            Err(error) if !error.to_string().contains(&expected) => failures.push(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
     Ok(())
 }

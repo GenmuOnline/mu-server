@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod monster_limits;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -316,7 +318,7 @@ impl Field {
             BTreeMap::from([(MAP, rules(cells)), (OTHER_MAP, rules(Box::new([0; 65_536])))]),
             hit_rules::REPACK,
         );
-        let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max);
+        let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max, monster_limits::monster_limits());
         assert_eq!(omitted, Ok(Vec::new()));
         let arrival = Arrival {
             name: "Caster".into(),

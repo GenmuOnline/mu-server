@@ -170,7 +170,7 @@ impl Presence {
             // The write will be refused; the debt stays for whichever token now plays this stay.
             return Ok(true);
         }
-        if !checkpoint.exit.overdue(crate::presence::death::RESEND_WINDOW) {
+        if !checkpoint.exit.overdue(self.0.limits.receipt_resend) {
             return Err(StorageError::Unavailable("a death charge is not confirmed".into()));
         }
         // Writing now would keep the lost experience while the Zen is still owed.

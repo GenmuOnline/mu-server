@@ -513,6 +513,8 @@ fn safe_zones_have_a_shorter_grace() {
         ping_wait: Duration::from_secs(3),
         world_stale_after: Duration::from_secs(120),
         reconnect_grace: Duration::from_secs(60),
+        receipt_retention_floor: Duration::from_secs(86_400),
+        receipt_resend: Duration::from_secs(43_200),
         safe_zone_grace: Duration::from_secs(10),
         database_connections: std::num::NonZeroU32::MIN,
         database_timeout: Duration::from_secs(5),

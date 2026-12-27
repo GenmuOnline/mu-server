@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod monster_limits;
+
 use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::time::Duration;
@@ -260,7 +262,10 @@ impl Arena {
                 respawn: None,
             })
             .collect();
-        assert_eq!(world.set_monsters(&kinds, &spawns, &mut Lowest), Ok(Vec::new()));
+        assert_eq!(
+            world.set_monsters(&kinds, &spawns, &mut Lowest, monster_limits::monster_limits()),
+            Ok(Vec::new())
+        );
         world.set_monster_rules(rules());
         let mut facts = Vec::new();
         let elf = enter(&mut world, "Elf", MAP, HOME, &mut facts);

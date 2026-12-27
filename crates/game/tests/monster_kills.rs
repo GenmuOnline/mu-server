@@ -1,5 +1,7 @@
 //! Deaths and reappearance of monsters as observed by players and the caller.
 
+mod monster_limits;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -146,7 +148,7 @@ fn enter(world: &mut World, at: Cell) -> (PlayerId, Vec<Fact>) {
 
 fn install(world: &mut World, life: u32, spawns: &[Spawn], dice: &mut dyn Dice) {
     let kinds = [kind("bull_fighter", 0, life)];
-    let Ok(omitted) = world.set_monsters(&kinds, spawns, dice) else {
+    let Ok(omitted) = world.set_monsters(&kinds, spawns, dice, monster_limits::monster_limits()) else {
         panic!("invalid spawns {spawns:?}");
     };
     assert!(omitted.is_empty());
@@ -285,7 +287,12 @@ fn a_death_records_the_level_of_its_species() {
         monster: "spider".into(),
         ..point(cell(101, 101))
     };
-    let Ok(_) = world.set_monsters(&kinds, &[point(HOME), spider], &mut quiet()) else {
+    let Ok(_) = world.set_monsters(
+        &kinds,
+        &[point(HOME), spider],
+        &mut quiet(),
+        monster_limits::monster_limits(),
+    ) else {
         panic!("invalid spawns");
     };
     let (player, _) = enter(&mut world, cell(102, 100));

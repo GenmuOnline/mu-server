@@ -20,7 +20,7 @@ use std::time::Duration;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
 use game::{DeathRules, ProgressionRules};
-use game::{LifecycleRules, MonsterRules, SummonRules};
+use game::{LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
@@ -62,6 +62,8 @@ pub struct GameRules {
     pub loot: LootRules,
     /// How often monsters think and walk, and how far a route reaches.
     pub monsters: MonsterRules,
+    /// Bounds on births and delayed messages.
+    pub monster_limits: MonsterLimits,
     /// When dead monsters return and which attackers still count.
     pub monster_lifecycle: LifecycleRules,
     /// How lucky hits and Excellent damage are resolved.
@@ -135,7 +137,7 @@ struct Profile {
     loot: Option<Table<LootLayer>>,
     death: Option<Table<DeathLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
-    monsters: Option<Table<MonsterLayer>>,
+    monsters: Option<Spanned<Table<MonsterLayer>>>,
     combat: Option<Spanned<Table<CombatLayer>>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
@@ -148,6 +150,8 @@ struct Profile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MonsterLayer {
+    birth_attempts: Option<NonZeroU16>,
+    pending_messages: Option<NonZeroU8>,
     decision_milliseconds: Option<NonZeroU32>,
     chase_milliseconds: Option<NonZeroU32>,
     blocked_milliseconds: Option<NonZeroU32>,
@@ -251,6 +255,9 @@ pub(super) struct GameRuleLayers {
 
 #[derive(Default)]
 struct MonsterDraft {
+    declaration: Option<(PathBuf, usize)>,
+    birth_attempts: Option<NonZeroU16>,
+    pending_messages: Option<NonZeroU8>,
     decision: Option<NonZeroU32>,
     chase: Option<NonZeroU32>,
     blocked: Option<NonZeroU32>,
@@ -275,7 +282,19 @@ struct MonsterDraft {
 }
 
 impl MonsterDraft {
-    fn resolve(self, profile: &Source) -> Result<(MonsterRules, LifecycleRules), ContentError> {
+    fn limits(&self, profile: &Source) -> Result<MonsterLimits, ContentError> {
+        let (path, line) = self
+            .declaration
+            .as_ref()
+            .map_or((profile.path.as_path(), 1), |(path, line)| (path.as_path(), *line));
+        let missing = |key| ContentError::new(path, line, format!("missing rule monsters.{key}"));
+        Ok(MonsterLimits {
+            birth_attempts: self.birth_attempts.ok_or_else(|| missing("birth_attempts"))?,
+            pending_messages: self.pending_messages.ok_or_else(|| missing("pending_messages"))?,
+        })
+    }
+
+    fn resolve(&self, profile: &Source) -> Result<(MonsterRules, LifecycleRules), ContentError> {
         let absent = |field| missing(profile, field);
         let period = |value: Option<NonZeroU32>, field| {
             let milliseconds = value.ok_or_else(|| missing(profile, field))?;
@@ -374,12 +393,21 @@ impl GameRuleLayers {
     pub(super) fn apply_monsters(
         &mut self,
         source: &Source,
-        layer: Option<Table<MonsterLayer>>,
+        layer: Option<Spanned<Table<MonsterLayer>>>,
     ) -> Result<(), ContentError> {
-        let Some(Table(layer)) = layer else {
+        let Some(layer) = layer else {
             return Ok(());
         };
         let draft = &mut self.monsters;
+        draft.declaration.get_or_insert_with(|| {
+            (
+                source.path.clone(),
+                crate::line_at(source.text.as_bytes(), layer.span().start),
+            )
+        });
+        let Table(layer) = layer.into_inner();
+        draft.birth_attempts = layer.birth_attempts.or(draft.birth_attempts);
+        draft.pending_messages = layer.pending_messages.or(draft.pending_messages);
         draft.decision = layer.decision_milliseconds.or(draft.decision);
         draft.chase = layer.chase_milliseconds.or(draft.chase);
         draft.blocked = layer.blocked_milliseconds.or(draft.blocked);
@@ -504,10 +532,12 @@ impl GameRuleLayers {
         };
         let loot = self.loot.resolve(profile, catalog)?;
         let (monsters, monster_lifecycle) = self.monsters.resolve(profile)?;
+        let monster_limits = self.monsters.limits(profile)?;
         Ok(GameRules {
             rewards,
             loot,
             monsters,
+            monster_limits,
             monster_lifecycle,
             combat: self.combat.resolve(generation)?,
             attack_speed: self.attack_speed.resolve(profile)?,

@@ -18,6 +18,8 @@ priority_seconds = 0
 lifetime_seconds = 30
 
 [monsters]
+birth_attempts = 100 # F128. Area births and respawns.
+pending_messages = 10 # F115. Delayed messages held by one monster.
 decision_milliseconds = 500
 path_step_milliseconds = 300
 path_nodes = 14

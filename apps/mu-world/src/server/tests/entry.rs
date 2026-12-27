@@ -14,9 +14,9 @@ use crate::simulation::Simulation;
 use crate::world_thread::WorldHandle;
 
 #[path = "../../../tests/shared/credentials.rs"]
-mod credentials;
+pub(crate) mod credentials;
 #[path = "../../../tests/shared/wire.rs"]
-mod wire;
+pub(crate) mod wire;
 
 mod admission;
 mod creation;
@@ -28,7 +28,7 @@ mod loot;
 mod moves;
 mod periodic;
 mod reconcile;
-mod reentry;
+pub(crate) mod reentry;
 mod scrolls;
 mod staff;
 mod stat_points;
@@ -613,21 +613,21 @@ async fn pause_count_update(world: &WorldHandle) -> std::sync::mpsc::Sender<()> 
     resume
 }
 
-async fn send(client: &mut wire::Wire, request: Packet) {
+pub(crate) async fn send(client: &mut wire::Wire, request: Packet) {
     let packet = client
         .encode(request)
         .unwrap_or_else(|e| panic!("encoding the request failed: {e}"));
     assert!(client.write(packet.as_bytes()).await.is_ok());
 }
 
-async fn receive(client: &mut wire::Wire) -> Packet {
+pub(crate) async fn receive(client: &mut wire::Wire) -> Packet {
     match timeout(WAIT, client.next()).await {
         Ok(Ok(Some(packet))) => packet,
         response => panic!("expected a world packet, got {response:?}"),
     }
 }
 
-async fn login(address: SocketAddr, name: &str, result: u8) -> wire::Wire {
+pub(crate) async fn login(address: SocketAddr, name: &str, result: u8) -> wire::Wire {
     let mut client = wire::Wire::connect(address, true, None)
         .await
         .unwrap_or_else(|e| panic!("connection failed: {e}"));

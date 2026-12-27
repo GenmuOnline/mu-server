@@ -2,14 +2,16 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod monster_limits;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::{
     Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
-    Direction, Fact, Hit, HitRules, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path,
-    PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
+    Direction, Fact, Hit, HitRules, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterLimits, MonsterRules,
+    Pace, Path, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
     TeleportOrder, Terrain, Victim, World,
 };
 
@@ -123,6 +125,16 @@ impl Arena {
     }
 
     fn on_map(number: MapNumber, cells: &[(u8, u8, u8)], kind: MonsterKind, view_cells: u8) -> Self {
+        Self::with_limits(number, cells, kind, view_cells, monster_limits::monster_limits())
+    }
+
+    fn with_limits(
+        number: MapNumber,
+        cells: &[(u8, u8, u8)],
+        kind: MonsterKind,
+        view_cells: u8,
+        limits: MonsterLimits,
+    ) -> Self {
         let mut terrain: Box<[u8; 65_536]> = Box::new([0; 65_536]);
         for &(x, y, attribute) in cells {
             terrain[usize::from(y) * 256 + usize::from(x)] = attribute;
@@ -148,7 +160,7 @@ impl Arena {
         };
         let mut world = World::new(BTreeMap::from([(number, map)]), hit_rules::REPACK);
         assert_eq!(
-            world.set_monsters(&[kind], &[spawn], &mut Quiet::default()),
+            world.set_monsters(&[kind], &[spawn], &mut Quiet::default(), limits),
             Ok(Vec::new())
         );
         world.set_monster_rules(rules());
@@ -707,10 +719,14 @@ fn a_provoking_hit_interrupts_the_first_attack() {
 }
 
 #[test]
-fn an_interruption_needs_one_of_the_ten_places_its_hit_also_uses() {
+fn an_interruption_needs_one_of_the_same_queue_places_its_hit_uses() {
     // Seven damage deals one point past the defense of 6, too little to provoke.
-    for (earlier, first_strike) in [(8, 2_500), (9, 1_000)] {
-        let mut arena = Arena::new(&[]);
+    for (limit, earlier, first_strike) in [(10, 8, 2_500), (10, 9, 1_000), (3, 1, 2_500), (3, 2, 1_000)] {
+        let limits = MonsterLimits {
+            pending_messages: NonZeroU8::MIN.saturating_add(limit - 1),
+            ..monster_limits::monster_limits()
+        };
+        let mut arena = Arena::with_limits(MAP, &[], bull_fighter(), 15, limits);
         let player = arena.enter("Alice", BESIDE);
         arena.pulse();
         for _ in 0..earlier {
@@ -720,7 +736,11 @@ fn an_interruption_needs_one_of_the_ten_places_its_hit_also_uses() {
 
         let strikes = arena.strikes_on(player, 3_000);
 
-        assert_eq!(strikes.first(), Some(&first_strike), "{earlier} earlier hits");
+        assert_eq!(
+            strikes.first(),
+            Some(&first_strike),
+            "{earlier} earlier hits with a queue of {limit}"
+        );
     }
 }
 
@@ -777,6 +797,27 @@ fn a_wandering_route_over_safe_ground_is_dropped_on_noticing_a_player() {
     let trail = arena.trail(player, 4_000);
 
     assert!(!trail.contains(&safe), "{trail:?}");
+}
+
+#[test]
+fn a_one_message_queue_keeps_the_reaction_and_drops_its_interruption() {
+    let limits = MonsterLimits {
+        pending_messages: NonZeroU8::MIN,
+        ..monster_limits::monster_limits()
+    };
+    let mut arena = Arena::with_limits(MAP, &[], bull_fighter(), 15, limits);
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.pulse();
+    arena.swing(player, 550, (20, 0));
+
+    let reaction = arena.pulse();
+
+    assert!(
+        reaction
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { target, .. }
+        if *target == Cell { x: 107, y: 100 }))
+    );
 }
 
 mod hit_rules;

@@ -31,6 +31,13 @@ pub(crate) fn bull_fighter() -> MonsterKind {
     }
 }
 
+pub(crate) fn monster_limits() -> game::MonsterLimits {
+    game::MonsterLimits {
+        birth_attempts: std::num::NonZeroU16::MIN.saturating_add(99),
+        pending_messages: std::num::NonZeroU8::MIN.saturating_add(9),
+    }
+}
+
 pub(crate) const HIT_RULES: game::HitRules = game::HitRules {
     lucky_hit_percent: 3,
     lucky_damage_percent: 20,

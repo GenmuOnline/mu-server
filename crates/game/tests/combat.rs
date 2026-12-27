@@ -1,5 +1,7 @@
 //! Basic attacks against monsters as the player and the observers see them.
 
+mod monster_limits;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
@@ -115,7 +117,7 @@ fn install_species(world: &mut World, number: u16, at: Cell) {
         life: None,
         respawn: None,
     };
-    let omitted = world.set_monsters(&[kind], &[spawn], &mut no_rolls());
+    let omitted = world.set_monsters(&[kind], &[spawn], &mut no_rolls(), monster_limits::monster_limits());
     assert_eq!(omitted, Ok(Vec::new()));
 }
 

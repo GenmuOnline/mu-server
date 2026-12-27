@@ -1258,8 +1258,8 @@ impl Dice for NoRolls {
     }
 }
 
-fn world_with_a_monster_at(cell: Cell) -> World {
-    let kind = MonsterKind {
+fn wandering_bull() -> MonsterKind {
+    MonsterKind {
         key: "bull_fighter".into(),
         number: 0,
         attribute: Attribute(2),
@@ -1284,7 +1284,10 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         max_item_level: 0,
         skill: 0,
         resistances: [0; 4],
-    };
+    }
+}
+
+fn world_with_a_monster_at(cell: Cell) -> World {
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -1298,7 +1301,18 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         respawn: None,
     };
     let mut world = open_world();
-    assert_eq!(world.set_monsters(&[kind], &[spawn], &mut NoRolls), Ok(Vec::new()));
+    assert_eq!(
+        world.set_monsters(
+            &[wandering_bull()],
+            &[spawn],
+            &mut NoRolls,
+            game::MonsterLimits {
+                birth_attempts: std::num::NonZeroU16::MIN.saturating_add(99),
+                pending_messages: std::num::NonZeroU8::MIN.saturating_add(9),
+            }
+        ),
+        Ok(Vec::new())
+    );
     world.set_monster_rules(MonsterRules {
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),

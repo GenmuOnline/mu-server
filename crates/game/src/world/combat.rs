@@ -261,14 +261,22 @@ impl World {
 
     /// The monster answers any hit that did not miss, and a provoking one also interrupts it.
     pub(super) fn queue_reaction(&mut self, (struck, by): (MonsterId, Quarry), provokes: bool, now: Duration) {
+        let Some(limits) = self.monster_limits else {
+            debug_assert!(
+                !self.monsters.contains_key(struck),
+                "a monster reaction requires limits"
+            );
+            return;
+        };
         let Some(delay) = self.wandering.as_ref().map(wandering::Wandering::reaction) else {
             return;
         };
         if let Some(monster) = self.monsters.get_mut(struck) {
             let due = now.saturating_add(delay);
-            monster.hunt.queue(Message::Reaction(by), due);
+            let capacity = limits.pending_messages;
+            monster.hunt.queue(Message::Reaction(by), due, capacity);
             if provokes {
-                monster.hunt.queue(Message::Interruption, due);
+                monster.hunt.queue(Message::Interruption, due, capacity);
             }
         }
     }
