@@ -745,9 +745,16 @@ async fn a_role_check_outage_preserves_hidden_state_and_warns_once_until_recover
         .execute(&pool)
         .await
         .unwrap();
-    let mut running = start(&pool, "role-check-outage", "[log]\ndirectory = 'logs'", |config| {
-        crate::support::delay_resources(config.replace("staff_role_check_seconds = 10", "staff_role_check_seconds = 1"))
-    })
+    let mut running = start(
+        &pool,
+        "role-check-outage",
+        "[log]\ndirectory = 'logs'\nlevel = 'warn'",
+        |config| {
+            crate::support::delay_resources(
+                config.replace("staff_role_check_seconds = 10", "staff_role_check_seconds = 1"),
+            )
+        },
+    )
     .await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;

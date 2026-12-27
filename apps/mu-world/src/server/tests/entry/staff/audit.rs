@@ -119,3 +119,41 @@ async fn an_unqueueable_visibility_change_audits_the_notice(pool: PgPool) -> Tes
     stop(server, simulation).await;
     Ok(())
 }
+
+#[sqlx::test]
+async fn an_expired_hide_writes_its_refusal_once(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, wire, session) = waiting_session(&pool).await?;
+    set_knight_role(&pool, Some("game_master")).await?;
+    let Resume::Resumed(player, _) = session.resume("Knight", |_, _, _, _, _| Some(Vec::new())).await else {
+        return Err("could not resume the character".into());
+    };
+    let (_, index, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("online knight")?;
+
+    let (paused, release) = simulation.handle.pause_next_visibility();
+    let capture = Capture::default();
+    let lines = capture.0.clone();
+    let hide = StaffCommand::parse("/hide").ok_or("missing staff command")?;
+    let actor = ConnectionIdentity { player, index };
+    let mut notice = Box::pin(
+        hide.execute(&simulation.handle, &session, actor)
+            .with_subscriber(capture),
+    );
+    tokio::select! {
+        reached = paused => reached?,
+        result = &mut notice => panic!("hide answered before reaching the simulation: {result}"),
+    }
+    assert_eq!(notice.await, "Could not change your visibility.");
+    release.send(())?;
+    assert_eq!(
+        *lines.lock().unwrap(),
+        [("Knight".to_owned(), "Could not change your visibility.".to_owned())]
+    );
+
+    drop((wire, session));
+    stop(server, simulation).await;
+    Ok(())
+}
