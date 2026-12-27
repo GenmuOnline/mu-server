@@ -717,14 +717,22 @@ fn only_the_ownerless_neighbor_rolls_to_draw_the_monsters_attention() {
     let kind = bull_fighter();
     let ground = terrain(&[]);
     let mut ids = SlotMap::<game::MonsterId, ()>::with_key();
-    for summoned in [false, true] {
+    let [quarry] = players();
+    for (summoned, face, previous, takes_attention) in [
+        (false, 1, None, false),
+        (true, 1, None, true),
+        (false, 0, Some(quarry), true),
+    ] {
         let rules = EngagementRules {
             summon_neighbor_one_in: NonZeroU32::new(7).unwrap(),
             ..engagement_rules::engagement_rules()
         };
         let mut mind = Mind::with_rules(rules);
         let attacker = Quarry::Monster(ids.insert(()));
-        let view = [at(attacker, 181, 127)];
+        if let Some(previous) = previous {
+            mind.take(previous);
+        }
+        let view = [at(attacker, 181, 127), at(quarry, 180, 128)];
         let around = Surroundings {
             terrain: &ground,
             in_view: &view,
@@ -736,20 +744,54 @@ fn only_the_ownerless_neighbor_rolls_to_draw_the_monsters_attention() {
             max_life: kind.life,
         };
         let mut rolls = Vec::new();
-        mind.react(&standing(&kind), &around, &blow, &mut NeighborDie(&mut rolls));
+        mind.react(
+            &standing(&kind),
+            &around,
+            &blow,
+            &mut NeighborDie {
+                rolls: &mut rolls,
+                face,
+            },
+        );
         let expected_rolls: &[u32] = if summoned { &[] } else { &[7] };
-        assert_eq!(rolls, expected_rolls);
-        assert_eq!(mind.target(), summoned.then_some(attacker));
+        assert_eq!(rolls, expected_rolls, "summoned={summoned}, face={face}");
+        assert_eq!(
+            mind.target(),
+            if takes_attention { Some(attacker) } else { previous },
+            "summoned={summoned}, face={face}"
+        );
     }
 }
 
-struct NeighborDie<'a>(&'a mut Vec<u32>);
+struct NeighborDie<'a> {
+    rolls: &'a mut Vec<u32>,
+    face: u32,
+}
 
 impl Dice for NeighborDie<'_> {
     fn roll(&mut self, sides: NonZeroU32) -> u32 {
-        self.0.push(sides.get());
-        1
+        self.rolls.push(sides.get());
+        self.face
     }
+}
+
+#[test]
+fn a_stationary_monster_hit_below_half_life_after_a_strike_stays_alert() {
+    let kind = MonsterKind {
+        attribute: Attribute(1),
+        ..bull_fighter()
+    };
+    let [quarry, attacker] = players();
+    let mut mind = noticing(&kind, quarry);
+    let hunter = standing(&kind);
+    let ground = terrain(&[]);
+    let view = [at(attacker, 181, 127), at(quarry, 180, 128)];
+    assert_eq!(turn(&mut mind, &hunter, &ground, &view).action, Action::Strike(quarry));
+
+    strike(&mut mind, &hunter, &ground, &view, (59, &[]));
+
+    assert_eq!(mind.mood(), Mood::Alert { turns: 10 });
+    assert_eq!(mind.target(), Some(quarry));
 }
 
 #[test]

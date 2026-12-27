@@ -156,6 +156,45 @@ fn a_world_can_override_monster_engagement_turns_and_odds() -> io::Result<()> {
     Ok(())
 }
 
+type EngagementValue = fn(&EngagementRules) -> u32;
+
+#[test]
+fn engagement_counters_and_odds_respect_their_nonzero_integer_ranges() -> io::Result<()> {
+    let counters: [(&str, EngagementValue); 5] = [
+        ("noticed_turns", |rules| rules.noticed_turns.get().into()),
+        ("hit_turns", |rules| rules.hit_turns.get().into()),
+        ("blocked_turns", |rules| rules.blocked_turns.get().into()),
+        ("flee_turns", |rules| rules.flee_turns.get().into()),
+        ("interrupted_turns", |rules| rules.interrupted_turns.get().into()),
+    ];
+    let odds_and_damage: [(&str, EngagementValue); 4] = [
+        ("rest_one_in", |rules| rules.rest_one_in.get()),
+        ("summon_neighbor_one_in", |rules| rules.summon_neighbor_one_in.get()),
+        ("interrupt_min_damage", |rules| rules.interrupt_min_damage.get()),
+        ("interrupt_one_in", |rules| rules.interrupt_one_in.get()),
+    ];
+    for ((key, read), max) in counters
+        .into_iter()
+        .map(|field| (field, u32::from(u8::MAX)))
+        .chain(odds_and_damage.into_iter().map(|field| (field, u32::MAX)))
+    {
+        for value in [0, 1, 256, u32::MAX] {
+            let settings = format!("[monsters.engagement]\n{key} = {value}\n");
+            if (1..=max).contains(&value) {
+                let generation = load_with(&settings)?.unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
+                assert_eq!(read(&generation.game_rules().monster_engagement), value, "{key}");
+            } else {
+                let error = rejection(&settings)?;
+                assert!(
+                    error.contains("world.toml:2: ") && error.contains(key),
+                    "{key} = {value}: {error}"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn the_repack_profile_wanders_at_the_original_pace() {
     let generation = load_for_world(&season_one(), "repack-1.02i", None, None)
@@ -422,5 +461,27 @@ fn a_declared_engagement_table_requires_every_key_across_the_layers() -> io::Res
         }
     }
     assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}
+
+#[test]
+fn a_missing_engagement_key_is_reported_at_the_latest_table_declaration() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let declaration = directory.path().join("generation.toml");
+    let original = fs::read_to_string(&declaration)?;
+    let key_line = original
+        .lines()
+        .find(|line| line.starts_with("blocked_turns ="))
+        .expect("blocked turns in the generation");
+    fs::write(&declaration, original.replacen(key_line, "", 1))?;
+    let world = directory.path().join("world.toml");
+    fs::write(&world, "# Local settings\n\n[monsters.engagement]\nrest_one_in = 7\n")?;
+
+    let Err(error) = load_for_world(directory.path(), "repack-1.02i", Some(&world), None) else {
+        panic!("a world overlay cannot replace a missing rule with an unrelated one");
+    };
+    let expected = "world.toml:3: missing rule monsters.engagement.blocked_turns";
+    assert!(error.to_string().ends_with(expected), "{error}");
     Ok(())
 }

@@ -1220,6 +1220,46 @@ fn monsters_notice_and_attack_a_summon_that_has_not_struck() {
     assert!(!struck_the_elf);
 }
 
+#[test]
+fn a_wild_monster_strikes_back_at_an_adjacent_summon_without_rolling_for_attention() {
+    let mut kinds = blind_species();
+    let wild = kinds.iter_mut().find(|kind| kind.number == 0).expect("wild species");
+    wild.view_range = 0;
+    wild.move_range = 0;
+    let den = Den {
+        at: cell(99, 102),
+        count: 1,
+    };
+    let mut arena = Arena::new(&[], &[den], kinds);
+    let summon = arena.call();
+    assert_eq!(arena.seen(summon).expect("summon in view").cell, cell(99, 101));
+    let wild = arena.wild();
+    let target = arena.world.monster_at(arena.elf, wild.index).expect("wild opponent");
+    arena.facts.clear();
+
+    let mut rest = GoblinRolls(vec![(2, 1)]);
+    arena.world.advance(millis(500), &mut rest, &mut arena.facts);
+    assert!(rest.0.is_empty());
+    assert!(arena.life_reports().is_empty());
+
+    let mut attack = GoblinRolls(vec![(26, 1), (1, 0), (100, 0)]);
+    let hit = arena
+        .world
+        .summon_strike(blow(summon, target, millis(500)), &mut attack, &mut arena.facts);
+    assert!(matches!(hit, Some(Hit::Damaged { amount: 10, .. })));
+    assert!(attack.0.is_empty());
+    arena
+        .world
+        .advance(millis(600), &mut GoblinRolls(Vec::new()), &mut arena.facts);
+    assert!(arena.life_reports().is_empty());
+
+    let mut retaliation = GoblinRolls(vec![(26, 1), (1, 0), (100, 0)]);
+    arena.world.advance(millis(1000), &mut retaliation, &mut arena.facts);
+
+    assert!(retaliation.0.is_empty());
+    assert_eq!(arena.life_reports(), [66]);
+}
+
 /// One wild monster right below the summon.
 fn beside_the_summon(marks: &[(Cell, u8)]) -> Arena {
     let den = Den {
