@@ -12,6 +12,7 @@ fn reads_the_generation() {
     assert_eq!(generation.protocol, "custom-1.02.09");
     assert_eq!(generation.walk_receive_interval, std::time::Duration::from_millis(100));
     assert_eq!(generation.characters.per_account, 5);
+    assert_eq!(generation.characters.unrendered_name_parts, ["webzen"]);
     assert_eq!(generation.characters.name_pattern, "^[A-Za-z0-9]{3,10}$");
 }
 

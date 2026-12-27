@@ -552,9 +552,28 @@ async fn a_name_already_taken_or_outside_the_pattern_is_refused(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_name_the_client_would_discard_is_refused_by_default(pool: PgPool) {
+    account(&pool, "Player").await;
+    let generation = Generation::with_two_letter_names("default-name-parts");
+    let running = start(&pool, "default-name-parts", "", |config| generation.apply(config)).await;
+    let mut client = signed_in(&running).await;
+    for name in ["Webzen", "webzen1", "AwEbZeNz"] {
+        create(&mut client, name.as_bytes(), 0, 0).await;
+    }
+    create(&mut client, b"GM", 0, 1).await;
+    let reply = list(&mut client).await;
+    assert_eq!(reply.as_bytes()[6], 1);
+    expect_record(&reply.as_bytes()[7..], 0, b"GM", 1, (0, EMPTY_EQUIPMENT));
+}
+
+#[sqlx::test]
 async fn webzen_and_gm_are_common_names(pool: PgPool) {
     account(&pool, "Player").await;
-    let generation = Generation::with_two_letter_names();
+    let generation = Generation::with_two_letter_names("empty-name-parts");
+    generation.write(
+        "content/characters.toml",
+        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{2,10}$'\nunrendered_name_parts = []\n",
+    );
     let running = start(&pool, "ordinary-names", "", |config| generation.apply(config)).await;
     let mut client = signed_in(&running).await;
     for name in ["Webzen", "webzen1", "GM"] {
@@ -571,6 +590,38 @@ async fn webzen_and_gm_are_common_names(pool: PgPool) {
             (0, EMPTY_EQUIPMENT),
         );
     }
+    let roles = sqlx::query_scalar::<_, Option<String>>("SELECT staff_role FROM characters")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(roles, [None, None, None]);
+}
+
+#[sqlx::test]
+async fn configured_name_parts_replace_the_bundled_list_and_are_literal(pool: PgPool) {
+    account(&pool, "Player").await;
+    let generation = Generation::copy("replacement-name-parts");
+    generation.write(
+        "content/characters.toml",
+        "per_account = 5\nname_pattern = '^[A-Za-z0-9.]{3,10}$'\nunrendered_name_parts = ['a.b', 'mask']\n",
+    );
+    let running = start(&pool, "replacement-name-parts", "", |config| generation.apply(config)).await;
+    let mut client = signed_in(&running).await;
+    for name in ["XA.BZ", "gMaSkd"] {
+        create(&mut client, name.as_bytes(), 0, 0).await;
+    }
+    for name in ["XAxBZ", "webzen1"] {
+        create(&mut client, name.as_bytes(), 0, 1).await;
+    }
+}
+
+#[sqlx::test]
+async fn an_existing_webzen_character_can_still_enter(pool: PgPool) {
+    let cell = [133, 127];
+    crate::world::seed(&pool, "Player", "webzen1", cell).await;
+    let running = start(&pool, "existing-webzen", "", |config| config).await;
+    let mut player = crate::world::Player::login(&running, "Player", false).await;
+    player.enter("webzen1", cell).await;
 }
 
 #[sqlx::test]
@@ -685,13 +736,11 @@ async fn nothing_is_created_or_deleted_while_the_database_does_not_answer(pool: 
 pub(super) struct Generation(PathBuf);
 
 impl Generation {
-    fn with_two_letter_names() -> Self {
-        let generation = Self::copy("two-letter-names");
-        fs::write(
-            generation.0.join("content/characters.toml"),
-            "per_account = 5\nname_pattern = \"^[A-Za-z0-9]{2,10}$\"\n",
-        )
-        .unwrap();
+    fn with_two_letter_names(label: &str) -> Self {
+        let generation = Self::copy(label);
+        let path = generation.0.join("content/characters.toml");
+        let text = fs::read_to_string(&path).unwrap().replace("{3,10}", "{2,10}");
+        fs::write(path, text).unwrap();
         generation
     }
 

@@ -35,6 +35,7 @@ pub(crate) struct CharacterService {
     catalog: Arc<ItemCatalog>,
     slots: u8,
     name_pattern: regex::Regex,
+    unrendered_names: regex::RegexSet,
     encoding: TextEncoding,
     database_timeout: Duration,
     database_notice: Notice,
@@ -77,6 +78,15 @@ impl CharacterService {
             catalog: Arc::new(generation.items().clone()),
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
+            unrendered_names: regex::RegexSetBuilder::new(
+                generation
+                    .characters
+                    .unrendered_name_parts
+                    .iter()
+                    .map(|part| regex::escape(part)),
+            )
+            .case_insensitive(true)
+            .build()?,
             encoding: config.client.text_encoding,
             database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
             database_notice: Notice {
@@ -160,6 +170,10 @@ impl CharacterService {
         }
     }
 
+    fn valid_new_name(&self, name: &str) -> bool {
+        self.name_pattern.is_match(name) && name.trim_matches(' ') == name && !self.unrendered_names.is_match(name)
+    }
+
     async fn create_named(
         &self,
         session: &CharacterSession<'_>,
@@ -170,7 +184,7 @@ impl CharacterService {
         let Some(class) = classes.find(class) else {
             return Ok(Some(CreationReply::Refused));
         };
-        if !self.name_pattern.is_match(name) || name.trim_matches(' ') != name {
+        if !self.valid_new_name(name) {
             return Ok(Some(CreationReply::Refused));
         }
         if class.requires_existing_character() {
