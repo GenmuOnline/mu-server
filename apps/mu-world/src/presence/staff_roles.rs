@@ -155,11 +155,15 @@ impl WorldPresence {
             let Some((token, link, actor)) = connected_character(&account) else {
                 continue;
             };
-            let shows_mark = marked.contains(&actor.player);
-            if shows_mark == granted.contains(&account.id) {
+            let grant = granted.contains(&account.id);
+            let unchanged = match marked.get(&actor.player) {
+                Some(&shows_mark) => grant && shows_mark,
+                None => !grant,
+            };
+            if unchanged {
                 continue;
             }
-            if let Err(error) = self.refresh_role((account.id, token), &link, actor, shows_mark).await {
+            if let Err(error) = self.refresh_role((account.id, token), &link, actor).await {
                 failure = Err(error);
             }
         }
@@ -171,7 +175,6 @@ impl WorldPresence {
         (account, token): (AccountId, SessionToken),
         link: &Link,
         actor: ConnectionIdentity,
-        shows_mark: bool,
     ) -> Result<(), RefreshError> {
         let Some(role) = database_deadline(
             self.limits.database_timeout,
@@ -187,9 +190,6 @@ impl WorldPresence {
             role.role(),
             Some(CharacterRole::GameMaster | CharacterRole::Administrator)
         );
-        if marked == shows_mark {
-            return Ok(());
-        }
         let deadline = Instant::now() + self.limits.database_timeout;
         let staff = StaffChange {
             actor,

@@ -42,6 +42,16 @@ impl Drop for AuditFile {
     }
 }
 
+impl Capture {
+    fn write(&self, record: &serde_json::Value) {
+        if let Some(file) = &self.1
+            && let Ok(mut file) = file.lock()
+        {
+            let _ = writeln!(file, "{record}");
+        }
+    }
+}
+
 impl Subscriber for Capture {
     fn enabled(&self, _: &Metadata<'_>) -> bool {
         true
@@ -56,22 +66,13 @@ impl Subscriber for Capture {
     fn event(&self, event: &Event<'_>) {
         let mut fields = Fields::default();
         event.record(&mut fields);
-        if fields.message.as_deref() == Some("cannot refresh character staff roles")
-            && let Some(file) = &self.1
-        {
-            writeln!(
-                file.lock().unwrap(),
-                "{}",
-                serde_json::json!(["refresh", fields.problem])
-            )
-            .unwrap();
+        if fields.message.as_deref() == Some("cannot refresh character staff roles") {
+            self.write(&serde_json::json!(["refresh", fields.problem]));
         }
         if let (Some(character), Some(outcome)) = (fields.character, fields.outcome)
             && let Ok(mut lines) = self.0.lock()
         {
-            if let Some(file) = &self.1 {
-                writeln!(file.lock().unwrap(), "{}", serde_json::json!([character, outcome])).unwrap();
-            }
+            self.write(&serde_json::json!([character, outcome]));
             lines.push((character, outcome));
         }
     }
@@ -102,7 +103,11 @@ impl Visit for Fields {
 }
 
 async fn waiting_session(pool: &PgPool) -> TestResult<(Server, Simulation, Wire, PresenceSession)> {
-    let (server, simulation, address, account) = start_staff_world(pool).await?;
+    let mut config = example()?;
+    config.world.max_players = 3.try_into()?;
+    config.world.staff_role_check_seconds = 60.try_into()?;
+    config.commands.movement = None;
+    let (server, simulation, address, account) = start_staff_world_with(pool, config).await?;
     let mut first = create_nearby(address, "Player", KNIGHT).await?;
     select_knight(&mut first).await?;
     drop(first);
@@ -193,8 +198,38 @@ enum HideEnd {
     Late,
 }
 
+impl HideEnd {
+    fn pause(self, world: &WorldHandle) -> (tokio::sync::oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        match self {
+            Self::Expired | Self::Dropped => world.pause_next_visibility(),
+            Self::Lost | Self::Late => world.pause_next_claimed_visibility(),
+        }
+    }
+}
+
 async fn check_hide_audit(pool: &PgPool, end: HideEnd, expected: &str) -> TestResult<()> {
     let (log, capture) = AuditFile::new()?;
+    let (server, simulation, wire, session, actor) = resumed_staff(pool, capture.clone()).await?;
+    let (paused, release) = end.pause(&simulation.handle);
+    let hide = StaffCommand::parse("/hide").ok_or("missing staff command")?;
+    let notice = Box::pin(
+        hide.execute(&simulation.handle, &session, actor)
+            .with_subscriber(capture.clone()),
+    );
+    finish_hide_audit(end, expected, notice, paused, release)
+        .with_subscriber(capture)
+        .await?;
+    simulation.handle.marked_staff(WAIT).await?;
+    assert_eq!(log.records()?, [("Knight".to_owned(), expected.to_owned())]);
+    drop((wire, session));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+async fn resumed_staff(
+    pool: &PgPool,
+    capture: Capture,
+) -> TestResult<(Server, Simulation, Wire, PresenceSession, ConnectionIdentity)> {
     let (server, simulation, wire, session) = waiting_session(pool).with_subscriber(capture.clone()).await?;
     set_knight_role(pool, Some("game_master")).await?;
     let Resume::Resumed(player, _) = session.resume("Knight", |_, _, _, _, _| Some(Vec::new())).await else {
@@ -205,48 +240,62 @@ async fn check_hide_audit(pool: &PgPool, end: HideEnd, expected: &str) -> TestRe
         .trade_connection_for_test("Knight")
         .await
         .ok_or("online knight")?;
-    let (paused, release) = match end {
-        HideEnd::Expired | HideEnd::Dropped => simulation.handle.pause_next_visibility(),
-        HideEnd::Lost | HideEnd::Late => simulation.handle.pause_next_claimed_visibility(),
-    };
-    let hide = StaffCommand::parse("/hide").ok_or("missing staff command")?;
-    let mut notice = Box::pin(
-        hide.execute(&simulation.handle, &session, ConnectionIdentity { player, index })
-            .with_subscriber(capture),
-    );
-    tokio::select! {
-        reached = paused => reached?,
-        result = &mut notice => panic!("hide answered before reaching the simulation: {result}"),
-    }
-    finish_hide_audit(end, expected, notice, release).await?;
-    simulation.handle.marked_staff(WAIT).await?;
-    assert_eq!(log.records()?, [("Knight".to_owned(), expected.to_owned())]);
-    drop((wire, session));
-    stop(server, simulation).await;
-    Ok(())
+    Ok((server, simulation, wire, session, ConnectionIdentity { player, index }))
 }
 
 async fn finish_hide_audit(
     end: HideEnd,
     expected: &str,
     mut notice: std::pin::Pin<Box<impl Future<Output = &'static str>>>,
+    mut paused: tokio::sync::oneshot::Receiver<()>,
     release: std::sync::mpsc::Sender<()>,
 ) -> TestResult<()> {
+    if let Some(outcome) = reach_audit_pause(&mut paused, &mut notice).await? {
+        assert!(
+            matches!(end, HideEnd::Expired),
+            "hide answered before reaching the simulation: {outcome}"
+        );
+        assert_eq!(outcome, expected);
+        release.send(())?;
+        return Ok(());
+    }
     match end {
         HideEnd::Expired => assert_eq!(notice.await, expected),
         HideEnd::Dropped | HideEnd::Lost => drop(notice),
-        HideEnd::Late => {
-            tokio::select! {
-                result = &mut notice => panic!("claimed command answered while paused: {result}"),
-                () = tokio::time::sleep(Duration::from_secs(6)) => {}
-            }
-            release.send(())?;
-            assert_eq!(notice.await, expected);
-            return Ok(());
-        }
+        HideEnd::Late => return finish_late_hide(expected, notice, release).await,
     }
     release.send(())?;
     Ok(())
+}
+
+async fn finish_late_hide(
+    expected: &str,
+    mut notice: std::pin::Pin<Box<impl Future<Output = &'static str>>>,
+    release: std::sync::mpsc::Sender<()>,
+) -> TestResult<()> {
+    tokio::select! {
+        result = &mut notice => panic!("claimed command answered while paused: {result}"),
+        () = tokio::time::sleep(Duration::from_secs(6)) => {}
+    }
+    release.send(())?;
+    assert_eq!(notice.await, expected);
+    Ok(())
+}
+
+async fn reach_audit_pause(
+    paused: &mut tokio::sync::oneshot::Receiver<()>,
+    notice: &mut std::pin::Pin<Box<impl Future<Output = &'static str>>>,
+) -> TestResult<Option<&'static str>> {
+    tokio::select! {
+        reached = &mut *paused => {
+            reached?;
+            Ok(None)
+        }
+        outcome = notice => {
+            timeout(WAIT, paused).await??;
+            Ok(Some(outcome))
+        }
+    }
 }
 
 #[sqlx::test]

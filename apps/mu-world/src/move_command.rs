@@ -141,8 +141,9 @@ impl MoveService {
         let request = match MoveRequest::parse(arguments) {
             Ok(request) => request,
             Err(reason) => {
-                let mut audit = MoveAudit::new(self.world_id, &actor, arguments, None).await;
-                audit.outcome = reason;
+                if arguments.split_whitespace().nth(3).is_some() {
+                    self.audit_staff_syntax(&actor, arguments, reason).await;
+                }
                 return notice(reason.to_owned(), command.encoding);
             }
         };
@@ -164,6 +165,11 @@ impl MoveService {
             Ok(Outcome::Denied(text) | Outcome::Reply(text)) => notice(text, command.encoding),
             Err(reason) => notice(reason.to_owned(), command.encoding),
         }
+    }
+
+    async fn audit_staff_syntax(&self, actor: &MoveActor<'_>, arguments: &str, reason: &'static str) {
+        let mut audit = MoveAudit::new(self.world_id, actor, arguments, None).await;
+        audit.outcome = reason;
     }
 
     async fn may_move(&self, actor: &MoveActor<'_>) -> Result<bool, &'static str> {
@@ -202,7 +208,7 @@ impl Drop for MoveAudit {
             world = self.world,
             account = ?self.account,
             character = %self.character,
-            arguments = %self.arguments,
+            arguments = ?self.arguments,
             player = ?self.player,
             target = ?self.target,
             map = ?self.map,

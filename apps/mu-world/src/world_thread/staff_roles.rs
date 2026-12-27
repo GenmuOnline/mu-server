@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use game::PlayerId;
@@ -11,7 +11,7 @@ use tracing::info;
 use super::{ConnectionIdentity, Simulation, ToWorld, WorldChange, WorldGone, WorldHandle};
 
 pub enum StaffRequest {
-    Marked(oneshot::Sender<BTreeSet<PlayerId>>),
+    Marked(oneshot::Sender<BTreeMap<PlayerId, bool>>),
     Apply {
         staff: WorldChange<StaffChange>,
         deadline: std::time::Instant,
@@ -30,7 +30,7 @@ pub struct StaffChange {
 }
 
 impl WorldHandle {
-    pub(crate) async fn marked_staff(&self, timeout: Duration) -> Result<BTreeSet<PlayerId>, WorldGone> {
+    pub(crate) async fn marked_staff(&self, timeout: Duration) -> Result<BTreeMap<PlayerId, bool>, WorldGone> {
         let (reply, result) = oneshot::channel();
         self.send(ToWorld::StaffRoles(StaffRequest::Marked(reply)))?;
         tokio::time::timeout(timeout, result)
@@ -61,7 +61,8 @@ impl Simulation {
                     .iter()
                     .filter_map(|(&player, client)| {
                         client.online_connection()?;
-                        (self.world.is_game_master(player) || self.world.is_hidden(player)).then_some(player)
+                        let marked = self.world.is_game_master(player);
+                        (marked || self.world.is_hidden(player)).then_some((player, marked))
                     })
                     .collect();
                 let _ = reply.send(marked);
@@ -100,15 +101,23 @@ impl Simulation {
         if revealed {
             self.publish_party_visibility(actor.player);
         }
-        if revealed && let Some(client) = self.clients.get(&actor.player) {
+        if revealed {
             let notice = Notice {
                 text: "You are visible: your staff level changed.".to_owned(),
             };
             if let Ok(packet) = notice.write(self.limits.text_encoding) {
                 let _ = outbox.push(packet);
             }
-            info!(target: "audit", world = world.number(), ?account, character = %client.name, "staff role revoked; character revealed");
+            self.audit_staff_reveal(actor.player, world.number(), account);
         }
         drop(role);
+    }
+}
+
+impl Simulation {
+    pub(super) fn audit_staff_reveal(&self, player: PlayerId, world: i16, account: AccountId) {
+        if let Some(client) = self.clients.get(&player) {
+            info!(target: "audit", world, ?account, character = %client.name, "staff role revoked; character revealed");
+        }
     }
 }

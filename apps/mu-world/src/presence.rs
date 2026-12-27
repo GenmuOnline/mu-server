@@ -863,6 +863,9 @@ impl TradeLease {
             )
             .is_ok()
     }
+    pub(crate) fn is_sealed(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire) == 1
+    }
     pub(crate) fn seal(&self) -> bool {
         self.0
             .compare_exchange(
@@ -1319,6 +1322,7 @@ impl PresenceSession {
         (!self.link.gone.is_cancelled()).then(|| ReturningSession {
             trade_link: self.trade_link(),
             game_master,
+            identity: (self.world_id(), self.account_id()),
         })
     }
 

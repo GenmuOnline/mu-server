@@ -710,15 +710,47 @@ async fn accepting_a_trade_after_the_inviter_hid_does_not_open_it(pool: PgPool) 
 
 #[sqlx::test]
 async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -> TestResult<()> {
-    uncertain_trade(&pool, true).await
+    let (server, simulation, mut staff, mut observer, lease) = uncertain_trade(&pool).await?;
+    lease.1.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(receive_code(&mut staff, 0x3d).await.as_bytes()[3], 1);
+    assert_eq!(receive_code(&mut observer, 0x3d).await.as_bytes()[3], 1);
+    receive_code(&mut staff, 0xf3).await;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    expect_notice(&mut staff, "You are hidden.").await?;
+    receive_code(&mut observer, 0x14).await;
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
 }
 
 #[sqlx::test]
 async fn an_uncertain_trade_closes_its_connections_before_returning_offers(pool: PgPool) -> TestResult<()> {
-    uncertain_trade(&pool, false).await
+    let (server, simulation, mut staff, mut observer, lease) = uncertain_trade(&pool).await?;
+    assert!(timeout(WAIT, staff.next()).await??.is_none());
+    assert!(timeout(WAIT, observer.next()).await??.is_none());
+    lease.1.store(false, std::sync::atomic::Ordering::Relaxed);
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
 }
 
-async fn uncertain_trade(pool: &PgPool, resolve: bool) -> TestResult<()> {
+async fn uncertain_trade(
+    pool: &PgPool,
+) -> TestResult<(
+    Server,
+    Simulation,
+    Wire,
+    Wire,
+    std::sync::Arc<crate::presence::TradeLease>,
+)> {
+    let (server, simulation, mut staff, mut observer) = trade_world(pool).await?;
+    let lease = begin_uncertain_trade(&server, &simulation, &mut staff, &mut observer).await?;
+    submit_zen_trade(&mut staff, &mut observer).await?;
+    wait_for_uncertain_trade(pool, &mut staff).await?;
+    Ok((server, simulation, staff, observer, lease))
+}
+
+async fn trade_world(pool: &PgPool) -> TestResult<(Server, Simulation, Wire, Wire)> {
     let mut config = example()?;
     config.database.acquire_seconds = 2.try_into()?;
     config.world.staff_role_check_seconds = 60.try_into()?;
@@ -728,15 +760,24 @@ async fn uncertain_trade(pool: &PgPool, resolve: bool) -> TestResult<()> {
         .execute(pool)
         .await?;
     select_knight(&mut staff).await?;
-    let mut observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
-    let shown = appearance(&mut staff, "Second").await?;
+    let observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
+    Ok((server, simulation, staff, observer))
+}
+
+async fn begin_uncertain_trade(
+    server: &Server,
+    simulation: &Simulation,
+    staff: &mut Wire,
+    observer: &mut Wire,
+) -> TestResult<std::sync::Arc<crate::presence::TradeLease>> {
+    let shown = appearance(staff, "Second").await?;
     let observer_key = [shown.as_bytes()[5] & 0x7f, shown.as_bytes()[6]];
-    appearance(&mut observer, "Knight").await?;
-    send(&mut staff, Packet::encrypted_short(0x36, &observer_key)?).await;
-    receive_code(&mut observer, 0x36).await;
-    send(&mut observer, Packet::short(0x37, &[1])?).await;
-    receive_code(&mut staff, 0x37).await;
-    receive_code(&mut observer, 0x37).await;
+    appearance(observer, "Knight").await?;
+    send(staff, Packet::encrypted_short(0x36, &observer_key)?).await;
+    receive_code(observer, 0x36).await;
+    send(observer, Packet::short(0x37, &[1])?).await;
+    receive_code(staff, 0x37).await;
+    receive_code(observer, 0x37).await;
     let (player, index, outbox) = server
         .presence
         .trade_connection_for_test("Knight")
@@ -751,14 +792,22 @@ async fn uncertain_trade(pool: &PgPool, resolve: bool) -> TestResult<()> {
     use std::sync::atomic::Ordering::Relaxed;
     lease.1.store(true, Relaxed);
 
-    send(&mut staff, Packet::short(0x3a, &[0, 10, 0, 0, 0])?).await;
-    receive_code(&mut staff, 0x3a).await;
-    receive_code(&mut observer, 0x3b).await;
-    send(&mut staff, Packet::encrypted_short(0x3c, &[1])?).await;
-    receive_code(&mut observer, 0x3c).await;
-    send(&mut observer, Packet::encrypted_short(0x3c, &[1])?).await;
-    receive_code(&mut staff, 0x3c).await;
+    Ok(lease)
+}
 
+async fn submit_zen_trade(staff: &mut Wire, observer: &mut Wire) -> TestResult<()> {
+    send(staff, Packet::short(0x3a, &[0, 10, 0, 0, 0])?).await;
+    receive_code(staff, 0x3a).await;
+    receive_code(observer, 0x3b).await;
+    send(staff, Packet::encrypted_short(0x3c, &[1])?).await;
+    receive_code(observer, 0x3c).await;
+    send(observer, Packet::encrypted_short(0x3c, &[1])?).await;
+    receive_code(staff, 0x3c).await;
+
+    Ok(())
+}
+
+async fn wait_for_uncertain_trade(pool: &PgPool, staff: &mut Wire) -> TestResult<()> {
     timeout(WAIT, async {
         while sqlx::query_scalar::<_, i64>("SELECT zen FROM characters WHERE name = 'Second'")
             .fetch_one(pool)
@@ -770,23 +819,8 @@ async fn uncertain_trade(pool: &PgPool, resolve: bool) -> TestResult<()> {
         Ok::<_, sqlx::Error>(())
     })
     .await??;
-    command(&mut staff, KNIGHT, "/hide").await?;
-    expect_notice(&mut staff, "Your trade is being settled. Try again in a moment.").await?;
-    if resolve {
-        lease.1.store(false, Relaxed);
-        assert_eq!(receive_code(&mut staff, 0x3d).await.as_bytes()[3], 1);
-        assert_eq!(receive_code(&mut observer, 0x3d).await.as_bytes()[3], 1);
-        command(&mut staff, KNIGHT, "/hide").await?;
-        expect_notice(&mut staff, "You are hidden.").await?;
-        receive_code(&mut observer, 0x14).await;
-    } else {
-        assert!(timeout(WAIT, staff.next()).await??.is_none());
-        assert!(timeout(WAIT, observer.next()).await??.is_none());
-        lease.1.store(false, Relaxed);
-    }
-
-    drop((staff, observer));
-    stop(server, simulation).await;
+    command(staff, KNIGHT, "/hide").await?;
+    expect_notice(staff, "Your trade is being settled. Try again in a moment.").await?;
     Ok(())
 }
 
@@ -835,7 +869,7 @@ async fn a_staff_answer_bound_to_an_old_socket_cannot_mark_a_returned_player(poo
         late.actor.index = index;
         late.outbox = old_outbox.clone();
         simulation.handle.apply_staff_role(late).await?;
-        assert!(!simulation.handle.marked_staff(WAIT).await?.contains(&player));
+        assert!(!simulation.handle.marked_staff(WAIT).await?.contains_key(&player));
     }
     assert_no_appearance(&mut observer, "Knight").await?;
     drop((staff, observer));
@@ -865,7 +899,7 @@ async fn a_staff_answer_follows_the_same_connection_to_its_new_map(pool: PgPool)
     let map = MapNumber(3);
     assert!(world.relocate(target, map, Cell { x: 175, y: 112 }, None).await?);
     world.apply_staff_role(change).await?;
-    assert!(world.marked_staff(WAIT).await?.contains(&player));
+    assert!(world.marked_staff(WAIT).await?.contains_key(&player));
     assert_eq!(world.position(player).await.ok_or("current cell")?.map, map);
     drop((staff, observer));
     stop(server, simulation).await;
@@ -884,7 +918,7 @@ async fn a_replaced_world_cannot_refresh_its_old_characters_staff_role(pool: PgP
     set_knight_role(&pool, None).await?;
     assert!(server.presence.replace_world_run_for_test().await?);
     assert!(server.presence.refresh_staff_roles_for_test().await);
-    assert!(simulation.handle.marked_staff(WAIT).await?.contains(&player));
+    assert!(simulation.handle.marked_staff(WAIT).await?.contains_key(&player));
     assert_no_appearance(&mut observer, "Knight").await?;
     drop((staff, observer));
     stop(server, simulation).await;
@@ -958,52 +992,68 @@ async fn a_claimed_hide_keeps_the_role_locked_past_the_deadline(pool: PgPool) ->
 
 #[sqlx::test]
 async fn revocation_updates_the_party_roster_of_a_connected_member(pool: PgPool) -> TestResult<()> {
-    reveal_party_member(&pool, false).await
+    let (server, simulation, _, _, mut staff, mate, roster) = hidden_party_member(&pool).await?;
+    set_knight_role(&pool, None).await?;
+    assert!(server.presence.refresh_staff_roles_for_test().await);
+    expect_notice(&mut staff, "You are visible: your staff level changed.").await?;
+    check_restored_party(staff, mate, roster, server, simulation).await
 }
 
 #[sqlx::test]
 async fn returning_after_revocation_updates_the_party_and_sends_one_own_roster(pool: PgPool) -> TestResult<()> {
-    reveal_party_member(&pool, true).await
+    let (server, simulation, address, account, staff, mate, roster) = hidden_party_member(&pool).await?;
+    drop(staff);
+    await_staff_reservation(&server, account).await?;
+    set_knight_role(&pool, None).await?;
+    let mut staff = return_to_the_knight(address).await?;
+    receive_code(&mut staff, 0x42).await;
+    simulation.handle.marked_staff(WAIT).await?;
+    assert!(
+        timeout(Duration::from_millis(250), receive_code(&mut staff, 0x42))
+            .await
+            .is_err()
+    );
+    check_restored_party(staff, mate, roster, server, simulation).await
 }
 
-async fn reveal_party_member(pool: &PgPool, reconnect: bool) -> TestResult<()> {
+async fn hidden_party_member(
+    pool: &PgPool,
+) -> TestResult<(Server, Simulation, SocketAddr, storage::AccountId, Wire, Wire, Packet)> {
     let (server, simulation, address, account, mut staff, mut mate) =
         staff_pair_with_period(pool, Some("game_master"), 60).await?;
+    let visible = form_staff_party(&server, &mut staff, &mut mate).await?;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    expect_notice(&mut staff, "You are hidden.").await?;
+    let concealed = receive_code(&mut mate, 0x42).await;
+    assert_ne!(concealed.as_bytes(), visible.as_bytes());
+    Ok((server, simulation, address, account, staff, mate, visible))
+}
+
+async fn form_staff_party(server: &Server, staff: &mut Wire, mate: &mut Wire) -> TestResult<Packet> {
     let (_, index, _) = server
         .presence
         .trade_connection_for_test("Second")
         .await
         .ok_or("online party member")?;
-    send(&mut staff, Packet::encrypted_short(0x40, &index.to_be_bytes())?).await;
-    let invite = receive_code(&mut mate, 0x40).await;
+    send(staff, Packet::encrypted_short(0x40, &index.to_be_bytes())?).await;
+    let invite = receive_code(mate, 0x40).await;
     send(
-        &mut mate,
+        mate,
         Packet::encrypted_short(0x41, &[1, invite.as_bytes()[3], invite.as_bytes()[4]])?,
     )
     .await;
-    receive_code(&mut staff, 0x42).await;
-    let visible = receive_code(&mut mate, 0x42).await;
-    command(&mut staff, KNIGHT, "/hide").await?;
-    expect_notice(&mut staff, "You are hidden.").await?;
-    let concealed = receive_code(&mut mate, 0x42).await;
-    assert_ne!(concealed.as_bytes(), visible.as_bytes());
-    if reconnect {
-        drop(staff);
-        await_staff_reservation(&server, account).await?;
-        set_knight_role(pool, None).await?;
-        staff = return_to_the_knight(address).await?;
-        receive_code(&mut staff, 0x42).await;
-        simulation.handle.marked_staff(WAIT).await?;
-        assert!(
-            timeout(Duration::from_millis(250), receive_code(&mut staff, 0x42))
-                .await
-                .is_err()
-        );
-    } else {
-        set_knight_role(pool, None).await?;
-        assert!(server.presence.refresh_staff_roles_for_test().await);
-        expect_notice(&mut staff, "You are visible: your staff level changed.").await?;
-    }
+    receive_code(staff, 0x42).await;
+    let visible = receive_code(mate, 0x42).await;
+    Ok(visible)
+}
+
+async fn check_restored_party(
+    staff: Wire,
+    mut mate: Wire,
+    visible: Packet,
+    server: Server,
+    simulation: Simulation,
+) -> TestResult<()> {
     assert_eq!(receive_code(&mut mate, 0x42).await.as_bytes(), visible.as_bytes());
     assert!(
         timeout(Duration::from_millis(250), receive_code(&mut mate, 0x0d))

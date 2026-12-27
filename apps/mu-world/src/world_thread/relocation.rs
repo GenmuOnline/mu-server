@@ -217,13 +217,11 @@ impl Simulation {
     ) -> RelocationOutcome {
         let actor = target.actor.identity.player;
         let subject = target.target.identity.player;
-        if actor != subject && (self.hidden_from(actor, subject) || self.bound_connection(&target.target).is_none()) {
+        if self.hidden_from(actor, subject) {
             return RelocationOutcome::TargetUnavailable;
         }
-        match self.relocate(target, map, cell, zen) {
-            Some(()) => RelocationOutcome::Moved,
-            None => RelocationOutcome::Unavailable,
-        }
+        self.relocate(target, map, cell, zen)
+            .unwrap_or(RelocationOutcome::Unavailable)
     }
 
     fn hidden_from(&self, actor: PlayerId, target: PlayerId) -> bool {
@@ -235,9 +233,19 @@ impl Simulation {
         Arc::ptr_eq(&bound.attachment, &connection.relocation).then_some(connection)
     }
 
-    fn relocate(&mut self, snapshot: OnlineTarget, map: MapNumber, cell: Cell, zen: Option<u32>) -> Option<()> {
+    fn relocate(
+        &mut self,
+        snapshot: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+    ) -> Option<RelocationOutcome> {
         self.bound_connection(&snapshot.actor)?;
-        let connection = self.bound_connection(&snapshot.target)?;
+        let another = snapshot.actor.identity.player != snapshot.target.identity.player;
+        let unavailable = another.then_some(RelocationOutcome::TargetUnavailable);
+        let Some(connection) = self.bound_connection(&snapshot.target) else {
+            return unavailable;
+        };
         self.world.validate_arrival(map, cell).ok()?;
         let player = snapshot.target.identity.player;
         if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() || self.is_dead(player)
@@ -261,7 +269,11 @@ impl Simulation {
         let outbox = connection.outbox.clone();
         #[cfg(test)]
         Self::pause_at(&self.test_hooks.relocation_send_gate);
-        outbox.push_all(packets).ok()?;
+        match outbox.push_all(packets) {
+            Ok(()) => {}
+            Err(runtime::PushRefused::Closed) => return unavailable,
+            Err(runtime::PushRefused::Full) => return None,
+        }
         let mut facts = Vec::new();
         self.world
             .relocate(player, destination, &mut facts)
@@ -279,7 +291,7 @@ impl Simulation {
         }
         self.clear_npc_interaction(player);
         self.send_facts(facts, None);
-        Some(())
+        Some(RelocationOutcome::Moved)
     }
 
     fn date_map_change(&mut self, player: PlayerId) {

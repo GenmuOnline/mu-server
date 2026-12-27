@@ -620,6 +620,9 @@ async fn finish_confirmation(
     (player, wait): (PlayerId, Duration),
 ) {
     let mut result = peers.submit_once(&prepared, wait).await;
+    let disconnect = tokio::time::sleep(wait.saturating_mul(2));
+    tokio::pin!(disconnect);
+    let mut bound_connections = peers.lease.as_ref().is_some_and(|lease| lease.is_sealed());
     loop {
         match result {
             TradeSubmission::Resolved(receipt) => {
@@ -652,12 +655,28 @@ async fn finish_confirmation(
                         peers.close_connections();
                         return;
                     }
-                    () = tokio::time::sleep(wait) => {}
+                    () = &mut disconnect, if bound_connections => {
+                        // Keep reconciling the durable result before either offer can be restored.
+                        prepared.invalidate();
+                        peers.close_connections();
+                        bound_connections = false;
+                    }
+                    recovered = retry_uncertain_trade(&peers, &prepared, wait) => {
+                        result = recovered;
+                    }
                 }
-                result = peers.recover_operation(&prepared, wait).await;
             }
         }
     }
+}
+
+async fn retry_uncertain_trade(
+    peers: &TradePeers,
+    prepared: &PreparedTradeOperation,
+    wait: Duration,
+) -> TradeSubmission {
+    tokio::time::sleep(wait).await;
+    peers.recover_operation(prepared, wait).await
 }
 
 impl PreparedTradeOperation {

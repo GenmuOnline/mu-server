@@ -949,6 +949,7 @@ impl Client {
 pub struct ReturningSession {
     pub(crate) trade_link: TradeLink,
     pub(crate) game_master: bool,
+    pub(crate) identity: (i16, storage::AccountId),
 }
 
 struct JoiningOutput {
@@ -1400,17 +1401,18 @@ impl Simulation {
         let mut connection = Connection::new(player_index, outbox);
         let game_master = session.map(|session| {
             connection.trade_link = Some(session.trade_link);
-            session.game_master
+            (session.game_master, session.identity)
         });
         let returned = self.reattach(player, connection, introduce, attached);
         // No tick runs before this, so no monster sees the player with the previous role.
-        if let Some(game_master) = game_master.filter(|_| returned) {
+        if let Some((game_master, (world, account))) = game_master.filter(|_| returned) {
             let revealed = self.world.is_hidden(player) && !game_master;
             let mut facts = Vec::new();
             self.world.restore_staff_role(player, game_master, &mut facts);
             self.send_facts(facts, None);
             if revealed {
                 self.publish_party_visibility(player);
+                self.audit_staff_reveal(player, world, account);
             }
         }
     }
@@ -1490,11 +1492,11 @@ impl Simulation {
         reply: oneshot::Sender<VisibilityAnswer>,
         complete: WorldChange<VisibilityCallback>,
     ) {
+        #[cfg(test)]
+        Self::pause_at(&self.test_hooks.visibility_gate);
         if reply.is_closed() {
             return;
         }
-        #[cfg(test)]
-        Self::pause_at(&self.test_hooks.visibility_gate);
         let Some(complete) = complete.claim(deadline) else {
             return;
         };

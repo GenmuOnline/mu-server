@@ -616,6 +616,8 @@ async fn warn_level_audits_a_malformed_staff_move_with_the_actor_name(pool: PgPo
         .collect();
     assert_eq!(lines.len(), 1, "{log}");
     assert!(lines[0].contains(r#""character":"Knight""#), "{log}");
+    let event: serde_json::Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(event["fields"]["arguments"], r#""Alice lorencia 1 2 extra""#);
 }
 
 #[sqlx::test]
@@ -649,20 +651,7 @@ async fn staff_command_log_with_ordinary_input(
     extra: &[&[u8]],
     ordinary: &[&[u8]],
 ) -> String {
-    seed(pool, "Player", "Knight", OPEN_CELL).await;
-    let settings = concat!(
-        "[log]\nlevel = 'warn'\ndirectory = 'logs'\n",
-        "[commands.move]\nmodule = '",
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../generations/season-1/scripts/move.luau'\n",
-        "memory_bytes = 1048576\nexecution_milliseconds = 1000\n",
-        "[commands.move.travel.arrivals]\nlorencia = { x = 133, y = 127 }\n",
-        "[commands.move.staff]\nenabled = true\nroles = '",
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../config/roles.example.toml'\n",
-    );
-    let settings = settings.replace("[log]\n", &format!("[log]\n{targets}"));
-    let mut running = start(pool, "staff-audit-warn", &settings, |config| config).await;
+    let mut running = start_staff_audit_world(pool, targets).await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;
     send_staff_commands(
@@ -692,6 +681,23 @@ async fn staff_command_log_with_ordinary_input(
     crate::program::type_into(&mut running, "quit\n");
     assert!(crate::program::wait_for_exit(&mut running).success());
     crate::login::log_text(&running)
+}
+
+async fn start_staff_audit_world(pool: &PgPool, targets: &str) -> crate::program::Running {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    let settings = concat!(
+        "[log]\nlevel = 'warn'\ndirectory = 'logs'\n",
+        "[commands.move]\nmodule = '",
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../generations/season-1/scripts/move.luau'\n",
+        "memory_bytes = 1048576\nexecution_milliseconds = 1000\n",
+        "[commands.move.travel.arrivals]\nlorencia = { x = 133, y = 127 }\n",
+        "[commands.move.staff]\nenabled = true\nroles = '",
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/roles.example.toml'\n",
+    );
+    let settings = settings.replace("[log]\n", &format!("[log]\n{targets}"));
+    start(pool, "staff-audit-warn", &settings, |config| config).await
 }
 
 async fn send_staff_commands(player: &mut Player, requests: &[&[u8]]) {
@@ -878,6 +884,7 @@ async fn the_audit_records_a_return_revealed_by_revocation(pool: PgPool) {
     knight.enter("Knight", OPEN_CELL).await;
     observer.enter("Watcher", [178, 117]).await;
     assert_eq!(observer.client.receive().await.code(), 0x12);
+    assert_eq!(knight.client.receive().await.code(), 0x12);
     send_staff_commands(&mut knight, &[b"Knight\0\0\0\0/hide\0"]).await;
     assert_eq!(observer.client.receive().await.code(), 0x14);
     drop(knight);
