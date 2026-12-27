@@ -398,20 +398,33 @@ async fn a_hidden_offensive_caster_is_not_named_to_the_victim_or_observer(pool: 
     for recipient in [&mut victim, &mut observer] {
         let _ = packet_of(&mut recipient.client, 0x14).await;
     }
-    tokio::time::sleep(Duration::from_millis(400)).await;
-    caster.client.send(cast(FIRE_BALL, victim.key)).await;
+    for attack in [cast(FIRE_BALL, victim.key), attack(0xd7, victim.key, 0x78, EAST)] {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        caster.client.send(attack).await;
+        expect_anonymous_blow(&mut victim, &mut observer).await;
+    }
+}
+
+async fn expect_anonymous_blow(victim: &mut Player, observer: &mut Player) {
     loop {
         let packet = victim.client.receive().await;
-        assert_ne!(packet.code(), 0x19, "the victim received the hidden caster's animation");
+        assert!(
+            ![0x18, 0x19].contains(&packet.code()),
+            "the victim saw the hidden attacker"
+        );
         if packet.code() == 0xd7 {
             assert_eq!(&packet.as_bytes()[3..5], &victim.key);
+            assert_ne!(&packet.as_bytes()[5..7], &[0, 0], "the blow dealt no damage");
             break;
         }
     }
-    victim.client.expect_none_of(&[0x19], Duration::from_millis(200)).await;
+    victim
+        .client
+        .expect_none_of(&[0x18, 0x19], Duration::from_millis(200))
+        .await;
     observer
         .client
-        .expect_none_of(&[0x19, 0xd7], Duration::from_millis(200))
+        .expect_none_of(&[0x18, 0x19, 0xd7], Duration::from_millis(200))
         .await;
 }
 
