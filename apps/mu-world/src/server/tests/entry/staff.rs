@@ -741,3 +741,21 @@ async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -
     stop(server, simulation).await;
     Ok(())
 }
+
+#[sqlx::test]
+async fn refresh_does_not_lock_characters_whose_staff_mark_matches_the_database(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, _, _, staff, observer) = staff_pair_with_period(&pool, Some("game_master"), 60).await?;
+    let mut held = pool.begin().await?;
+    let blocker = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid() FROM characters FOR UPDATE")
+        .fetch_all(&mut *held)
+        .await?;
+    assert_eq!(blocker.len(), 2);
+    tokio::select! {
+        result = server.presence.refresh_staff_roles_for_test() => assert!(result),
+        () = super::reconcile::wait_for_session_lock(&pool, blocker[0]) => panic!("refresh locked an unchanged role"),
+    }
+    held.rollback().await?;
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}

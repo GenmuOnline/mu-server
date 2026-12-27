@@ -32,6 +32,11 @@ impl Drop for StaffRoleGuard {
 }
 
 impl Presence {
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) async fn refresh_staff_roles_for_test(&self) -> bool {
+        self.0.refresh_staff_roles().await.is_ok()
+    }
+
     pub(super) fn watch_staff_roles(&self) {
         let world = Arc::downgrade(&self.0);
         let shutdown = self.0.jobs.shutdown.clone();
