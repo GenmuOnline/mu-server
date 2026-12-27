@@ -13,11 +13,12 @@ use super::reconcile::wait_for_session_lock;
 use super::reentry::{enter, expect_lumen, select_knight, walk_east};
 use super::wire::Wire;
 use super::{
-    Presence, Server, Simulation, WAIT, example, login, receive, send, start_with_admission, start_with_config,
+    Presence, Server, Simulation, WAIT, example, login, receive, receive_code, send, start_with_admission,
+    start_with_config,
 };
 use crate::config::{Config, MoveConfig};
 
-const GM_REQUIRED: &str = "GM mode and the player.move permission are required.";
+const GM_REQUIRED: &str = "The player.move permission is required.";
 const KNIGHT_SENDER: &[u8; 10] = b"Knight\0\0\0\0";
 const NORIA_MOVE: [u8; 8] = [0xc3, 8, 0x1c, 1, 3, 175, 112, 1];
 const VIEWPORT_KEY_MASK: u16 = 0x7fff;
@@ -339,12 +340,10 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
     let target_key = seen_player(&mut staff, "Second").await?;
     seen_player(&mut target, "Knight").await?;
 
-    command(&mut target, KNIGHT_SENDER, "/gm on").await?;
+    command(&mut target, KNIGHT_SENDER, "/move Second noria 175 112").await?;
     expect_notice(&mut target, GM_REQUIRED).await?;
-    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
-    expect_notice(&mut staff, GM_REQUIRED).await?;
-    command(&mut staff, KNIGHT_SENDER, "/gm on").await?;
-    expect_notice(&mut staff, "GM mode enabled.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/gm off").await?;
+    expect_notice(&mut staff, "Staff permissions follow your character's role.").await?;
     command(&mut staff, KNIGHT_SENDER, "/move Second noria 256 112").await?;
     expect_notice(&mut staff, "Coordinates must be integers from 0 to 255.").await?;
     command(&mut staff, KNIGHT_SENDER, "/move Second noria 179 112").await?;
@@ -373,19 +372,18 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
 }
 
 #[sqlx::test]
-async fn a_sibling_cannot_enable_staff_moves(pool: PgPool) -> TestResult<()> {
+async fn a_sibling_cannot_use_staff_moves(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address) = start_moves(&pool).await?;
     let (mut client, _) = enter(address).await?;
     grant_game_master(&pool).await?;
-    command(&mut client, KNIGHT_SENDER, "/gm on").await?;
-    expect_notice(&mut client, "GM mode enabled.").await?;
+    command(&mut client, KNIGHT_SENDER, "/move Knight lorencia 133 127").await?;
+    receive_code(&mut client, 0x1c).await;
+    expect_lumen(&mut client).await;
 
     return_to_selection(&mut client).await?;
     create_target(&mut client).await?;
     select_target(&mut client).await?;
 
-    command(&mut client, b"Second\0\0\0\0", "/gm on").await?;
-    expect_notice(&mut client, GM_REQUIRED).await?;
     command(&mut client, b"Second\0\0\0\0", "/move Second noria 175 112").await?;
     expect_notice(&mut client, GM_REQUIRED).await?;
 
@@ -448,8 +446,8 @@ async fn staff_relocation_finishes_before_a_waiting_role_revocation(pool: PgPool
     assert_eq!(receive(&mut target).await.as_bytes(), NORIA_MOVE);
     expect_noria_shop(&mut target).await;
     assert!(ObjectsDisappear::read(&receive(&mut staff).await)?.is_some());
-    command(&mut staff, KNIGHT_SENDER, "/gm off").await?;
-    expect_notice(&mut staff, "GM mode disabled.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second lorencia 133 127").await?;
+    expect_notice(&mut staff, GM_REQUIRED).await?;
     return_to_selection(&mut target).await?;
     assert_eq!(saved_character(&pool, "Second").await?, (3, 175, 112, 0));
 
@@ -479,8 +477,6 @@ async fn enter_staff_pair(pool: &PgPool, address: SocketAddr) -> TestResult<(Wir
     let mut target = enter_target(address).await?;
     seen_player(&mut staff, "Second").await?;
     seen_player(&mut target, "Knight").await?;
-    command(&mut staff, KNIGHT_SENDER, "/gm on").await?;
-    expect_notice(&mut staff, "GM mode enabled.").await?;
     Ok((staff, target, staff_character))
 }
 
@@ -572,7 +568,11 @@ async fn seen_player(client: &mut Wire, name: &str) -> TestResult<u16> {
     Ok(appearance.players[0].key & VIEWPORT_KEY_MASK)
 }
 
-async fn command(client: &mut Wire, claimed_sender: &[u8; 10], text: &str) -> Result<(), protocol::PacketError> {
+pub(super) async fn command(
+    client: &mut Wire,
+    claimed_sender: &[u8; 10],
+    text: &str,
+) -> Result<(), protocol::PacketError> {
     let mut body = claimed_sender.to_vec();
     body.extend_from_slice(text.as_bytes());
     body.push(0);
@@ -586,7 +586,7 @@ async fn send_unusable_chat(client: &mut Wire) -> Result<(), protocol::PacketErr
     Ok(())
 }
 
-async fn expect_notice(client: &mut Wire, text: &str) -> TestResult<()> {
+pub(super) async fn expect_notice(client: &mut Wire, text: &str) -> TestResult<()> {
     let packet = receive(client).await;
     let notice = Notice::read(&packet, TextEncoding::Ascii)?
         .ok_or_else(|| format!("expected notice {text:?}, received {packet:?}"))?;

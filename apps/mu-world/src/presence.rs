@@ -1117,6 +1117,10 @@ impl PresenceSession {
         self.account.id
     }
 
+    pub(crate) fn world_id(&self) -> i16 {
+        self.presence.0.world_id.number()
+    }
+
     pub(crate) fn token(&self) -> SessionToken {
         self.token
     }
@@ -1138,7 +1142,7 @@ impl PresenceSession {
         .map(Option::flatten)
     }
 
-    /// Whether monsters must ignore the selected character. Read on entry and on return, never in a tick.
+    /// Whether the selected character has a game master or administrator role.
     pub(crate) async fn is_game_master(&self) -> bool {
         game_master(self.staff_role().await)
     }
@@ -1187,7 +1191,7 @@ impl PresenceSession {
     pub(crate) async fn resume(
         &self,
         name: &str,
-        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64), &PlayerCombat) -> Option<Vec<Packet>>
+        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64), &PlayerCombat, bool) -> Option<Vec<Packet>>
         + Send
         + 'static,
     ) -> Resume {
@@ -1207,7 +1211,7 @@ impl PresenceSession {
         if !detached.in_grace() {
             return Resume::Missing;
         }
-        let cut = detached.cut;
+        let (cut, game_master) = (detached.cut, session.game_master);
         let played = detached.played.clone();
         let resumed = Resume::Resumed(played.player, played.inventory.clone());
         let cuts = self.presence.0.cuts.clone();
@@ -1227,7 +1231,8 @@ impl PresenceSession {
                     let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), combat) else {
                         return false;
                     };
-                    let Some(mut packets) = intro(&played.character_now(), position, packet, &combat) else {
+                    let Some(mut packets) = intro(&played.character_now(), position, packet, &combat, game_master)
+                    else {
                         return false;
                     };
                     packets.extend(played.settings.packet());
@@ -1500,12 +1505,11 @@ async fn exit_result(task: tokio::task::JoinHandle<Result<bool, StorageError>>) 
     }
 }
 
-/// Only characters with the `GameMaster` role are ignored by monsters.
 fn game_master(role: Result<Option<CharacterRole>, StorageError>) -> bool {
     match role {
-        Ok(role) => role == Some(CharacterRole::GameMaster),
+        Ok(role) => matches!(role, Some(CharacterRole::GameMaster | CharacterRole::Administrator)),
         Err(problem) => {
-            warn!(%problem, "cannot read character staff role; the player enters as an ordinary one");
+            warn!(%problem, "cannot read character staff role");
             false
         }
     }

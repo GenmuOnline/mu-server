@@ -71,6 +71,7 @@ pub(super) struct RelocationGate {
 
 impl WorldHandle {
     #[cfg(test)]
+    #[cfg(feature = "obfuscation")]
     pub(crate) fn pause_next_relocation(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         let (reached, waiting) = oneshot::channel();
         let (resume, released) = oneshot::channel();
@@ -156,7 +157,7 @@ impl Simulation {
         }
     }
 
-    fn active_connection(&self, identity: ConnectionIdentity) -> Option<&Connection> {
+    pub(super) fn active_connection(&self, identity: ConnectionIdentity) -> Option<&Connection> {
         let connection = self.clients.get(&identity.player)?.online_connection()?;
         (connection.index == identity.index).then_some(connection)
     }

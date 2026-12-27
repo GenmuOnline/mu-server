@@ -30,17 +30,12 @@ struct MovePlan<'a> {
     staff: bool,
 }
 
-pub(super) struct MoveGrant {
-    pub(super) active: bool,
-    pub(super) permitted: bool,
-}
-
 /// Everything a filter is lent for one decision, owned so that it can leave the thread.
 pub(super) struct FilterCall {
     pub(super) command: String,
     pub(super) world: u16,
     pub(super) character: Character,
-    pub(super) grant: MoveGrant,
+    pub(super) can_move_players: bool,
     pub(super) map: String,
     pub(super) cell: Cell,
     pub(super) target: Option<String>,
@@ -53,9 +48,9 @@ impl FilterCall {
             .registry
             .resolve(&self.command)
             .filter(|route| route.name() == "move")?;
-        let permissions = [(MOVE_PERMISSION, self.grant.permitted)];
+        let permissions = [(MOVE_PERMISSION, self.can_move_players)];
         let gm = GmContext {
-            gm_active: self.grant.active,
+            gm_active: self.can_move_players,
             permissions: &permissions,
         };
         let destination = MoveDestination {
@@ -78,12 +73,12 @@ impl FilterCall {
 impl MoveService {
     pub(super) async fn run(
         &self,
-        actor: &mut MoveActor<'_>,
+        actor: &MoveActor<'_>,
         command: &str,
         request: MoveRequest<'_>,
         audit: &mut Option<MoveAudit>,
     ) -> Result<Outcome, &'static str> {
-        let grant = self.authorize(actor, request).await?;
+        let can_move_players = self.authorize(actor, request).await?;
         let (character, zen) = actor
             .presence
             .move_character(actor.connection.player)
@@ -91,7 +86,7 @@ impl MoveService {
             .ok_or(UNAVAILABLE)?;
         let plan = self.plan(actor, request).await?;
         let decision = self
-            .evaluate(command, &plan, self.character(&character, zen), grant)
+            .evaluate(command, &plan, self.character(&character, zen), can_move_players)
             .await?;
         match decision {
             MoveDecision::Allow { zen } => self.apply(actor, plan, zen, audit).await,
@@ -100,22 +95,15 @@ impl MoveService {
         }
     }
 
-    async fn authorize(&self, actor: &mut MoveActor<'_>, request: MoveRequest<'_>) -> Result<MoveGrant, &'static str> {
-        match request {
-            MoveRequest::Travel { .. } if !self.rules.travel_enabled => {
-                return Err("Travel is disabled in this world.");
-            }
-            MoveRequest::Staff(_) if !*actor.gm_active => return Err(NO_PERMISSION),
-            _ => {}
+    async fn authorize(&self, actor: &MoveActor<'_>, request: MoveRequest<'_>) -> Result<bool, &'static str> {
+        if matches!(request, MoveRequest::Travel { .. }) && !self.rules.travel_enabled {
+            return Err("Travel is disabled in this world.");
         }
         let permitted = self.may_move(actor).await?;
         if matches!(request, MoveRequest::Staff(_)) && !permitted {
             return Err(NO_PERMISSION);
         }
-        Ok(MoveGrant {
-            active: *actor.gm_active,
-            permitted,
-        })
+        Ok(permitted)
     }
 
     async fn plan(&self, actor: &MoveActor<'_>, request: MoveRequest<'_>) -> Result<MovePlan<'_>, &'static str> {
@@ -159,7 +147,7 @@ impl MoveService {
         command: &str,
         plan: &MovePlan<'_>,
         character: Character,
-        grant: MoveGrant,
+        can_move_players: bool,
     ) -> Result<MoveDecision, &'static str> {
         let limits = self.rules.budget.start().map_err(|problem| {
             warn!(%problem, "cannot start move rules");
@@ -170,7 +158,7 @@ impl MoveService {
             command: command.to_owned(),
             world: self.world_id,
             character,
-            grant,
+            can_move_players,
             map: plan.map_name.to_owned(),
             cell: plan.cell,
             target: plan.staff.then(|| plan.target.name.clone()),
@@ -187,7 +175,7 @@ impl MoveService {
 
     async fn apply(
         &self,
-        actor: &mut MoveActor<'_>,
+        actor: &MoveActor<'_>,
         plan: MovePlan<'_>,
         zen: u32,
         audit: &mut Option<MoveAudit>,
@@ -216,13 +204,10 @@ impl MoveService {
 
     async fn apply_staff(
         &self,
-        actor: &mut MoveActor<'_>,
+        actor: &MoveActor<'_>,
         destination: TravelDestination,
         audit: &mut Option<MoveAudit>,
     ) -> Result<Outcome, &'static str> {
-        if !*actor.gm_active {
-            return Err(NO_PERMISSION);
-        }
         let rules = Arc::clone(&self.rules);
         let audit = audit.take();
         let result = actor
@@ -240,9 +225,6 @@ impl MoveService {
                 },
             )
             .await;
-        if matches!(result, Err(TravelError::Forbidden)) {
-            *actor.gm_active = false;
-        }
         result.map(|()| Outcome::Moved).map_err(|error| travel_failure(&error))
     }
 

@@ -88,8 +88,8 @@ fn a_filter_that_never_ends_names_the_time_limit() {
 }
 
 #[test]
-fn the_vault_commands_cannot_be_move_aliases_in_the_module() {
-    for alias in ["vault", "VaUlT", "wh", "WH"] {
+fn the_builtin_commands_cannot_be_move_aliases_in_the_module() {
+    for alias in ["vault", "VaUlT", "wh", "WH", "hide", "HIDE", "unhide", "UNHIDE"] {
         let source =
             format!("MUna.on_command('move', {{aliases = {{'{alias}'}}}}, function(_, c) return c:allow() end)");
         let (_scratch, config) = world_with_filter(&format!("move-alias-{alias}-module"), &source, true, false);
@@ -100,9 +100,9 @@ fn the_vault_commands_cannot_be_move_aliases_in_the_module() {
 }
 
 #[test]
-fn the_vault_commands_cannot_be_move_aliases_in_the_world_file() {
+fn the_builtin_commands_cannot_be_move_aliases_in_the_world_file() {
     let source = filter("return command:allow()");
-    for alias in ["vault", "VaUlT", "wh", "WH"] {
+    for alias in ["vault", "VaUlT", "wh", "WH", "hide", "HIDE", "unhide", "UNHIDE"] {
         let (_scratch, mut config) = world_with_filter(&format!("move-alias-{alias}-toml"), &source, true, false);
         config.commands.movement.as_mut().unwrap().aliases = Some(vec![alias.to_owned()]);
         let error = startup_error(&config).expect(alias);

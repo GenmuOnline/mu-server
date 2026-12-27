@@ -572,3 +572,36 @@ async fn a_replaced_session_cannot_resume_a_retained_player(pool: PgPool) {
     returned.select("Knight").await;
     returned.client.expect_closed(WAIT).await;
 }
+
+#[sqlx::test]
+async fn a_refused_hide_writes_one_staff_audit_line(pool: PgPool) {
+    seed(&pool, "Player", "Knight", OPEN_CELL).await;
+    let mut running = start(&pool, "hide-audit", "[log]\ndirectory = 'logs'", |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+
+    let request = Packet::short(0, b"Knight\0\0\0\0/hide\0").unwrap();
+    player.client.send(request).await;
+    let notice = player.client.receive().await;
+    assert_eq!(notice.code(), 0x0d);
+    let notice = protocol::profiles::custom_1_02_09::game::Notice::read(&notice, protocol::TextEncoding::Ascii)
+        .unwrap()
+        .expect("staff command refusal");
+    assert_eq!(notice.text, "Only game masters and administrators can hide or unhide.");
+
+    drop(player);
+    crate::program::type_into(&mut running, "quit\n");
+    assert!(crate::program::wait_for_exit(&mut running).success());
+    let log = crate::login::log_text(&running);
+    let entries: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains(r#""message":"staff chat command""#))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert!(entries[0].contains(r#""command":"/hide""#), "{}", entries[0]);
+    assert!(
+        entries[0].contains(r#""outcome":"Only game masters and administrators can hide or unhide.""#),
+        "{}",
+        entries[0]
+    );
+}

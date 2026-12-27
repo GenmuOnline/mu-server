@@ -86,9 +86,11 @@ pub(crate) fn packets(
         | Fact::PlayerDamaged { .. } => attack::packets(&fact, appearance),
         Fact::Appeared { who, .. } => {
             let marks = |player| {
-                world
+                let buffs = world
                     .buffs(player)
-                    .map_or(0, |buffs| skills::effect_marks(skills, buffs))
+                    .map_or(0, |buffs| skills::effect_marks(skills, buffs));
+                let staff = if world.is_game_master(player) { 0x0100_0000 } else { 0 };
+                buffs | staff
             };
             appearances(who, appearance, arrivals, encoding, marks)
         }

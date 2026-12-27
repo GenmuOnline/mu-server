@@ -120,6 +120,11 @@ pub enum ToWorld {
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
     },
+    SetHidden {
+        actor: ConnectionIdentity,
+        hidden: bool,
+        reply: oneshot::Sender<bool>,
+    },
     ValidateArrival {
         map: MapNumber,
         cell: Cell,
@@ -263,6 +268,7 @@ impl ToWorld {
             Self::Enter { .. } => "enter",
             Self::Join { .. } => "join",
             Self::ValidateArrival { .. } => "validate arrival",
+            Self::SetHidden { .. } => "set hidden",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
@@ -413,6 +419,14 @@ impl WorldHandle {
         let _ = self
             .vault_control(player, player_index, VaultControl::FinishSelection)
             .await;
+    }
+
+    pub(crate) async fn set_hidden(&self, actor: ConnectionIdentity, hidden: bool) -> bool {
+        let (reply, result) = oneshot::channel();
+        if self.send(ToWorld::SetHidden { actor, hidden, reply }).is_err() {
+            return false;
+        }
+        result.await.unwrap_or(false)
     }
 
     pub(crate) async fn publish_vault(&self, actor: ConnectionIdentity, publication: VaultPublication) -> bool {
@@ -1178,6 +1192,11 @@ impl Simulation {
                 self.enter(arrival, output, entered, introduce);
             }
             ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
+            ToWorld::SetHidden { actor, hidden, reply } => {
+                if !reply.is_closed() {
+                    let _ = reply.send(self.set_hidden(actor, hidden));
+                }
+            }
             other => self.handle_remaining(other),
         }
     }
@@ -1213,6 +1232,7 @@ impl Simulation {
             ToWorld::ValidateArrival { map, cell, checked } => {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
             }
+            message @ ToWorld::SetHidden { .. } => self.handle(message),
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             reattach @ ToWorld::Reattach { .. } => self.handle_reattach(reattach),
             message @ (ToWorld::Walk { .. }
@@ -1266,6 +1286,16 @@ impl Simulation {
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
+    }
+
+    fn set_hidden(&mut self, actor: ConnectionIdentity, hidden: bool) -> bool {
+        if self.active_connection(actor).is_none() {
+            return false;
+        }
+        let mut facts = Vec::new();
+        let present = self.world.set_hidden(actor.player, hidden, &mut facts);
+        self.send_facts(facts, None);
+        present
     }
 
     fn handle_movement_message(&mut self, message: ToWorld) {

@@ -27,7 +27,7 @@ pub(crate) enum TravelError {
     NotPlaying,
     #[error("The trip could not be confirmed")]
     Unavailable,
-    #[error("GM mode and the player.move permission are required.")]
+    #[error("The player.move permission is required.")]
     Forbidden,
 }
 

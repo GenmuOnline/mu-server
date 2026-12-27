@@ -5,10 +5,10 @@ local travel = {
 
 MUna.on_command("move", function(player, command)
     if command.target then
-        if player.gm_active and player:has_permission("player.move") then
+        if player:has_permission("player.move") then
             return command:allow()
         end
-        return command:deny("This move requires GM mode and permission to move players.")
+        return command:deny("This move requires permission to move players.")
     end
 
     local rule = travel[command.destination.map]

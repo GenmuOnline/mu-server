@@ -684,12 +684,12 @@ fn trade_cancellation_and_receipt_publication_have_one_winner() {
 }
 
 #[test]
-fn only_the_game_master_role_hides_a_player_from_monsters() {
+fn game_masters_and_administrators_count_as_game_masters() {
     use CharacterRole::{Administrator, GameMaster, Moderator};
 
     assert!(game_master(Ok(Some(GameMaster))));
     assert!(!game_master(Ok(Some(Moderator))));
-    assert!(!game_master(Ok(Some(Administrator))));
+    assert!(game_master(Ok(Some(Administrator))));
     assert!(!game_master(Ok(None)));
 }
 
