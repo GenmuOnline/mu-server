@@ -265,7 +265,7 @@ async fn greater_defense_on_another_player_costs_its_mana_and_is_shown(pool: PgP
 }
 
 #[sqlx::test]
-async fn a_hidden_caster_cannot_heal_another_player(pool: PgPool) {
+async fn a_hidden_caster_heals_without_naming_itself_to_the_receiver(pool: PgPool) {
     seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &ELF).await;
     execute(
         &pool,
@@ -283,20 +283,13 @@ async fn a_hidden_caster_cannot_heal_another_player(pool: PgPool) {
 
     cast(&mut scene.caster, HEAL, scene.receiver.key).await;
 
-    let [notice] = first_of_each(&mut scene.caster.client, [0x0d]).await;
-    assert!(
-        notice
-            .as_bytes()
-            .windows(b"You cannot cast on another player while hidden.".len())
-            .any(|text| text == b"You cannot cast on another player while hidden.")
-    );
+    let life = scene.receiver.client.receive().await;
+    assert_eq!(life.as_bytes(), life_now(85));
     scene
         .receiver
         .client
-        .expect_silence(std::time::Duration::from_millis(200))
+        .expect_no_opcode(0x19, std::time::Duration::from_millis(200))
         .await;
-
-    cast_on_self(&mut scene.caster, HEAL).await;
     let [mana] = first_of_each(&mut scene.caster.client, [0x27]).await;
     assert_eq!(mana_of(&mana), 80);
 }

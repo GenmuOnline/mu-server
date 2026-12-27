@@ -3,8 +3,7 @@
 use game::items::Requirements;
 use game::recovery::Vitals;
 use game::skills::SkillAction;
-use game::{Aid, Aided, Bearer, CastRefusal, Fact, PlayerId, Support, SupportOrder, SupportRefusal};
-use protocol::profiles::custom_1_02_09::game::Notice;
+use game::{Aid, Aided, Bearer, Fact, PlayerId, Support, SupportOrder};
 
 use super::Simulation;
 use super::attack::AttackRules;
@@ -45,7 +44,7 @@ impl Simulation {
         (facts, Some(aided.paid))
     }
 
-    /// A hidden caster is told why a benefit targeting another player was refused.
+    /// The world decides whether the support is cast.
     fn judge_aid(&mut self, player: PlayerId, queued: &QueuedCast, facts: &mut Vec<Fact>) -> Option<(PlayerId, Aided)> {
         let (receiver, skill) = (queued.receiver?, queued.skill.as_ref()?);
         let rules = self.attacks.rules.clone()?;
@@ -86,23 +85,7 @@ impl Simulation {
             now: self.now,
         };
         let outcome = self.world.cast_support(order, (&caster, bearer), (&mut paced, facts));
-        let aided = match outcome {
-            Ok(aided) => aided,
-            Err(CastRefusal::Support(SupportRefusal::HiddenCaster)) => {
-                let notice = Notice {
-                    text: "You cannot cast on another player while hidden.".to_owned(),
-                };
-                self.send_values(
-                    player,
-                    notice.write(self.limits.text_encoding).map(|packet| vec![packet]),
-                );
-                return None;
-            }
-            Err(refusal) => {
-                report_cast(&refusal);
-                return None;
-            }
-        };
+        let aided = outcome.inspect_err(report_cast).ok()?;
         Some((receiver.player, aided))
     }
 
