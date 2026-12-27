@@ -401,6 +401,35 @@ fn the_excellent_mask_can_repeat_a_bit() {
 }
 
 #[test]
+fn excellent_mask_attempts_use_the_replacement_thresholds_in_order() {
+    let death = Death {
+        numbers: MonsterDropNumbers {
+            excellent_mask_below: [100, 50, 25, 0, 0, 0],
+            ..numbers()
+        },
+        ..Death::default()
+    };
+    let script = [
+        (60, 1),
+        (1, 0),
+        (100, 0),
+        (100, 99),
+        (3, 0),
+        (100, 99),
+        (6, 0),
+        (100, 49),
+        (6, 3),
+        (100, 25),
+        (100, 99),
+        (100, 99),
+        (400, 0),
+    ];
+
+    let item = death.rolls(&script).item.expect("an Excellent sword");
+    assert_eq!(item.options.get(&OptionKind::Excellent), Some(&9));
+}
+
+#[test]
 fn a_definition_without_options_still_spends_the_same_rolls() {
     let death = Death {
         drops: LevelDrops {

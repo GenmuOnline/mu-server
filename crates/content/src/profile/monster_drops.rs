@@ -16,6 +16,7 @@ use crate::{ContentError, Source, line_at};
 pub(super) struct MonsterDropLayer {
     common_threshold: Option<Spanned<u32>>,
     excellent_one_in: Option<Spanned<NonZeroU32>>,
+    excellent_mask_below: Option<Spanned<Vec<u8>>>,
     zen_threshold: Option<Spanned<u32>>,
     zen_extra: Option<Spanned<f64>>,
     common_options: Option<Table<OptionLayer>>,
@@ -119,6 +120,7 @@ const EXCELLENT: [&str; 2] = [
     "loot.monsters.excellent_options.luck_below",
 ];
 const ONE_IN: &str = "loot.monsters.extra_zen.one_in";
+const EXCELLENT_MASK: &str = "loot.monsters.excellent_mask_below";
 const REMAINDER: &str = "loot.monsters.extra_zen.remainder";
 const OFFSET_FROM: &str = "loot.monsters.extra_zen.offset_from";
 const OFFSET_COUNT: &str = "loot.monsters.extra_zen.offset_count";
@@ -155,6 +157,7 @@ pub(super) struct MonsterDropDraft {
     declared: bool,
     common_threshold: Slot<u32>,
     excellent_one_in: Slot<NonZeroU32>,
+    excellent_mask_below: Slot<[u8; 6]>,
     zen_threshold: Slot<u32>,
     zen_extra: Slot<ExactDecimal>,
     common_options: OptionDraft,
@@ -180,6 +183,12 @@ impl MonsterDropDraft {
         if let Some(tiers) = layer.additional {
             let tiers = three_tiers(source, tiers)?;
             self.additional = Some(Setting::new(source, tiers, "loot.monsters.additional"));
+        }
+        if let Some(mask) = layer.excellent_mask_below {
+            let thresholds = <[u8; 6]>::try_from(mask.get_ref().as_slice())
+                .map_err(|_| source.wrong(&mask, format!("{EXCELLENT_MASK} needs six thresholds")))?;
+            let thresholds = Spanned::new(mask.span(), thresholds);
+            self.excellent_mask_below = Some(Setting::new(source, thresholds, EXCELLENT_MASK));
         }
         let field = "loot.monsters.common_threshold";
         keep(&mut self.common_threshold, source, layer.common_threshold, field);
@@ -211,6 +220,10 @@ impl MonsterDropDraft {
         Ok(MonsterDropNumbers {
             common_threshold: required(&self.common_threshold, profile, "loot.monsters.common_threshold")?,
             excellent_one_in: self.excellent_one_in.as_ref().map(|setting| setting.value),
+            excellent_mask_below: self
+                .excellent_mask_below
+                .as_ref()
+                .map_or(MonsterDropNumbers::REPACK_EXCELLENT_MASK, |setting| setting.value),
             zen_threshold: required(&self.zen_threshold, profile, "loot.monsters.zen_threshold")?,
             zen_extra: required(&self.zen_extra, profile, "loot.monsters.zen_extra")?,
             extra_zen: extra_zen.transpose()?,
@@ -225,6 +238,7 @@ impl MonsterDropDraft {
         let reason = error.to_string();
         match error {
             MonsterDropRulesError::ExcellentNeverDrops => Some(self.excellent_one_in.as_ref()?.error(&reason)),
+            MonsterDropRulesError::ExcellentMask => Some(self.excellent_mask_below.as_ref()?.error(&reason)),
             MonsterDropRulesError::ExtraRemainder { .. } => {
                 let extra = self.extra_zen.as_ref()?;
                 let against = extra.one_in.as_ref()?.origin();

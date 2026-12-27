@@ -53,6 +53,25 @@ fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> io:
 }
 
 #[test]
+fn a_world_accepts_replacement_odds_for_the_excellent_mask() -> io::Result<()> {
+    load_with("[loot.monsters]\nexcellent_mask_below = [100, 50, 25, 0, 0, 0]\n")?
+        .expect("a world may replace the Excellent mask odds");
+    for invalid in [
+        "[100, 0]",
+        "[100, 50, 25, 0, 0, 0, 0]",
+        "[99, 50, 25, 0, 0, 0]",
+        "[100, 101, 0, 0, 0, 0]",
+    ] {
+        let error = rejection(&format!("[loot.monsters]\nexcellent_mask_below = {invalid}\n"))?;
+        assert!(
+            error.contains("world.toml:2: loot.monsters.excellent_mask_below"),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn the_repack_profile_wanders_at_the_original_pace() {
     let generation = load_for_world(&season_one(), "repack-1.02i", None, None)
         .map(|server| server.generation)
