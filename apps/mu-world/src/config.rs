@@ -102,12 +102,21 @@ pub struct WorldConfig {
     pub pvp: bool,
     pub generation: PathBuf,
     pub game_profile: String,
+    #[serde(deserialize_with = "staff_role_check_seconds")]
     pub staff_role_check_seconds: NonZeroU32,
     pub content_settings: Option<PathBuf>,
     pub vip_profile: Option<PathBuf>,
     pub required_vip: Option<String>,
     #[serde(default = "default_ground_item_lifetime")]
     pub ground_item_lifetime_seconds: NonZeroU64,
+}
+
+fn staff_role_check_seconds<'de, D: Deserializer<'de>>(input: D) -> Result<NonZeroU32, D::Error> {
+    let seconds = NonZeroU32::deserialize(input)?;
+    if seconds.get() > 60 {
+        return Err(de::Error::custom("must be at most 60 seconds"));
+    }
+    Ok(seconds)
 }
 
 fn world_table<'de, D: Deserializer<'de>>(input: D) -> Result<WorldConfig, D::Error> {
