@@ -140,9 +140,9 @@ impl Simulation {
         }
     }
 
-    /// Wears the weapon behind each blow of this turn that dealt damage.
-    pub(super) fn wear_weapons(&mut self, blows: Vec<(PlayerId, Struck)>) {
-        for (player, struck) in blows {
+    /// Wears the weapon behind each blow that dealt damage, before the next movement.
+    pub(super) fn wear_weapons(&mut self, player: PlayerId, blows: impl IntoIterator<Item = Struck>) {
+        for struck in blows {
             self.wear_weapon(player, struck);
         }
     }
@@ -155,6 +155,7 @@ impl Simulation {
         let safe_zone = self.world.is_in_a_safe_zone(player);
         self.change_gear(
             player,
+            Self::refit_player,
             move |rules: &WearSettings, state: &mut CharacterInventory, _: &mut dyn Dice, frozen: bool| {
                 if frozen {
                     return Ok(Vec::new());
@@ -175,6 +176,7 @@ impl Simulation {
         };
         self.change_gear(
             player,
+            Self::refit_after_weapon_wear,
             move |rules: &WearSettings, state: &mut CharacterInventory, dice: &mut dyn Dice, frozen: bool| {
                 let catalog = state.catalog.clone();
                 let equipment = state.equipment_items()?;
@@ -193,6 +195,7 @@ impl Simulation {
     pub(super) fn wear_received_hit(&mut self, player: PlayerId, attacker_min_damage: u32) {
         self.change_gear(
             player,
+            Self::refit_player,
             move |rules: &WearSettings, state: &mut CharacterInventory, dice: &mut dyn Dice, frozen: bool| {
                 let catalog = state.catalog.clone();
                 let equipment = state.equipment_items()?;
@@ -261,7 +264,12 @@ impl Simulation {
     }
 
     // Changes the live durability, tells the player and recalculates what depends on it.
-    fn change_gear(&mut self, player: PlayerId, change: impl GearChange) {
+    fn change_gear(
+        &mut self,
+        player: PlayerId,
+        refit: fn(&mut Self, PlayerId, CombatAttributes),
+        change: impl GearChange,
+    ) {
         let Some(gear) = self.gear.get(&player) else {
             return;
         };
@@ -273,7 +281,7 @@ impl Simulation {
             announce(&connection.outbox, &lost);
         }
         match attributes {
-            Ok(attributes) => self.refit_player(player, attributes),
+            Ok(attributes) => refit(self, player, attributes),
             Err(error) => warn!(%error, "cannot recompute worn equipment"),
         }
     }

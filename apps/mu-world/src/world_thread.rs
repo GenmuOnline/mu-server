@@ -49,7 +49,6 @@ pub use area::{AreaOrder, AreaRequest};
 pub use arming::{Arming, LooseRequest};
 pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
-use attack::Struck;
 use attack::{Actor, Attacks, Swing};
 pub use cast::CastRequest;
 use cast::{QueuedCast, mana_left};
@@ -996,7 +995,6 @@ impl Connection {
 /// What the movements of one turn leave for after them.
 #[derive(Default)]
 struct Moved {
-    struck: Vec<(PlayerId, Struck)>,
     closed_interactions: Vec<PlayerId>,
     deaths: Vec<experience::ConfirmedDeath>,
     expired: Vec<Fact>,
@@ -1954,9 +1952,7 @@ impl Simulation {
         // After the monsters, so that a fallen owner's summon lands nothing.
         let felled = self.land_summon_blows(summon_blows);
         let moved = self.play_movements(felled, &mut lost_npcs);
-        // Paid before the wear, which may announce the values again.
         self.keep_payments(moved.paid);
-        self.wear_weapons(moved.struck);
         for player in moved.closed_interactions {
             self.clear_npc_interaction(player);
         }
@@ -2010,8 +2006,6 @@ impl Simulation {
             }
             let mut facts = Vec::new();
             let (mut struck, mut paid) = (Vec::new(), None);
-            // An area skill tells what it cost before it is shown.
-            let cost_first = matches!(movement, Movement::Area(_) | Movement::Loose { announced: true });
             let actor = Actor {
                 player,
                 now: self.now,
@@ -2026,19 +2020,22 @@ impl Simulation {
             moved
                 .closed_interactions
                 .extend(movement::apply(&mut self.world, actor, movement, &mut facts).then_some(player));
-            moved.struck.extend(struck.into_iter().map(|struck| (player, struck)));
             moved.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
             moved.expired.extend(experience::expired_in(&facts));
             collect_npc_losses(&facts, lost_npcs);
-            if facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { .. })) {
-                drop(deliveries);
-                self.keep_payments(std::mem::take(&mut moved.paid));
-                self.tell_player_battle(facts, (player, paid, cost_first));
-                deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
-            } else {
-                tell(&mut deliveries, &self.world, facts, (player, paid, cost_first));
-            }
+            let payment = (player, paid, false);
             purse = paid.map(|left| (player, left)).or(purse);
+            if struck.is_empty() && !facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { .. })) {
+                tell(&mut deliveries, &self.world, facts, payment);
+                continue;
+            }
+            drop(deliveries);
+            self.keep_payments(std::mem::take(&mut moved.paid));
+            self.tell_player_battle(facts, payment);
+            // Record skill costs before refitting the gear, which can change resource maxima.
+            self.keep_payments(purse.take());
+            self.wear_weapons(player, struck);
+            deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
         }
         moved.paid.extend(purse);
         moved
@@ -2047,7 +2044,7 @@ impl Simulation {
     fn settles_between_movements(&self, movement: &Movement) -> bool {
         match movement {
             Movement::Cast(queued) => self.is_aid(queued),
-            Movement::Area(queued) => queued.needs_live_settlement(),
+            Movement::Area(_) | Movement::Loose { .. } => true,
             _ => false,
         }
     }
@@ -2058,12 +2055,13 @@ impl Simulation {
                 let (facts, paid) = self.cast_aid(player, &queued);
                 self.tell_movement_facts(facts, (player, paid, false));
             }
-            Movement::Area(queued) => self.land_player_area(player, queued, moved),
+            Movement::Area(queued) => self.settle_area(player, queued, moved),
+            Movement::Loose { announced } => self.settle_release(player, announced, moved),
             _ => {}
         }
     }
 
-    fn keep_payments(&mut self, paid: Vec<(PlayerId, Vitals)>) {
+    fn keep_payments(&mut self, paid: impl IntoIterator<Item = (PlayerId, Vitals)>) {
         for (player, left) in paid {
             if let Some(combat) = self.clients.get_mut(&player).and_then(|client| client.combat.as_mut()) {
                 combat.spend(left);

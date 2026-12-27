@@ -9,7 +9,7 @@ use protocol::Packet;
 use protocol::profiles::WriteError;
 
 use super::movement::Movement;
-use super::{Deliveries, PlayerCombat, PlayerPosition, Simulation};
+use super::{Client, Deliveries, PlayerCombat, PlayerPosition, Simulation};
 
 /// What a confirmed change of equipment means for the player and for those who see them.
 pub struct EquipmentChange {
@@ -80,12 +80,10 @@ impl Simulation {
 
     /// A detached player is refitted too, so that the return shows the current values.
     pub(super) fn refit_player(&mut self, player: PlayerId, attributes: CombatAttributes) {
-        let Some(client) = self.clients.get_mut(&player) else {
+        let Some(combat) = self.combat_of(player) else {
             return;
         };
-        let Some(combat) = client.combat.as_mut() else {
-            return;
-        };
+        let speed = combat.attributes().attack_interval_speed;
         let oldest = self.pending.get(&player).and_then(|queue| {
             queue.iter().find_map(|movement| match movement {
                 Movement::Attack(swing) => Some(swing.received),
@@ -94,8 +92,23 @@ impl Simulation {
                 _ => None,
             })
         });
+        self.attacks.before_refit(player, speed, oldest);
+        self.apply_refit(player, attributes);
+    }
+
+    pub(super) fn refit_after_weapon_wear(&mut self, player: PlayerId, attributes: CombatAttributes) {
+        let Some(combat) = self.combat_of(player) else {
+            return;
+        };
         self.attacks
-            .before_refit(player, combat.attributes().attack_interval_speed, oldest);
+            .before_weapon_wear(player, combat.attributes().attack_interval_speed);
+        self.apply_refit(player, attributes);
+    }
+
+    fn apply_refit(&mut self, player: PlayerId, attributes: CombatAttributes) {
+        let Some(combat) = self.clients.get_mut(&player).and_then(Client::combat_mut) else {
+            return;
+        };
         self.attacks.retime(player, &attributes, Instant::now());
         let packets = combat.refit(attributes);
         self.send_values(player, packets);

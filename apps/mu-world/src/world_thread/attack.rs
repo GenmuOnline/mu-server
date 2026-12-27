@@ -177,6 +177,11 @@ impl Attacks {
         pace.catch_up(&rules.speed, until);
     }
 
+    /// Remaining movements of this turn still have their original arrival times.
+    pub(super) fn before_weapon_wear(&mut self, player: PlayerId, speed: u32) {
+        self.before_refit(player, speed, Some(self.epoch));
+    }
+
     pub(super) fn retime(&mut self, player: PlayerId, attributes: &CombatAttributes, at: Instant) {
         if let Some(pace) = self.paces.get_mut(&player) {
             pace.change_speed(SpeedChange {

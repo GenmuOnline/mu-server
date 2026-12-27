@@ -6,7 +6,7 @@ use game::{Direction, Fact, Path, PlayerId, World};
 use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::area::{self, AreaRequest, QueuedArea};
+use super::area::{AreaRequest, QueuedArea};
 use super::arming::LooseRequest;
 use super::attack::{self, Actor, AttackRequest, Swing};
 use super::cast::{self, CastRequest, QueuedCast};
@@ -152,16 +152,8 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
             cast::resolve(world, actor, queued, facts);
             false
         }
-        Movement::Area(queued) => {
-            area::resolve(world, actor, queued, facts);
-            false
-        }
-        Movement::Loose { .. } => {
-            area::release(world, actor, facts);
-            false
-        }
-        // A jump needs the whole simulation; the turn takes it out before this.
-        Movement::Teleport(_) => false,
+        // The simulation settles these movements itself.
+        Movement::Area(_) | Movement::Loose { .. } | Movement::Teleport(_) => false,
     }
 }
 
