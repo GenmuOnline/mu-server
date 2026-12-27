@@ -46,6 +46,7 @@ impl Dice for SystemDice {
         if let Some(script) = &mut self.script {
             let (expected, roll) = script.pop_front().expect("an unexpected roll");
             assert_eq!(sides.get(), expected, "roll out of order");
+            assert!(roll < sides.get(), "scripted roll must be below the number of sides");
             return roll;
         }
         self.source.random_range(0..sides.get())
@@ -64,6 +65,14 @@ mod tests {
 
     use super::SystemDice;
     use crate::program::StartError;
+
+    #[test]
+    #[should_panic(expected = "scripted roll must be below the number of sides")]
+    fn scripted_dice_reject_a_roll_equal_to_the_number_of_sides() {
+        let mut dice = SystemDice::from_system().expect("system dice");
+        dice.script([(2, 2)]);
+        dice.roll(NonZeroU32::MIN.saturating_add(1));
+    }
 
     #[test]
     fn system_dice_stay_below_the_number_of_sides() -> io::Result<()> {
