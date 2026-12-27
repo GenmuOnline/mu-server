@@ -1,7 +1,7 @@
 //! The arrow or bolt that a ranged attack or skill spends before it has any effect.
 
 use game::Target;
-use game::ammunition::{NoAmmunition, Shot, Weapon, plan_shot};
+use game::ammunition::{Ammunition, NoAmmunition, Shot, Weapon, plan_shot};
 use runtime::Outbox;
 use storage::{InventoryOperation, SessionToken};
 use tokio::sync::oneshot;
@@ -25,7 +25,10 @@ enum Aim {
     Melee,
     /// A ranged weapon without ammunition, or an inventory that cannot change now.
     Held,
-    Ranged(Unit),
+    Ranged {
+        unit: Unit,
+        ammunition: Ammunition,
+    },
 }
 
 fn aim(state: &CharacterInventory) -> Aim {
@@ -39,9 +42,12 @@ fn aim(state: &CharacterInventory) -> Aim {
     };
     match plan_shot(weapon(RIGHT_HAND), weapon(LEFT_HAND)) {
         Ok(None) => Aim::Melee,
-        Ok(Some(shot)) => Aim::Ranged(Unit {
-            slot: shot.slot,
-            remaining: shot.remaining,
+        Ok(Some(shot)) => shot.ammunition().map_or(Aim::Held, |ammunition| Aim::Ranged {
+            unit: Unit {
+                slot: shot.slot,
+                remaining: shot.remaining,
+            },
+            ammunition,
         }),
         Err(_) => Aim::Held,
     }
@@ -53,7 +59,9 @@ impl PresenceSession {
         &self,
         index: u16,
         target: u16,
-        swing: impl FnOnce(Option<Target>, Option<EquipmentChange>, Option<oneshot::Sender<()>>) -> T + Send + 'static,
+        swing: impl FnOnce(Option<Target>, Option<Ammunition>, Option<EquipmentChange>, Option<oneshot::Sender<()>>) -> T
+        + Send
+        + 'static,
         loose: impl FnOnce(Option<EquipmentChange>) -> T + Send + 'static,
     ) -> Option<T> {
         let wait = self.presence.0.limits.database_timeout;
@@ -67,19 +75,19 @@ impl PresenceSession {
             let Some(Playing::Active(played)) = session.as_ref() else {
                 return None;
             };
-            let unit = match aim(&*played.inventory.state.lock().ok()?) {
-                Aim::Melee => return Some(swing(None, None, None)),
+            let (unit, ammunition) = match aim(&*played.inventory.state.lock().ok()?) {
+                Aim::Melee => return Some(swing(None, None, None, None)),
                 Aim::Held => return None,
-                Aim::Ranged(unit) => unit,
+                Aim::Ranged { unit, ammunition } => (unit, ammunition),
             };
             let sighted = presence.sight(played, target).await?;
             if matches!(sighted, Target::Monster(_)) {
                 let spend = presence.load_shot(played, token, index, &unit).await;
-                let fire = move |emptied| swing(Some(sighted), emptied, None);
+                let fire = move |emptied| swing(Some(sighted), Some(ammunition), emptied, None);
                 return settle_shot(spend, played, &unit, &outbox, fire);
             }
             let (held, accepted) = oneshot::channel();
-            let sent = swing(Some(sighted), None, Some(held));
+            let sent = swing(Some(sighted), Some(ammunition), None, Some(held));
             if !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
                 return Some(sent);
             }
@@ -121,7 +129,7 @@ impl PresenceSession {
                     let shot = Err(NoAmmunition);
                     return Some(send(Arming { shot, held: None }));
                 }
-                Aim::Ranged(unit) => unit,
+                Aim::Ranged { unit, .. } => unit,
             };
             let (held, accepted) = oneshot::channel();
             let shot = Ok(Some(Shot {

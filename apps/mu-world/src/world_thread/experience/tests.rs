@@ -311,6 +311,7 @@ impl Arena {
             facing: Direction::East,
             received: Instant::now(),
             aimed: None,
+            ammunition: None,
             hold: None,
             emptied: None,
         };

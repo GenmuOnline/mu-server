@@ -308,6 +308,7 @@ fn attack(player: PlayerId, player_index: u16) -> ToWorld {
         facing: Direction::West,
         received: std::time::Instant::now(),
         aimed: None,
+        ammunition: None,
         hold: None,
         emptied: None,
     })

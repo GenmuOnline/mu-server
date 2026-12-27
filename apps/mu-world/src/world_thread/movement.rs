@@ -217,6 +217,7 @@ mod tests {
             facing: Direction::West,
             received: Instant::now(),
             aimed: None,
+            ammunition: None,
             hold: None,
             emptied: Some(EquipmentChange {
                 equipment: [0; 17],

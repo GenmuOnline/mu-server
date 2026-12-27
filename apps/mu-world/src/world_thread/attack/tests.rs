@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
+use game::ammunition::Ammunition;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClientItem, DurabilityRules, ItemDefinition, ItemInstance, ItemKey, Requirements};
 use game::skills::{Quantity, SkillKey, Terms};
@@ -231,6 +232,7 @@ impl Duel {
             facing: Direction::South,
             received: self.attacks.epoch + Duration::from_millis(milliseconds),
             aimed: None,
+            ammunition: None,
             hold: None,
             emptied: None,
         };
@@ -638,7 +640,9 @@ fn a_bow_reaches_six_cells() {
         reach: WeaponReach::Bow,
         ..knight()
     };
-    let facts = duel.strike(0, bow, one_point());
+    let mut swing = duel.admit(duel.monster);
+    swing.ammunition = Some(Ammunition::Arrow);
+    let facts = duel.resolve(swing, Some(&combat(bow)), one_point());
 
     assert_eq!(facts, duel.landed());
 }
@@ -786,6 +790,7 @@ fn loaded() -> CombatAttributes {
         right_hand: [20, 23],
         left_hand: [30, 33],
         counted_hands: CountedHands::Both,
+        reach: WeaponReach::Bow,
         ..knight()
     }
 }
@@ -805,6 +810,8 @@ fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
     let mut earlier = duel.admit(duel.monster);
     let mut last = duel.admit(duel.monster);
     let mut character = combat(loaded());
+    earlier.ammunition = Some(Ammunition::Arrow);
+    last.ammunition = Some(Ammunition::Arrow);
     empty_hand(&mut character, &mut [&mut earlier, &mut last]);
 
     for swing in [earlier, last] {
@@ -815,16 +822,55 @@ fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
 }
 
 #[test]
-fn a_later_change_of_equipment_replaces_the_values_the_shot_kept() {
+fn an_unarmed_swing_cannot_use_a_bow_equipped_before_its_turn() {
+    let mut duel = duel_at(cell(104, 100));
+    let swing = duel.admit(duel.monster);
+    let mut character = combat(knight());
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Bow,
+            ..knight()
+        })
+        .expect("equip the bow");
+
+    let facts = duel.resolve(swing, Some(&character), Scripted::new([]));
+
+    assert_eq!(facts, []);
+}
+
+#[test]
+fn an_arrow_cannot_pay_for_a_crossbow_equipped_before_the_shot() {
     let mut duel = duel();
     let mut swing = duel.admit(duel.monster);
     let mut character = combat(loaded());
+    swing.ammunition = Some(Ammunition::Arrow);
     empty_hand(&mut character, &mut [&mut swing]);
-    let stronger = CombatAttributes {
-        critical_rate: 100,
-        ..knight()
-    };
-    character.refit(stronger).expect("packets");
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Crossbow,
+            ..knight()
+        })
+        .expect("equip a crossbow");
+
+    let facts = duel.resolve(swing, Some(&character), Scripted::new([]));
+
+    assert_eq!(facts, []);
+}
+
+#[test]
+fn a_shot_with_compatible_ammunition_uses_the_current_equipment() {
+    let mut duel = duel();
+    let mut swing = duel.admit(duel.monster);
+    let mut character = combat(loaded());
+    swing.ammunition = Some(Ammunition::Arrow);
+    empty_hand(&mut character, &mut [&mut swing]);
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Bow,
+            critical_rate: 100,
+            ..knight()
+        })
+        .expect("equipment changes");
 
     let dice = Scripted::new([(42, 3), (100, 99), (4, 0), (4, 0)]);
     let facts = duel.resolve(swing, Some(&character), dice);
@@ -873,11 +919,12 @@ fn a_life_that_ended_while_the_arrow_was_paid_is_not_replaced_by_the_next() {
         facing: Direction::South,
         received: duel.attacks.epoch,
         aimed: aimed.map(game::Target::Monster),
+        ammunition: Some(Ammunition::Arrow),
         hold: None,
         emptied: None,
     };
     let swing = Swing::admit(&duel.world, &request);
-    let facts = duel.resolve(swing, Some(&combat(knight())), Scripted::new([]));
+    let facts = duel.resolve(swing, Some(&combat(loaded())), Scripted::new([]));
 
     assert_eq!(facts, []);
 }

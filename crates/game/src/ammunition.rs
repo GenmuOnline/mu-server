@@ -15,6 +15,15 @@ const ARROW: u8 = 15;
 #[error("there is no ammunition for the weapon")]
 pub struct NoAmmunition;
 
+/// Which projectile a weapon needs for a physical attack.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Ammunition {
+    /// A bow uses an arrow held in the right hand.
+    Arrow,
+    /// A crossbow uses a bolt held in the left hand.
+    Bolt,
+}
+
 /// What a hand holds, with the units it has in play, which may be ahead of the stored durability.
 #[derive(Clone, Copy, Debug)]
 pub struct Weapon<'a> {
@@ -31,6 +40,17 @@ pub struct Shot {
     pub slot: u8,
     /// Units left; zero destroys the item.
     pub remaining: u8,
+}
+
+impl Shot {
+    /// A planned shot tells which projectile its hand spends.
+    pub fn ammunition(self) -> Option<Ammunition> {
+        match self.slot {
+            RIGHT_HAND => Some(Ammunition::Arrow),
+            LEFT_HAND => Some(Ammunition::Bolt),
+            _ => None,
+        }
+    }
 }
 
 /// Finds the ammunition an attack spends, or `None` when neither hand holds a ranged weapon.

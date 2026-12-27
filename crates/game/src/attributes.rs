@@ -429,8 +429,10 @@ fn wear_percent(current: u8, maximum: u16) -> u32 {
 fn weapon_reach(gear: &Gear) -> WeaponReach {
     let crossbow = gear.is(RIGHT, 4, |number| matches!(number, 8..=14 | 16 | 18..));
     let bow = gear.is(LEFT, 4, |number| matches!(number, 0..=6 | 17 | 20 | 21));
-    if crossbow || bow {
+    if bow {
         WeaponReach::Bow
+    } else if crossbow {
+        WeaponReach::Crossbow
     } else if gear.at(RIGHT).is_some_and(|piece| piece.group == 3) {
         WeaponReach::Spear
     } else {
