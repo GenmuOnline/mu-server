@@ -1,5 +1,5 @@
 //! Admission is per observer. The inverse list never decides what a client sees.
-use super::{Cell, Fact, GroundSighting, Map, MonsterId, MonsterSighting, PlayerId, Sighting, World};
+use super::{Cell, Fact, GroundSighting, Map, MonsterId, MonsterSighting, PlayerId, Sighting, Visibility, World};
 
 const VIEW_SLOTS: usize = 75;
 const MONSTER_OBSERVERS: usize = 20;
@@ -52,6 +52,28 @@ impl Viewport {
 }
 
 impl World {
+    /// Changes who can see the player while preserving the player's own viewport.
+    pub fn set_hidden(&mut self, player: PlayerId, hidden: bool, facts: &mut Vec<Fact>) -> bool {
+        let Some(map) = self
+            .player_maps
+            .get(player)
+            .and_then(|number| self.maps.get_mut(number))
+        else {
+            return false;
+        };
+        if map.set_hidden(player, hidden, facts) && hidden {
+            self.release_hunters(player);
+        }
+        true
+    }
+
+    /// Whether the player's appearance carries the staff mark.
+    pub fn is_game_master(&self, player: PlayerId) -> bool {
+        self.viewing_map(player)
+            .and_then(|map| map.players.get(player))
+            .is_some_and(|player| player.game_master)
+    }
+
     fn viewing_map(&self, player: PlayerId) -> Option<&Map> {
         self.maps.get(self.player_maps.get(player)?)
     }
@@ -140,6 +162,30 @@ fn keep_first<T, K: Ord>(values: &mut Vec<T>, limit: usize, key: impl Fn(&T) -> 
 }
 
 impl Map {
+    fn set_hidden(&mut self, id: PlayerId, hidden: bool, facts: &mut Vec<Fact>) -> bool {
+        let player = &mut self.players[id];
+        let visibility = if hidden {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+        if std::mem::replace(&mut player.visibility, visibility) == visibility {
+            return false;
+        }
+        let at = player.cell;
+        if hidden {
+            for to in self.player_observers(id, at) {
+                self.release_slot(to, Subject::Player(id));
+                facts.push(Fact::Disappeared { to, who: vec![id] });
+            }
+        } else {
+            for to in self.nearby_players(id, at) {
+                self.admit_player(to, id, facts);
+            }
+        }
+        true
+    }
+
     fn snapshot(&self, player: PlayerId) -> Changes {
         let mut subjects: Vec<_> = self.players[player].view.entries().collect();
         subjects.sort_unstable();
@@ -206,7 +252,11 @@ impl Map {
             candidates.extend(indices.into_iter().map(Subject::Monster));
         }
         if candidates.len() < VIEW_SLOTS {
-            let mut players: Vec<_> = self.grid.in_view(at, radius).filter(|&id| id != player).collect();
+            let mut players: Vec<_> = self
+                .grid
+                .in_view(at, radius)
+                .filter(|&id| id != player && !self.players[id].is_hidden())
+                .collect();
             keep_first(&mut players, VIEW_SLOTS - candidates.len(), |&id| {
                 (self.players[id].index, id)
             });
@@ -307,6 +357,9 @@ impl Map {
     }
 
     pub(super) fn admit_player(&mut self, to: PlayerId, id: PlayerId, facts: &mut Vec<Fact>) {
+        if self.players[id].is_hidden() {
+            return;
+        }
         if self.players[to].view.contains(Subject::Player(id)) || self.admit(to, Subject::Player(id)) {
             facts.push(Fact::Appeared {
                 to,

@@ -1768,4 +1768,78 @@ fn a_death_drop_is_reserved_on_its_own_map_wherever_the_player_is_by_then() {
     ));
 }
 
+#[test]
+fn an_arriving_player_never_sees_a_hidden_player() {
+    let mut world = world(3, &[]);
+    let hidden = enter(&mut world, "Hidden", cell(10, 10));
+    world.set_hidden(hidden, true, &mut Vec::new());
+    let mut facts = Vec::new();
+    let newcomer = world.enter(arrival("Newcomer", cell(11, 10)), &mut facts).unwrap();
+
+    assert_eq!(
+        facts,
+        [Fact::Appeared {
+            to: hidden,
+            who: vec![sighting(newcomer, "Newcomer", cell(11, 10))],
+        }]
+    );
+}
+
+#[test]
+fn hiding_and_unhiding_update_every_holder_without_resetting_the_staff_view() {
+    let mut world = world(3, &[]);
+    let hidden = enter(&mut world, "Hidden", cell(10, 10));
+    let first = enter(&mut world, "First", cell(11, 10));
+    let second = enter(&mut world, "Second", cell(10, 11));
+    let mut facts = Vec::new();
+    world.set_hidden(hidden, true, &mut facts);
+    assert_eq!(
+        facts,
+        [
+            Fact::Disappeared {
+                to: first,
+                who: vec![hidden]
+            },
+            Fact::Disappeared {
+                to: second,
+                who: vec![hidden]
+            },
+        ]
+    );
+
+    facts.clear();
+    world.set_hidden(hidden, false, &mut facts);
+    assert_eq!(
+        facts,
+        [
+            Fact::Appeared {
+                to: first,
+                who: vec![sighting(hidden, "Hidden", cell(10, 10))]
+            },
+            Fact::Appeared {
+                to: second,
+                who: vec![sighting(hidden, "Hidden", cell(10, 10))]
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_disconnected_player_stays_hidden_until_leaving_the_world() {
+    let mut world = world(3, &[]);
+    let at = cell(10, 10);
+    let hidden = enter(&mut world, "Hidden", at);
+    world.set_hidden(hidden, true, &mut Vec::new());
+    world.set_connected(hidden, false);
+    let observer = enter(&mut world, "Observer", at);
+
+    assert!(world.sightings(observer).is_empty());
+    world.set_connected(hidden, true);
+    assert!(world.sightings(observer).is_empty());
+
+    world.leave(hidden, &mut Vec::new());
+    let returned = enter(&mut world, "Hidden", at);
+    assert_eq!(world.sightings(observer), [sighting(returned, "Hidden", at)]);
+}
+
 mod hit_rules;

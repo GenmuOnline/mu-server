@@ -347,6 +347,7 @@ impl World {
                 life: 0,
                 departures: 0,
                 game_master: false,
+                visibility: Visibility::Visible,
                 last_swing: None,
                 area: None,
                 held: None,
@@ -680,6 +681,7 @@ struct Player {
     /// Times the player stopped being there to aim at: a death, a lost connection or another map.
     departures: u32,
     game_master: bool,
+    visibility: Visibility,
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,
     /// A skill accepted and waiting for its ammunition.
@@ -688,6 +690,18 @@ struct Player {
     buffs: Buffs,
     progress: Option<crate::experience::Progress>,
     stats: Option<Stats>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Visible,
+    Hidden,
+}
+
+impl Player {
+    fn is_hidden(&self) -> bool {
+        self.visibility == Visibility::Hidden
+    }
 }
 
 struct Map {
@@ -740,10 +754,13 @@ impl Map {
 
     fn enter(&mut self, id: PlayerId, player: Player, facts: &mut Vec<Fact>) {
         let cell = player.cell;
+        let visible = !player.is_hidden();
         self.players.insert(id, player);
         self.grid.insert(cell, id);
-        for observer in self.nearby_players(id, cell) {
-            self.admit_player(observer, id, facts);
+        if visible {
+            for observer in self.nearby_players(id, cell) {
+                self.admit_player(observer, id, facts);
+            }
         }
         self.refresh_view(id, None, facts);
     }

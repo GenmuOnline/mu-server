@@ -140,20 +140,24 @@ impl World {
         }
     }
 
-    /// Sets whether a player is a game master, whom no monster notices; hunters let a new one go.
+    /// Sets the staff mark and releases hunters when the rules protect the new game master.
     pub fn set_game_master(&mut self, player: PlayerId, game_master: bool) {
         let Some(record) = self.player_mut(player) else {
             return;
         };
         let promoted = game_master && !record.game_master;
         record.game_master = game_master;
-        if promoted {
+        if promoted
+            && !self
+                .wandering
+                .as_ref()
+                .is_some_and(super::wandering::Wandering::hunts_game_masters)
+        {
             self.release_hunters(player);
         }
     }
 
-    /// Only drops the current quarry: a hit from the game master is still answered, as in 1.02i.
-    fn release_hunters(&mut self, player: PlayerId) {
+    pub(super) fn release_hunters(&mut self, player: PlayerId) {
         let hunters = self.monsters.values_mut().map(|monster| &mut monster.hunt.mind);
         for mind in hunters.filter(|mind| mind.target() == Some(Quarry::Player(player))) {
             mind.lose_target();
@@ -181,7 +185,9 @@ impl World {
         self.summoner(monster).is_none().then_some(())?;
         let monster = self.monsters.get(monster).filter(|monster| !monster.life.is_dead())?;
         let map = self.maps.get(&monster.map)?;
-        map.players.get(player).filter(|player| !player.fallen)?;
+        map.players
+            .get(player)
+            .filter(|player| !player.fallen && !player.is_hidden())?;
         let hit = resolve_monster_hit(&monster.hunt.kind, victim, self.hits, dice)?;
         facts.push(Fact::PlayerDamaged { to: player, hit });
         Some(hit)
@@ -229,6 +235,14 @@ impl Map {
             seen.extend(target.and_then(|quarry| self.candidate(quarry)));
         }
         seen.retain(|candidate| !monster.hunt.refuge.shelters(candidate.quarry));
+        if rules.hunt_game_masters {
+            for candidate in seen
+                .iter_mut()
+                .filter(|candidate| candidate.standing == Standing::GameMaster)
+            {
+                candidate.standing = Standing::Alive;
+            }
+        }
         let around = Surroundings {
             terrain: &self.rules.terrain,
             in_view: &seen,
@@ -538,6 +552,8 @@ impl Map {
         let player = self.players.get(id)?;
         let standing = if player.fallen {
             Standing::Dead
+        } else if player.is_hidden() {
+            Standing::Hidden
         } else if player.game_master {
             Standing::GameMaster
         } else {

@@ -204,6 +204,7 @@ fn the_repack_profile_wanders_at_the_original_pace() {
     assert_eq!(
         generation.game_rules().monsters,
         MonsterRules {
+            hunt_game_masters: true,
             summon: SummonRules {
                 leash_cells: NonZeroU8::MIN.saturating_add(13),
                 roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -299,6 +300,7 @@ fn a_world_overrides_one_monster_rule_without_changing_the_others() -> io::Resul
     assert_eq!(
         generation.game_rules().monsters,
         MonsterRules {
+            hunt_game_masters: true,
             summon: SummonRules {
                 leash_cells: NonZeroU8::MIN.saturating_add(13),
                 roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -483,5 +485,12 @@ fn a_missing_engagement_key_is_reported_at_the_latest_table_declaration() -> io:
     };
     let expected = "world.toml:3: missing rule monsters.engagement.blocked_turns";
     assert!(error.to_string().ends_with(expected), "{error}");
+    Ok(())
+}
+
+#[test]
+fn a_world_can_restore_the_original_game_master_hunt_rule() -> io::Result<()> {
+    let generation = load_with("[monsters]\nhunt_game_masters = false\n")?.expect("valid settings");
+    assert!(!generation.game_rules().monsters.hunt_game_masters);
     Ok(())
 }

@@ -56,6 +56,7 @@ fn millis(value: u64) -> Duration {
 
 fn rules() -> MonsterRules {
     MonsterRules {
+        hunt_game_masters: false,
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),
             roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -873,6 +874,43 @@ fn a_reborn_monster_hunts_for_the_configured_four_noticed_turns() {
         strikes,
         [1_000, 3_000, 5_000, 7_000, 9_000, 11_500].map(|after| reborn + after)
     );
+}
+
+#[test]
+fn a_hunter_drops_a_player_who_hides() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+
+    arena.world.set_hidden(player, true, &mut Vec::new());
+
+    assert_eq!(arena.strikes_on(player, 8_000), []);
+}
+
+#[test]
+fn with_the_hunt_rule_a_monster_strikes_a_visible_game_master() {
+    let mut arena = Arena::new(&[]);
+    arena.world.set_monster_rules(MonsterRules {
+        hunt_game_masters: true,
+        ..rules()
+    });
+    let player = arena.enter("Admin", BESIDE);
+    arena.world.set_game_master(player, true);
+
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+}
+
+#[test]
+fn a_hidden_player_can_hit_a_monster_without_giving_it_a_quarry() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.world.set_hidden(player, true, &mut Vec::new());
+    arena.pulse();
+
+    arena.hit_monster(player, 950);
+
+    assert!(arena.strikes_on(player, 8_000).is_empty());
+    assert_eq!(arena.monster(player).2, DEN);
 }
 
 mod hit_rules;

@@ -64,6 +64,8 @@ pub enum Standing {
     Teleporting,
     /// A game master, never noticed, though a hit from afar still turns a monster on them.
     GameMaster,
+    /// A hidden player, unavailable even as the source of a hit.
+    Hidden,
 }
 
 /// Somebody the monster can see.
@@ -108,7 +110,7 @@ impl Surroundings<'_> {
         self.in_view
             .iter()
             .copied()
-            .find(|seen| seen.quarry == quarry && seen.standing != Standing::Dead)
+            .find(|seen| seen.quarry == quarry && !matches!(seen.standing, Standing::Dead | Standing::Hidden))
     }
 }
 
