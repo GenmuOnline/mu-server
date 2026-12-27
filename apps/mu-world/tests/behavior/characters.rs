@@ -606,13 +606,14 @@ async fn configured_name_parts_replace_the_bundled_list_and_are_literal(pool: Pg
         "per_account = 5\nname_pattern = '^[A-Za-z0-9.]{3,10}$'\n",
     );
     let running = start(&pool, "replacement-name-parts", "", |config| {
-        generation
-            .apply(config)
-            .replace("[client]", "[client]\nrefused_name_parts = ['A.b', 'MASK']")
+        generation.apply(config).replace(
+            "[client]",
+            "[client]\nrefused_name_parts = ['A.b', 'MASK', '1234567890', 'MASK', 'MAS']",
+        )
     })
     .await;
     let mut client = signed_in(&running).await;
-    for name in ["XA.BZ", "gMaSkd"] {
+    for name in ["XA.BZ", "gMaSkd", "1234567890"] {
         create(&mut client, name.as_bytes(), 0, 0).await;
     }
     for name in ["XAxBZ", "webzen1"] {
@@ -621,12 +622,133 @@ async fn configured_name_parts_replace_the_bundled_list_and_are_literal(pool: Pg
 }
 
 #[sqlx::test]
-async fn an_existing_webzen_character_can_still_enter(pool: PgPool) {
-    let cell = [133, 127];
+async fn a_filtered_name_has_the_pattern_refusal_packet_even_without_database_access(pool: PgPool) {
+    account(&pool, "Player").await;
+    let mut running = start(&pool, "name-filter-outage", "[log]\ndirectory = 'logs'", |config| {
+        config
+    })
+    .await;
+    let mut client = signed_in(&running).await;
+    let mut outage = crate::support::cut_database_connections(&pool).await;
+    create_character(&mut client, b"webzen1", 0).await;
+    let filtered = creation_result(&mut client, 0).await;
+    client.expect_silence(Duration::from_millis(100)).await;
+    outage.reopen().await;
+    drop(client);
+    crate::program::type_into(&mut running, "quit\n");
+    assert!(crate::program::wait_for_exit(&mut running).success());
+
+    let log = crate::login::log_text(&running);
+    let events: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["fields"]["message"] == "character creation refused by the client name filter")
+        .collect();
+    assert_eq!(events.len(), 1, "{log}");
+    assert_eq!(events[0]["level"], "INFO");
+
+    let generation = Generation::copy("name-filter-pattern");
+    generation.write(
+        "content/characters.toml",
+        "per_account = 5\nname_pattern = '^[A-Za-z]{3,10}$'\n",
+    );
+    let running = start(&pool, "name-filter-pattern", "", |config| {
+        generation
+            .apply(config)
+            .replace("[client]", "[client]\nrefused_name_parts = []")
+    })
+    .await;
+    let mut client = signed_in(&running).await;
+    create_character(&mut client, b"webzen1", 0).await;
+    assert_eq!(creation_result(&mut client, 0).await.as_bytes(), filtered.as_bytes());
+}
+
+#[sqlx::test]
+async fn an_existing_webzen_character_can_still_enter_and_play(pool: PgPool) {
+    let cell = crate::world::OPEN_CELL;
+    let next_cell = [179, 116];
     crate::world::seed(&pool, "Player", "webzen1", cell).await;
+    crate::world::seed(&pool, "Second", "Watcher", [178, 117]).await;
+    crate::attack::still_monster(&pool).await;
     let running = start(&pool, "existing-webzen", "", |config| config).await;
-    let mut player = crate::world::Player::login(&running, "Player", false).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
     player.enter("webzen1", cell).await;
+    watcher.enter("Watcher", [178, 117]).await;
+    let monster = crate::attack::arrivals(&mut player.client).await;
+    crate::attack::arrivals(&mut watcher.client).await;
+    player.client.send(crate::attack::attack(0xd7, monster, 0x78, 3)).await;
+    let result = crate::attack::next(&mut player.client, 0xd7).await;
+    assert_eq!(&result.as_bytes()[..5], &[0xc1, 8, 0xd7, monster[0], monster[1]]);
+    let swing = crate::attack::next(&mut watcher.client, 0x18).await;
+    assert_eq!(swing.as_bytes(), [0xc1, 7, 0x18, player.key[0], player.key[1], 3, 0x78]);
+
+    player.step_east(cell, false).await;
+    watcher.sees_move(player.key, next_cell, 0x70).await;
+}
+
+#[sqlx::test]
+async fn a_name_allowed_in_one_world_can_enter_another_with_the_filter(pool: PgPool) {
+    account(&pool, "Player").await;
+    let mut first = start(&pool, "names-allowed", "", |config| {
+        config.replace("[client]", "[client]\nrefused_name_parts = []")
+    })
+    .await;
+    let mut client = signed_in(&first).await;
+    create(&mut client, b"webzen1", 0, 1).await;
+    drop(client);
+    crate::program::type_into(&mut first, "quit\n");
+    assert!(crate::program::wait_for_exit(&mut first).success());
+
+    let second = crate::program::spawn("names-filtered", Some(&crate::support::url_of(&pool)), |address| {
+        let config = crate::support::config_text(address)
+            .replace("id = 0", "id = 1")
+            .replace("Main", "Filtered");
+        format!("{}\n[log]\ndirectory = 'logs'", crate::support::delay_resources(config))
+    });
+    tokio::time::timeout(crate::support::WAIT, async {
+        while !second.scratch.join("logs").is_dir()
+            || !crate::login::log_text(&second).contains("listening for game clients")
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the second world accepts clients");
+
+    let mut player = Player::login(&second, "Player", false).await;
+    create(&mut player.client, b"webzen2", 0, 0).await;
+    player.select("webzen1").await;
+    let entry = player.client.receive().await;
+    assert_eq!(&entry.as_bytes()[..7], &[0xc3, 0x34, 0xf3, 3, 133, 127, 0]);
+}
+
+#[sqlx::test]
+async fn an_existing_character_named_webzen_has_no_staff_move_permission(pool: PgPool) {
+    let cell = [133, 127];
+    crate::world::seed(&pool, "Player", "Webzen", cell).await;
+    let settings = concat!(
+        "[commands.move]\nmodule = '",
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../generations/season-1/scripts/move.luau'\nmemory_bytes = 1048576\nexecution_milliseconds = 1000\n",
+        "[commands.move.staff]\nenabled = true\nroles = '",
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../config/roles.example.toml'\n"
+    );
+    let running = start(&pool, "webzen-no-staff", settings, |config| config).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Webzen", cell).await;
+    for command in [b"/gm on\0".as_slice(), b"/move Webzen lorencia 134 127\0"] {
+        let mut body = name_field(b"Webzen").to_vec();
+        body.extend_from_slice(command);
+        player.client.send(Packet::short(0, &body).unwrap()).await;
+        let reply = crate::attack::next(&mut player.client, 0x0d).await;
+        let text = b"GM mode and the player.move permission are required.";
+        assert!(
+            reply.as_bytes().windows(text.len()).any(|part| part == text),
+            "{reply:?}"
+        );
+    }
 }
 
 #[sqlx::test]

@@ -180,6 +180,17 @@ async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn reloading_name_parts_reports_that_the_client_settings_need_a_restart(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-client-name-parts", "").await;
+    world.edit_config("[client]", "[client]\nrefused_name_parts = []");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: client");
+    let (_, log) = world.quit_and_read_log();
+    assert_eq!(log.matches(r#""restart_to_apply":"client""#).count(), 1, "{log}");
+}
+
+#[sqlx::test]
 async fn a_setting_that_needs_a_restart_is_listed_next_to_what_was_applied(pool: PgPool) {
     let mut world = World::start(&pool, "reload-restart", "").await;
     world.set_experience("5.0");

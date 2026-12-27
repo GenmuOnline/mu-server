@@ -1122,6 +1122,23 @@ fn a_missing_game_master_hunt_rule_names_the_profile_and_key() -> io::Result<()>
 }
 
 #[test]
+fn a_generation_manifest_rejects_a_protocol_name_filter() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write(
+        "generation.toml",
+        "name = 'fixture'\nprotocol = 'example'\nrefused_name_parts = ['webzen']\n",
+    )?;
+    let error = load_fixture(fixture.path())
+        .expect_err("a name filter belongs to the client")
+        .to_string();
+    assert!(
+        error.contains("generation.toml:3") && error.contains("unknown field `refused_name_parts`"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_character_file_rejects_a_protocol_name_filter() -> io::Result<()> {
     let fixture = Fixture::new()?;
     fixture.write(
@@ -1156,7 +1173,7 @@ fn a_character_file_rejects_an_unknown_name_filter_key() -> io::Result<()> {
 }
 
 #[test]
-fn another_protocol_loads_the_shared_name_pattern_without_a_client_filter() -> io::Result<()> {
+fn another_protocol_loads_the_shared_character_name_pattern() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let pattern = "^[A-Za-z0-9]{3,10}$";
     fixture.write(
