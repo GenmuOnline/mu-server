@@ -639,29 +639,38 @@ async fn staff_command_log(pool: &PgPool, targets: &str) -> String {
     let mut running = start(pool, "staff-audit-warn", &settings, |config| config).await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Knight", OPEN_CELL).await;
-    for request in [
-        &b"Knight\0\0\0\0/hide\0"[..],
-        &b"Knight\0\0\0\0/move Knight lorencia 133 127\0"[..],
-    ] {
-        player.client.send(Packet::short(0, request).unwrap()).await;
-        assert_eq!(player.client.receive().await.code(), 0x0d);
-    }
+    send_staff_commands(
+        &mut player,
+        &[
+            &b"Knight\0\0\0\0/hide\0"[..],
+            &b"Knight\0\0\0\0/move Knight lorencia 133 127\0"[..],
+        ],
+    )
+    .await;
     sqlx::query("UPDATE characters SET staff_role = 'game_master'")
         .execute(pool)
         .await
         .unwrap();
-    for request in [
-        &b"Knight\0\0\0\0/hide\0"[..],
-        &b"Knight\0\0\0\0/unhide\0"[..],
-        &b"Knight\0\0\0\0/gm\0"[..],
-    ] {
-        player.client.send(Packet::short(0, request).unwrap()).await;
-        assert_eq!(player.client.receive().await.code(), 0x0d);
-    }
+    send_staff_commands(
+        &mut player,
+        &[
+            &b"Knight\0\0\0\0/hide\0"[..],
+            &b"Knight\0\0\0\0/unhide\0"[..],
+            &b"Knight\0\0\0\0/gm\0"[..],
+        ],
+    )
+    .await;
     drop(player);
     crate::program::type_into(&mut running, "quit\n");
     assert!(crate::program::wait_for_exit(&mut running).success());
     crate::login::log_text(&running)
+}
+
+async fn send_staff_commands(player: &mut Player, requests: &[&[u8]]) {
+    for request in requests {
+        player.client.send(Packet::short(0, request).unwrap()).await;
+        assert_eq!(player.client.receive().await.code(), 0x0d);
+    }
 }
 
 #[sqlx::test]

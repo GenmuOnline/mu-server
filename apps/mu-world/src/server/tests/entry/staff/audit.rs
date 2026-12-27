@@ -28,8 +28,10 @@ impl Subscriber for Capture {
     fn event(&self, event: &Event<'_>) {
         let mut fields = Fields::default();
         event.record(&mut fields);
-        if let (Some(character), Some(outcome)) = (fields.character, fields.outcome) {
-            self.0.lock().unwrap().push((character, outcome));
+        if let (Some(character), Some(outcome)) = (fields.character, fields.outcome)
+            && let Ok(mut lines) = self.0.lock()
+        {
+            lines.push((character, outcome));
         }
     }
 }
@@ -69,8 +71,8 @@ async fn check_refusal(
     session: &PresenceSession,
     player: game::PlayerId,
     (expected_name, expected_notice): (&str, &str),
-) {
-    let command = StaffCommand::parse("/unhide").expect("staff command");
+) -> TestResult<()> {
+    let command = StaffCommand::parse("/unhide").ok_or("missing staff command")?;
     let capture = Capture::default();
     let lines = capture.0.clone();
     let notice = command
@@ -79,9 +81,10 @@ async fn check_refusal(
         .await;
     assert_eq!(notice, expected_notice);
     assert_eq!(
-        *lines.lock().unwrap(),
+        *lines.lock().map_err(|_| "audit capture was poisoned")?,
         [(expected_name.to_owned(), expected_notice.to_owned())]
     );
+    Ok(())
 }
 
 #[sqlx::test]
@@ -93,7 +96,7 @@ async fn an_unselected_staff_command_audits_the_unknown_character(pool: PgPool) 
         game::PlayerId::default(),
         ("unknown", "Your character is no longer in the world."),
     )
-    .await;
+    .await?;
     drop((wire, session));
     stop(server, simulation).await;
     Ok(())
@@ -111,7 +114,7 @@ async fn an_unqueueable_visibility_change_audits_the_notice(pool: PgPool) -> Tes
         player,
         ("Knight", "Could not change your visibility."),
     )
-    .await;
+    .await?;
     drop((wire, session));
     stop(server, simulation).await;
     Ok(())

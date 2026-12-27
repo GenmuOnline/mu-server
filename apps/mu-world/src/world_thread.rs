@@ -1294,6 +1294,16 @@ impl Simulation {
             } => {
                 self.finish_visibility((actor, hidden), deadline, reply, complete);
             }
+            #[cfg(test)]
+            ToWorld::CombatValues { player, reply } => {
+                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+                let _ = reply.send(combat.map(|combat| *combat.attributes()));
+            }
+            #[cfg(test)]
+            ToWorld::Pause { reached, resume } => {
+                let _ = reached.send(());
+                let _ = resume.recv_timeout(Duration::from_secs(10));
+            }
             other => self.handle_remaining(other),
         }
     }
@@ -1370,11 +1380,6 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
-            #[cfg(test)]
-            ToWorld::CombatValues { player, reply } => {
-                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
-                let _ = reply.send(combat.map(|combat| *combat.attributes()));
-            }
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1383,10 +1388,7 @@ impl Simulation {
             } => self.finish_exit(player, response, ended),
             ToWorld::Time(now) => self.turn(now),
             #[cfg(test)]
-            ToWorld::Pause { reached, resume } => {
-                let _ = reached.send(());
-                let _ = resume.recv_timeout(Duration::from_secs(10));
-            }
+            message @ (ToWorld::CombatValues { .. } | ToWorld::Pause { .. }) => self.handle(message),
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }

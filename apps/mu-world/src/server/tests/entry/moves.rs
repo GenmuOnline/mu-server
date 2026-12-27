@@ -699,34 +699,48 @@ async fn moving_oneself_as_staff_does_not_reveal_hidden_staff(pool: PgPool) -> T
 
 async fn hidden_travel(pool: &PgPool, instruction: &str) -> TestResult<()> {
     let (server, simulation, address) = start_moves(pool).await?;
+    let mut staff = qualified_staff(pool, address).await?;
+    let mut observer = observer_in_noria(address, &mut staff).await?;
+    assert_hidden_travel(instruction, &mut staff, &mut observer).await?;
+    command(&mut staff, KNIGHT_SENDER, "/unhide").await?;
+    super::staff::appearance(&mut observer, "Knight").await?;
+    drop((staff, observer));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn qualified_staff(pool: &PgPool, address: SocketAddr) -> TestResult<Wire> {
     let (mut staff, _) = enter(address).await?;
     return_to_selection(&mut staff).await?;
     qualify_for_travel(pool, 5_000).await?;
     grant_game_master(pool).await?;
     select_knight(&mut staff).await?;
     expect_lumen(&mut staff).await;
+    Ok(staff)
+}
+
+async fn observer_in_noria(address: SocketAddr, staff: &mut Wire) -> TestResult<Wire> {
     let mut observer = enter_target(address).await?;
-    super::staff::appearance(&mut staff, "Second").await?;
+    super::staff::appearance(staff, "Second").await?;
     super::staff::appearance(&mut observer, "Knight").await?;
-    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    command(staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
     assert_eq!(receive_code(&mut observer, 0x1c).await.as_bytes(), NORIA_MOVE);
     expect_noria_shop(&mut observer).await;
-    receive_code(&mut staff, 0x14).await;
-    command(&mut staff, KNIGHT_SENDER, "/hide").await?;
-    expect_notice(&mut staff, "You are hidden.").await?;
+    receive_code(staff, 0x14).await;
+    Ok(observer)
+}
 
-    command(&mut staff, KNIGHT_SENDER, instruction).await?;
-    assert_eq!(receive_code(&mut staff, 0x1c).await.as_bytes(), NORIA_MOVE);
-    super::staff::appearance(&mut staff, "Second").await?;
+async fn assert_hidden_travel(instruction: &str, staff: &mut Wire, observer: &mut Wire) -> TestResult<()> {
+    command(staff, KNIGHT_SENDER, "/hide").await?;
+    expect_notice(staff, "You are hidden.").await?;
+    command(staff, KNIGHT_SENDER, instruction).await?;
+    assert_eq!(receive_code(staff, 0x1c).await.as_bytes(), NORIA_MOVE);
+    super::staff::appearance(staff, "Second").await?;
     assert!(
-        timeout(std::time::Duration::from_millis(200), receive_code(&mut observer, 0x12))
+        timeout(std::time::Duration::from_millis(200), receive_code(observer, 0x12))
             .await
             .is_err()
     );
-    command(&mut staff, KNIGHT_SENDER, "/unhide").await?;
-    super::staff::appearance(&mut observer, "Knight").await?;
-    drop((staff, observer));
-    server.stop(WAIT).await;
-    assert!(simulation.stop().await);
     Ok(())
 }
