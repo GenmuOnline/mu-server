@@ -37,6 +37,7 @@ const DELAYED_RESOURCES: &str = include_str!("../shared/delayed-resources.toml")
 const LORENCIA_KRIS: &str = "key = \"lorencia\"\nentries = [\n  { slot = 0, item = \"kris\", raw_price = 245 },\n";
 const LORENCIA_AXE: &str = "  { slot = 1, item = \"small_axe\", raw_price = 84 },\n";
 const KRIS_HEAD: &str = "[[item]]\nkey = \"kris\"\nclient = { group = 0, number = 0 }\nsize = [1, 2]\n";
+const SMALL_AXE_HEAD: &str = "[[item]]\nkey = \"small_axe\"\nclient = { group = 1, number = 0 }\nsize = [1, 3]\n";
 const SHOP_CELL: [u8; 2] = [116, 141];
 const ORIGINAL_STOCK: [u8; 22] = [
     0xc2, 0, 22, 0x31, 0, 2, 0, 0, 0, 20, 0, 0, 0, 0, 1, 0, 0, 18, 0, 0, 0x10, 0,
@@ -388,6 +389,37 @@ async fn an_edited_shop_or_catalog_only_asks_for_a_restart(pool: PgPool) {
     let (extra, log) = world.quit_and_read_log();
     assert!(extra.is_empty(), "{extra:?}");
     assert_eq!(log.matches(r#""restart_to_apply":"generation""#).count(), 2, "{log}");
+}
+
+#[sqlx::test]
+async fn the_small_axe_keeps_its_live_durability_until_restart(pool: PgPool) {
+    seed(&pool, "Customer", "Buyer", SHOP_CELL).await;
+    let generation = Generation::copy("reload-axe-durability");
+    include_shops(&generation);
+    generation.write("world.toml", DELAYED_RESOURCES);
+    let mut world = World::from_generation(&pool, "reload-axe-durability", generation, |config| config).await;
+    let mut customer = enter_shop(&world).await;
+    assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+
+    let before = format!("{SMALL_AXE_HEAD}durability = 18");
+    let after = format!("{SMALL_AXE_HEAD}durability = 19");
+    world.edit("content/items.toml", &before, &after);
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: generation");
+    assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+
+    assert!(world.stop().contains(r#""restart_to_apply":"generation""#));
+    let restarted =
+        World::from_generation(&pool, "reload-starts-with-new-axe", world.generation, |config| config).await;
+    let mut returned = enter_shop(&restarted).await;
+    let mut expected = ORIGINAL_STOCK;
+    expected[17] = 19;
+    assert_eq!(
+        stock(&mut returned).await.as_bytes(),
+        expected,
+        "the restarted shop sells an axe with durability 19"
+    );
+    assert!(restarted.quit().is_empty());
 }
 
 #[sqlx::test]
