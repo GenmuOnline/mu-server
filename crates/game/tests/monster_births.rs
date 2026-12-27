@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, Fact, GroundIdentity, MapNumber, MapRules, MonsterKind,
-    MonsterSighting, Npc, NpcKind, OmittedBirth, PlayerId, Spawn, SpawnError, SpawnFacing, Terrain, World,
+    MonsterLimits, MonsterSighting, Npc, NpcKind, OmittedBirth, PlayerId, Spawn, SpawnError, SpawnFacing, Terrain,
+    World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -245,6 +246,23 @@ fn an_area_birth_is_omitted_after_a_hundred_blocked_pairs() {
     let seen = births(&mut world);
     assert_eq!(seen.len(), 1);
     assert_eq!((seen[0].index, seen[0].cell), (2, cell(20, 20)));
+}
+
+#[test]
+fn an_area_birth_stops_after_the_configured_two_attempts() {
+    let mut world = world(&[(cell(8, 11), WALL)]);
+    world.set_monster_limits(MonsterLimits {
+        birth_attempts: NonZeroU16::MIN.saturating_add(1),
+        ..MonsterLimits::default()
+    });
+    let mut dice = Scripted::new([(2, 0), (1, 0), (2, 0), (1, 0)]);
+    let spawns = [spawn(cell(8, 11), cell(9, 11), 1)];
+    assert_eq!(
+        install(&mut world, &spawns, &mut dice),
+        [OmittedBirth { row: 1, ordinal: 1 }]
+    );
+    assert!(dice.0.is_empty());
+    assert!(births(&mut world).is_empty());
 }
 
 #[test]

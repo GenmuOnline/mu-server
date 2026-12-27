@@ -267,9 +267,10 @@ impl World {
         };
         if let Some(monster) = self.monsters.get_mut(struck) {
             let due = now.saturating_add(delay);
-            monster.hunt.queue(Message::Reaction(by), due);
+            let capacity = self.monster_limits.pending_messages;
+            monster.hunt.queue(Message::Reaction(by), due, capacity);
             if provokes {
-                monster.hunt.queue(Message::Interruption, due);
+                monster.hunt.queue(Message::Interruption, due, capacity);
             }
         }
     }

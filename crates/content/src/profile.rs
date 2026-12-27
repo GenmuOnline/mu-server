@@ -19,7 +19,7 @@ use std::time::Duration;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
 use game::{DeathRules, ProgressionRules};
-use game::{LifecycleRules, MonsterRules, SummonRules};
+use game::{LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
@@ -59,6 +59,8 @@ pub struct GameRules {
     pub loot: LootRules,
     /// How often monsters think and walk, and how far a route reaches.
     pub monsters: MonsterRules,
+    /// Bounds on births and delayed messages.
+    pub monster_limits: MonsterLimits,
     /// When dead monsters return and which attackers still count.
     pub monster_lifecycle: LifecycleRules,
     /// Attack pace control; absent when no layer declares it.
@@ -142,6 +144,8 @@ struct Profile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MonsterLayer {
+    birth_attempts: Option<NonZeroU16>,
+    pending_messages: Option<NonZeroU8>,
     decision_milliseconds: Option<NonZeroU32>,
     chase_milliseconds: Option<NonZeroU32>,
     blocked_milliseconds: Option<NonZeroU32>,
@@ -234,6 +238,7 @@ pub(super) struct GameRuleLayers {
     death: DeathDraft,
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
+    monster_limits: MonsterLimits,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
@@ -363,6 +368,9 @@ impl GameRuleLayers {
         let Some(Table(layer)) = layer else {
             return Ok(());
         };
+        let limits = &mut self.monster_limits;
+        limits.birth_attempts = layer.birth_attempts.unwrap_or(limits.birth_attempts);
+        limits.pending_messages = layer.pending_messages.unwrap_or(limits.pending_messages);
         let draft = &mut self.monsters;
         draft.decision = layer.decision_milliseconds.or(draft.decision);
         draft.chase = layer.chase_milliseconds.or(draft.chase);
@@ -492,6 +500,7 @@ impl GameRuleLayers {
             rewards,
             loot,
             monsters,
+            monster_limits: self.monster_limits,
             monster_lifecycle,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,

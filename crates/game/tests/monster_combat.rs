@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use game::{
     Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
-    Direction, Fact, Hit, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path,
-    PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
+    Direction, Fact, Hit, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterLimits, MonsterRules, Pace,
+    Path, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
     TeleportOrder, Terrain, Victim, World,
 };
 
@@ -676,10 +676,14 @@ fn a_provoking_hit_interrupts_the_first_attack() {
 }
 
 #[test]
-fn an_interruption_needs_one_of_the_ten_places_its_hit_also_uses() {
+fn an_interruption_needs_one_of_the_same_queue_places_its_hit_uses() {
     // Seven damage deals one point past the defense of 6, too little to provoke.
-    for (earlier, first_strike) in [(8, 2_500), (9, 1_000)] {
+    for (limit, earlier, first_strike) in [(10, 8, 2_500), (10, 9, 1_000), (3, 1, 2_500), (3, 2, 1_000)] {
         let mut arena = Arena::new(&[]);
+        arena.world.set_monster_limits(MonsterLimits {
+            pending_messages: NonZeroU8::MIN.saturating_add(limit - 1),
+            ..MonsterLimits::default()
+        });
         let player = arena.enter("Alice", BESIDE);
         arena.pulse();
         for _ in 0..earlier {
@@ -689,7 +693,11 @@ fn an_interruption_needs_one_of_the_ten_places_its_hit_also_uses() {
 
         let strikes = arena.strikes_on(player, 3_000);
 
-        assert_eq!(strikes.first(), Some(&first_strike), "{earlier} earlier hits");
+        assert_eq!(
+            strikes.first(),
+            Some(&first_strike),
+            "{earlier} earlier hits with a queue of {limit}"
+        );
     }
 }
 

@@ -1,7 +1,7 @@
 mod contributions;
 mod life;
 
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use crate::{Cell, Dice, MapNumber};
@@ -25,6 +25,24 @@ const DIRECTIONS: NonZeroU32 = NonZeroU32::MIN.saturating_add(7);
 /// Species attribute used for reactions and fleeing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Attribute(pub u8);
+
+/// Bounds on the search for a birth cell and the messages of a monster life.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct MonsterLimits {
+    /// Most pairs of coordinates tried at a birth or respawn in an area.
+    pub birth_attempts: NonZeroU16,
+    /// Most delayed reactions and interruptions held by a monster.
+    pub pending_messages: NonZeroU8,
+}
+
+impl Default for MonsterLimits {
+    fn default() -> Self {
+        Self {
+            birth_attempts: NonZeroU16::MIN.saturating_add(99),
+            pending_messages: NonZeroU8::MIN.saturating_add(9),
+        }
+    }
+}
 
 /// The catalog values shared by every monster of one species.
 #[derive(Clone, Debug, Eq, PartialEq)]

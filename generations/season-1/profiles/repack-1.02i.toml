@@ -26,6 +26,8 @@ excellent_options = { skill_below = 100, luck_below = 1 }
 additional = [{ below = 4, grade = 3 }, { below = 8, grade = 2 }, { below = 12, grade = 1 }]
 
 [monsters]
+birth_attempts = 100 # F128. Area births and respawns.
+pending_messages = 10 # F115. Delayed messages held by one monster.
 decision_milliseconds = 500 # How often a monster may decide, as 1.02i does.
 path_step_milliseconds = 300 # How often walks in progress are checked.
 path_nodes = 14 # Longest route, counting both ends.

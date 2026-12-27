@@ -8,7 +8,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::{LifecycleRules, MonsterRules, SummonRules};
+use game::{LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -27,6 +27,30 @@ fn rejection(settings: &str) -> io::Result<String> {
         panic!("the settings should be rejected: {settings}");
     };
     Ok(error.to_string())
+}
+
+#[test]
+fn a_world_can_limit_birth_attempts_and_pending_monster_messages() -> io::Result<()> {
+    let defaults = MonsterLimits {
+        birth_attempts: NonZeroU16::MIN.saturating_add(99),
+        pending_messages: NonZeroU8::MIN.saturating_add(9),
+    };
+    assert_eq!(load_with("")?.expect("defaults").game_rules().monster_limits, defaults);
+
+    let changed = load_with("[monsters]\nbirth_attempts = 2\npending_messages = 3\n")?
+        .expect("a world may choose its birth and monster message limits");
+    assert_eq!(
+        changed.game_rules().monster_limits,
+        MonsterLimits {
+            birth_attempts: NonZeroU16::MIN.saturating_add(1),
+            pending_messages: NonZeroU8::MIN.saturating_add(2),
+        }
+    );
+    for key in ["birth_attempts", "pending_messages"] {
+        let error = rejection(&format!("[monsters]\n{key} = 0\n"))?;
+        assert!(error.contains("world.toml:2: ") && error.contains(key), "{error}");
+    }
+    Ok(())
 }
 
 #[test]

@@ -372,7 +372,12 @@ impl World {
             let Some(map) = self.maps.get_mut(&monster.map) else {
                 continue;
             };
-            let Some(cell) = birth_cell(&monster.spawn, &map.rules.terrain, dice) else {
+            let Some(cell) = birth_cell(
+                &monster.spawn,
+                &map.rules.terrain,
+                self.monster_limits.birth_attempts,
+                dice,
+            ) else {
                 self.respawns
                     .insert((self.lifecycle.respawn_deadline(now, monster.respawn), id));
                 continue;
