@@ -608,8 +608,19 @@ async fn a_refused_hide_writes_one_staff_audit_line(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn warn_level_audits_a_malformed_staff_move_with_the_actor_name(pool: PgPool) {
+    let log = staff_command_log(&pool, "", true).await;
+    let lines: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("staff move command") && line.contains("Use /move"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{log}");
+    assert!(lines[0].contains(r#""character":"Knight""#), "{log}");
+}
+
+#[sqlx::test]
 async fn warn_level_keeps_staff_chat_and_move_audits(pool: PgPool) {
-    let log = staff_command_log(&pool, "").await;
+    let log = staff_command_log(&pool, "", false).await;
     assert_eq!(log.matches("staff chat command").count(), 4, "{log}");
     assert_eq!(log.matches("staff move command").count(), 1, "{log}");
     assert!(log.contains("Only game masters and administrators can hide."), "{log}");
@@ -617,12 +628,12 @@ async fn warn_level_keeps_staff_chat_and_move_audits(pool: PgPool) {
 
 #[sqlx::test]
 async fn the_audit_target_can_be_turned_off(pool: PgPool) {
-    let log = staff_command_log(&pool, "targets = { audit = 'off' }\n").await;
+    let log = staff_command_log(&pool, "targets = { audit = 'off' }\n", false).await;
     assert!(!log.contains("staff chat command"), "{log}");
     assert!(!log.contains("staff move command"), "{log}");
 }
 
-async fn staff_command_log(pool: &PgPool, targets: &str) -> String {
+async fn staff_command_log(pool: &PgPool, targets: &str, malformed: bool) -> String {
     seed(pool, "Player", "Knight", OPEN_CELL).await;
     let settings = concat!(
         "[log]\nlevel = 'warn'\ndirectory = 'logs'\n",
@@ -660,6 +671,15 @@ async fn staff_command_log(pool: &PgPool, targets: &str) -> String {
         ],
     )
     .await;
+    if malformed {
+        player
+            .client
+            .send(Packet::short(0, b"Knight\0\0\0\0/move Alice lorencia 1 2 extra\0").unwrap())
+            .await;
+        let notice = player.client.receive().await;
+        assert_eq!(notice.code(), 0x0d);
+        assert!(notice.as_bytes().windows(9).any(|part| part == b"Use /move"));
+    }
     drop(player);
     crate::program::type_into(&mut running, "quit\n");
     assert!(crate::program::wait_for_exit(&mut running).success());
