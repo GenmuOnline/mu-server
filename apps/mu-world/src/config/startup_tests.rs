@@ -963,7 +963,7 @@ fn staff_role_check_cannot_exceed_one_minute() {
     let field = "staff_role_check_seconds = 10";
     let line = example
         .lines()
-        .position(|entry| entry == field)
+        .position(|entry| entry.starts_with(field))
         .expect("staff check period")
         + 1;
     scratch.write("world.toml", &example.replace(field, "staff_role_check_seconds = 60"));
