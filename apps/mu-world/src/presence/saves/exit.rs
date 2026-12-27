@@ -110,6 +110,12 @@ impl Presence {
             return Ok(None);
         }
         if !played.progress.stale.is_completed() {
+            // A sealed trade owns the inventory until the durable result is installed.
+            self.0
+                .jobs
+                .shutdown
+                .run_until_cancelled(played.inventory.trade.wait_for_release())
+                .await;
             self.flush_wear_locked(played, token, checkpoint).await?;
         }
         let writes = match self.settle_deaths(played, token).await {

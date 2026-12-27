@@ -141,9 +141,7 @@ impl MoveService {
         let request = match MoveRequest::parse(arguments) {
             Ok(request) => request,
             Err(reason) => {
-                if arguments.split_whitespace().nth(3).is_some() {
-                    self.audit_staff_syntax(&actor, arguments, reason).await;
-                }
+                self.audit_staff_syntax(&actor, arguments, reason).await;
                 return notice(reason.to_owned(), command.encoding);
             }
         };
@@ -168,8 +166,10 @@ impl MoveService {
     }
 
     async fn audit_staff_syntax(&self, actor: &MoveActor<'_>, arguments: &str, reason: &'static str) {
-        let mut audit = MoveAudit::new(self.world_id, actor, arguments, None).await;
-        audit.outcome = reason;
+        if arguments.split_whitespace().nth(2).is_some() && matches!(actor.presence.staff_role().await, Ok(Some(_))) {
+            let mut audit = MoveAudit::new(self.world_id, actor, arguments, None).await;
+            audit.outcome = reason;
+        }
     }
 
     async fn may_move(&self, actor: &MoveActor<'_>) -> Result<bool, &'static str> {

@@ -838,10 +838,16 @@ pub(crate) struct TradePerson {
 }
 
 #[derive(Default)]
-pub(crate) struct TradeLease(
-    std::sync::atomic::AtomicU8,
-    #[cfg(test)] pub(crate) std::sync::atomic::AtomicBool,
-);
+pub(crate) struct TradeLease(std::sync::atomic::AtomicU8, #[cfg(test)] pub(crate) TradeRecoveryGate);
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TradeRecoveryGate {
+    pub(crate) uncertain: std::sync::atomic::AtomicBool,
+    pub(crate) attempts: std::sync::atomic::AtomicUsize,
+    pub(crate) first_retry: tokio::sync::Notify,
+    pub(crate) release: tokio::sync::Notify,
+}
 
 impl TradeLease {
     pub(crate) fn cancel(&self) -> bool {
@@ -883,6 +889,7 @@ pub struct TradeReservation {
     pub(crate) id: game::trade::TradeId,
     pub(crate) players: [game::PlayerId; 2],
     pub(crate) links: [TradeLink; 2],
+    pub(crate) connections: [(u16, Outbox); 2],
     pub(crate) restore: [Option<(Packet, u32)>; 2],
     pub(crate) lease: Arc<TradeLease>,
     gates: [Arc<crate::character_inventory::TradeGate>; 2],
@@ -1010,6 +1017,7 @@ impl crate::world_thread::TradePeers {
             id: self.id,
             players: self.players,
             links: self.links,
+            connections: [(a.player_index, a.outbox.clone()), (b.player_index, b.outbox.clone())],
             restore: [None, None],
             lease: Arc::new(TradeLease::default()),
             gates: [low_gate, high_gate],

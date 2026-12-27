@@ -269,10 +269,8 @@ impl Simulation {
         let outbox = connection.outbox.clone();
         #[cfg(test)]
         Self::pause_at(&self.test_hooks.relocation_send_gate);
-        match outbox.push_all(packets) {
-            Ok(()) => {}
-            Err(runtime::PushRefused::Closed) => return unavailable,
-            Err(runtime::PushRefused::Full) => return None,
+        if outbox.push_all(packets).is_err() {
+            return unavailable;
         }
         let mut facts = Vec::new();
         self.world

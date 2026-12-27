@@ -716,7 +716,7 @@ async fn accepting_a_trade_after_the_inviter_hid_does_not_open_it(pool: PgPool) 
 #[sqlx::test]
 async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -> TestResult<()> {
     let (server, simulation, _, mut staff, mut observer, lease) = uncertain_trade(&pool, 10).await?;
-    lease.1.store(false, std::sync::atomic::Ordering::Relaxed);
+    release_first_retry(&lease).await?;
     wait_for_trade_success(&mut staff).await?;
     wait_for_trade_success(&mut observer).await?;
     receive_code(&mut staff, 0xf3).await;
@@ -725,6 +725,13 @@ async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -
     receive_code(&mut observer, 0x14).await;
     drop((staff, observer));
     stop(server, simulation).await;
+    Ok(())
+}
+
+async fn release_first_retry(lease: &crate::presence::TradeLease) -> TestResult<()> {
+    timeout(Duration::from_secs(15), lease.1.first_retry.notified()).await?;
+    lease.1.uncertain.store(false, std::sync::atomic::Ordering::Release);
+    lease.1.release.notify_one();
     Ok(())
 }
 
@@ -809,7 +816,7 @@ async fn check_trade_release(
             .is_some()
     );
     assert_eq!(stored_zen(pool).await?, [90, 10]);
-    lease.1.store(false, std::sync::atomic::Ordering::Relaxed);
+    release_first_retry(lease).await?;
     timeout(WAIT, async {
         while simulation
             .handle
@@ -838,7 +845,7 @@ async fn check_returned_balances(address: SocketAddr) -> TestResult<()> {
 
 #[sqlx::test]
 async fn an_uncertain_trade_cut_preserves_both_unsaved_walks(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, _, mut staff, mut observer) = trade_world_with(&pool, 2, [100, 0]).await?;
+    let (server, simulation, address, mut staff, mut observer) = trade_world_with(&pool, 2, [100, 0]).await?;
     let shown = appearance(&mut staff, "Second").await?;
     let key = [shown.as_bytes()[5] & 0x7f, shown.as_bytes()[6]];
     appearance(&mut observer, "Knight").await?;
@@ -850,8 +857,14 @@ async fn an_uncertain_trade_cut_preserves_both_unsaved_walks(pool: PgPool) -> Te
     wait_for_uncertain_trade(&pool, &mut staff).await?;
     assert!(timeout(WAIT, staff.next()).await??.is_none());
     assert!(timeout(WAIT, observer.next()).await??.is_none());
-    lease.1.store(false, std::sync::atomic::Ordering::Relaxed);
+    release_first_retry(&lease).await?;
     drop((staff, observer));
+    for (account, name) in [("Player", KNIGHT), ("Other", b"Second\0\0\0\0")] {
+        let mut returned = login(address, account, 1).await;
+        send(&mut returned, Packet::short(0xf3, &[&[3][..], name].concat())?).await;
+        let entry = receive(&mut returned).await;
+        assert_eq!(&entry.as_bytes()[2..6], &[0xf3, 3, 134, 127]);
+    }
     stop(server, simulation).await;
     let saved = sqlx::query_as::<_, (i16, i16, i64)>(
         "SELECT position_x, position_y, zen FROM characters WHERE name IN ('Knight', 'Second') ORDER BY name",
@@ -878,7 +891,7 @@ async fn an_uncertain_trade_cut_preserves_a_pending_death_charge(pool: PgPool) -
     receive_code(&mut observer, 0x17).await;
     wait_for_trade_cut(&mut staff).await?;
     wait_for_trade_cut(&mut observer).await?;
-    lease.1.store(false, std::sync::atomic::Ordering::Relaxed);
+    release_first_retry(&lease).await?;
     timeout(WAIT, async {
         while stored_zen(&pool).await? != [189, 10] {
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -988,7 +1001,7 @@ async fn open_held_trade(
         .ok_or("open trade")?;
     let lease = peers.lease.ok_or("trade reservation")?;
     use std::sync::atomic::Ordering::Relaxed;
-    lease.1.store(true, Relaxed);
+    lease.1.uncertain.store(true, Relaxed);
 
     Ok(lease)
 }
@@ -1196,22 +1209,26 @@ async fn a_claimed_hide_keeps_the_role_locked_past_the_deadline(pool: PgPool) ->
     let waiter = sqlx::query_scalar::<_, i32>("SELECT pg_backend_pid()")
         .fetch_one(&mut *revocation)
         .await?;
-    let revoke = sqlx::query("UPDATE characters SET staff_role = NULL WHERE name = 'Knight'").execute(&mut *revocation);
-    tokio::pin!(revoke);
-    tokio::select! {
-        result = &mut revoke => panic!("revocation finished during the claimed hide: {result:?}"),
-        result = super::moves::wait_for_revocation_lock(&pool, waiter) => result?,
+    {
+        let revoke =
+            sqlx::query("UPDATE characters SET staff_role = NULL WHERE name = 'Knight'").execute(&mut *revocation);
+        tokio::pin!(revoke);
+        tokio::select! {
+            result = &mut revoke => panic!("revocation finished during the claimed hide: {result:?}"),
+            result = super::moves::wait_for_revocation_lock(&pool, waiter) => result?,
+        }
+        tokio::select! {
+            result = &mut revoke => panic!("revocation stopped waiting during the claimed hide: {result:?}"),
+            packet = receive_code(&mut staff, 0x0d) => panic!("hide answered while paused: {packet:?}"),
+            () = tokio::time::sleep(Duration::from_secs(2)) => {}
+        }
+        super::moves::wait_for_revocation_lock(&pool, waiter).await?;
+        release.send(())?;
+        expect_notice(&mut staff, "You are hidden.").await?;
+        receive_code(&mut observer, 0x14).await;
+        timeout(WAIT, revoke).await??;
     }
-    tokio::select! {
-        result = &mut revoke => panic!("revocation stopped waiting during the claimed hide: {result:?}"),
-        packet = receive_code(&mut staff, 0x0d) => panic!("hide answered while paused: {packet:?}"),
-        () = tokio::time::sleep(Duration::from_secs(2)) => {}
-    }
-    super::moves::wait_for_revocation_lock(&pool, waiter).await?;
-    release.send(())?;
-    expect_notice(&mut staff, "You are hidden.").await?;
-    receive_code(&mut observer, 0x14).await;
-    timeout(WAIT, revoke).await??;
+    revocation.commit().await?;
     drop((staff, observer));
     stop(server, simulation).await;
     Ok(())

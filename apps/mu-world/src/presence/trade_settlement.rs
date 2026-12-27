@@ -240,7 +240,9 @@ impl TradePeers {
             return TradeSubmission::Conflict;
         }
         #[cfg(test)]
-        if self.lease.as_ref().is_some_and(|lease| lease.1.load(Ordering::Acquire)) {
+        if let Some(lease) = &self.lease
+            && forced_uncertainty(&lease.1).await
+        {
             return TradeSubmission::Uncertain;
         }
         let Some(presence) = self.links[0].2.upgrade() else {
@@ -620,53 +622,99 @@ async fn finish_confirmation(
     (player, wait): (PlayerId, Duration),
 ) {
     let mut result = peers.submit_once(&prepared, wait).await;
-    let disconnect = tokio::time::sleep(wait.saturating_mul(2));
+    if matches!(result, TradeSubmission::Uncertain) {
+        let Some(recovered) = reconcile_trade_after_timeout(&presence.0.jobs.shutdown, &peers, &prepared, wait).await
+        else {
+            prepared.invalidate();
+            peers.close_connections();
+            return;
+        };
+        result = recovered;
+    }
+    match result {
+        TradeSubmission::Resolved(receipt) => {
+            if !peers.lease.as_ref().is_some_and(|lease| lease.claim_publication()) {
+                return;
+            }
+            if let Some(packets) = prepared.install(receipt) {
+                world.finish_trade(peers, packets).await;
+            } else {
+                prepared.invalidate();
+                peers.close_connections();
+                world.finish_trade(peers, [Vec::new(), Vec::new()]).await;
+            }
+        }
+        TradeSubmission::NotPlaying | TradeSubmission::NotCommitted => {
+            world.abort_trade(player, peers.id);
+        }
+        TradeSubmission::Conflict => {
+            prepared.invalidate();
+            peers.close_connections();
+            world.abort_trade(player, peers.id);
+        }
+        TradeSubmission::Uncertain => {}
+    }
+}
+
+async fn reconcile_trade_after_timeout(
+    shutdown: &tokio_util::sync::CancellationToken,
+    peers: &TradePeers,
+    prepared: &PreparedTradeOperation,
+    wait: Duration,
+) -> Option<TradeSubmission> {
+    let disconnect = trade_disconnect_deadline(wait);
     tokio::pin!(disconnect);
     let mut bound_connections = peers.lease.as_ref().is_some_and(|lease| lease.is_sealed());
     loop {
-        match result {
-            TradeSubmission::Resolved(receipt) => {
-                if !peers.lease.as_ref().is_some_and(|lease| lease.claim_publication()) {
-                    return;
+        let retry = retry_uncertain_trade(peers, prepared, wait);
+        tokio::pin!(retry);
+        loop {
+            match wait_for_trade_retry(shutdown, &mut retry, &mut disconnect, bound_connections).await {
+                TradeRetry::Recovered(TradeSubmission::Uncertain) => break,
+                TradeRetry::Recovered(result) => return Some(result),
+                TradeRetry::Cut => {
+                    prepared.end_connections(peers);
+                    bound_connections = false;
                 }
-                if let Some(packets) = prepared.install(receipt) {
-                    world.finish_trade(peers, packets).await;
-                } else {
-                    prepared.invalidate();
-                    peers.close_connections();
-                    world.finish_trade(peers, [Vec::new(), Vec::new()]).await;
-                }
-                return;
-            }
-            TradeSubmission::NotPlaying | TradeSubmission::NotCommitted => {
-                world.abort_trade(player, peers.id);
-                return;
-            }
-            TradeSubmission::Conflict => {
-                prepared.invalidate();
-                peers.close_connections();
-                world.abort_trade(player, peers.id);
-                return;
-            }
-            TradeSubmission::Uncertain => {
-                tokio::select! {
-                    () = presence.0.jobs.shutdown.cancelled() => {
-                        prepared.invalidate();
-                        peers.close_connections();
-                        return;
-                    }
-                    () = &mut disconnect, if bound_connections => {
-                        // Keep reconciling the durable result before either offer can be restored.
-                        prepared.invalidate();
-                        peers.close_connections();
-                        bound_connections = false;
-                    }
-                    recovered = retry_uncertain_trade(&peers, &prepared, wait) => {
-                        result = recovered;
-                    }
-                }
+                TradeRetry::Shutdown => return None,
             }
         }
+    }
+}
+
+fn trade_disconnect_deadline(wait: Duration) -> tokio::time::Sleep {
+    tokio::time::sleep(wait.saturating_mul(2))
+}
+
+#[cfg(test)]
+async fn forced_uncertainty(gate: &super::TradeRecoveryGate) -> bool {
+    if !gate.uncertain.load(Ordering::Acquire) {
+        return false;
+    }
+    if gate.attempts.fetch_add(1, Ordering::Relaxed) == 1 {
+        gate.first_retry.notify_one();
+        gate.release.notified().await;
+    }
+    gate.uncertain.load(Ordering::Acquire)
+}
+
+enum TradeRetry {
+    Recovered(TradeSubmission),
+    Cut,
+    Shutdown,
+}
+
+async fn wait_for_trade_retry(
+    shutdown: &tokio_util::sync::CancellationToken,
+    retry: impl std::future::Future<Output = TradeSubmission>,
+    disconnect: impl std::future::Future<Output = ()>,
+    bound_connections: bool,
+) -> TradeRetry {
+    tokio::select! {
+        biased;
+        result = retry => TradeRetry::Recovered(result),
+        () = shutdown.cancelled() => TradeRetry::Shutdown,
+        () = disconnect, if bound_connections => TradeRetry::Cut,
     }
 }
 
@@ -680,6 +728,13 @@ async fn retry_uncertain_trade(
 }
 
 impl PreparedTradeOperation {
+    fn end_connections(&self, peers: &TradePeers) {
+        for played in &self.played {
+            played.progress.stopped.cancel();
+        }
+        peers.close_connections();
+    }
+
     fn invalidate(&self) {
         for played in &self.played {
             played.progress.stale.call_once(|| {});
@@ -694,5 +749,41 @@ impl TradePeers {
                 link.outbox.close();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod connection_deadline_tests {
+    use std::future::{pending, poll_fn, ready};
+    use std::task::Poll;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_cut_fires_at_two_database_deadlines() {
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let wait = Duration::from_secs(2);
+        let cut = trade_disconnect_deadline(wait);
+        tokio::pin!(cut);
+        let next = wait_for_trade_retry(&shutdown, pending(), &mut cut, true);
+        tokio::pin!(next);
+        tokio::time::advance(wait * 2 - Duration::from_millis(1)).await;
+        poll_fn(|context| {
+            assert!(std::future::Future::poll(next.as_mut(), context).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(matches!(next.await, TradeRetry::Cut));
+    }
+
+    #[tokio::test]
+    async fn a_ready_reconciliation_wins_over_a_simultaneous_cut() {
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let next = wait_for_trade_retry(&shutdown, ready(TradeSubmission::NotCommitted), ready(()), true);
+        assert!(matches!(
+            next.await,
+            TradeRetry::Recovered(TradeSubmission::NotCommitted)
+        ));
     }
 }

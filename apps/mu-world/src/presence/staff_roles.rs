@@ -142,7 +142,6 @@ impl WorldPresence {
         if *self.world.subscribe_player_count().borrow() == 0 {
             return Ok(());
         }
-        let marked = self.world.marked_staff(self.limits.database_timeout).await?;
         let granted = database_deadline(
             self.limits.database_timeout,
             "discover character staff roles",
@@ -150,6 +149,7 @@ impl WorldPresence {
         )
         .await?;
         after_discovery.await;
+        let marked = self.world.marked_staff(self.limits.database_timeout).await?;
         let mut failure = Ok(());
         for account in self.accounts.live() {
             let Some((token, link, actor)) = connected_character(&account) else {

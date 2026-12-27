@@ -285,7 +285,10 @@ impl Simulation {
                 outbox,
                 reply,
             } => {
-                let _ = reply.send(self.trade_peers(player, index, &outbox));
+                let peers = self
+                    .trade_peers(player, index, &outbox)
+                    .or_else(|| self.settling_trade_peers(player, index, &outbox));
+                let _ = reply.send(peers);
             }
             command @ (TradeCommand::InviteBound { .. } | TradeCommand::AcceptBound { .. }) => {
                 self.handle_bound_trade(command)
@@ -652,6 +655,27 @@ impl Simulation {
                 self.clients.get(&players[0])?.connection()?.outbox.clone(),
                 self.clients.get(&players[1])?.connection()?.outbox.clone(),
             ]),
+        })
+    }
+
+    fn settling_trade_peers(&self, player: PlayerId, index: u16, outbox: &Outbox) -> Option<TradePeers> {
+        let players = self.trades.participants(player)?;
+        let reservation = self.trade_reservations.get(&players[0])?;
+        let side = players.iter().position(|&participant| participant == player)?;
+        let (original_index, original_outbox) = &reservation.connections[side];
+        if !reservation.lease.is_sealed()
+            || index != *original_index
+            || !outbox.same_connection(original_outbox)
+            || !outbox.is_closed()
+        {
+            return None;
+        }
+        Some(TradePeers {
+            id: reservation.id,
+            players,
+            links: reservation.links.clone(),
+            lease: Some(reservation.lease.clone()),
+            outboxes: None,
         })
     }
 
