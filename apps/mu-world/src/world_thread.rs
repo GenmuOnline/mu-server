@@ -2386,6 +2386,28 @@ mod visibility_answer_tests {
     use super::{VisibilityAnswer, VisibilityOutcome, oneshot};
 
     #[test]
+    fn dropping_the_waiter_cancels_even_if_the_world_already_reached_the_request() {
+        let (waiting, queued) = super::WorldChange::prepare("hide");
+        let running = queued.0.upgrade().expect("the world reached the queued request");
+        drop(waiting);
+        assert!(running.lock().unwrap().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_claimed_change_keeps_waiting_for_the_world_after_its_deadline() {
+        let (waiting, queued) = super::WorldChange::prepare("hide");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+        assert_eq!(queued.claim(deadline.into_std()), Some("hide"));
+        let (answer, result) = oneshot::channel();
+        let wait = tokio::spawn(waiting.wait(deadline, result));
+        tokio::time::advance(std::time::Duration::from_secs(2)).await;
+        tokio::task::yield_now().await;
+        assert!(!wait.is_finished());
+        answer.send("applied").unwrap();
+        assert_eq!(wait.await.unwrap(), Ok("applied"));
+    }
+
+    #[test]
     fn dropping_an_applied_visibility_answer_preserves_its_audit_outcome() {
         let (send, mut recorded) = oneshot::channel();
         let answer = VisibilityAnswer {
