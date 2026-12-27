@@ -89,9 +89,6 @@ impl Simulation {
     }
 
     fn kill(&mut self, player: PlayerId, cause: DeathCause) {
-        self.cancel_trade(player);
-        self.close_windows(player);
-        self.stop_reserved_walk(player);
         let Some((map, cell)) = self.world.where_is(player) else {
             return;
         };
@@ -110,19 +107,29 @@ impl Simulation {
             map,
             cell,
         });
+        let item = self
+            .gear
+            .get(&player)
+            .and_then(|gear| death.item_at_death(cause, &gear.inventory, &mut self.dice));
         // Taken here, on the live values and behind the fallen mark, so it happens once per death.
         if cause == DeathCause::Monster
             && let Some(combat) = client.combat.as_mut()
         {
             combat.lose_experience(|experience| death.experience_after_death(experience));
         }
-        death.inbox.push(DeathFacts {
+        let facts = DeathFacts {
             serial,
             cause,
             map,
             cell,
             level: death.level(),
-        });
+            item,
+        };
+        let inbox = death.inbox.clone();
+        self.cancel_trade(player);
+        self.close_windows(player);
+        self.stop_reserved_walk(player);
+        inbox.push(facts);
         self.announce_death(player);
         // The world dropped the supports of the fallen.
         self.refresh_aid(player);

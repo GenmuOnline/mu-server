@@ -1,13 +1,13 @@
 //! A change of gear that was calculated before a level and applied after it.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use game::skills::SkillBook;
 use game::{Arrival, ClassKey, CombatAttributes, Direction, MapNumber, PlayerId, Progress, Stat};
-use game::{ExperienceWaiting, LevelPoints, PointTier, ProgressionRules, ShareMode, Strike};
+use game::{ExperienceWaiting, ItemDrop, LevelPoints, PointTier, ProgressionRules, ShareMode, Strike};
 use protocol::Packet;
 use sqlx::PgPool;
 use storage::{Creation, Database, ItemId, ItemSlot, NewAccount, NewCharacter, PoolLimits};
@@ -21,7 +21,7 @@ use super::super::super::wear::GearTracking;
 use super::super::super::{EquipmentChange, Experience, JoiningOutput, PlayerCombat, VisibleIndex};
 use super::aid::fortitude;
 use super::strikes::with_bull_fighter;
-use super::{AT, Arena, Hero};
+use super::{AT, Arena, DamageOutcome, Hero};
 use crate::character_inventory::{CharacterInventory, SharedInventory, granted_skills};
 use crate::combat::{ag_word, resource_word};
 use crate::config::MonsterExperienceLimits;
@@ -148,6 +148,18 @@ async fn elf_about_to_wear_a_bow(arena: &mut Arena, pool: &PgPool) -> (Hero, Equ
 }
 
 impl Arena {
+    fn enable_death_item_loss(&mut self, hero: &mut Hero) {
+        let drop = ItemDrop {
+            one_in: NonZeroU32::new(32).unwrap(),
+            equipment_attempts: 1,
+            backpack_attempts: 1,
+        };
+        for rank in &mut Arc::make_mut(&mut hero.handle.rules).ranks {
+            rank.item_drop = Some(drop);
+        }
+        self.sim.clients.get_mut(&hero.player).unwrap().death = Some(hero.handle.clone());
+    }
+
     async fn join_with(&mut self, combat: PlayerCombat) -> Hero {
         let socket = TcpStream::connect(self.address).await.expect("connect");
         let outbox = self.outboxes.recv().await.expect("outbox");
@@ -172,6 +184,42 @@ impl Arena {
             seen: Vec::new(),
         }
     }
+}
+
+#[sqlx::test]
+async fn a_lethal_hit_captures_the_item_held_before_the_slot_changes(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    inventory.state.lock().unwrap().slots.get_mut(&1).unwrap().id = ItemId::from_u128(2);
+
+    assert_eq!(hero.handle.inbox.pop().unwrap().item, Some(ItemId::from_u128(1)));
+}
+
+#[sqlx::test]
+async fn an_item_acquired_after_the_second_death_stays_in_the_backpack(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    arena.sim.dice = SystemDice::from_system().unwrap();
+    arena.sim.stand_up(hero.player, None);
+
+    let mut bow = inventory.state.lock().unwrap().slots.remove(&1).unwrap();
+    arena.sim.dice.script([(32, 0)]);
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    arena.sim.dice = SystemDice::from_system().unwrap();
+    arena.sim.stand_up(hero.player, None);
+
+    bow.id = ItemId::from_u128(2);
+    inventory.state.lock().unwrap().slots.insert(12, bow);
+    let first = hero.handle.inbox.pop().unwrap();
+    let second = hero.handle.inbox.pop().unwrap();
+    assert_eq!((first.item, second.item), (Some(ItemId::from_u128(1)), None));
 }
 
 fn times(seen: &[u8], packet: &[u8]) -> usize {

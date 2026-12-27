@@ -751,7 +751,7 @@ impl Presence {
         let Ok(id) = database_deadline(self.0.limits.database_timeout, "death drop id", query).await else {
             return Err(DeathDrop::Retry("no operation id from the database"));
         };
-        let Some(plan) = drop_plan(played, slot) else {
+        let Some(plan) = drop_plan(played, slot).filter(|plan| plan.id == item) else {
             return Err(DeathDrop::Abandoned("the item cannot be dropped"));
         };
         let Some(reservation) = self.0.world.reserve_death_drop(map, item.as_u128(), cell).await else {

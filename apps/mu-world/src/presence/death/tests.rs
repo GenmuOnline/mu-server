@@ -55,8 +55,6 @@ struct Scripted {
     reloads: Shared<u32>,
     reload_fails: Shared<bool>,
     hangs: Shared<bool>,
-    rolled: Shared<Option<u8>>,
-    rolls: Shared<u32>,
     floor_busy: Shared<bool>,
     /// What the floor answers next; it takes the item once these run out.
     floor: RefCell<VecDeque<DeathDrop>>,
@@ -179,11 +177,6 @@ impl Wallet for Scripted {
         true
     }
 
-    fn roll_item(&self) -> Option<Option<ItemId>> {
-        self.rolls.set(self.rolls.get() + 1);
-        Some(self.rolled.get().map(item))
-    }
-
     async fn drop_item(&self, item: ItemId, _facts: DeathFacts) -> DeathDrop {
         self.assert_held();
         if self.floor_busy.get() {
@@ -232,12 +225,17 @@ fn session() -> DeathSession {
 }
 
 fn die(session: &DeathSession, serial: u64, cause: DeathCause) {
+    die_with_item(session, serial, cause, None);
+}
+
+fn die_with_item(session: &DeathSession, serial: u64, cause: DeathCause, item: Option<ItemId>) {
     session.handle.inbox.push(DeathFacts {
         serial,
         cause,
         map: MapNumber(0),
         cell: Cell { x: 1, y: 1 },
         level: 10,
+        item,
     });
 }
 
@@ -245,8 +243,12 @@ type Ledger = VecDeque<Charge<Sent>>;
 
 /// A session that died once, with the ledger its charges go to.
 fn dead() -> (DeathSession, Ledger) {
+    dead_with_item(None)
+}
+
+fn dead_with_item(item: Option<ItemId>) -> (DeathSession, Ledger) {
     let session = session();
-    die(&session, 1, DeathCause::Monster);
+    die_with_item(&session, 1, DeathCause::Monster, item);
     (session, Ledger::new())
 }
 
@@ -266,6 +268,7 @@ async fn a_level_reached_before_the_charge_does_not_change_the_losses() {
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
             level,
+            item: None,
         });
         let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
         round(&session, &mut Ledger::new(), &wallet).await;
@@ -370,9 +373,8 @@ async fn a_refusal_is_never_retried() {
 
 #[tokio::test]
 async fn a_death_waits_for_the_operation_already_writing_the_inventory() {
-    let (session, mut ledger) = dead();
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    wallet.rolled.set(Some(14));
     let operation = wallet.hold().await;
     let waiting = tokio::time::timeout(Duration::from_millis(1), round(&session, &mut ledger, &wallet)).await;
     assert!(waiting.is_err());
@@ -507,17 +509,48 @@ async fn a_death_that_takes_nothing_sends_nothing() {
 }
 
 #[tokio::test]
-async fn the_item_is_rolled_once_and_dropped_once() {
-    let (session, mut ledger) = dead();
+async fn the_item_is_dropped_once_after_the_inventory_frees_up() {
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    wallet.rolled.set(Some(14));
     wallet.floor_busy.set(true);
     assert!(!round(&session, &mut ledger, &wallet).await);
     wallet.floor_busy.set(false);
     assert!(round(&session, &mut ledger, &wallet).await);
     assert!(round(&session, &mut ledger, &wallet).await);
     assert_eq!(*wallet.dropped.borrow(), [item(14)]);
-    assert_eq!((wallet.rolls.get(), wallet.sent.borrow().len()), (1, 1));
+    assert_eq!(wallet.sent.borrow().len(), 1);
+}
+
+#[tokio::test]
+async fn a_second_death_without_a_selection_leaves_only_the_first_item() {
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
+    let wallet = Scripted::new(1000, &[PenaltyReply::Committed, PenaltyReply::Committed]);
+    wallet.floor_busy.set(true);
+    assert!(!round(&session, &mut ledger, &wallet).await);
+
+    die(&session, 2, DeathCause::Monster);
+    assert!(!round(&session, &mut ledger, &wallet).await);
+    assert!(!session.handle.inbox.owes_zen());
+    session.handle.inbox.revived();
+
+    wallet.floor_busy.set(false);
+    assert!(round(&session, &mut ledger, &wallet).await);
+    assert_eq!(*wallet.dropped.borrow(), [item(14)]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_drop_busy_for_its_retry_window_gives_up() {
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
+    let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
+    wallet.floor_busy.set(true);
+    assert!(!round(&session, &mut ledger, &wallet).await);
+
+    tokio::time::advance(wallet.retry_window()).await;
+    assert!(round(&session, &mut ledger, &wallet).await);
+
+    wallet.floor_busy.set(false);
+    assert!(round(&session, &mut ledger, &wallet).await);
+    assert!(wallet.dropped.borrow().is_empty());
 }
 
 #[tokio::test]
@@ -683,9 +716,8 @@ async fn a_forfeit_asks_what_happened_to_a_sent_command_without_resending_it() {
 
 #[tokio::test]
 async fn a_forfeit_tells_apart_a_charged_death_with_only_its_item_left() {
-    let (session, mut ledger) = dead();
+    let (session, mut ledger) = dead_with_item(Some(item(12)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    wallet.rolled.set(Some(12));
     wallet.floor_busy.set(true);
     assert!(!round(&session, &mut ledger, &wallet).await);
     let owed = forfeit(&session, &mut ledger, &wallet).await;
@@ -703,23 +735,20 @@ const NO_ROOM: DeathDrop = DeathDrop::Retry("no room");
 
 #[tokio::test]
 async fn a_failed_drop_retries_the_same_item_without_charging_again() {
-    let (session, mut ledger) = dead();
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    wallet.rolled.set(Some(14));
     wallet.floor.borrow_mut().push_back(NO_ROOM);
     assert!(!round(&session, &mut ledger, &wallet).await);
-    wallet.rolled.set(Some(15));
     assert!(round(&session, &mut ledger, &wallet).await);
     assert_eq!(*wallet.dropped.borrow(), [item(14), item(14)]);
-    assert_eq!((wallet.rolls.get(), wallet.sent.borrow().len()), (1, 1));
+    assert_eq!(wallet.sent.borrow().len(), 1);
 }
 
 #[tokio::test]
 async fn a_drop_that_keeps_failing_is_retried_once_past_the_window_and_then_given_up() {
-    let (session, mut ledger) = dead();
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
     wallet.window.set(Duration::ZERO);
-    wallet.rolled.set(Some(14));
     wallet.floor.borrow_mut().extend([NO_ROOM, NO_ROOM]);
     assert!(!round(&session, &mut ledger, &wallet).await);
     assert!(round(&session, &mut ledger, &wallet).await);
@@ -728,15 +757,13 @@ async fn a_drop_that_keeps_failing_is_retried_once_past_the_window_and_then_give
 
 #[tokio::test]
 async fn a_drop_still_owed_does_not_delay_the_zen_of_the_next_death() {
-    let (session, mut ledger) = dead();
-    die(&session, 2, DeathCause::Monster);
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
+    die_with_item(&session, 2, DeathCause::Monster, Some(item(15)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed, PenaltyReply::Committed]);
-    wallet.rolled.set(Some(14));
     wallet.floor.borrow_mut().push_back(NO_ROOM);
     assert!(!round(&session, &mut ledger, &wallet).await);
-    // The second death pays now, and rolls its item only after the first one is settled.
-    assert_eq!((wallet.sent.borrow().len(), wallet.rolls.get()), (2, 1));
-    wallet.rolled.set(Some(15));
+    assert_eq!(wallet.sent.borrow().len(), 2);
+    assert_eq!(*wallet.dropped.borrow(), [item(14)]);
     assert!(round(&session, &mut ledger, &wallet).await);
     assert_eq!(*wallet.dropped.borrow(), [item(14), item(14), item(15)]);
     assert_eq!(wallet.sent.borrow().len(), 2);
@@ -744,10 +771,14 @@ async fn a_drop_still_owed_does_not_delay_the_zen_of_the_next_death() {
 
 /// A session whose simulation could read the balance at any time, and what a respawn reads from it.
 fn fallen(cause: DeathCause) -> (DeathSession, Ledger) {
+    fallen_with_item(cause, None)
+}
+
+fn fallen_with_item(cause: DeathCause, item: Option<ItemId>) -> (DeathSession, Ledger) {
     let template = session();
     let handle = DeathHandle::new(Arc::clone(&template.handle.rules), Arc::new(|| Some(1000)), 0);
     let session = DeathSession::new(handle, Arc::clone(&template.zen_rule));
-    die(&session, 1, cause);
+    die_with_item(&session, 1, cause, item);
     (session, Ledger::new())
 }
 
@@ -784,9 +815,8 @@ async fn a_committed_charge_holds_the_return_until_the_balance_is_reloaded() {
 
 #[tokio::test]
 async fn an_item_still_owed_does_not_hold_the_return() {
-    let (session, mut ledger) = fallen(DeathCause::Monster);
+    let (session, mut ledger) = fallen_with_item(DeathCause::Monster, Some(item(3)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    wallet.rolled.set(Some(3));
     wallet.floor_busy.set(true);
     assert!(!round(&session, &mut ledger, &wallet).await);
     assert_eq!(respawn_balance(&session), Some(1000));
@@ -810,9 +840,8 @@ async fn settling_an_older_death_does_not_release_a_newer_one() {
 
 #[tokio::test]
 async fn a_drop_in_doubt_is_not_over_until_it_is_confirmed_and_is_not_sent_again() {
-    let (session, mut ledger) = dead();
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    wallet.rolled.set(Some(14));
     let (answer, doubt) = oneshot::channel();
     wallet.floor.borrow_mut().push_back(DeathDrop::InDoubt(doubt));
     assert!(!round(&session, &mut ledger, &wallet).await);
@@ -825,9 +854,8 @@ async fn a_drop_in_doubt_is_not_over_until_it_is_confirmed_and_is_not_sent_again
 
 #[tokio::test]
 async fn a_doubt_that_ends_with_nothing_moved_retries_the_same_item() {
-    let (session, mut ledger) = dead();
+    let (session, mut ledger) = dead_with_item(Some(item(14)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    wallet.rolled.set(Some(14));
     let (answer, doubt) = oneshot::channel();
     wallet.floor.borrow_mut().push_back(DeathDrop::InDoubt(doubt));
     assert!(!round(&session, &mut ledger, &wallet).await);
@@ -878,10 +906,9 @@ async fn an_expired_charge_on_record_as_paid_lets_the_fallen_return() {
 
 #[tokio::test]
 async fn a_charge_given_up_unpaid_stays_unpaid_while_its_item_is_owed() {
-    let (session, mut ledger) = dead();
+    let (session, mut ledger) = dead_with_item(Some(item(12)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Unknown]);
     wallet.window.set(Duration::ZERO);
-    wallet.rolled.set(Some(12));
     wallet.floor_busy.set(true);
     assert!(!round(&session, &mut ledger, &wallet).await);
     assert!(!round(&session, &mut ledger, &wallet).await);

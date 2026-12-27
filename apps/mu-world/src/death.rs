@@ -4,8 +4,11 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use game::{Cell, DeathRules, ExperienceBand, MapNumber, PlayerId, Reputation};
+use game::{Cell, CharacterSlot, DeathRules, Dice, ExperienceBand, MapNumber, PlayerId, Reputation};
+use storage::ItemId;
 use tokio::sync::Notify;
+
+use crate::character_inventory::{CharacterInventory, SharedInventory, wire_slot};
 
 /// Who killed a character. Only monsters cost experience, Zen and items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +26,8 @@ pub struct DeathFacts {
     pub cell: Cell,
     /// The level held when it fell, which decides the losses even if it grows before the charge.
     pub level: u16,
+    /// Identity held when the character fell, even if the transfer has to wait.
+    pub item: Option<ItemId>,
 }
 
 /// The rank of a stored reputation name; the schema admits no other.
@@ -164,11 +169,51 @@ impl DeathHandle {
         self
     }
 
+    pub(crate) fn item_at_death(
+        &self,
+        cause: DeathCause,
+        inventory: &SharedInventory,
+        dice: &mut dyn Dice,
+    ) -> Option<ItemId> {
+        let penalty = self.rules.penalty(self.reputation);
+        if cause != DeathCause::Monster || penalty.item_drop.is_none() {
+            return None;
+        }
+        // The installed slots are visible to the player even while a write is pending.
+        let state = inventory.state.lock().ok()?;
+        let (equipped, backpack) = droppable(&state);
+        let slot = match penalty.roll_dropped_item(&equipped, &backpack, dice)? {
+            CharacterSlot::Equipment(index) => storage::ItemSlot::Equipment(index),
+            CharacterSlot::Backpack(index) => storage::ItemSlot::Inventory(index),
+        };
+        state.slots.get(&wire_slot(slot).ok()?).map(|item| item.id)
+    }
+
     /// Experience left after a monster kills a character who has `experience`.
     pub(crate) fn experience_after_death(&self, experience: u64) -> u64 {
         let penalty = self.rules.penalty(self.reputation);
         penalty.experience_after_death(self.level, experience, ExperienceBand::of_level(self.level))
     }
+}
+
+/// Equipment indices and backpack indices of the items a death may leave.
+fn droppable(state: &CharacterInventory) -> (Vec<u8>, Vec<u8>) {
+    let (mut equipped, mut backpack) = (Vec::new(), Vec::new());
+    for (&slot, item) in &state.slots {
+        let Ok(definition) = state.catalog.validate_instance(&item.instance) else {
+            continue;
+        };
+        // The same item the client may not drop by hand.
+        if definition.client.group == 14 && definition.client.number == 11 {
+            continue;
+        }
+        match CharacterSlot::from_index(slot) {
+            Some(CharacterSlot::Equipment(index)) => equipped.push(index),
+            Some(CharacterSlot::Backpack(index)) => backpack.push(index),
+            None => {}
+        }
+    }
+    (equipped, backpack)
 }
 
 #[cfg(test)]
@@ -188,6 +233,7 @@ mod tests {
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
             level: 1,
+            item: None,
         });
         inbox
     }

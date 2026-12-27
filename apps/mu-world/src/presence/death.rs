@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use game::{CharacterSlot, MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
+use game::{MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
 use storage::{
     DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery, InventoryRejection,
     InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
@@ -20,12 +20,9 @@ use super::{Account, Played, Presence, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, awaits, claim};
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::death_zen::{DeathAccount, DeathCharge, DeathZen, ReadVaults};
-use crate::dice::SystemDice;
 
 #[cfg(test)]
 mod tests;
-
-const FIRST_BACKPACK_SLOT: u8 = 12;
 
 // The shortest time the login server can be configured to keep a receipt: one day.
 const MINIMUM_RECEIPT_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
@@ -78,7 +75,6 @@ struct Charge<Command = DeathPenalty> {
 
 /// The dropped item of one death is rolled once and handed to the floor once.
 enum ItemStage {
-    Unrolled,
     Chosen(OwedItem),
     /// A transfer was sent and its receipt is still being read.
     InDoubt(OwedItem, oneshot::Receiver<DeathDrop>),
@@ -116,7 +112,12 @@ impl<Command: Clone + PartialEq> Charge<Command> {
             first_sent: None,
             closed: false,
             reload: None,
-            item: ItemStage::Unrolled,
+            item: facts.item.map_or(ItemStage::Done, |id| {
+                ItemStage::Chosen(OwedItem {
+                    id,
+                    failing_since: None,
+                })
+            }),
         }
     }
 
@@ -229,8 +230,6 @@ trait Wallet {
     async fn recover(&self, command: &Self::Command) -> Option<bool>;
     /// Releases the hold of `id` and brings the local balance up to date; `false` to be asked again.
     async fn reload(&self, id: OperationId) -> bool;
-    /// Rolls the item this death leaves; `None` while the inventory is busy.
-    fn roll_item(&self) -> Option<Option<ItemId>>;
     /// Leaves the item on the floor where the character died.
     async fn drop_item(&self, item: ItemId, facts: DeathFacts) -> DeathDrop;
 }
@@ -269,17 +268,6 @@ async fn attempt<W: Wallet>(
 
 /// `true` once nothing more will be tried for the item. It stays in the inventory unless it was left.
 async fn leave_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> bool {
-    if let ItemStage::Unrolled = charge.item {
-        let Some(rolled) = wallet.roll_item() else {
-            return false;
-        };
-        charge.item = rolled.map_or(ItemStage::Done, |id| {
-            ItemStage::Chosen(OwedItem {
-                id,
-                failing_since: None,
-            })
-        });
-    }
     let (owed, outcome) = match &mut charge.item {
         ItemStage::Chosen(owed) => {
             let owed = *owed;
@@ -290,7 +278,7 @@ async fn leave_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> b
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Closed) => (*owed, DeathDrop::Abandoned("its transfer was never confirmed")),
         },
-        ItemStage::Unrolled | ItemStage::Done => return true,
+        ItemStage::Done => return true,
     };
     charge.item = next_stage(owed, outcome, (charge.facts.serial, wallet.retry_window()));
     matches!(charge.item, ItemStage::Done)
@@ -299,7 +287,13 @@ async fn leave_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> b
 fn next_stage(owed: OwedItem, outcome: DeathDrop, (serial, window): (u64, Duration)) -> ItemStage {
     match outcome {
         DeathDrop::Left => ItemStage::Done,
-        DeathDrop::Busy => ItemStage::Chosen(owed),
+        DeathDrop::Busy => {
+            let next = owed.failed(window);
+            if matches!(next, ItemStage::Done) {
+                report_drop(serial, "the inventory stayed busy", false);
+            }
+            next
+        }
         DeathDrop::InDoubt(answer) => ItemStage::InDoubt(owed, answer),
         DeathDrop::Retry(reason) => {
             let next = owed.failed(window);
@@ -588,26 +582,6 @@ fn recorded_reply(found: InventoryRecovery) -> PenaltyReply {
     }
 }
 
-/// Equipment indices and backpack indices of the items a death may leave.
-fn droppable(state: &CharacterInventory) -> (Vec<u8>, Vec<u8>) {
-    let (mut equipped, mut backpack) = (Vec::new(), Vec::new());
-    for (&slot, item) in &state.slots {
-        let Ok(definition) = state.catalog.validate_instance(&item.instance) else {
-            continue;
-        };
-        // The same item the client may not drop by hand.
-        if definition.client.group == 14 && definition.client.number == 11 {
-            continue;
-        }
-        match CharacterSlot::from_index(slot) {
-            Some(CharacterSlot::Equipment(index)) => equipped.push(index),
-            Some(CharacterSlot::Backpack(index)) => backpack.push(index),
-            None => {}
-        }
-    }
-    (equipped, backpack)
-}
-
 struct SessionWallet<'a> {
     presence: &'a Presence,
     played: &'a Played,
@@ -821,30 +795,6 @@ impl Wallet for SessionWallet<'_> {
         }
         self.show_balance();
         true
-    }
-
-    fn roll_item(&self) -> Option<Option<ItemId>> {
-        let state = self.played.inventory.state.lock().ok()?;
-        if state.pending.is_some() || state.ground_pending.is_some() || self.played.inventory.trade.is_reserved() {
-            return None;
-        }
-        let (equipped, backpack) = droppable(&state);
-        let rules = &self.session.handle.rules;
-        let reputation = rules.rank_on_load(reputation_of(&self.played.character.reputation));
-        let mut dice = match SystemDice::from_system() {
-            Ok(dice) => dice,
-            Err(error) => {
-                warn!(%error, "cannot roll the item of a death");
-                return Some(None);
-            }
-        };
-        let penalty = rules.penalty(reputation);
-        let slot = penalty.roll_dropped_item(&equipped, &backpack, &mut dice);
-        let slot = slot.map(|slot| match slot {
-            CharacterSlot::Equipment(index) => index,
-            CharacterSlot::Backpack(index) => index + FIRST_BACKPACK_SLOT,
-        });
-        Some(slot.and_then(|slot| state.slots.get(&slot)).map(|item| item.id))
     }
 
     async fn drop_item(&self, item: ItemId, facts: DeathFacts) -> DeathDrop {

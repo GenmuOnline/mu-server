@@ -77,6 +77,7 @@ impl super::Presence {
                 map: game::MapNumber(0),
                 cell: game::Cell { x: 178, y: 116 },
                 level: 10,
+                item: None,
             });
             return true;
         }
