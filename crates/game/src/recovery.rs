@@ -269,6 +269,8 @@ pub struct RecoveryRules {
     pub equipment_every_pulses: u32,
     /// Largest share of a cure delivered in one pulse.
     pub potion_pulse_percent: u32,
+    /// Refuse potions when their resource is already full.
+    pub refuse_full: bool,
     /// Usable potions by catalog key.
     pub potions: BTreeMap<ItemKey, Potion>,
 }
@@ -507,6 +509,34 @@ pub enum UseRefusal {
     /// Another operation holds the inventory.
     #[error("the inventory is reserved by another operation")]
     Reserved,
+    /// The potion would restore a resource that is already full.
+    #[error("the resource restored by the potion is full")]
+    Full,
+}
+
+/// Which resources a potion could restore are already at their maxima.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FullResources {
+    /// Both resources can be restored.
+    Neither,
+    /// Life is full and mana can be restored.
+    Life,
+    /// Mana is full and life can be restored.
+    Mana,
+    /// Life and mana have both reached their maxima.
+    Both,
+}
+
+impl FullResources {
+    /// Compares the current resources with their total maxima.
+    pub fn from_vitals(vitals: Vitals, life_max: Amount, mana_max: Amount) -> Self {
+        match (vitals.life >= life_max, vitals.mana >= mana_max) {
+            (false, false) => Self::Neither,
+            (true, false) => Self::Life,
+            (false, true) => Self::Mana,
+            (true, true) => Self::Both,
+        }
+    }
 }
 
 /// What the character allows right now.
@@ -518,6 +548,8 @@ pub struct UseState {
     pub locked: bool,
     /// A trade or a pending write holds the inventory.
     pub reserved: bool,
+    /// Resources already at their maxima.
+    pub full: FullResources,
 }
 
 /// The item in a slot with the units it has in play, which may be ahead of its stored durability.
@@ -552,5 +584,12 @@ pub fn plan_use(stack: Option<Stack<'_>>, state: UseState, rules: &RecoveryRules
     let stack = stack.ok_or(UseRefusal::EmptySlot)?;
     let potion = *rules.potions.get(stack.definition).ok_or(UseRefusal::NotUsable)?;
     let remaining = stack.units.checked_sub(1).ok_or(UseRefusal::EmptySlot)?;
+    let full = match potion {
+        Potion::Life { .. } => matches!(state.full, FullResources::Life | FullResources::Both),
+        Potion::Mana { .. } => matches!(state.full, FullResources::Mana | FullResources::Both),
+    };
+    if rules.refuse_full && full {
+        return Err(UseRefusal::Full);
+    }
     Ok(PotionUse { potion, remaining })
 }

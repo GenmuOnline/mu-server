@@ -23,6 +23,10 @@ async fn seed_stack(pool: &PgPool, definition: &str, units: i32) {
         .execute(pool)
         .await
         .unwrap();
+    give_potions(pool, definition, units).await;
+}
+
+async fn give_potions(pool: &PgPool, definition: &str, units: i32) {
     sqlx::query(
         "INSERT INTO items (character_id, location, slot, definition, level, durability)
          SELECT id, 'inventory', 0, $1, 0, $2 FROM characters WHERE name = 'Knight'",
@@ -66,7 +70,7 @@ async fn next_item_or_life(player: &mut Player) -> Vec<u8> {
 }
 
 async fn stored_units(pool: &PgPool) -> Option<i32> {
-    sqlx::query_scalar("SELECT durability FROM items")
+    sqlx::query_scalar("SELECT durability FROM items WHERE location = 'inventory' AND slot = 0")
         .fetch_optional(pool)
         .await
         .unwrap()
@@ -106,6 +110,101 @@ async fn a_mana_potion_tells_the_new_mana_at_once(pool: PgPool) {
     let mana = player.client.receive().await;
     assert_eq!(mana.as_bytes(), [0xc1, 8, 0x27, 0xff, 0, 20, 0, 12]);
     assert_eq!(next_item_or_life(&mut player).await, [0xc1, 6, 0x2a, FIRST_CELL, 1, 1]);
+}
+
+async fn refusing_full(pool: &PgPool, label: &str) -> (Running, Player) {
+    let generation = Generation::copy(label);
+    let running = refuse_full_world(pool, label, &generation).await;
+    let player = enter(&running).await;
+    (running, player)
+}
+
+async fn refuse_full_world(pool: &PgPool, label: &str, generation: &Generation) -> Running {
+    generation.write(
+        "refuse-full.toml",
+        &format!("[recovery]\nrefuse_full = true\n{}", crate::support::DELAYED_RESOURCES),
+    );
+    let settings = generation.path("refuse-full.toml");
+    start(pool, label, "", |config| {
+        generation.apply(config).replacen(
+            "[world]",
+            &format!("[world]\ncontent_settings = '{}'", settings.display()),
+            1,
+        )
+    })
+    .await
+}
+
+#[sqlx::test]
+async fn a_world_can_refuse_a_life_potion_at_full_life_without_spending_it(pool: PgPool) {
+    seed_stack(&pool, "large_healing_potion", 2).await;
+    sqlx::query("UPDATE characters SET current_health = 110")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_running, mut player) = refusing_full(&pool, "refuse-full-life").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 7, 0x26, 0xfd, 0, 110, 0]);
+    assert_eq!(stored_units(&pool).await, Some(2));
+    assert_eq!(history(&pool, "modified").await, 0);
+}
+
+#[sqlx::test]
+async fn a_world_can_refuse_a_mana_potion_at_full_mana_without_spending_it(pool: PgPool) {
+    seed_stack(&pool, "large_mana_potion", 2).await;
+    sqlx::query("UPDATE characters SET current_mana = 20")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_running, mut player) = refusing_full(&pool, "refuse-full-mana").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, NOTHING_USED);
+    assert_eq!(stored_units(&pool).await, Some(2));
+    assert_eq!(history(&pool, "modified").await, 0);
+}
+
+#[sqlx::test]
+async fn a_life_potion_uses_the_total_maximum_with_gear(pool: PgPool) {
+    crate::combat::seed_shielded_knight(&pool).await;
+    give_potions(&pool, "large_healing_potion", 2).await;
+    sqlx::query("UPDATE characters SET current_health = 133")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let generation = Generation::copy("drink-equipped");
+    let running = refuse_full_world(&pool, "drink-equipped", &generation).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    let (vitals, _) = crate::combat::enter(&mut player).await;
+    assert_eq!(&vitals[..4], &[133, 135, 26, 26]);
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 6, 0x2a, FIRST_CELL, 1, 1]);
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 7, 0x26, 0xff, 0, 135, 0]);
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 7, 0x26, 0xfd, 0, 135, 0]);
+    assert_eq!(stored_units(&pool).await, Some(1));
+}
+
+#[sqlx::test]
+async fn the_bundled_profile_still_spends_a_potion_at_full_life(pool: PgPool) {
+    seed_stack(&pool, "large_healing_potion", 2).await;
+    sqlx::query("UPDATE characters SET current_health = 110")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (_running, mut player) = playing(&pool, "drink-at-full").await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 6, 0x2a, FIRST_CELL, 1, 1]);
+    assert_eq!(stored_units(&pool).await, Some(1));
+    assert_eq!(history(&pool, "modified").await, 1);
 }
 
 #[sqlx::test]
@@ -250,6 +349,57 @@ async fn a_potion_after_unsaved_wear_saves_the_wear_and_keeps_the_connection(poo
         .await
         .unwrap();
     assert!(stored < 30, "the wear was written before the potion was spent");
+}
+
+#[sqlx::test]
+async fn a_full_potion_refusal_leaves_pending_wear_unsaved_and_asks_for_no_operation_id(pool: PgPool) {
+    seed_stack(&pool, "large_healing_potion", 2).await;
+    // Count ID requests from the world's fresh database connections, including any that never write an item.
+    sqlx::raw_sql(
+        "UPDATE characters SET level = 100, current_health = 1000;
+         INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT id, 'equipment', 10, 'wizard_ring', 0, 30 FROM characters;
+         CREATE SEQUENCE public.operation_ids_requested START 1;
+         CREATE FUNCTION public.uuidv7() RETURNS uuid LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM nextval('public.operation_ids_requested');
+             RETURN pg_catalog.uuidv7();
+         END $$;
+         DO $$
+         BEGIN
+             EXECUTE format('ALTER DATABASE %I SET search_path TO public, pg_catalog', current_database());
+         END $$;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let generation = wearing_ring("refuse-full-with-wear");
+    let running = refuse_full_world(&pool, "refuse-full-with-wear", &generation).await;
+    let mut player = enter(&running).await;
+    while next_item_or_life(&mut player).await[2..4] != [0x2a, 10] {}
+    let before = operation_ids_requested(&pool).await;
+
+    use_item(&mut player, FIRST_CELL, 0).await;
+
+    assert_eq!(next_item_or_life(&mut player).await, [0xc1, 7, 0x26, 0xfd, 1, 52, 0]);
+    let after = operation_ids_requested(&pool).await;
+    let wear: i32 = sqlx::query_scalar("SELECT durability FROM items WHERE definition = 'wizard_ring'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        (wear, after - before),
+        (30, 0),
+        "stored wear and requested operation IDs"
+    );
+    assert_eq!(stored_units(&pool).await, Some(2));
+}
+
+async fn operation_ids_requested(pool: &PgPool) -> i64 {
+    sqlx::query_scalar("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM operation_ids_requested")
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn wait_until_blocked(pool: &PgPool) {

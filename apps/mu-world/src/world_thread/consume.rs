@@ -1,6 +1,6 @@
 //! What the world knows before an item is spent, and what a potion does once it was.
 
-use game::recovery::Potion;
+use game::recovery::{Amount, FullResources, Potion};
 use game::skills::{SkillBook, SkillPlace};
 use game::{PlayerId, Target};
 use protocol::Packet;
@@ -18,6 +18,7 @@ pub struct Readiness {
     pub busy: bool,
     /// Life in wire units, which a refusal repeats to the client.
     pub life: u16,
+    pub full: FullResources,
 }
 
 pub enum ConsumeRequest {
@@ -175,10 +176,17 @@ impl Simulation {
                 connection.interaction,
                 Some(NpcInteraction::VaultOpening { .. } | NpcInteraction::VaultOpen(_))
             );
+        let vitals = combat.vitals();
+        let attributes = combat.attributes();
         Some(Readiness {
             alive: combat.life() > 0.0,
             busy: vault || self.trades.participants(player).is_some(),
             life: resource_word(combat.life()),
+            full: FullResources::from_vitals(
+                vitals,
+                Amount::from_single(attributes.max_health),
+                Amount::from_single(attributes.max_mana),
+            ),
         })
     }
 
