@@ -46,6 +46,10 @@ fn with_maximum_life(max_health: f32) -> CombatAttributes {
 impl Member {
     /// The life packets this member has been sent since the last call.
     async fn life_packets(&mut self) -> Vec<Vec<u8>> {
+        self.packets_of(PARTY_LIFE).await
+    }
+
+    async fn packets_of(&mut self, code: u8) -> Vec<Vec<u8>> {
         let marker = Packet::short(MARKER[2], &MARKER[3..]).expect("marker");
         self.outbox.push(marker).expect("queued");
         let mut unread = Vec::new();
@@ -57,7 +61,7 @@ impl Member {
             }
             life.push(packet);
         }
-        life.retain(|packet| packet.get(2) == Some(&PARTY_LIFE));
+        life.retain(|packet| packet.get(2) == Some(&code));
         life
     }
 
@@ -330,4 +334,24 @@ async fn a_hidden_members_life_changes_only_on_its_own_screen() {
         assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x10])]);
         assert_eq!(bruno.life_packets().await, [life_of(&[0x0a, 0x10 | tenths])]);
     }
+}
+
+#[tokio::test]
+async fn the_party_roster_updates_when_a_member_hides_and_returns() {
+    let (mut stage, mut anna, bruno) = pair().await;
+    let initial = anna.packets_of(0x42).await;
+    let initial = initial.last().expect("roster on joining");
+    let actor = crate::world_thread::ConnectionIdentity {
+        player: bruno.player,
+        index: GUEST,
+    };
+
+    assert!(stage.sim.set_hidden(actor, true));
+    let hidden = anna.packets_of(0x42).await;
+    assert_eq!(hidden.len(), 1, "the hidden roster is sent immediately");
+    assert_eq!(&hidden[0][29..39], b"Bruno\0\0\0\0\0");
+    assert_eq!(&hidden[0][40..53], &[0; 13]);
+
+    assert!(stage.sim.set_hidden(actor, false));
+    assert_eq!(anna.packets_of(0x42).await, [initial.clone()]);
 }
