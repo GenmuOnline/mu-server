@@ -54,9 +54,10 @@ impl CombatDraft {
         Ok(())
     }
 
-    pub(super) fn resolve(self, profile: &Source) -> Result<HitRules, ContentError> {
-        let required =
-            |value: Option<u8>, key| value.ok_or_else(|| RuleLocation::missing(self.location.as_ref(), profile, key));
+    pub(super) fn resolve(self, generation: &Source) -> Result<HitRules, ContentError> {
+        let required = |value: Option<u8>, key| {
+            value.ok_or_else(|| RuleLocation::missing(self.location.as_ref(), generation, key))
+        };
         Ok(HitRules {
             lucky_hit_percent: required(self.lucky_hit_percent, "combat.lucky_hit_percent")?,
             lucky_damage_percent: required(self.lucky_damage_percent, "combat.lucky_damage_percent")?,

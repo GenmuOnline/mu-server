@@ -182,7 +182,7 @@ pub fn load_for_database(
     let shops = shops::load(&mut files, &content, &items, &npcs)?;
     let rules = generation_rules(&source, manifest, (&items, &classes))?;
     let catalogs = (&items, classes.as_slice());
-    let (game_rules, settings) = resolve_rules(&mut files, rules, &game_profile_source, settings, catalogs)?;
+    let (game_rules, settings) = resolve_rules(&mut files, rules, (&source, &game_profile_source), settings, catalogs)?;
     check_respawn_areas(&game_profile_source, &game_rules, &maps)?;
     let mut generation = Generation {
         name,
@@ -298,7 +298,7 @@ type Settings = Option<(Source, ServerSettings)>;
 fn resolve_rules(
     files: &mut Reader,
     mut rules: GameRuleLayers,
-    profile: &Source,
+    (generation, profile): (&Source, &Source),
     settings: Option<&Path>,
     (items, classes): (&ItemCatalog, &[ClassData]),
 ) -> Result<(GameRules, Settings), ContentError> {
@@ -306,7 +306,7 @@ fn resolve_rules(
     let settings = settings
         .map(|path| ServerSettings::load(files, path, &mut rules, items, classes))
         .transpose()?;
-    let game_rules = rules.resolve(profile, items, classes)?;
+    let game_rules = rules.resolve((generation, profile), items, classes)?;
     Ok((game_rules, settings))
 }
 
@@ -469,7 +469,7 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     layers.apply_combat(&source, manifest.combat)?;
     layers.apply_monsters(&source, manifest.monsters)?;
     layers.apply_recovery(&source, manifest.recovery, &catalog)?;
-    let rules = layers.resolve(&source, &catalog, &classes)?;
+    let rules = layers.resolve((&source, &source), &catalog, &classes)?;
 
     let rates = rules.rewards;
     let actual = [

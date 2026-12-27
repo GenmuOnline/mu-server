@@ -156,6 +156,28 @@ fn missing_combat_settings_name_the_generation_and_table() {
 }
 
 #[test]
+fn an_undeclared_combat_table_names_the_generation() {
+    let folder = ok(TestDirectory::new());
+    let season = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    copy_tree(&season, folder.path());
+    let manifest = folder.path().join("generation.toml");
+    let text = ok(std::fs::read_to_string(&manifest));
+    let (before, combat) = found(text.split_once("\n[combat]"), "combat table");
+    let (_, after) = found(combat.split_once("\n["), "a table after combat");
+    ok(std::fs::write(&manifest, format!("{before}\n[{after}")));
+
+    let Err(error) = load_for_world(folder.path(), "repack-1.02i", None, None) else {
+        panic!("loaded a generation without a combat table");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("generation.toml:1: missing rule combat.lucky_hit_percent"),
+        "{error}"
+    );
+}
+
+#[test]
 fn a_declared_drop_table_requires_an_excellent_mask() {
     let error = rejection_after_profile_edit(
         |profile| {

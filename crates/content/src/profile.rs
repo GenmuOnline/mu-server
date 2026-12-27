@@ -492,7 +492,7 @@ impl GameRuleLayers {
 
     pub(super) fn resolve(
         self,
-        profile: &Source,
+        (generation, profile): (&Source, &Source),
         catalog: &ItemCatalog,
         classes: &[ClassData],
     ) -> Result<GameRules, ContentError> {
@@ -509,7 +509,7 @@ impl GameRuleLayers {
             loot,
             monsters,
             monster_lifecycle,
-            combat: self.combat.resolve(profile)?,
+            combat: self.combat.resolve(generation)?,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
             area_skills: self.area_skills.resolve(profile)?,
@@ -588,8 +588,8 @@ impl RuleLocation {
         }
     }
 
-    fn missing(location: Option<&Self>, profile: &Source, key: &str) -> ContentError {
-        let (path, line) = location.map_or((profile.path.as_path(), 1), |location| {
+    fn missing(location: Option<&Self>, fallback: &Source, key: &str) -> ContentError {
+        let (path, line) = location.map_or((fallback.path.as_path(), 1), |location| {
             (location.path.as_path(), location.line)
         });
         ContentError::new(path, line, format!("missing rule {key}"))
