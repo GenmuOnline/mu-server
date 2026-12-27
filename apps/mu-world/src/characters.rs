@@ -71,6 +71,7 @@ impl CharacterService {
         published: Arc<Published>,
         generation: &Generation,
         config: &Config,
+        refused_name_parts: Vec<String>,
     ) -> Result<Self, regex::Error> {
         Ok(Self {
             database,
@@ -78,7 +79,7 @@ impl CharacterService {
             catalog: Arc::new(generation.items().clone()),
             slots: generation.characters.per_account,
             name_pattern: regex::Regex::new(&generation.characters.name_pattern)?,
-            refused_name_parts: config.client.refused_name_parts().map(str::to_owned).collect(),
+            refused_name_parts,
             encoding: config.client.text_encoding,
             database_timeout: Duration::from_secs(config.database.acquire_seconds.get()),
             database_notice: Notice {

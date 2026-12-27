@@ -10,7 +10,7 @@ use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use protocol::TextEncoding;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Hello, Login, Notice};
-use protocol::profiles::custom_1_02_09::{DEFAULT_REFUSED_NAME_PARTS, MAX_CHARACTER_NAME_BYTES};
+use protocol::profiles::custom_1_02_09::{DEFAULT_REFUSED_NAME_PARTS, MAX_CHARACTER_NAME_BYTES, NAME};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
@@ -155,14 +155,44 @@ pub struct ClientConfig {
     pub obfuscation: bool,
     #[serde(default = "default_text_encoding", deserialize_with = "parse_text_encoding")]
     pub text_encoding: TextEncoding,
-    #[serde(default = "default_refused_name_parts")]
-    refused_name_parts: Vec<Spanned<String>>,
+    #[serde(default, deserialize_with = "parse_name_parts")]
+    refused_name_parts: Option<Spanned<NameParts>>,
 }
 
-fn default_refused_name_parts() -> Vec<Spanned<String>> {
-    DEFAULT_REFUSED_NAME_PARTS
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NameParts {
+    Array(Vec<Option<String>>),
+    WrongType,
+}
+
+fn parse_name_parts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Spanned<NameParts>>, D::Error> {
+    let value = Spanned::<toml::Value>::deserialize(deserializer)?;
+    let span = value.span();
+    let parts = match value.into_inner() {
+        toml::Value::Array(values) => NameParts::Array(
+            values
+                .into_iter()
+                .map(|value| match value {
+                    toml::Value::String(part) => Some(part),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        _ => NameParts::WrongType,
+    };
+    Ok(Some(Spanned::new(span, parts)))
+}
+
+fn checked_protocol_name_parts(protocol: &str, parts: &[&str]) -> Result<Vec<String>, String> {
+    parts
         .iter()
-        .map(|part| Spanned::new(0..0, (*part).to_owned()))
+        .enumerate()
+        .map(|(position, part)| {
+            if let Some(reason) = invalid_name_part(part) {
+                return Err(format!("protocol {protocol} refused_name_parts[{position}]: {reason}"));
+            }
+            Ok(part.to_ascii_lowercase())
+        })
         .collect()
 }
 
@@ -175,6 +205,9 @@ fn invalid_name_part(part: &str) -> Option<String> {
     }
     if !part.is_ascii() {
         return Some("must contain only ASCII".to_owned());
+    }
+    if part.bytes().any(|byte| byte.is_ascii_control()) {
+        return Some("must not contain ASCII control bytes".to_owned());
     }
     if part.len() > MAX_CHARACTER_NAME_BYTES {
         return Some(format!("must be at most {MAX_CHARACTER_NAME_BYTES} bytes"));
@@ -208,17 +241,44 @@ impl ClientConfig {
         }
         Ok(())
     }
-    pub(crate) fn refused_name_parts(&self) -> impl Iterator<Item = &str> {
-        self.refused_name_parts.iter().map(|part| part.get_ref().as_str())
+    pub(crate) fn effective_refused_name_parts(&self, protocol: &str) -> Result<Vec<String>, String> {
+        match self.refused_name_parts.as_ref().map(Spanned::get_ref) {
+            Some(NameParts::Array(parts)) => Ok(parts.iter().flatten().cloned().collect()),
+            Some(NameParts::WrongType) => unreachable!("world configuration was checked on load"),
+            None if protocol == NAME => checked_protocol_name_parts(protocol, DEFAULT_REFUSED_NAME_PARTS),
+            None => Ok(Vec::new()),
+        }
     }
 
     fn normalize_name_parts(&mut self, text: &str) -> Result<(), ConfigProblem> {
-        for (position, part) in self.refused_name_parts.iter_mut().enumerate() {
-            if let Some(reason) = invalid_name_part(part.get_ref()) {
-                let line = 1 + text.get(..part.span().start).unwrap_or_default().matches('\n').count();
-                return Err(ConfigProblem::InvalidClientNamePart { line, position, reason });
+        let Some(parts) = &mut self.refused_name_parts else {
+            return Ok(());
+        };
+        let span = parts.span();
+        let problem = |start, position, reason| {
+            let line = 1 + text.get(..start).unwrap_or_default().matches('\n').count();
+            ConfigProblem::InvalidClientNamePart { line, position, reason }
+        };
+        let NameParts::Array(values) = parts.get_mut() else {
+            return Err(problem(span.start, 0, "must be an array of text".to_owned()));
+        };
+        for (position, part) in values.iter_mut().enumerate() {
+            let reason = match part {
+                Some(part) => invalid_name_part(part),
+                None => Some("must be text".to_owned()),
+            };
+            if let Some(reason) = reason {
+                // Read the original array to locate the element in the world file.
+                let offset = toml::de::ValueDeserializer::parse(&text[span.clone()])
+                    .ok()
+                    .and_then(|input| Vec::<Spanned<toml::Value>>::deserialize(input).ok())
+                    .and_then(|items| items.get(position).map(|item| item.span().start))
+                    .unwrap_or_default();
+                return Err(problem(span.start + offset, position, reason));
             }
-            part.get_mut().make_ascii_lowercase();
+            if let Some(part) = part {
+                part.make_ascii_lowercase();
+            }
         }
         Ok(())
     }
@@ -403,7 +463,7 @@ pub enum ConfigProblem {
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
-    #[error("client.refused_name_parts[{position}] {reason}")]
+    #[error("client.refused_name_parts[{position}]: {reason}")]
     InvalidClientNamePart {
         line: usize,
         position: usize,

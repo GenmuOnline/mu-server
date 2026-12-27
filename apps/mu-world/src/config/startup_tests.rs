@@ -101,6 +101,38 @@ fn accepts_client_name_parts() {
 }
 
 #[test]
+fn world_name_parts_override_the_validated_protocol_default() {
+    let example = without_obfuscation();
+    for (setting, expected, other) in [
+        ("", &["webzen"][..], &[][..]),
+        ("refused_name_parts = []", &[][..], &[][..]),
+        (
+            "refused_name_parts = ['B Ad', '1234567890', 'B Ad', 'B A']",
+            &["b ad", "1234567890", "b ad", "b a"][..],
+            &["b ad", "1234567890", "b ad", "b a"][..],
+        ),
+    ] {
+        let config = parse(&example.replace("[client]", &format!("[client]\n{setting}"))).unwrap();
+        assert_eq!(
+            config.client.effective_refused_name_parts(super::NAME).unwrap(),
+            expected
+        );
+        assert_eq!(config.client.effective_refused_name_parts("other").unwrap(), other);
+    }
+}
+
+#[test]
+fn built_in_name_parts_obey_the_world_setting_rules() {
+    for part in super::DEFAULT_REFUSED_NAME_PARTS {
+        assert_eq!(super::invalid_name_part(part), None);
+    }
+    assert_eq!(
+        super::checked_protocol_name_parts(super::NAME, &["valid", ""]).unwrap_err(),
+        "protocol custom-1.02.09 refused_name_parts[1]: must not be empty"
+    );
+}
+
+#[test]
 fn rejects_invalid_client_name_parts_at_their_file_positions() {
     let scratch = Scratch::new("refused-name-parts");
     let path = scratch.0.join("world.toml");
@@ -117,6 +149,8 @@ fn rejects_invalid_client_name_parts_at_their_file_positions() {
         ("'   '", "must not consist only of spaces"),
         ("'café'", "must contain only ASCII"),
         ("'abcdefghijk'", "must be at most 10 bytes"),
+        (r#""a\u001fb""#, "must not contain ASCII control bytes"),
+        (r#""\u007f""#, "must not contain ASCII control bytes"),
     ] {
         let text = example.replace(
             "[client]",
@@ -126,7 +160,34 @@ fn rejects_invalid_client_name_parts_at_their_file_positions() {
         let error = load(&path).expect_err("invalid name part").to_string();
         assert_eq!(
             error,
-            format!("{file}:{}: client.refused_name_parts[1] {reason}", client_line + 3)
+            format!("{file}:{}: client.refused_name_parts[1]: {reason}", client_line + 3)
+        );
+    }
+}
+
+#[test]
+fn rejects_wrong_name_part_types_with_their_positions() {
+    let scratch = Scratch::new("name-part-types");
+    let path = scratch.0.join("world.toml");
+    let example = without_obfuscation();
+    let client_line = example
+        .lines()
+        .position(|line| line == "[client]")
+        .expect("client table")
+        + 1;
+    let file = content::diagnostic_path(&path);
+    for (value, offset, position, reason) in [
+        ("'ok'", 1, 0, "must be an array of text"),
+        ("[\n  'ok',\n  7,\n]", 3, 1, "must be text"),
+    ] {
+        let text = example.replace("[client]", &format!("[client]\nrefused_name_parts = {value}"));
+        scratch.write("world.toml", &text);
+        assert_eq!(
+            load(&path).expect_err("invalid name parts").to_string(),
+            format!(
+                "{file}:{}: client.refused_name_parts[{position}]: {reason}",
+                client_line + offset
+            )
         );
     }
 }
