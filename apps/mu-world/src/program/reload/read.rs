@@ -97,10 +97,9 @@ fn classes(
     let (Some(mut settings), Some(limits)) = (read, startup.muna_limits) else {
         return Ok(base.classes.clone());
     };
-    if settings.modules.len() > limits.modules.get() {
-        let maximum = limits.modules;
-        return Err(format!("muna.modules has more than muna.limits.modules ({maximum})"));
-    }
+    settings
+        .check_module_limit(limits.modules)
+        .map_err(|error| error.to_string())?;
     settings.limits = limits;
     effective
         .module_kits(scripts, base, &settings)

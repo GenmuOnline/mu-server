@@ -405,6 +405,38 @@ async fn slow_world(pool: &PgPool, label: &str) -> World {
     world
 }
 
+#[sqlx::test]
+async fn exceeding_the_running_module_limit_points_at_the_first_excess_declaration(pool: PgPool) {
+    let startup = MUNA.replace("modules = 8", "modules = 1");
+    let mut world = World::start(&pool, "reload-module-count", &startup).await;
+    world.generation.add_module("festival", WELCOME);
+    let candidate = startup
+        .replace("modules = []", "modules = [\n  'welcome',\n  'festival',\n]")
+        .replace("modules = 1", "modules = 2");
+    let line = candidate
+        .lines()
+        .position(|line| line.contains("'festival'"))
+        .expect("excess module")
+        + 1;
+    fs::write(&world.settings, candidate).expect("add a second module and raise the limit on disk");
+    world.set_experience("5.0");
+
+    let expected = format!(
+        "reload refused: {}:{line}: muna.modules has more than muna.limits.modules (1)",
+        world.settings.display(),
+    );
+    assert_eq!(world.reload(), expected);
+
+    world.edit(
+        "world.toml",
+        "modules = [\n  'welcome',\n  'festival',\n]",
+        "modules = []",
+    );
+    world.edit("world.toml", "modules = 2", "modules = 1");
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates applied", &values);
+}
+
 async fn create_dark_lord(running: &Running, account: &str) {
     let mut client = Client::connect(running.address, false).await;
     client.receive().await;
