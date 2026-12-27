@@ -380,7 +380,15 @@ impl DamageRange {
     }
 
     fn roll(self, dice: &mut dyn Dice) -> i64 {
-        let sides = NonZeroU32::MIN.saturating_add(self.max.saturating_sub(self.min));
+        let width = self.max.saturating_sub(self.min);
+        if width == u32::MAX {
+            // A full range needs 2^32 faces, so two independent 16-bit rolls form the result.
+            const HALF: NonZeroU32 = NonZeroU32::MIN.saturating_add(0xffff);
+            let upper = dice.roll(HALF);
+            let lower = dice.roll(HALF);
+            return i64::from((upper << 16) | lower);
+        }
+        let sides = NonZeroU32::MIN.saturating_add(width);
         i64::from(self.min) + i64::from(dice.roll(sides))
     }
 }

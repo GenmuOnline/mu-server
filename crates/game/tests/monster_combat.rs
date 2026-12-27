@@ -461,6 +461,61 @@ fn a_strike_uses_the_shared_accuracy_and_takes_defense_from_19_to_26() {
 }
 
 #[test]
+fn a_monster_can_roll_the_maximum_of_the_full_damage_range() {
+    struct HighestFace;
+
+    impl Dice for HighestFace {
+        fn roll(&mut self, sides: NonZeroU32) -> u32 {
+            sides.get() - 1
+        }
+    }
+
+    let kind = MonsterKind {
+        min_damage: 0,
+        max_damage: u32::MAX,
+        ..bull_fighter()
+    };
+    let mut arena = Arena::with_kind(&[], kind);
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, ..) = arena.monster(player);
+    let victim = Victim { evasion: 0, defense: 0 };
+    let mut facts = Vec::new();
+
+    let result = arena
+        .world
+        .monster_strike((monster, player), victim, &mut HighestFace, &mut facts);
+
+    let expected = Hit::Damaged {
+        amount: u32::MAX,
+        critical: false,
+        excellent: false,
+        ignored_defense: false,
+    };
+    assert_eq!(result, Some(expected));
+    assert_eq!(
+        facts,
+        [Fact::PlayerDamaged {
+            to: player,
+            hit: expected
+        }]
+    );
+    let mut dice = Quiet::script([(30, 3), (65_536, 0x1234), (65_536, 0xabcd)]);
+    let result = arena
+        .world
+        .monster_strike((monster, player), victim, &mut dice, &mut Vec::new());
+    assert_eq!(
+        result,
+        Some(Hit::Damaged {
+            amount: 0x1234_abcd,
+            critical: false,
+            excellent: false,
+            ignored_defense: false,
+        })
+    );
+    assert!(dice.0.is_empty());
+}
+
+#[test]
 fn a_player_in_view_is_chased_until_within_reach() {
     let mut arena = Arena::new(&[]);
     let player = arena.enter("Alice", Cell { x: 105, y: 100 });
