@@ -1933,10 +1933,8 @@ impl Simulation {
         self.recover_players();
         self.respawn_due();
         self.wear_due_gear();
-        if let Some(parties) = &self.parties {
-            self.world
-                .release_summon_party_targets(&versus::Fighters::new(&self.clients, Some(parties)));
-        }
+        self.world
+            .release_unavailable_summon_targets(&versus::Fighters::new(&self.clients, self.parties.as_ref()));
         let mut facts = Vec::new();
         let mut lost_npcs = Vec::new();
         self.world.advance(self.now, &mut self.dice, &mut facts);

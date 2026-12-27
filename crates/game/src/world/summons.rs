@@ -365,11 +365,11 @@ impl World {
         player.is_some_and(|player| !player.fallen && player.connected)
     }
 
-    /// Drops newly allied targets before the summon decides whether to swing.
-    pub fn release_summon_party_targets(&mut self, combatants: &dyn Combatants) {
+    /// Releases allied or unavailable players before summons decide whether to swing.
+    pub fn release_unavailable_summon_targets(&mut self, combatants: &dyn Combatants) {
         for (&owner, &summon) in &self.summoning.by_owner {
             if let Some(monster) = self.monsters.get_mut(summon) {
-                monster.hunt.drop_party_opponent(owner, combatants);
+                monster.hunt.drop_unavailable_opponent(owner, combatants);
             }
         }
     }

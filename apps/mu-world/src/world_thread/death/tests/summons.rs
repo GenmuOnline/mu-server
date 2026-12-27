@@ -121,33 +121,67 @@ fn aim_summon(arena: &mut Arena, owner: PlayerId) {
 
 #[tokio::test]
 async fn a_summon_never_shows_a_swing_at_a_player_its_owner_just_grouped_with() {
-    let (mut arena, owner, mut victim, _hero) = summon_opponent().await;
+    assert!(
+        shows_summon_swing(|arena, _, _| enable_summon_party(arena)).await,
+        "the control must show a swing"
+    );
+    assert!(!shows_summon_swing(join_summon_party).await);
+}
+
+#[tokio::test]
+async fn a_summon_never_shows_a_swing_at_a_player_who_is_leaving() {
+    assert!(shows_summon_swing(|_, _, _| {}).await, "the control must show a swing");
+    assert!(
+        !shows_summon_swing(|arena, _, victim| {
+            assert!(arena.sim.stop_for_exit(victim).is_some());
+            assert!(
+                arena.sim.world.where_is(victim).is_some(),
+                "the leaver is still on the map"
+            );
+        })
+        .await
+    );
+}
+
+#[tokio::test]
+async fn a_summon_can_show_a_swing_at_a_detached_player_during_grace() {
+    assert!(shows_summon_swing(|arena, _, victim| detach(arena, victim)).await);
+}
+
+async fn shows_summon_swing(change: impl FnOnce(&mut Arena, PlayerId, PlayerId)) -> bool {
+    let (mut arena, owner, victim, mut observer) = summon_opponent().await;
     aim_summon(&mut arena, owner);
     arena.sim.turn(Duration::from_millis(1020));
-    join_summon_party(&mut arena, owner, victim.player);
-    let seen = arena.sim.world.monster_sightings(victim.player)[0];
+    change(&mut arena, owner, victim.player);
+    let seen = arena.sim.world.monster_sightings(owner)[0];
     let [high, low] = seen.index.to_be_bytes();
-    fence_summon_turn(&arena, &mut victim, 0xea).await;
-    let start = victim.seen.len();
+    fence_summon_turn(&arena, &mut observer, 0xea).await;
+    let start = observer.seen.len();
     arena.sim.turn(Duration::from_secs(3));
-    fence_summon_turn(&arena, &mut victim, 0xeb).await;
+    fence_summon_turn(&arena, &mut observer, 0xeb).await;
     let swing = [0xc1, 7, 0x18, high, low];
-    assert!(!victim.seen[start..].windows(swing.len()).any(|bytes| bytes == swing));
+    observer.seen[start..].windows(swing.len()).any(|bytes| bytes == swing)
 }
 
-async fn fence_summon_turn(arena: &Arena, victim: &mut super::Hero, fence: u8) {
+async fn fence_summon_turn(arena: &Arena, observer: &mut super::Hero, fence: u8) {
     let barrier = protocol::Packet::short(0xfb, &[fence]).expect("turn marker");
-    let connection = arena.sim.clients[&victim.player].connection().expect("still attached");
+    let connection = arena.sim.clients[&observer.player]
+        .connection()
+        .expect("still attached");
     assert!(connection.outbox.push_all(vec![barrier]).is_ok());
-    victim.expects(&[0xc1, 4, 0xfb, fence]).await;
+    observer.expects(&[0xc1, 4, 0xfb, fence]).await;
 }
 
-fn join_summon_party(arena: &mut Arena, owner: PlayerId, victim: PlayerId) {
-    use crate::world_thread::party::PartyAction;
+fn enable_summon_party(arena: &mut Arena) {
     use game::party::{Parties, PartyRules};
     arena.sim.parties = Some(Parties::new(
         PartyRules::new(5, 130, Duration::from_secs(5), Duration::from_secs(1), 10).expect("party rules"),
     ));
+}
+
+fn join_summon_party(arena: &mut Arena, owner: PlayerId, victim: PlayerId) {
+    use crate::world_thread::party::PartyAction;
+    enable_summon_party(arena);
     let by_owner = arena.sim.clients[&owner]
         .connection()
         .expect("owner attached")

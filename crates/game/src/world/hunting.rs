@@ -90,9 +90,9 @@ impl Hunt {
         }
     }
 
-    pub(super) fn drop_party_opponent(&mut self, owner: PlayerId, combatants: &dyn crate::Combatants) {
+    pub(super) fn drop_unavailable_opponent(&mut self, owner: PlayerId, combatants: &dyn crate::Combatants) {
         if let Some(Quarry::Opponent(target)) = self.mind.target()
-            && combatants.same_party(owner, target.player)
+            && (combatants.same_party(owner, target.player) || combatants.defense(target.player).is_none())
         {
             self.mind.lose_target();
         }
