@@ -1,5 +1,7 @@
 //! How idle monsters wander, as the players around them see it.
 
+mod monster_limits;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -109,7 +111,7 @@ impl Stage {
     /// A world with one Bull Fighter per birthplace and count.
     fn world(self, births: &[(Cell, u16)]) -> World {
         let maps = BTreeMap::from([(MAP, open_map(self.view_cells))]);
-        let mut world = World::with_visibility(maps, self.visibility);
+        let mut world = World::with_visibility(maps, self.visibility, hit_rules::REPACK);
         assert!(world.set_npcs(self.npcs));
         let spawns: Vec<_> = births
             .iter()
@@ -119,7 +121,12 @@ impl Stage {
             attribute: Attribute(self.attribute),
             ..bull_fighter(self.move_range)
         };
-        let omitted = world.set_monsters(&[kind], &spawns, &mut Scripted::default());
+        let omitted = world.set_monsters(
+            &[kind],
+            &spawns,
+            &mut Scripted::default(),
+            monster_limits::monster_limits(),
+        );
         assert_eq!(omitted, Ok(Vec::new()));
         world.set_monster_rules(self.rules);
         world
@@ -996,3 +1003,5 @@ fn a_returned_monster_stands_at_its_new_origin_without_the_old_route() {
     // It decides again at the next decision pulse.
     run(&mut world, Scripted::default().rest(), 5050, 5500);
 }
+
+mod hit_rules;

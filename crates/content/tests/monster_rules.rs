@@ -1,5 +1,7 @@
 //! The pulses and route limit a world's monsters wander with.
 
+#[path = "support/copy.rs"]
+mod copy;
 mod support;
 
 use std::num::{NonZeroU8, NonZeroU16};
@@ -8,7 +10,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::{LifecycleRules, MonsterRules, SummonRules};
+use game::{HitRules, LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -27,6 +29,86 @@ fn rejection(settings: &str) -> io::Result<String> {
         panic!("the settings should be rejected: {settings}");
     };
     Ok(error.to_string())
+}
+
+#[test]
+fn a_world_can_limit_birth_attempts_and_pending_monster_messages() -> io::Result<()> {
+    let defaults = MonsterLimits {
+        birth_attempts: NonZeroU16::MIN.saturating_add(99),
+        pending_messages: NonZeroU8::MIN.saturating_add(9),
+    };
+    assert_eq!(load_with("")?.expect("defaults").game_rules().monster_limits, defaults);
+
+    let changed = load_with("[monsters]\nbirth_attempts = 2\npending_messages = 3\n")?
+        .expect("a world may choose its birth and monster message limits");
+    assert_eq!(
+        changed.game_rules().monster_limits,
+        MonsterLimits {
+            birth_attempts: NonZeroU16::MIN.saturating_add(1),
+            pending_messages: NonZeroU8::MIN.saturating_add(2),
+        }
+    );
+    for key in ["birth_attempts", "pending_messages"] {
+        let error = rejection(&format!("[monsters]\n{key} = 0\n"))?;
+        assert!(error.contains("world.toml:2: ") && error.contains(key), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> Result<(), Box<dyn std::error::Error>> {
+    let expect = |lucky_hit_percent, lucky_damage_percent, excellent_extra_percent| HitRules {
+        lucky_hit_percent,
+        lucky_damage_percent,
+        excellent_extra_percent,
+    };
+    let bundled = load_for_world(&season_one(), "repack-1.02i", None, None)?.generation;
+    let bundled = bundled.game_rules().combat;
+    assert_eq!(bundled, expect(3, 20, 20));
+    let same =
+        load_with("[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20\n")??;
+    assert_eq!(same.game_rules().combat, bundled);
+    let different =
+        load_with("[combat]\nlucky_hit_percent = 17\nlucky_damage_percent = 35\nexcellent_extra_percent = 40\n")??;
+    assert_eq!(different.game_rules().combat, expect(17, 35, 40));
+    assert_ne!(different.game_rules().combat, bundled);
+
+    let changed = load_with("[combat]\nlucky_hit_percent = 0\nexcellent_extra_percent = 40\n")?
+        .expect("a world may override individual settings");
+    assert_eq!(changed.game_rules().combat, expect(0, 20, 40));
+
+    for field in ["lucky_hit_percent", "lucky_damage_percent", "excellent_extra_percent"] {
+        let error = rejection(&format!("[combat]\n{field} = 101\n"))?;
+        let expected = format!("world.toml:2: combat.{field} must be between 0 and 100, got 101");
+        assert!(error.contains(&expected), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_world_accepts_replacement_odds_for_the_excellent_mask() -> Result<(), Box<dyn std::error::Error>> {
+    let bundled = load_for_world(&season_one(), "repack-1.02i", None, None)?.generation;
+    let bundled = bundled.game_rules().loot.for_monsters();
+    assert!(bundled.is_some());
+    let same = load_with("[loot.monsters]\nexcellent_mask_below = [100, 32, 32, 0, 0, 0]\n")??;
+    assert_eq!(same.game_rules().loot.for_monsters(), bundled);
+    let different = load_with("[loot.monsters]\nexcellent_mask_below = [100, 50, 25, 0, 0, 0]\n")??;
+    assert!(different.game_rules().loot.for_monsters().is_some());
+    assert_ne!(different.game_rules().loot.for_monsters(), bundled);
+    for invalid in [
+        "[100, 0]",
+        "[100, 50, 25, 0, 0, 0, 0]",
+        "[99, 50, 25, 0, 0, 0]",
+        "[100, 101, 0, 0, 0, 0]",
+        "[100, 0, 50, 0, 0, 0]",
+    ] {
+        let error = rejection(&format!("[loot.monsters]\nexcellent_mask_below = {invalid}\n"))?;
+        assert!(
+            error.contains("world.toml:2: loot.monsters.excellent_mask_below"),
+            "{error}"
+        );
+    }
+    Ok(())
 }
 
 #[test]
@@ -219,5 +301,37 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
 
         assert!(error.contains("world.toml:2: "), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_declared_monsters_table_names_each_missing_limit_at_its_source() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let path = ["generation.toml", "profiles/repack-1.02i.toml"]
+        .into_iter()
+        .map(|file| directory.path().join(file))
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("birth_attempts = ")))
+        .expect("the shipped content declares the limits");
+    let original = fs::read_to_string(&path)?;
+    let line = original
+        .lines()
+        .position(|line| line == "[monsters]")
+        .expect("monsters table")
+        + 1;
+    let file = path.file_name().expect("file name").to_string_lossy();
+    let mut failures = Vec::new();
+    for key in ["birth_attempts", "pending_messages"] {
+        let declaration = original.lines().find(|line| line.starts_with(key)).expect("limit");
+        fs::write(&path, original.replacen(declaration, "", 1))?;
+        let result = load_for_world(directory.path(), "repack-1.02i", None, None);
+        let expected = format!("{file}:{line}: missing rule monsters.{key}");
+        match result {
+            Ok(_) => failures.push(format!("loaded a generation without monsters.{key}")),
+            Err(error) if !error.to_string().contains(&expected) => failures.push(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
     Ok(())
 }

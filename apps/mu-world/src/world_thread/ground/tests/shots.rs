@@ -322,7 +322,9 @@ fn spawn_beside(world: &mut World, dice: &mut SystemDice) {
         life: None,
         respawn: None,
     };
-    let omitted = world.set_monsters(&[fragile()], &[spawn], dice).expect("a valid spawn");
+    let omitted = world
+        .set_monsters(&[fragile()], &[spawn], dice, crate::test_monsters::monster_limits())
+        .expect("a valid spawn");
     assert!(omitted.is_empty());
 }
 

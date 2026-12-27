@@ -36,6 +36,7 @@ fn rules() -> WearRules {
         staff_limit: 1050,
         armor_limit: 69,
         periodic_limit: 564,
+        periodic_points: std::num::NonZeroU32::MIN,
         periodic_interval: NonZeroU8::MIN.saturating_add(9),
         shield_factor: 5,
         armor_factors: [
