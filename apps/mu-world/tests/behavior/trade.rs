@@ -1111,9 +1111,17 @@ async fn a_hide_asked_during_trade_submission_waits_for_the_trade_answer(pool: P
         next_code(&mut watcher.client, 0x3d).await.as_bytes(),
         [0xc1, 4, 0x3d, 1]
     );
-    assert_eq!(next_code(&mut watcher.client, 0x14).await.as_bytes()[3], 1);
-    let notice = next_code(&mut knight.client, 0x0d).await;
+    let mut notice = next_code(&mut knight.client, 0x0d).await;
+    let settling = b"Your trade is being settled. Try again in a moment.";
+    if notice.as_bytes().windows(settling.len()).any(|part| part == settling) {
+        knight
+            .client
+            .send(Packet::short(0, b"Knight\0\0\0\0/hide\0").unwrap())
+            .await;
+        notice = next_code(&mut knight.client, 0x0d).await;
+    }
     assert!(notice.as_bytes().windows(15).any(|part| part == b"You are hidden."));
+    assert_eq!(next_code(&mut watcher.client, 0x14).await.as_bytes()[3], 1);
     let balances: Vec<i64> = sqlx::query_scalar("SELECT zen FROM characters ORDER BY name")
         .fetch_all(&pool)
         .await

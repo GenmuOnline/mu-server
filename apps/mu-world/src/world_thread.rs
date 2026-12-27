@@ -440,6 +440,8 @@ pub struct WorldHandle {
 #[cfg(test)]
 #[derive(Default)]
 struct WorldTestHooks {
+    claimed_visibility_gate: std::sync::Mutex<Option<VisibilityGate>>,
+    relocation_send_gate: std::sync::Mutex<Option<VisibilityGate>>,
     visibility_gate: std::sync::Mutex<Option<VisibilityGate>>,
     relocation_gate: std::sync::Mutex<Option<relocation::RelocationGate>>,
     #[cfg(feature = "obfuscation")]
@@ -455,11 +457,26 @@ struct VisibilityGate {
 impl WorldHandle {
     #[cfg(all(test, feature = "obfuscation"))]
     pub(crate) fn pause_next_visibility(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        Self::pause_world_at(&self.test_hooks.visibility_gate)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn pause_next_claimed_visibility(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        Self::pause_world_at(&self.test_hooks.claimed_visibility_gate)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn pause_next_relocation_send(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        Self::pause_world_at(&self.test_hooks.relocation_send_gate)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    fn pause_world_at(
+        gate: &std::sync::Mutex<Option<VisibilityGate>>,
+    ) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (reached, waiting) = oneshot::channel();
         let (resume, released) = std::sync::mpsc::channel();
-        let previous = self
-            .test_hooks
-            .visibility_gate
+        let previous = gate
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .replace(VisibilityGate {
@@ -790,9 +807,13 @@ pub(crate) fn spawn_world_with(
     features: Features,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
     let (handle, simulation, receiver) = simulation(world, limits, dice, features);
-    let thread = thread::Builder::new()
-        .name("mu-simulation".to_owned())
-        .spawn(move || simulation.run(receiver))?;
+    #[cfg(test)]
+    let dispatcher = tracing::dispatcher::get_default(Clone::clone);
+    let thread = thread::Builder::new().name("mu-simulation".to_owned()).spawn(move || {
+        #[cfg(test)]
+        let _subscriber = tracing::dispatcher::set_default(&dispatcher);
+        simulation.run(receiver);
+    })?;
     Ok((handle, thread))
 }
 
@@ -1454,6 +1475,14 @@ impl Simulation {
         }
     }
 
+    #[cfg(test)]
+    fn pause_at(gate: &std::sync::Mutex<Option<VisibilityGate>>) {
+        if let Some(gate) = gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+            let _ = gate.reached.send(());
+            let _ = gate.resume.recv_timeout(Duration::from_secs(10));
+        }
+    }
+
     fn finish_visibility(
         &mut self,
         (actor, hidden): (ConnectionIdentity, bool),
@@ -1465,13 +1494,12 @@ impl Simulation {
             return;
         }
         #[cfg(test)]
-        if let Some(gate) = self.test_hooks.visibility_gate.lock().unwrap().take() {
-            let _ = gate.reached.send(());
-            let _ = gate.resume.recv_timeout(Duration::from_secs(10));
-        }
+        Self::pause_at(&self.test_hooks.visibility_gate);
         let Some(complete) = complete.claim(deadline) else {
             return;
         };
+        #[cfg(test)]
+        Self::pause_at(&self.test_hooks.claimed_visibility_gate);
         let outcome = self.set_hidden(actor, hidden);
         let _ = reply.send(VisibilityAnswer {
             outcome,

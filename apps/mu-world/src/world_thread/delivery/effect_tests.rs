@@ -604,6 +604,7 @@ async fn the_end_of_greater_defense_from_a_hidden_caster_is_not_announced_to_the
     let mut stage = Stage::new().await;
     let mut caster = stage.join("Alice", 1, NEAR).await;
     let mut receiver = stage.join("Bobby", 2, NEAR).await;
+    let mut observer = stage.join("Carol", 3, NEAR).await;
     stage.arm(caster.player);
     stage.arm(receiver.player);
     assert!(stage.sim.world.set_hidden(caster.player, true, &mut Vec::new()));
@@ -628,5 +629,14 @@ async fn the_end_of_greater_defense_from_a_hidden_caster_is_not_announced_to_the
         .push(marker.clone())
         .unwrap();
     receiver.expects(marker.as_bytes()).await;
+    stage.sim.clients[&observer.player]
+        .connection()
+        .unwrap()
+        .outbox
+        .push(marker.clone())
+        .unwrap();
+    observer.expects(marker.as_bytes()).await;
+    caster.expects(&[0xc1, 6, 0x1b, 27, 0, 2]).await;
+    assert!(!observer.has_seen(&[0xc1, 6, 0x1b, 27, 0, 2]));
     assert!(!receiver.has_seen(&[0xc1, 6, 0x1b, 27, 0, 2]));
 }

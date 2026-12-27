@@ -259,6 +259,8 @@ impl Simulation {
         }
         // A refused transition leaves the traveler at their original position.
         let outbox = connection.outbox.clone();
+        #[cfg(test)]
+        Self::pause_at(&self.test_hooks.relocation_send_gate);
         outbox.push_all(packets).ok()?;
         let mut facts = Vec::new();
         self.world

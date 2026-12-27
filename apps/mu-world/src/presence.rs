@@ -838,7 +838,10 @@ pub(crate) struct TradePerson {
 }
 
 #[derive(Default)]
-pub(crate) struct TradeLease(std::sync::atomic::AtomicU8);
+pub(crate) struct TradeLease(
+    std::sync::atomic::AtomicU8,
+    #[cfg(test)] pub(crate) std::sync::atomic::AtomicBool,
+);
 
 impl TradeLease {
     pub(crate) fn cancel(&self) -> bool {

@@ -762,3 +762,25 @@ async fn assert_hidden_travel(instruction: &str, staff: &mut Wire, observer: &mu
     );
     Ok(())
 }
+
+#[sqlx::test]
+async fn a_staff_move_to_a_target_that_closes_during_send_answers_as_if_it_had_hidden(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, target, _) = enter_staff_pair(&pool, address).await?;
+    let (_, _, outbox) = server
+        .presence
+        .trade_connection_for_test("Second")
+        .await
+        .ok_or("online target")?;
+    let (paused, resume) = simulation.handle.pause_next_relocation_send();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+    outbox.close();
+    resume.send(())?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}

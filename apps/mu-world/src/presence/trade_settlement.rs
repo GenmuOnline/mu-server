@@ -239,6 +239,10 @@ impl TradePeers {
         if !prepared.belongs_to(self) || prepared.submitted.load(Ordering::Acquire) != 2 {
             return TradeSubmission::Conflict;
         }
+        #[cfg(test)]
+        if self.lease.as_ref().is_some_and(|lease| lease.1.load(Ordering::Acquire)) {
+            return TradeSubmission::Uncertain;
+        }
         let Some(presence) = self.links[0].2.upgrade() else {
             return TradeSubmission::Uncertain;
         };

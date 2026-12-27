@@ -42,7 +42,13 @@ impl Drop for StaffRoleGuard {
 impl Presence {
     #[cfg(all(test, feature = "obfuscation"))]
     pub(crate) async fn refresh_staff_roles_for_test(&self) -> bool {
-        self.0.refresh_staff_roles().await.is_ok()
+        self.refresh_staff_roles_after_discovery_for_test(std::future::ready(()))
+            .await
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) async fn refresh_staff_roles_after_discovery_for_test(&self, pause: impl Future<Output = ()>) -> bool {
+        self.0.refresh_staff_roles(pause).await.is_ok()
     }
 
     #[cfg(all(test, feature = "obfuscation"))]
@@ -100,7 +106,10 @@ impl Presence {
         let world = Arc::downgrade(&self.0);
         let shutdown = self.0.jobs.shutdown.clone();
         let every = self.0.limits.staff_role_check;
-        let _ = self.0.jobs.spawn(watch(world, shutdown, every));
+        let refresh = watch(world, shutdown, every);
+        #[cfg(test)]
+        let refresh = tracing::instrument::WithSubscriber::with_current_subscriber(refresh);
+        let _ = self.0.jobs.spawn(refresh);
     }
 }
 
@@ -113,7 +122,10 @@ async fn watch(world: Weak<WorldPresence>, shutdown: CancellationToken, every: D
             break;
         }
         let Some(world) = world.upgrade() else { break };
-        let Some(result) = shutdown.run_until_cancelled(world.refresh_staff_roles()).await else {
+        let Some(result) = shutdown
+            .run_until_cancelled(world.refresh_staff_roles(std::future::ready(())))
+            .await
+        else {
             break;
         };
         if let Err(problem) = &result
@@ -126,7 +138,7 @@ async fn watch(world: Weak<WorldPresence>, shutdown: CancellationToken, every: D
 }
 
 impl WorldPresence {
-    async fn refresh_staff_roles(&self) -> Result<(), RefreshError> {
+    async fn refresh_staff_roles(&self, after_discovery: impl Future<Output = ()>) -> Result<(), RefreshError> {
         if *self.world.subscribe_player_count().borrow() == 0 {
             return Ok(());
         }
@@ -137,6 +149,7 @@ impl WorldPresence {
             self.database.active_staff_accounts(self.world_id, self.run),
         )
         .await?;
+        after_discovery.await;
         let mut failure = Ok(());
         for account in self.accounts.live() {
             let Some((token, link, actor)) = connected_character(&account) else {
