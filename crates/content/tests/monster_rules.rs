@@ -30,14 +30,22 @@ fn rejection(settings: &str) -> io::Result<String> {
 }
 
 #[test]
-fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> io::Result<()> {
+fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> Result<(), Box<dyn std::error::Error>> {
     let expect = |lucky_hit_percent, lucky_damage_percent, excellent_extra_percent| HitRules {
         lucky_hit_percent,
         lucky_damage_percent,
         excellent_extra_percent,
     };
-    let bundled = load_with("")?.expect("bundled settings");
-    assert_eq!(bundled.game_rules().combat, expect(3, 20, 20));
+    let bundled = load_for_world(&season_one(), "repack-1.02i", None, None)?.generation;
+    let bundled = bundled.game_rules().combat;
+    assert_eq!(bundled, expect(3, 20, 20));
+    let same =
+        load_with("[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20\n")??;
+    assert_eq!(same.game_rules().combat, bundled);
+    let different =
+        load_with("[combat]\nlucky_hit_percent = 17\nlucky_damage_percent = 35\nexcellent_extra_percent = 40\n")??;
+    assert_eq!(different.game_rules().combat, expect(17, 35, 40));
+    assert_ne!(different.game_rules().combat, bundled);
 
     let changed = load_with("[combat]\nlucky_hit_percent = 0\nexcellent_extra_percent = 40\n")?
         .expect("a world may override individual settings");
@@ -52,9 +60,15 @@ fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> io:
 }
 
 #[test]
-fn a_world_accepts_replacement_odds_for_the_excellent_mask() -> io::Result<()> {
-    load_with("[loot.monsters]\nexcellent_mask_below = [100, 50, 25, 0, 0, 0]\n")?
-        .expect("a world may replace the Excellent mask odds");
+fn a_world_accepts_replacement_odds_for_the_excellent_mask() -> Result<(), Box<dyn std::error::Error>> {
+    let bundled = load_for_world(&season_one(), "repack-1.02i", None, None)?.generation;
+    let bundled = bundled.game_rules().loot.for_monsters();
+    assert!(bundled.is_some());
+    let same = load_with("[loot.monsters]\nexcellent_mask_below = [100, 32, 32, 0, 0, 0]\n")??;
+    assert_eq!(same.game_rules().loot.for_monsters(), bundled);
+    let different = load_with("[loot.monsters]\nexcellent_mask_below = [100, 50, 25, 0, 0, 0]\n")??;
+    assert!(different.game_rules().loot.for_monsters().is_some());
+    assert_ne!(different.game_rules().loot.for_monsters(), bundled);
     for invalid in [
         "[100, 0]",
         "[100, 50, 25, 0, 0, 0, 0]",

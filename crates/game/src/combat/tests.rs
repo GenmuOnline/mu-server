@@ -654,3 +654,41 @@ fn an_excellent_bonus_can_put_a_valid_hand_over_the_damage_limit() {
     assert_eq!(attacker.check_magic(magic, 0, higher), Err(DamageError::Overflow));
     assert_eq!(attacker.check_magic(magic, 0, REPACK), Ok(()));
 }
+
+fn dual_wielding_excellent_weapons() -> Attacker {
+    let hand = range(1_600_000_000, 1_600_000_000);
+    attacker(
+        1,
+        42,
+        PhysicalDamage {
+            right: hand,
+            left: hand,
+            counted: CountedHands::Both,
+            excellent_rate: 1,
+            ..unarmed()
+        },
+    )
+}
+
+#[test]
+fn an_excellent_bonus_can_put_two_valid_hands_over_the_damage_limit() {
+    let attacker = dual_wielding_excellent_weapons();
+    let higher = HitRules {
+        excellent_extra_percent: 50,
+        ..REPACK
+    };
+    assert_eq!(attacker.check_damage(higher), Err(DamageError::Overflow));
+    assert_eq!(attacker.check_damage(REPACK), Ok(()));
+}
+
+#[test]
+fn a_weapon_skill_checks_the_excellent_damage_of_both_hands() {
+    let attacker = dual_wielding_excellent_weapons();
+    let hands = SkillForce::Hands { percent: 100 };
+    let higher = HitRules {
+        excellent_extra_percent: 50,
+        ..REPACK
+    };
+    assert_eq!(attacker.check_skill(hands, higher), Err(DamageError::Overflow));
+    assert_eq!(attacker.check_skill(hands, REPACK), Ok(()));
+}
