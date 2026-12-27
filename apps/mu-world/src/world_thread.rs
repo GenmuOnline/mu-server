@@ -96,6 +96,45 @@ pub(crate) fn pending_introduction<T>(
     (request, Box::new(publish))
 }
 
+pub enum VisibilityOutcome {
+    Applied,
+    AppliedWithoutAnswer,
+    Unavailable,
+    Cancelled,
+}
+
+type VisibilityCompletion = Box<dyn FnOnce(VisibilityOutcome) + Send>;
+
+pub struct VisibilityAnswer {
+    applied: bool,
+    complete: Option<VisibilityCompletion>,
+}
+
+impl VisibilityAnswer {
+    fn answered(mut self) -> bool {
+        if let Some(complete) = self.complete.take() {
+            complete(if self.applied {
+                VisibilityOutcome::Applied
+            } else {
+                VisibilityOutcome::Unavailable
+            });
+        }
+        self.applied
+    }
+}
+
+impl Drop for VisibilityAnswer {
+    fn drop(&mut self) {
+        if let Some(complete) = self.complete.take() {
+            complete(if self.applied {
+                VisibilityOutcome::AppliedWithoutAnswer
+            } else {
+                VisibilityOutcome::Unavailable
+            });
+        }
+    }
+}
+
 /// Commands accepted by the simulation on its dedicated thread.
 pub enum ToWorld {
     Enter {
@@ -123,7 +162,8 @@ pub enum ToWorld {
     SetHidden {
         actor: ConnectionIdentity,
         hidden: bool,
-        reply: oneshot::Sender<bool>,
+        reply: oneshot::Sender<VisibilityAnswer>,
+        complete: VisibilityCompletion,
     },
     ValidateArrival {
         map: MapNumber,
@@ -421,12 +461,25 @@ impl WorldHandle {
             .await;
     }
 
-    pub(crate) async fn set_hidden(&self, actor: ConnectionIdentity, hidden: bool) -> bool {
+    pub(crate) async fn set_hidden(
+        &self,
+        actor: ConnectionIdentity,
+        hidden: bool,
+        complete: impl FnOnce(VisibilityOutcome) + Send + 'static,
+    ) -> bool {
         let (reply, result) = oneshot::channel();
-        if self.send(ToWorld::SetHidden { actor, hidden, reply }).is_err() {
+        if self
+            .send(ToWorld::SetHidden {
+                actor,
+                hidden,
+                reply,
+                complete: Box::new(complete),
+            })
+            .is_err()
+        {
             return false;
         }
-        result.await.unwrap_or(false)
+        result.await.is_ok_and(VisibilityAnswer::answered)
     }
 
     pub(crate) async fn publish_vault(&self, actor: ConnectionIdentity, publication: VaultPublication) -> bool {
@@ -1192,10 +1245,13 @@ impl Simulation {
                 self.enter(arrival, output, entered, introduce);
             }
             ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
-            ToWorld::SetHidden { actor, hidden, reply } => {
-                if !reply.is_closed() {
-                    let _ = reply.send(self.set_hidden(actor, hidden));
-                }
+            ToWorld::SetHidden {
+                actor,
+                hidden,
+                reply,
+                complete,
+            } => {
+                self.finish_visibility(actor, hidden, reply, complete);
             }
             other => self.handle_remaining(other),
         }
@@ -1221,7 +1277,9 @@ impl Simulation {
         let returned = self.reattach(player, connection, introduce, attached);
         // No tick runs before this, so no monster sees the player with the previous role.
         if let Some(game_master) = game_master.filter(|_| returned) {
-            self.world.set_game_master(player, game_master);
+            let mut facts = Vec::new();
+            self.world.restore_staff_role(player, game_master, &mut facts);
+            self.send_facts(facts, None);
         }
     }
 
@@ -1286,6 +1344,24 @@ impl Simulation {
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
+    }
+
+    fn finish_visibility(
+        &mut self,
+        actor: ConnectionIdentity,
+        hidden: bool,
+        reply: oneshot::Sender<VisibilityAnswer>,
+        complete: VisibilityCompletion,
+    ) {
+        if reply.is_closed() {
+            complete(VisibilityOutcome::Cancelled);
+            return;
+        }
+        let applied = self.set_hidden(actor, hidden);
+        let _ = reply.send(VisibilityAnswer {
+            applied,
+            complete: Some(complete),
+        });
     }
 
     fn set_hidden(&mut self, actor: ConnectionIdentity, hidden: bool) -> bool {
@@ -2166,5 +2242,28 @@ mod vault_opening_tests {
         assert!(!interaction.is_vault_opening(17, &old));
         assert!(!interaction.is_vault_opening(18, &current));
         assert!(interaction.is_vault_opening(17, &current));
+    }
+}
+
+#[cfg(test)]
+mod visibility_answer_tests {
+    use super::{VisibilityAnswer, VisibilityOutcome, oneshot};
+
+    #[test]
+    fn dropping_an_applied_visibility_answer_preserves_its_audit_outcome() {
+        let (send, mut recorded) = oneshot::channel();
+        let answer = VisibilityAnswer {
+            applied: true,
+            complete: Some(Box::new(move |outcome| {
+                let _ = send.send(outcome);
+            })),
+        };
+
+        drop(answer);
+
+        assert!(matches!(
+            recorded.try_recv(),
+            Ok(VisibilityOutcome::AppliedWithoutAnswer)
+        ));
     }
 }

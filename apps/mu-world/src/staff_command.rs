@@ -1,9 +1,9 @@
 use game::PlayerId;
-use storage::AccountId;
-use tracing::info;
+use storage::{AccountId, CharacterRole, LockedSessionRole};
+use tracing::{info, warn};
 
 use crate::presence::PresenceSession;
-use crate::world_thread::{ConnectionIdentity, WorldHandle};
+use crate::world_thread::{ConnectionIdentity, VisibilityOutcome, WorldHandle};
 
 pub(crate) struct StaffCommand<'a> {
     verb: &'static str,
@@ -28,41 +28,97 @@ impl<'a> StaffCommand<'a> {
         presence: &PresenceSession,
         actor: ConnectionIdentity,
     ) -> &'static str {
+        let Some(character) = presence.active_character_name(actor.player).await else {
+            return "Your character is no longer in the world.";
+        };
         let mut audit = Audit {
             world: presence.world_id(),
             account: presence.account_id(),
+            character,
             player: actor.player,
             command: self.verb,
             outcome: "cancelled",
         };
-        audit.outcome = self.apply(world, presence, actor).await;
-        audit.outcome
+        let hidden = self.verb == "/hide";
+        let role = match self.authorize(presence, hidden).await {
+            Ok(role) => role,
+            Err(reason) => {
+                audit.outcome = reason;
+                return reason;
+            }
+        };
+        let release = match role.map(|role| presence.hold_staff_role(role)) {
+            Some(None) => {
+                audit.outcome = "Could not change your visibility.";
+                return audit.outcome;
+            }
+            Some(Some(release)) => Some(release),
+            None => None,
+        };
+        let success = if hidden { "You are hidden." } else { "You are visible." };
+        let applied = world
+            .set_hidden(actor, hidden, move |outcome| {
+                audit.finish(outcome, success);
+                drop(release);
+            })
+            .await;
+        if applied {
+            success
+        } else {
+            "Could not change your visibility."
+        }
     }
 
-    async fn apply(self, world: &WorldHandle, presence: &PresenceSession, actor: ConnectionIdentity) -> &'static str {
+    async fn authorize(
+        self,
+        presence: &PresenceSession,
+        hidden: bool,
+    ) -> Result<Option<LockedSessionRole>, &'static str> {
         if self.verb == "/gm" {
-            return "Staff permissions follow your character's role.";
+            return Err("Staff permissions follow your character's role.");
         }
         if !self.arguments.is_empty() {
-            return "Use /hide or /unhide without arguments.";
+            return Err("Use /hide or /unhide without arguments.");
         }
-        if !presence.is_game_master().await {
-            return "Only game masters and administrators can hide or unhide.";
+        if !hidden {
+            return Ok(None);
         }
-        let hidden = self.verb == "/hide";
-        if !world.set_hidden(actor, hidden).await {
-            return "Could not change your visibility.";
+        let role = presence
+            .lock_staff_role()
+            .await
+            .map_err(|problem| {
+                warn!(%problem, "cannot verify staff visibility permission");
+                "Your staff level could not be verified."
+            })?
+            .ok_or("Your character is no longer in the world.")?;
+        if !matches!(
+            role.role(),
+            Some(CharacterRole::GameMaster | CharacterRole::Administrator)
+        ) {
+            return Err("Only game masters and administrators can hide.");
         }
-        if hidden { "You are hidden." } else { "You are visible." }
+        Ok(Some(role))
     }
 }
 
 struct Audit {
     world: i16,
     account: AccountId,
+    character: String,
     player: PlayerId,
     command: &'static str,
     outcome: &'static str,
+}
+
+impl Audit {
+    fn finish(mut self, outcome: VisibilityOutcome, success: &'static str) {
+        self.outcome = match outcome {
+            VisibilityOutcome::Applied => success,
+            VisibilityOutcome::AppliedWithoutAnswer => "applied, the answer was lost",
+            VisibilityOutcome::Unavailable => "Could not change your visibility.",
+            VisibilityOutcome::Cancelled => "cancelled",
+        };
+    }
 }
 
 impl Drop for Audit {
@@ -70,6 +126,7 @@ impl Drop for Audit {
         info!(
             world = self.world,
             account = ?self.account,
+            character = %self.character,
             player = ?self.player,
             command = self.command,
             outcome = self.outcome,

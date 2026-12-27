@@ -1142,6 +1142,35 @@ impl PresenceSession {
         .map(Option::flatten)
     }
 
+    pub(crate) async fn active_character_name(&self, player: PlayerId) -> Option<String> {
+        let playing = self.link.playing.lock().await;
+        match playing.as_ref() {
+            Some(Playing::Active(played)) if played.player == player => Some(played.character.name.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) async fn lock_staff_role(&self) -> Result<Option<storage::LockedSessionRole>, StorageError> {
+        let world = &self.presence.0;
+        database_deadline(
+            world.limits.database_timeout,
+            "lock character staff role",
+            world
+                .database
+                .lock_active_session_role(self.account_id(), world.world_id, world.run, self.token),
+        )
+        .await
+    }
+
+    pub(crate) fn hold_staff_role(&self, role: storage::LockedSessionRole) -> Option<tokio::sync::oneshot::Sender<()>> {
+        let (release, held) = tokio::sync::oneshot::channel();
+        self.presence.0.jobs.spawn(async move {
+            let _ = held.await;
+            drop(role);
+        })?;
+        Some(release)
+    }
+
     /// Whether the selected character has a game master or administrator role.
     pub(crate) async fn is_game_master(&self) -> bool {
         game_master(self.staff_role().await)

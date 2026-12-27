@@ -67,7 +67,9 @@ fn the_startup_sample_is_a_new_character_going_to_the_first_arrival_by_key() {
         "assert(player.level == 1 and player.zen == 0 and player.class.key == 'dark_wizard')
         assert(command.destination.map == 'lorencia')
         assert(command.destination.x == 130 and command.destination.y == 116)
-        if command.target then assert(player.gm_active and player:has_permission('player.move')) end
+        local staff_sample = command.target ~= nil
+        assert(player.gm_active == staff_sample)
+        assert(player:has_permission('player.move') == staff_sample)
         return command:allow()",
     );
     let (_scratch, mut config) = world_with_filter("move-sample", &source, true, true);

@@ -166,7 +166,7 @@ async fn world_entry_marks_game_masters_and_administrators(pool: PgPool) -> Test
 
 #[sqlx::test]
 async fn observers_receive_the_game_master_effect_bit(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address) = start_staff_world(&pool).await?;
+    let (server, simulation, address, _) = start_staff_world(&pool).await?;
     let mut staff = create_nearby(address, "Player", b"Knight\0\0\0\0").await?;
     set_knight_role(&pool, Some("game_master")).await?;
     select_knight(&mut staff).await?;
@@ -188,7 +188,7 @@ async fn observers_receive_the_game_master_effect_bit(pool: PgPool) -> TestResul
 
 #[sqlx::test]
 async fn hide_keeps_the_staff_view_and_unhide_restores_the_observers_view(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address) = start_staff_world(&pool).await?;
+    let (server, simulation, address, _) = start_staff_world(&pool).await?;
     sqlx::query("INSERT INTO accounts (login_name, password_hash) SELECT 'Third', password_hash FROM accounts WHERE login_name = 'Other'")
         .execute(&pool)
         .await?;
@@ -223,7 +223,7 @@ async fn hide_keeps_the_staff_view_and_unhide_restores_the_observers_view(pool: 
 
 #[sqlx::test]
 async fn a_player_without_a_level_cannot_hide(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address) = start_staff_world(&pool).await?;
+    let (server, simulation, address, _) = start_staff_world(&pool).await?;
     let sender = b"Knight\0\0\0\0";
     let mut player = enter_nearby(address, "Player", sender).await?;
     let mut observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
@@ -231,7 +231,7 @@ async fn a_player_without_a_level_cannot_hide(pool: PgPool) -> TestResult<()> {
     appearance(&mut player, "Second").await?;
 
     command(&mut player, sender, "/hide").await?;
-    expect_notice(&mut player, "Only game masters and administrators can hide or unhide.").await?;
+    expect_notice(&mut player, "Only game masters and administrators can hide.").await?;
     assert!(
         timeout(Duration::from_millis(200), receive_code(&mut observer, 0x14))
             .await
@@ -243,7 +243,7 @@ async fn a_player_without_a_level_cannot_hide(pool: PgPool) -> TestResult<()> {
     Ok(())
 }
 
-async fn start_staff_world(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr)> {
+async fn start_staff_world(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr, storage::AccountId)> {
     let mut config = example()?;
     config.world.max_players = 3.try_into()?;
     config.commands.movement = None;
@@ -252,11 +252,11 @@ async fn start_staff_world(pool: &PgPool) -> TestResult<(Server, Simulation, Soc
         is_accepting_players: true,
     })
     .0;
-    let (server, simulation, address, _) = start_arranged(pool.clone(), 65_536, config, registry, |generation| {
+    let (server, simulation, address, account) = start_arranged(pool.clone(), 65_536, config, registry, |generation| {
         generation.spawns.clear();
     })
     .await?;
-    Ok((server, simulation, address))
+    Ok((server, simulation, address, account))
 }
 
 async fn create_nearby(address: SocketAddr, account: &str, name: &[u8; 10]) -> TestResult<Wire> {
@@ -303,6 +303,136 @@ async fn the_bundled_profile_lets_a_monster_strike_the_visible_game_master(pool:
     receive_code(&mut client, ATTACK_RESULT).await;
 
     drop(client);
+    stop(server, simulation).await;
+    Ok(())
+}
+
+const KNIGHT: &[u8; 10] = b"Knight\0\0\0\0";
+
+async fn staff_pair(
+    pool: &PgPool,
+    role: Option<&str>,
+) -> TestResult<(Server, Simulation, SocketAddr, storage::AccountId, Wire, Wire)> {
+    let (server, simulation, address, account) = start_staff_world(pool).await?;
+    let mut staff = create_nearby(address, "Player", KNIGHT).await?;
+    set_knight_role(pool, role).await?;
+    select_knight(&mut staff).await?;
+    let mut observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
+    appearance(&mut staff, "Second").await?;
+    appearance(&mut observer, "Knight").await?;
+    Ok((server, simulation, address, account, staff, observer))
+}
+
+async fn await_staff_reservation(server: &Server, account: storage::AccountId) -> TestResult<()> {
+    timeout(WAIT, async {
+        while server.presence.reservation(account).await.is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn observers_get_the_new_mark_in_both_directions_after_a_return(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, account, mut staff, mut observer) =
+        staff_pair(&pool, Some("game_master")).await?;
+
+    for (role, mark) in [(None, 0), (Some("administrator"), 1)] {
+        drop(staff);
+        await_staff_reservation(&server, account).await?;
+        set_knight_role(&pool, role).await?;
+        staff = return_to_the_knight(address).await?;
+        receive_code(&mut observer, 0x14).await;
+        let shown = appearance(&mut observer, "Knight").await?;
+        assert_eq!(&shown.as_bytes()[29..33], &[0, 0, 0, mark]);
+    }
+
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_hidden_character_can_unhide_after_its_role_is_revoked(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, _, _, mut staff, mut observer) = staff_pair(&pool, Some("game_master")).await?;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    receive_code(&mut observer, 0x14).await;
+    set_knight_role(&pool, None).await?;
+
+    command(&mut staff, KNIGHT, "/unhide").await?;
+    appearance(&mut observer, "Knight").await?;
+
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_hidden_character_returns_visible_after_its_role_is_revoked(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, account, mut staff, mut observer) =
+        staff_pair(&pool, Some("game_master")).await?;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    receive_code(&mut observer, 0x14).await;
+    drop(staff);
+    await_staff_reservation(&server, account).await?;
+    set_knight_role(&pool, None).await?;
+
+    let staff = return_to_the_knight(address).await?;
+    assert_eq!(
+        &appearance(&mut observer, "Knight").await?.as_bytes()[29..33],
+        &[0, 0, 0, 0]
+    );
+
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_hide_waiting_for_revocation_is_refused(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, _, _, mut staff, mut observer) = staff_pair(&pool, Some("game_master")).await?;
+    let mut revocation = pool.begin().await?;
+    let blocker: i32 =
+        sqlx::query_scalar("UPDATE characters SET staff_role = NULL WHERE name = 'Knight' RETURNING pg_backend_pid()")
+            .fetch_one(&mut *revocation)
+            .await?;
+
+    command(&mut staff, KNIGHT, "/hide").await?;
+    tokio::select! {
+        packet = receive_code(&mut staff, 0x0d) => panic!("hide answered before revocation committed: {packet:?}"),
+        () = super::reconcile::wait_for_session_lock(&pool, blocker) => {}
+    }
+    revocation.commit().await?;
+    expect_notice(&mut staff, "Only game masters and administrators can hide.").await?;
+    assert!(
+        timeout(Duration::from_millis(200), receive_code(&mut observer, 0x14))
+            .await
+            .is_err()
+    );
+
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_hidden_trade_peer_is_answered_as_absent(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, _, _, mut staff, mut observer) = staff_pair(&pool, Some("game_master")).await?;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    let removed = receive_code(&mut observer, 0x14).await;
+    let key = &removed.as_bytes()[4..6];
+
+    send(&mut observer, Packet::encrypted_short(0x36, key)?).await;
+    let invitation = timeout(Duration::from_millis(200), receive_code(&mut staff, 0x36)).await;
+    assert!(invitation.is_err(), "the hidden peer received a trade invitation");
+    assert!(
+        timeout(Duration::from_millis(200), receive_code(&mut observer, 0x37))
+            .await
+            .is_err()
+    );
+
+    drop((staff, observer));
     stop(server, simulation).await;
     Ok(())
 }

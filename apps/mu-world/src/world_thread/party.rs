@@ -160,7 +160,7 @@ impl Simulation {
         }
     }
 
-    fn sees(&self, viewer: PlayerId, other: PlayerId) -> bool {
+    pub(super) fn sees(&self, viewer: PlayerId, other: PlayerId) -> bool {
         self.world.sightings(viewer).iter().any(|seen| seen.player == other)
     }
 

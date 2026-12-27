@@ -369,6 +369,7 @@ impl Simulation {
             return false;
         };
         if !self.trades.is_inviter(player)
+            || !self.within_trade_view(peers.players[0], peers.players[1])
             || !Self::same_reservation(&peers, &reservation)
             || self.trade_invitations.contains_key(&player)
         {
@@ -463,7 +464,7 @@ impl Simulation {
         if let Some((peer, _)) = peer
             && self.trade_connection_matches(player, index, &outbox)
             && peer != player
-            && self.nearby(player, peer)
+            && self.within_trade_view(player, peer)
             && self.reply_trade_busy(player, peer, &outbox)
         {
             let _ = reply.send(false);
@@ -676,7 +677,10 @@ impl Simulation {
             && !self.is_dead(player)
     }
 
-    fn nearby(&self, from: PlayerId, to: PlayerId) -> bool {
+    fn within_trade_view(&self, from: PlayerId, to: PlayerId) -> bool {
+        if !self.sees(from, to) || !self.sees(to, from) {
+            return false;
+        }
         match (self.position(from), self.position(to)) {
             (Some(a), Some(b)) => {
                 a.map == b.map && a.cell.x.abs_diff(b.cell.x) <= 2 && a.cell.y.abs_diff(b.cell.y) <= 2
@@ -688,7 +692,7 @@ impl Simulation {
     pub(super) fn invite_trade(&mut self, from: PlayerId, from_index: u16, to: PlayerId, to_index: u16) -> bool {
         if !self.available_for_trade(from, from_index)
             || !self.available_for_trade(to, to_index)
-            || !self.nearby(from, to)
+            || !self.within_trade_view(from, to)
             || self.party_pending(from)
             || self.party_pending(to)
         {
@@ -717,7 +721,7 @@ impl Simulation {
         if !self.available_for_trade(player, index) {
             return false;
         }
-        if !self.available_for_trade(from, from_index) || !self.nearby(from, to) {
+        if !self.available_for_trade(from, from_index) || !self.within_trade_view(from, to) {
             self.cancel_trade(player);
             return false;
         }
