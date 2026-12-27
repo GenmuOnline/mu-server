@@ -1143,6 +1143,11 @@ impl PresenceSession {
         self.presence.0.run
     }
 
+    pub(crate) fn allow_move_syntax_audit(&self) -> bool {
+        self.link
+            .allow_move_syntax_audit(self.presence.0.limits.database_timeout)
+    }
+
     pub(crate) async fn staff_role(&self) -> Result<Option<CharacterRole>, StorageError> {
         let world = &self.presence.0;
         database_deadline(

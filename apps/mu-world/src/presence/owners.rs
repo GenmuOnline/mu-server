@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::time::Duration;
 
 use crate::session::Place;
 use game::PlayerId;
@@ -176,6 +177,7 @@ pub(super) struct Link {
     pub(super) probe: Probe,
     pub(super) gone: CancellationToken,
     last_message: AtomicU16,
+    next_move_syntax_audit: Mutex<Option<Instant>>,
     cut: Mutex<Option<(Cut, Instant)>>,
 }
 
@@ -188,8 +190,22 @@ impl Link {
             probe: Probe::default(),
             gone: CancellationToken::new(),
             last_message: AtomicU16::new(u16::MAX),
+            next_move_syntax_audit: Mutex::default(),
             cut: Mutex::default(),
         }
+    }
+
+    pub(super) fn allow_move_syntax_audit(&self, interval: Duration) -> bool {
+        let now = Instant::now();
+        let mut next = self
+            .next_move_syntax_audit
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if next.is_some_and(|deadline| now < deadline) {
+            return false;
+        }
+        *next = Some(now + interval);
+        true
     }
 
     pub(super) fn received(&self, message: u8) {

@@ -166,9 +166,16 @@ impl MoveService {
     }
 
     async fn audit_staff_syntax(&self, actor: &MoveActor<'_>, arguments: &str, reason: &'static str) {
-        if arguments.split_whitespace().nth(2).is_some() && matches!(actor.presence.staff_role().await, Ok(Some(_))) {
-            let mut audit = MoveAudit::new(self.world_id, actor, arguments, None).await;
-            audit.outcome = reason;
+        if arguments.split_whitespace().nth(2).is_none() || !actor.presence.allow_move_syntax_audit() {
+            return;
+        }
+        match actor.presence.staff_role().await {
+            Ok(Some(_)) => {
+                let mut audit = MoveAudit::new(self.world_id, actor, arguments, None).await;
+                audit.outcome = reason;
+            }
+            Ok(None) => {}
+            Err(problem) => warn!(?problem, "cannot read the staff level for movement syntax audit"),
         }
     }
 
