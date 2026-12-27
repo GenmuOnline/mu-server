@@ -996,6 +996,13 @@ async fn hiding_cancels_an_open_trade(pool: PgPool) {
     assert_eq!(first.client.receive().await.code(), 0x22);
     assert_eq!(first.client.receive().await.code(), 0x3a);
     assert_eq!(second.client.receive().await.code(), 0x3b);
+    second
+        .client
+        .send(Packet::short(0x3a, &[0, 15, 0, 0, 0]).unwrap())
+        .await;
+    assert_eq!(second.client.receive().await.code(), 0x22);
+    assert_eq!(second.client.receive().await.code(), 0x3a);
+    assert_eq!(first.client.receive().await.code(), 0x3b);
 
     first
         .client
