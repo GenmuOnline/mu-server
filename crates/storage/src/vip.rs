@@ -50,8 +50,8 @@ impl Database {
         let windows = sqlx::query!(
             r#"WITH vip_time AS MATERIALIZED (SELECT clock_timestamp() AS at)
             SELECT package, is_overlap AS overlap,
-                greatest(extract(epoch FROM starts_at - vip_time.at) * 1000, 0)::bigint AS "starts_in!",
-                greatest(extract(epoch FROM expires_at - vip_time.at) * 1000, 0)::bigint AS "ends_in!"
+                ceil(greatest(extract(epoch FROM starts_at - vip_time.at) * 1000, 0))::bigint AS "starts_in!",
+                floor(greatest(extract(epoch FROM expires_at - vip_time.at) * 1000, 0))::bigint AS "ends_in!"
             FROM account_vip_grants, vip_time
             WHERE account_id = $1 AND (world_id IS NULL OR world_id = $2)
               AND expires_at > vip_time.at
