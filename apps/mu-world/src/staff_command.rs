@@ -28,17 +28,20 @@ impl<'a> StaffCommand<'a> {
         presence: &PresenceSession,
         actor: ConnectionIdentity,
     ) -> &'static str {
-        let Some(character) = presence.active_character_name(actor.player).await else {
-            return "Your character is no longer in the world.";
-        };
+        let character = presence.active_character_name(actor.player).await;
+        let known = character.is_some();
         let mut audit = Audit {
             world: presence.world_id(),
             account: presence.account_id(),
-            character,
+            character: character.unwrap_or_else(|| "unknown".to_owned()),
             player: actor.player,
             command: self.verb,
             outcome: "cancelled",
         };
+        if !known {
+            audit.outcome = "Your character is no longer in the world.";
+            return audit.outcome;
+        }
         let hidden = self.verb == "/hide";
         let role = match self.authorize(presence, hidden).await {
             Ok(role) => role,
@@ -47,7 +50,8 @@ impl<'a> StaffCommand<'a> {
                 return reason;
             }
         };
-        let release = match role.map(|role| presence.hold_staff_role(role)) {
+        let deadline = presence.staff_role_deadline();
+        let release = match role.map(|role| presence.hold_staff_role(role, deadline)) {
             Some(None) => {
                 audit.outcome = "Could not change your visibility.";
                 return audit.outcome;
@@ -57,7 +61,7 @@ impl<'a> StaffCommand<'a> {
         };
         let success = if hidden { "You are hidden." } else { "You are visible." };
         let applied = world
-            .set_hidden(actor, hidden, move |outcome| {
+            .set_hidden(actor, hidden, deadline, move |outcome| {
                 audit.finish(outcome, success);
                 drop(release);
             })

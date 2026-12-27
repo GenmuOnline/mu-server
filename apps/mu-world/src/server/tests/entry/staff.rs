@@ -16,6 +16,8 @@ use super::reentry::{reservation, select_knight};
 use super::wire::Wire;
 use super::{Presence, Server, Simulation, WAIT, example, login, receive, receive_code, send, start_arranged};
 
+mod audit;
+
 const ATTACK_RESULT: u8 = 0xd7;
 /// Covers several decision pulses and more than one attack interval of the monster.
 const QUIET: Duration = Duration::from_secs(3);
@@ -285,7 +287,7 @@ async fn enter_nearby(address: SocketAddr, account: &str, name: &[u8; 10]) -> Te
     Ok(client)
 }
 
-async fn appearance(client: &mut Wire, name: &str) -> TestResult<Packet> {
+pub(super) async fn appearance(client: &mut Wire, name: &str) -> TestResult<Packet> {
     loop {
         let packet = receive_code(client, 0x12).await;
         let players = PlayersAppear::read(&packet, TextEncoding::Ascii)?.ok_or("expected player appearance")?;
@@ -421,6 +423,11 @@ async fn a_hide_waiting_for_revocation_is_refused(pool: PgPool) -> TestResult<()
             .await
             .is_err()
     );
+
+    set_knight_role(&pool, Some("game_master")).await?;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    expect_notice(&mut staff, "You are hidden.").await?;
+    timeout(Duration::from_millis(400), set_knight_role(&pool, Some("game_master"))).await??;
 
     drop((staff, observer));
     stop(server, simulation).await;
@@ -584,6 +591,70 @@ async fn a_monster_can_choose_revealed_staff_after_revocation(pool: PgPool) -> T
     set_knight_role(&pool, None).await?;
     timeout(Duration::from_secs(4), receive_code(&mut staff, ATTACK_RESULT)).await?;
     drop(staff);
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_stalled_visibility_request_expires_and_releases_the_role_lock(pool: PgPool) -> TestResult<()> {
+    let mut config = example()?;
+    config.world.max_players = 2.try_into()?;
+    config.database.acquire_seconds = 1.try_into()?;
+    let (server, simulation, address, _) = start_staff_world_with(&pool, config).await?;
+    let mut staff = create_nearby(address, "Player", KNIGHT).await?;
+    set_knight_role(&pool, Some("game_master")).await?;
+    select_knight(&mut staff).await?;
+    let mut observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
+    appearance(&mut observer, "Knight").await?;
+    appearance(&mut staff, "Second").await?;
+    let (reached, paused) = tokio::sync::oneshot::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    simulation
+        .handle
+        .send(crate::world_thread::ToWorld::Pause { reached, resume })?;
+    timeout(WAIT, paused).await??;
+
+    command(&mut staff, KNIGHT, "/hide").await?;
+    timeout(
+        Duration::from_secs(2),
+        expect_notice(&mut staff, "Could not change your visibility."),
+    )
+    .await??;
+    timeout(Duration::from_millis(400), set_knight_role(&pool, Some("game_master"))).await??;
+    release.send(())?;
+    assert!(
+        timeout(Duration::from_millis(250), receive_code(&mut observer, 0x14))
+            .await
+            .is_err()
+    );
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn accepting_a_trade_after_the_inviter_hid_does_not_open_it(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address, _) = start_staff_world(&pool).await?;
+    let mut staff = create_nearby(address, "Player", KNIGHT).await?;
+    set_knight_role(&pool, Some("game_master")).await?;
+    select_knight(&mut staff).await?;
+    let mut observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
+    let shown = appearance(&mut staff, "Second").await?;
+    let staff_key = [shown.as_bytes()[5] & 0x7f, shown.as_bytes()[6]];
+    appearance(&mut observer, "Knight").await?;
+    send(&mut staff, Packet::encrypted_short(0x36, &staff_key)?).await;
+    receive_code(&mut observer, 0x36).await;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    receive_code(&mut staff, 0x3d).await;
+    expect_notice(&mut staff, "You are hidden.").await?;
+    receive_code(&mut observer, 0x14).await;
+    send(&mut observer, Packet::short(0x37, &[1])?).await;
+    assert!(
+        timeout(Duration::from_millis(200), receive_code(&mut observer, 0x37))
+            .await
+            .is_err()
+    );
+    drop((staff, observer));
     stop(server, simulation).await;
     Ok(())
 }

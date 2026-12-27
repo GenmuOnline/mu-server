@@ -41,10 +41,10 @@ async fn watch(world: Weak<WorldPresence>, shutdown: CancellationToken, every: D
 }
 
 impl WorldPresence {
-    pub(super) fn hold_staff_role(&self, role: LockedSessionRole) -> Option<oneshot::Sender<()>> {
+    pub(super) fn hold_staff_role(&self, role: LockedSessionRole, deadline: Instant) -> Option<oneshot::Sender<()>> {
         let (release, held) = oneshot::channel();
         self.jobs.spawn(async move {
-            let _ = held.await;
+            let _ = tokio::time::timeout_at(deadline, held).await;
             drop(role);
         })?;
         Some(release)
@@ -99,7 +99,8 @@ impl WorldPresence {
             role.role(),
             Some(CharacterRole::GameMaster | CharacterRole::Administrator)
         );
-        let Some(release) = self.hold_staff_role(role) else {
+        let deadline = Instant::now() + self.limits.database_timeout;
+        let Some(release) = self.hold_staff_role(role, deadline) else {
             return Ok(());
         };
         let staff = StaffChange {
@@ -108,6 +109,7 @@ impl WorldPresence {
             account,
             world: self.world_id,
             marked,
+            deadline,
             release,
         };
         let _ = self.world.apply_staff_role(staff).await;

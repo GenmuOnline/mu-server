@@ -95,7 +95,7 @@ pub(super) async fn reservation(server: &Server, account: AccountId) -> (game::P
     .unwrap_or_else(|_| panic!("a disconnected player must retain the last place"))
 }
 
-async fn returning_session(
+pub(super) async fn returning_session(
     server: &Server,
     address: SocketAddr,
     account: AccountId,

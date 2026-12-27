@@ -22,6 +22,7 @@ pub struct StaffChange {
     pub(crate) world: WorldId,
     pub(crate) account: AccountId,
     pub(crate) marked: bool,
+    pub(crate) deadline: tokio::time::Instant,
     pub(crate) release: oneshot::Sender<()>,
 }
 
@@ -34,8 +35,12 @@ impl WorldHandle {
 
     pub(crate) async fn apply_staff_role(&self, staff: StaffChange) -> Result<(), WorldGone> {
         let (reply, result) = oneshot::channel();
+        let deadline = staff.deadline;
         self.send(ToWorld::StaffRoles(StaffRequest::Apply { staff, reply }))?;
-        result.await.map_err(|_| WorldGone)
+        tokio::time::timeout_at(deadline, result)
+            .await
+            .map_err(|_| WorldGone)?
+            .map_err(|_| WorldGone)
     }
 }
 
@@ -54,7 +59,7 @@ impl Simulation {
                 let _ = reply.send(marked);
             }
             StaffRequest::Apply { staff, reply } => {
-                if !reply.is_closed() {
+                if !reply.is_closed() && std::time::Instant::now() < staff.deadline.into_std() {
                     self.apply_staff_change(staff);
                     let _ = reply.send(());
                 }
@@ -70,6 +75,7 @@ impl Simulation {
             account,
             marked,
             release,
+            ..
         } = staff;
         if !self
             .active_connection(actor)
@@ -82,7 +88,7 @@ impl Simulation {
         self.world.restore_staff_role(actor.player, marked, &mut facts);
         self.send_facts(facts, None);
         if revealed && let Some(client) = self.clients.get(&actor.player) {
-            info!(world = world.number(), ?account, character = %client.name, "staff role revoked; character revealed");
+            info!(target: "audit", world = world.number(), ?account, character = %client.name, "staff role revoked; character revealed");
         }
         drop(release);
     }

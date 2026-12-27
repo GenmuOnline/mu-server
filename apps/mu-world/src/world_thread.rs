@@ -105,7 +105,24 @@ pub enum VisibilityOutcome {
     Cancelled,
 }
 
-type VisibilityCompletion = Box<dyn FnOnce(VisibilityOutcome) + Send>;
+type VisibilityCallback = Box<dyn FnOnce(VisibilityOutcome) + Send>;
+
+// The deadline and the simulation use the same callback so a late answer cannot audit twice.
+#[derive(Clone)]
+pub struct VisibilityCompletion(Arc<std::sync::Mutex<Option<VisibilityCallback>>>);
+
+impl VisibilityCompletion {
+    fn new(callback: impl FnOnce(VisibilityOutcome) + Send + 'static) -> Self {
+        Self(Arc::new(std::sync::Mutex::new(Some(Box::new(callback)))))
+    }
+
+    fn finish(&self, outcome: VisibilityOutcome) {
+        let callback = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        if let Some(callback) = callback {
+            callback(outcome);
+        }
+    }
+}
 
 pub struct VisibilityAnswer {
     applied: bool,
@@ -115,7 +132,7 @@ pub struct VisibilityAnswer {
 impl VisibilityAnswer {
     fn answered(mut self) -> bool {
         if let Some(complete) = self.complete.take() {
-            complete(if self.applied {
+            complete.finish(if self.applied {
                 VisibilityOutcome::Applied
             } else {
                 VisibilityOutcome::Unavailable
@@ -128,7 +145,7 @@ impl VisibilityAnswer {
 impl Drop for VisibilityAnswer {
     fn drop(&mut self) {
         if let Some(complete) = self.complete.take() {
-            complete(if self.applied {
+            complete.finish(if self.applied {
                 VisibilityOutcome::AppliedWithoutAnswer
             } else {
                 VisibilityOutcome::Unavailable
@@ -165,6 +182,7 @@ pub enum ToWorld {
     SetHidden {
         actor: ConnectionIdentity,
         hidden: bool,
+        deadline: Instant,
         reply: oneshot::Sender<VisibilityAnswer>,
         complete: VisibilityCompletion,
     },
@@ -302,6 +320,11 @@ pub enum ToWorld {
     },
     /// Starts a turn using elapsed time since the world's clock started.
     Time(Duration),
+    #[cfg(test)]
+    Pause {
+        reached: oneshot::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+    },
     Stop,
 }
 
@@ -312,6 +335,8 @@ impl ToWorld {
             Self::Join { .. } => "join",
             Self::ValidateArrival { .. } => "validate arrival",
             Self::SetHidden { .. } => "set hidden",
+            #[cfg(test)]
+            Self::Pause { .. } => "test pause",
             Self::StaffRoles(_) => "refresh staff roles",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
@@ -396,6 +421,12 @@ struct WorldTestHooks {
 }
 
 impl WorldHandle {
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn without_receiver_for_test(&self) -> Self {
+        let (inbox, _) = mpsc::unbounded_channel();
+        Self { inbox, ..self.clone() }
+    }
+
     pub fn send(&self, message: ToWorld) -> Result<(), WorldGone> {
         if self.stopping.load(Ordering::Acquire) {
             return Err(WorldGone);
@@ -469,21 +500,25 @@ impl WorldHandle {
         &self,
         actor: ConnectionIdentity,
         hidden: bool,
-        complete: impl FnOnce(VisibilityOutcome) + Send + 'static,
+        deadline: tokio::time::Instant,
+        callback: impl FnOnce(VisibilityOutcome) + Send + 'static,
     ) -> bool {
+        let complete = VisibilityCompletion::new(callback);
         let (reply, result) = oneshot::channel();
-        if self
-            .send(ToWorld::SetHidden {
-                actor,
-                hidden,
-                reply,
-                complete: Box::new(complete),
-            })
-            .is_err()
+        let request = ToWorld::SetHidden {
+            actor,
+            hidden,
+            deadline: deadline.into_std(),
+            reply,
+            complete: complete.clone(),
+        };
+        if self.send(request).is_ok()
+            && let Ok(Ok(answer)) = tokio::time::timeout_at(deadline, result).await
         {
-            return false;
+            return answer.answered();
         }
-        result.await.is_ok_and(VisibilityAnswer::answered)
+        complete.finish(VisibilityOutcome::Unavailable);
+        false
     }
 
     pub(crate) async fn publish_vault(&self, actor: ConnectionIdentity, publication: VaultPublication) -> bool {
@@ -1253,10 +1288,11 @@ impl Simulation {
             ToWorld::SetHidden {
                 actor,
                 hidden,
+                deadline,
                 reply,
                 complete,
             } => {
-                self.finish_visibility(actor, hidden, reply, complete);
+                self.finish_visibility((actor, hidden), deadline, reply, complete);
             }
             other => self.handle_remaining(other),
         }
@@ -1346,6 +1382,11 @@ impl Simulation {
                 ended,
             } => self.finish_exit(player, response, ended),
             ToWorld::Time(now) => self.turn(now),
+            #[cfg(test)]
+            ToWorld::Pause { reached, resume } => {
+                let _ = reached.send(());
+                let _ = resume.recv_timeout(Duration::from_secs(10));
+            }
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
         }
@@ -1353,13 +1394,17 @@ impl Simulation {
 
     fn finish_visibility(
         &mut self,
-        actor: ConnectionIdentity,
-        hidden: bool,
+        (actor, hidden): (ConnectionIdentity, bool),
+        deadline: Instant,
         reply: oneshot::Sender<VisibilityAnswer>,
         complete: VisibilityCompletion,
     ) {
+        if Instant::now() >= deadline {
+            complete.finish(VisibilityOutcome::Unavailable);
+            return;
+        }
         if reply.is_closed() {
-            complete(VisibilityOutcome::Cancelled);
+            complete.finish(VisibilityOutcome::Cancelled);
             return;
         }
         let applied = self.set_hidden(actor, hidden);
@@ -2258,14 +2303,14 @@ mod vault_opening_tests {
 
 #[cfg(test)]
 mod visibility_answer_tests {
-    use super::{VisibilityAnswer, VisibilityOutcome, oneshot};
+    use super::{VisibilityAnswer, VisibilityCompletion, VisibilityOutcome, oneshot};
 
     #[test]
     fn dropping_an_applied_visibility_answer_preserves_its_audit_outcome() {
         let (send, mut recorded) = oneshot::channel();
         let answer = VisibilityAnswer {
             applied: true,
-            complete: Some(Box::new(move |outcome| {
+            complete: Some(VisibilityCompletion::new(move |outcome| {
                 let _ = send.send(outcome);
             })),
         };
