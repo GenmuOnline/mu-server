@@ -71,6 +71,9 @@ impl Subscriber for Capture {
         if fields.message.as_deref() == Some("cannot refresh character staff roles") {
             self.write(&serde_json::json!(["refresh", fields.problem]));
         }
+        if fields.message.as_deref() == Some("still waiting for trade settlement before saving the exit") {
+            self.write(&serde_json::json!(["trade exit", fields.character]));
+        }
         if let (Some(character), Some(outcome)) = (fields.character, fields.outcome)
             && let Ok(mut lines) = self.0.lock()
         {
@@ -331,4 +334,41 @@ async fn a_world_that_does_not_answer_the_periodic_read_warns(pool: PgPool) -> T
     drop(staff);
     stop(server, simulation).await;
     Ok(())
+}
+
+#[sqlx::test]
+async fn a_reserved_trade_warns_each_exit_deadline_until_released(pool: PgPool) -> TestResult<()> {
+    let (log, capture) = AuditFile::new()?;
+    let (server, simulation, staff, mut observer, lease) = uncertain_trade(&pool).await?;
+    timeout(WAIT, lease.1.first_retry.notified()).await?;
+    let presence = server.presence.clone();
+    let started = tokio::time::Instant::now();
+    let waiting = presence.wait_for_trade_exit_for_test("Knight").with_subscriber(capture);
+    tokio::pin!(waiting);
+    for count in 1..=2 {
+        tokio::select! {
+            () = &mut waiting => panic!("the exit finished while the trade was reserved"),
+            result = wait_for_trade_warnings(&log, count) => result?
+        }
+        assert_eq!(log.records()?.len(), usize::try_from(count)?);
+        assert!(started.elapsed() >= Duration::from_secs(TRADE_ACQUIRE_SECONDS * count));
+    }
+    lease.1.uncertain.store(false, std::sync::atomic::Ordering::Release);
+    lease.1.release.notify_one();
+    timeout(WAIT, &mut waiting).await?;
+    assert_eq!(receive_code(&mut observer, 0x3d).await.as_bytes()[3], 1);
+    assert_eq!(log.records()?, vec![("trade exit".to_owned(), "Knight".to_owned()); 2]);
+    drop((staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
+async fn wait_for_trade_warnings(log: &AuditFile, count: u64) -> TestResult<()> {
+    timeout(WAIT, async {
+        while u64::try_from(log.records()?.len())? < count {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
+    })
+    .await?
 }

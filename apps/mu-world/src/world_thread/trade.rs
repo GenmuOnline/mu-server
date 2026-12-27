@@ -36,7 +36,7 @@ pub struct TradePeers {
     pub players: [PlayerId; 2],
     pub links: [TradeLink; 2],
     pub(crate) lease: Option<std::sync::Arc<crate::presence::TradeLease>>,
-    pub(crate) outboxes: Option<[Outbox; 2]>,
+    pub(crate) outboxes: [Outbox; 2],
 }
 
 pub type TradeSubmissionPlan = game::trade::TradePlan<PlayerId, u128, TradeItemSnapshot>;
@@ -648,10 +648,10 @@ impl Simulation {
                 .trade_reservations
                 .get(&players[0])
                 .map(|reservation| reservation.lease.clone()),
-            outboxes: Some([
+            outboxes: [
                 self.clients.get(&players[0])?.connection()?.outbox.clone(),
                 self.clients.get(&players[1])?.connection()?.outbox.clone(),
-            ]),
+            ],
         })
     }
 

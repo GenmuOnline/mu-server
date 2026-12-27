@@ -177,6 +177,8 @@ pub(super) struct Link {
     pub(super) probe: Probe,
     pub(super) gone: CancellationToken,
     last_message: AtomicU16,
+    #[cfg(test)]
+    pub(super) staff_role_reads: std::sync::atomic::AtomicUsize,
     next_move_syntax_audit: Mutex<Option<Instant>>,
     cut: Mutex<Option<(Cut, Instant)>>,
 }
@@ -190,6 +192,8 @@ impl Link {
             probe: Probe::default(),
             gone: CancellationToken::new(),
             last_message: AtomicU16::new(u16::MAX),
+            #[cfg(test)]
+            staff_role_reads: Default::default(),
             next_move_syntax_audit: Mutex::default(),
             cut: Mutex::default(),
         }
@@ -229,5 +233,94 @@ impl Link {
 
     pub(super) fn cut(&self) -> Option<(Cut, Instant)> {
         *self.cut.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Quiet;
+
+    impl runtime::Session for Quiet {
+        fn greeting(&mut self) -> Vec<Packet> {
+            Vec::new()
+        }
+
+        async fn handle(&mut self, _: Packet) -> runtime::Flow {
+            runtime::Flow::Ignore
+        }
+    }
+
+    async fn audit_links() -> (Link, Link) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (outboxes, mut accepted) = tokio::sync::mpsc::unbounded_channel();
+        let shutdown = CancellationToken::new();
+        let service = runtime::Service {
+            transport: runtime::Transport {
+                layer: Arc::new(protocol::Plain),
+                encrypted: false,
+            },
+            limits: runtime::Limits {
+                connections: 2,
+                connections_per_address: 2,
+                request_bytes: 4096,
+                outbox_bytes: 4096,
+                requests_per_second: 10,
+                first_request: Duration::from_secs(60),
+                idle: Duration::from_secs(60),
+                write: Duration::from_secs(5),
+            },
+            stats: runtime::Stats::default(),
+        };
+        let server = tokio::spawn(runtime::serve(
+            listener,
+            service,
+            move |_, outbox| {
+                outboxes.send(outbox).unwrap();
+                Quiet
+            },
+            shutdown.clone(),
+        ));
+        let a = tokio::net::TcpStream::connect(address).await.unwrap();
+        let first = Link::new(accepted.recv().await.unwrap(), 1, None);
+        let b = tokio::net::TcpStream::connect(address).await.unwrap();
+        let second = Link::new(accepted.recv().await.unwrap(), 2, None);
+        shutdown.cancel();
+        drop((a, b));
+        server.await.unwrap();
+        (first, second)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_audit_interval_expires_at_its_boundary_and_is_per_connection() {
+        let (first, second) = audit_links().await;
+        let interval = Duration::from_secs(5);
+        let millisecond = Duration::from_millis(1);
+        assert!(first.allow_move_syntax_audit(interval));
+        assert!(!first.allow_move_syntax_audit(interval));
+        assert!(second.allow_move_syntax_audit(interval));
+        tokio::time::advance(interval - millisecond).await;
+        assert!(!first.allow_move_syntax_audit(interval));
+        tokio::time::advance(millisecond).await;
+        assert!(first.allow_move_syntax_audit(interval));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_role_read_still_consumes_its_audit_slot() {
+        let (link, _) = audit_links().await;
+        let interval = Duration::from_secs(5);
+        let millisecond = Duration::from_millis(1);
+        let read = || {
+            link.allow_move_syntax_audit(interval)
+                .then_some(Err::<(), _>("role read failed"))
+        };
+        assert_eq!(read(), Some(Err("role read failed")));
+        assert_eq!(read(), None);
+        tokio::time::advance(interval - millisecond).await;
+        assert_eq!(read(), None);
+        tokio::time::advance(millisecond).await;
+        assert_eq!(read(), Some(Err("role read failed")));
     }
 }

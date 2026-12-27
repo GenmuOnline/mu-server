@@ -643,11 +643,32 @@ async fn a_five_argument_move_typo_without_staff_level_is_not_audited(pool: PgPo
 }
 
 #[sqlx::test]
-async fn malformed_move_audit_is_limited_on_the_same_connection(pool: PgPool) {
-    let ordinary = &[&b"Knight\0\0\0\0/move Alice lorencia 1\0"[..]];
-    let repeated = &[&b"Knight\0\0\0\0/move Alice lorencia 1 2 extra\0"[..]];
-    let log = staff_command_log_with_ordinary_input(&pool, "", repeated, ordinary).await;
-    assert_eq!(log.matches("staff move command").count(), 1, "{log}");
+async fn a_failed_staff_role_read_warns_and_returns_the_move_syntax_notice(pool: PgPool) {
+    let mut running = start_staff_audit_world(&pool, "").await;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut player = Player::login(&running, "Player", false).await;
+    player.enter("Knight", OPEN_CELL).await;
+    let mut lock = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE characters IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *lock)
+        .await
+        .unwrap();
+    send_staff_commands(&mut player, &[b"Knight\0\0\0\0/move Alice lorencia 1\0"]).await;
+    lock.rollback().await.unwrap();
+    drop(player);
+    crate::program::type_into(&mut running, "quit\n");
+    assert!(crate::program::wait_for_exit(&mut running).success());
+    let log = crate::login::log_text(&running);
+    assert_eq!(
+        log.matches("cannot read the staff level for movement syntax audit")
+            .count(),
+        1,
+        "{log}"
+    );
+    assert_eq!(log.matches("staff move command").count(), 0, "{log}");
 }
 
 #[sqlx::test]

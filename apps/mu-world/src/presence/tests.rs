@@ -25,6 +25,13 @@ impl super::Presence {
         link.clone()
     }
 
+    pub(crate) async fn staff_role_reads_for_test(&self) -> usize {
+        self.only_online_link()
+            .await
+            .staff_role_reads
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub(crate) async fn trade_inventories_for_test(
         &self,
         participants: &[storage::InventoryParticipant; 2],

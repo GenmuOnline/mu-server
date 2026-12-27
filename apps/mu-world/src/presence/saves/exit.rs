@@ -214,6 +214,30 @@ impl Presence {
     }
 }
 
+#[cfg(all(test, feature = "obfuscation"))]
+impl Presence {
+    pub(crate) async fn wait_for_trade_exit_for_test(&self, name: &str) {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(crate::presence::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(crate::presence::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                let played = played.clone();
+                drop(playing);
+                drop(owner);
+                self.wait_for_trade_exit(&played).await;
+                return;
+            }
+        }
+        panic!("expected an active character to wait for its trade");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

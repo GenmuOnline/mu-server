@@ -332,6 +332,28 @@ async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_re
 }
 
 #[sqlx::test]
+async fn malformed_staff_coordinates_get_two_notices_and_one_role_read(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut client, _) = enter(address).await?;
+    let before = server.presence.staff_role_reads_for_test().await;
+    timeout(WAIT, async {
+        for _ in 0..2 {
+            command(&mut client, KNIGHT_SENDER, "/move Alice lorencia x 2").await?;
+        }
+        for _ in 0..2 {
+            expect_notice(&mut client, "Coordinates must be integers from 0 to 255.").await?;
+        }
+        assert_eq!(server.presence.staff_role_reads_for_test().await, before + 1);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address) = start_moves(&pool).await?;
     let (mut staff, _) = enter(address).await?;

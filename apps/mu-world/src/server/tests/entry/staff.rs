@@ -18,6 +18,7 @@ use super::{Presence, Server, Simulation, WAIT, example, login, receive, receive
 
 mod audit;
 
+const TRADE_ACQUIRE_SECONDS: u64 = 2;
 const ATTACK_RESULT: u8 = 0xd7;
 /// Covers several decision pulses and more than one attack interval of the monster.
 const QUIET: Duration = Duration::from_secs(3);
@@ -730,6 +731,43 @@ async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -
     Ok(())
 }
 
+#[sqlx::test]
+async fn closing_the_first_outbox_after_lookup_refuses_trade_settlement(pool: PgPool) -> TestResult<()> {
+    check_closed_trade_outbox(&pool, 0).await
+}
+
+#[sqlx::test]
+async fn closing_the_second_outbox_after_lookup_refuses_trade_settlement(pool: PgPool) -> TestResult<()> {
+    check_closed_trade_outbox(&pool, 1).await
+}
+
+async fn check_closed_trade_outbox(pool: &PgPool, side: usize) -> TestResult<()> {
+    let (server, simulation, mut staff, mut observer) = trade_world(pool).await?;
+    let lease = begin_uncertain_trade(&server, &simulation, &mut staff, &mut observer).await?;
+    let peers = knight_trade_peers(&server, &simulation).await?;
+    let plan = game::trade::TradePlan {
+        id: peers.id,
+        players: peers.players,
+        offers: [
+            game::trade::Offer { items: vec![], zen: 10 },
+            game::trade::Offer { items: vec![], zen: 0 },
+        ],
+        revision: 1,
+    };
+    let operation = server.presence.trade_operation_id_for_test().await;
+    let prepared = peers
+        .prepare_operation(&plan, operation, 2_000_000_000, WAIT)
+        .await
+        .map_err(|_| "cannot prepare the trade")?;
+    let stored = server.presence.trade_inventories_for_test(&prepared.participants).await;
+    assert!(prepared.matches(&stored));
+    peers.outboxes[side].close();
+    assert!(!prepared.authorize_for_test(&peers, &stored));
+    drop((prepared, lease, staff, observer));
+    stop(server, simulation).await;
+    Ok(())
+}
+
 async fn uncertain_trade(
     pool: &PgPool,
 ) -> TestResult<(
@@ -748,7 +786,7 @@ async fn uncertain_trade(
 
 async fn trade_world(pool: &PgPool) -> TestResult<(Server, Simulation, Wire, Wire)> {
     let mut config = example()?;
-    config.database.acquire_seconds = 2.try_into()?;
+    config.database.acquire_seconds = TRADE_ACQUIRE_SECONDS.try_into()?;
     config.world.staff_role_check_seconds = 60.try_into()?;
     let (server, simulation, address, _) = start_staff_world_with(pool, config).await?;
     let mut staff = create_nearby(address, "Player", KNIGHT).await?;
@@ -774,6 +812,15 @@ async fn begin_uncertain_trade(
     send(observer, Packet::short(0x37, &[1])?).await;
     receive_code(staff, 0x37).await;
     receive_code(observer, 0x37).await;
+    let peers = knight_trade_peers(server, simulation).await?;
+    let lease = peers.lease.ok_or("trade reservation")?;
+    use std::sync::atomic::Ordering::Relaxed;
+    lease.1.uncertain.store(true, Relaxed);
+
+    Ok(lease)
+}
+
+async fn knight_trade_peers(server: &Server, simulation: &Simulation) -> TestResult<crate::world_thread::TradePeers> {
     let (player, index, outbox) = server
         .presence
         .trade_connection_for_test("Knight")
@@ -784,11 +831,7 @@ async fn begin_uncertain_trade(
         .trade_peers(player, index, outbox)
         .await
         .ok_or("open trade")?;
-    let lease = peers.lease.ok_or("trade reservation")?;
-    use std::sync::atomic::Ordering::Relaxed;
-    lease.1.uncertain.store(true, Relaxed);
-
-    Ok(lease)
+    Ok(peers)
 }
 
 async fn submit_zen_trade(staff: &mut Wire, observer: &mut Wire) -> TestResult<()> {

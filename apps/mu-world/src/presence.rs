@@ -1149,6 +1149,8 @@ impl PresenceSession {
     }
 
     pub(crate) async fn staff_role(&self) -> Result<Option<CharacterRole>, StorageError> {
+        #[cfg(test)]
+        self.link.staff_role_reads.fetch_add(1, Ordering::Relaxed);
         let world = &self.presence.0;
         database_deadline(
             world.limits.database_timeout,

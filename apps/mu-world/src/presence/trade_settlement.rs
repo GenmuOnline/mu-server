@@ -123,14 +123,16 @@ impl PreparedTradeOperation {
         Some(())
     }
 
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn authorize_for_test(&self, peers: &TradePeers, stored: &[storage::StoredInventory]) -> bool {
+        self.authorize(peers, stored)
+    }
+
     fn authorize(&self, peers: &TradePeers, stored: &[storage::StoredInventory]) -> bool {
         self.matches(stored)
             && self.belongs_to(peers)
             && peers.links.iter().all(TradeLink::is_online)
-            && peers
-                .outboxes
-                .as_ref()
-                .is_some_and(|outboxes| outboxes.iter().all(|outbox| !outbox.is_closed()))
+            && peers.outboxes.iter().all(|outbox| !outbox.is_closed())
             && self.played.iter().all(|played| {
                 played.inventory.trade.owns(self.trade_id)
                     && !played.progress.stale.is_completed()

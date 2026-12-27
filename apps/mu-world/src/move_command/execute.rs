@@ -113,7 +113,7 @@ impl MoveService {
         };
         let (map, map_name) = self.rules.routes.resolve(map).ok_or("Unknown map.")?;
         let cell = match staff {
-            Some(staff) => staff.cell()?,
+            Some(staff) => staff.cell,
             None => self
                 .rules
                 .routes
