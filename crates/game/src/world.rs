@@ -28,7 +28,7 @@ use crate::{
     Buffs, Cell, Dice, Direction, Fact, GroundClaim, GroundIdentity, GroundIndex, GroundSighting, Path, Sighting,
     Terrain, VisibilityUpdate,
 };
-pub use area::{AreaBlow, AreaCast, AreaList, AreaOutcome, ListedArea};
+pub use area::{AreaBlow, AreaCast, AreaHits, AreaHits as ListedArea, AreaList, AreaOutcome};
 pub use cast::{Cast, CastOutcome, CastRefusal, Caster};
 pub use combat::{AttackJudges, AttackOrder, AttackRefusal, SwingPace};
 pub use experience::{ExperienceAnswer, ExperienceWaiting, Settlement};
