@@ -9,7 +9,10 @@ use super::{
 use crate::characters::skills;
 use crate::error::classify;
 use crate::items::{insert_item, insert_options};
-use crate::{CharacterId, ItemId, OperationId, StorageError, StoredInventory, StoredItem, StoredItemOption};
+use crate::{
+    CharacterId, CharacterPosition, ItemId, OperationId, StorageError, StoredInventory, StoredItem, StoredItemOption,
+    StoredSkill,
+};
 
 pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
     let mut items = BTreeSet::new();
@@ -53,6 +56,7 @@ impl InventoryChange {
             Self::Create { .. }
             | Self::SetZen(_)
             | Self::SetVaultZen(_)
+            | Self::MarkFallen { .. }
             | Self::CheckVersion { .. }
             | Self::AdvanceVersion { .. }
             | Self::CheckItem(_) => None,
@@ -62,7 +66,9 @@ impl InventoryChange {
 
 fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
     match change {
-        InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } => {
+        InventoryChange::CheckVersion { character, .. }
+        | InventoryChange::AdvanceVersion { character, .. }
+        | InventoryChange::MarkFallen { character, .. } => {
             inventory(inventories, *character)?;
         }
         InventoryChange::CheckItem(expected) => {
@@ -226,23 +232,53 @@ async fn write_change(
     operation: OperationId,
     change: &InventoryChange,
 ) -> Result<Option<ItemId>, StorageError> {
-    match change {
-        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
-        InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await?,
-        InventoryChange::Move(movement) => move_item(connection, operation, *movement).await?,
+    let written = match change {
+        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => Ok(()),
+        InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await,
+        InventoryChange::Move(movement) => move_item(connection, operation, *movement).await,
         InventoryChange::Create { character, item } => {
             return insert_item(connection, operation, *character, item).await.map(Some);
         }
-        InventoryChange::Destroy { id, .. } => destroy_item(connection, operation, *id).await?,
-        InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await?,
-        InventoryChange::SetZen(balance) => set_zen(connection, *balance).await?,
-        InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
-        InventoryChange::LearnSkill { id, at, skill } => {
-            destroy_item(connection, operation, *id).await?;
-            skills::insert_skill(connection, at.character, skill).await?;
-        }
-    }
-    Ok(None)
+        InventoryChange::Destroy { id, .. } => destroy_item(connection, operation, *id).await,
+        InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await,
+        InventoryChange::SetZen(balance) => set_zen(connection, *balance).await,
+        InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await,
+        InventoryChange::MarkFallen { character, position } => record_fall(connection, *character, *position).await,
+        InventoryChange::LearnSkill { id, at, skill } => learn_skill(connection, operation, *id, *at, skill).await,
+    };
+    written.map(|()| None)
+}
+
+async fn learn_skill(
+    connection: &mut PgConnection,
+    operation: OperationId,
+    item: ItemId,
+    at: ItemPosition,
+    skill: &StoredSkill,
+) -> Result<(), StorageError> {
+    destroy_item(connection, operation, item).await?;
+    skills::insert_skill(connection, at.character, skill).await
+}
+
+async fn record_fall(
+    connection: &mut PgConnection,
+    character: CharacterId,
+    position: CharacterPosition,
+) -> Result<(), StorageError> {
+    sqlx::query_scalar!(
+        "UPDATE characters
+         SET current_health = 0, map_number = $2, position_x = $3, position_y = $4, facing_direction = $5
+         WHERE id = $1 RETURNING id",
+        character.0,
+        i16::from(position.map_number),
+        i16::from(position.x),
+        i16::from(position.y),
+        i16::from(position.facing_direction),
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(|error| classify("record_fall", &error))?;
+    Ok(())
 }
 
 // The version was checked under the owner lock in this transaction.

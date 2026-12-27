@@ -255,7 +255,7 @@ impl Presence {
             return None;
         }
         let unchanged = state.matches(&stored);
-        if takes_only_zen(operation) {
+        if is_death_charge(operation) {
             // The rows may lag a wear save in doubt, so rereading them would take that wear twice.
             state.zen = stored.zen;
             state.pending = None;
@@ -407,12 +407,14 @@ pub(super) fn combat_attributes(played: &Played, inventory: &CharacterInventory)
         .ok()
 }
 
-// Only a death charge changes balances and nothing else.
-fn takes_only_zen(operation: &InventoryOperation) -> bool {
-    operation
-        .changes
-        .iter()
-        .all(|change| matches!(change, InventoryChange::SetZen(_) | InventoryChange::SetVaultZen(_)))
+// The fall marker and balances leave the equipment rows alone.
+fn is_death_charge(operation: &InventoryOperation) -> bool {
+    operation.changes.iter().all(|change| {
+        matches!(
+            change,
+            InventoryChange::SetZen(_) | InventoryChange::SetVaultZen(_) | InventoryChange::MarkFallen { .. }
+        )
+    })
 }
 
 pub(super) enum Resolution {

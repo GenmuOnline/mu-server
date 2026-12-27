@@ -2,8 +2,8 @@ use crate::error::classify;
 use crate::operations::Replay;
 use crate::sessions::lock_session_account_for_run;
 use crate::{
-    CharacterId, Database, InventoryChange, InventoryOperation, InventoryParticipant, InventoryResult, OperationId,
-    RunId, SessionToken, StorageError, VaultPosition, VaultZenChange, ZenChange,
+    CharacterId, CharacterPosition, Database, InventoryChange, InventoryOperation, InventoryParticipant,
+    InventoryResult, OperationId, RunId, SessionToken, StorageError, VaultPosition, VaultZenChange, ZenChange,
 };
 
 #[cfg(test)]
@@ -60,6 +60,8 @@ pub struct DeathPenalty {
     pub carried: ZenLoss,
     /// Absent when the death takes nothing from any vault and none was read.
     pub vaults: Option<DeathVaultLosses>,
+    /// Records the character as fallen in the same commit as the debit.
+    pub fall: Option<CharacterPosition>,
 }
 
 impl DeathPenalty {
@@ -77,9 +79,13 @@ impl DeathPenalty {
                 vaults,
             })
         });
+        let fall = self.fall.map(|position| InventoryChange::MarkFallen {
+            character: self.character,
+            position,
+        });
         InventoryOperation {
             id: self.id,
-            changes: std::iter::once(carried).chain(vaults).collect(),
+            changes: std::iter::once(carried).chain(vaults).chain(fall).collect(),
         }
     }
 }

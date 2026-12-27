@@ -10,8 +10,8 @@ use crate::characters::skills;
 use crate::error::classify;
 use crate::items::read_inventories;
 use crate::{
-    AccountId, CharacterId, Database, DeathVaultLosses, ItemId, ItemSlot, NewItem, RunId, SaveVersion, SessionToken,
-    StorageError, StoredInventory, StoredItemOption, StoredSkill,
+    AccountId, CharacterId, CharacterPosition, Database, DeathVaultLosses, ItemId, ItemSlot, NewItem, RunId,
+    SaveVersion, SessionToken, StorageError, StoredInventory, StoredItemOption, StoredSkill,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -117,6 +117,10 @@ pub enum InventoryChange {
     },
     SetZen(ZenChange),
     SetVaultZen(VaultZenChange),
+    MarkFallen {
+        character: CharacterId,
+        position: CharacterPosition,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,14 +1,16 @@
 //! Kills and brings back characters. Monster and player attacks reach it through `damage_player`.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use game::{Cell, Location, MapNumber, PlayerId};
+use game::{Cell, DeathRules, Location, MapNumber, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{ItemRemoved, Life, ObjectDied, Respawn, ZenBalance};
+use tokio::sync::oneshot;
 
 use super::combat::Softened;
-use super::{Attachment, Client, Simulation, ToWorld};
+use super::{Attachment, Client, Simulation, ToWorld, WorldGone, WorldHandle};
 use crate::combat::resource_word;
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::profile::direction_byte;
@@ -37,6 +39,24 @@ pub(super) struct Fallen {
     cell: Cell,
 }
 
+impl WorldHandle {
+    pub(crate) async fn recover_fall(
+        &self,
+        map: MapNumber,
+        cell: Cell,
+        rules: Arc<DeathRules>,
+    ) -> Result<Option<Cell>, WorldGone> {
+        let (recovered, result) = oneshot::channel();
+        self.send(ToWorld::RecoverFall {
+            map,
+            cell,
+            rules,
+            recovered,
+        })?;
+        result.await.map_err(|_| WorldGone)
+    }
+}
+
 impl Simulation {
     pub(super) fn handle_death_message(&mut self, message: ToWorld) {
         match message {
@@ -49,6 +69,14 @@ impl Simulation {
                 outcome,
             } => {
                 let _ = outcome.send(self.damage_player(player, amount, cause));
+            }
+            ToWorld::RecoverFall {
+                map,
+                cell,
+                rules,
+                recovered,
+            } => {
+                let _ = recovered.send(self.recovery_cell(map, cell, &rules));
             }
             _ => {}
         }
@@ -121,6 +149,7 @@ impl Simulation {
             cause,
             map,
             cell,
+            facing: self.world.facing(player),
             level: death.level(),
         });
         self.announce_death(player);
@@ -263,11 +292,13 @@ impl Simulation {
         Some((client.death.clone()?, client.fallen?, client.combat.clone()?))
     }
 
+    pub(super) fn recovery_cell(&mut self, map: MapNumber, cell: Cell, rules: &DeathRules) -> Option<Cell> {
+        let terrain = self.world.terrain(map)?;
+        Some(rules.respawn_cell(map, terrain, cell, &mut self.dice))
+    }
+
     fn respawn_destination(&mut self, player: PlayerId, death: &DeathHandle, fallen: Fallen) -> Option<Location> {
-        let terrain = self.world.terrain(fallen.map)?;
-        let cell = death
-            .rules
-            .respawn_cell(fallen.map, terrain, fallen.cell, &mut self.dice);
+        let cell = self.recovery_cell(fallen.map, fallen.cell, &death.rules)?;
         Some(Location {
             map: fallen.map,
             cell,

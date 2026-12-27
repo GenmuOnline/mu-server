@@ -174,7 +174,15 @@ impl PlayingService {
         else {
             return Err(Flow::Close(CloseReason::Refused));
         };
-        let arrival = self.arrival(&character).ok_or(Flow::Close(CloseReason::Refused))?;
+        let mut arrival = self.arrival(&character).ok_or(Flow::Close(CloseReason::Refused))?;
+        if let Some(rules) = self.fall_to_recover(&character) {
+            arrival.cell = self
+                .world
+                .recover_fall(arrival.map, arrival.cell, Arc::clone(rules))
+                .await
+                .map_err(|_| Flow::Close(CloseReason::Shutdown))?
+                .ok_or(Flow::Close(CloseReason::Refused))?;
+        }
         if retained == RetainedSelection::Waiting {
             self.world
                 .validate_arrival(arrival.map, arrival.cell)
@@ -199,7 +207,10 @@ impl PlayingService {
         };
         // Entering must not depend on a table the rest of the entry never reads.
         let vip = presence.read_vip().await;
-        let (loaded, combat) = self.load_inventory(&character, vip).await?;
+        let (loaded, mut combat) = self.load_inventory(&character, vip).await?;
+        if self.fall_to_recover(&character).is_some() {
+            combat.revive();
+        }
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
@@ -363,6 +374,10 @@ impl PlayingService {
                 reply(self.database_notice.write(self.encoding))
             }
         }
+    }
+
+    fn fall_to_recover(&self, character: &StoredCharacter) -> Option<&Arc<DeathRules>> {
+        self.death_rules.as_ref().filter(|_| character.current_health == 0.0)
     }
 
     fn arrival(&self, character: &StoredCharacter) -> Option<Arrival> {

@@ -4,8 +4,11 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use game::{Cell, DeathRules, ExperienceBand, MapNumber, PlayerId, Reputation};
+use game::{Cell, DeathRules, Direction, ExperienceBand, MapNumber, PlayerId, Reputation};
+use storage::CharacterPosition;
 use tokio::sync::Notify;
+
+use crate::profile::direction_byte;
 
 /// Who killed a character. Only monsters cost experience, Zen and items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,8 +24,20 @@ pub struct DeathFacts {
     pub cause: DeathCause,
     pub map: MapNumber,
     pub cell: Cell,
+    pub facing: Option<Direction>,
     /// The level held when it fell, which decides the losses even if it grows before the charge.
     pub level: u16,
+}
+
+impl DeathFacts {
+    pub(crate) fn fall_position(self) -> Option<CharacterPosition> {
+        Some(CharacterPosition {
+            map_number: self.map.0,
+            x: self.cell.x,
+            y: self.cell.y,
+            facing_direction: direction_byte(self.facing?),
+        })
+    }
 }
 
 /// The rank of a stored reputation name; the schema admits no other.
@@ -187,6 +202,7 @@ mod tests {
             cause: DeathCause::Monster,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
+            facing: None,
             level: 1,
         });
         inbox

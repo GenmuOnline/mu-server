@@ -1,11 +1,13 @@
 use super::{InventoryChange, InventoryOperation, ItemPosition, vault_zen};
-use crate::{AccountId, CharacterId, ItemSlot, SaveVersion, StorageError, StoredItemOption};
+use crate::{AccountId, CharacterId, CharacterPosition, ItemSlot, SaveVersion, StorageError, StoredItemOption};
 
 pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
     let mut owners = Vec::new();
     for change in &operation.changes {
         match change {
-            InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } => {
+            InventoryChange::CheckVersion { character, .. }
+            | InventoryChange::AdvanceVersion { character, .. }
+            | InventoryChange::MarkFallen { character, .. } => {
                 owners.push(character.0);
             }
             InventoryChange::CheckItem(item) => owners.push(item.at.character.0),
@@ -88,6 +90,7 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             command.extend(balance.balance.to_be_bytes());
         }
         InventoryChange::SetVaultZen(change) => vault_zen::encode(command, change)?,
+        InventoryChange::MarkFallen { character, position } => encode_fall(command, *character, *position),
         InventoryChange::LearnSkill { id, at, skill } => {
             command.push(9);
             command.extend(id.0.as_bytes());
@@ -97,6 +100,12 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
         }
     }
     Ok(())
+}
+
+fn encode_fall(command: &mut Vec<u8>, character: CharacterId, position: CharacterPosition) {
+    command.push(10);
+    command.extend(character.0.to_be_bytes());
+    command.extend([position.map_number, position.x, position.y, position.facing_direction]);
 }
 
 fn version(command: &mut Vec<u8>, tag: u8, character: CharacterId, account: AccountId, expected: SaveVersion) {

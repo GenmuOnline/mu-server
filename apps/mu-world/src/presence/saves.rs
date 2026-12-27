@@ -115,6 +115,10 @@ impl Checkpoint {
         self.uncertain = None;
     }
 
+    pub(super) fn forget_condition(&mut self) {
+        self.condition = None;
+    }
+
     fn holds(&self, save: CharacterSave) -> bool {
         self.position == save.position.position
             && save.stat_points.is_none()

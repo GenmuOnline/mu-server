@@ -76,6 +76,7 @@ impl super::Presence {
                 cause: crate::death::DeathCause::Monster,
                 map: game::MapNumber(0),
                 cell: game::Cell { x: 178, y: 116 },
+                facing: None,
                 level: 10,
             });
             return true;

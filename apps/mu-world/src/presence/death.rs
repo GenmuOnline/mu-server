@@ -6,16 +6,17 @@ use std::time::Duration;
 
 use game::{CharacterSlot, MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
 use storage::{
-    DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery, InventoryRejection,
-    InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
+    CharacterPosition, DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery,
+    InventoryRejection, InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
 };
+use tokio::sync::MutexGuard;
 use tokio::sync::oneshot::{self, error::TryRecvError};
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::ground::DeathDrop;
-use super::saves::current_player;
+use super::saves::{Checkpoint, current_player};
 use super::{Account, Played, Presence, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, awaits, claim};
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
@@ -220,7 +221,13 @@ trait Wallet {
     async fn read_vaults(&self, positions: Vec<u16>) -> VaultRead;
     async fn new_id(&self) -> Option<OperationId>;
     /// The command for the balance expected and left, and for the vaults if any were consulted.
-    fn plan(&self, id: OperationId, carried: (u64, u64), vaults: Option<PlannedVaults>) -> Option<Self::Command>;
+    fn plan(
+        &self,
+        id: OperationId,
+        carried: (u64, u64),
+        vaults: Option<PlannedVaults>,
+        fall: Option<CharacterPosition>,
+    ) -> Option<Self::Command>;
     fn id(command: &Self::Command) -> OperationId;
     /// Holds the inventory for `command`; `false` while something else holds it.
     fn reserve(&self, command: &Self::Command) -> bool;
@@ -452,7 +459,12 @@ async fn plan<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> Option<
     let id = wallet.new_id().await?;
     // Read last: other operations may have run while the database answered.
     let carried = wallet.balance()?;
-    wallet.plan(id, (carried, carried.saturating_sub(carried_loss)), vaults)
+    wallet.plan(
+        id,
+        (carried, carried.saturating_sub(carried_loss)),
+        vaults,
+        charge.facts.fall_position(),
+    )
 }
 
 /// The balances the losses were decided over, or, once a command used them, those of now.
@@ -641,6 +653,28 @@ impl SessionWallet<'_> {
             .ok()
     }
 
+    async fn checkpoint_for_fall(&self) -> Result<MutexGuard<'_, Checkpoint>, PenaltyReply> {
+        let mut checkpoint = self
+            .played
+            .progress
+            .checkpoint
+            .try_lock()
+            .map_err(|_| PenaltyReply::Unknown)?;
+        match self
+            .presence
+            .settle_position(self.played, self.token, &mut checkpoint)
+            .await
+        {
+            Ok(None) => checkpoint.forget_condition(),
+            Ok(Some(_)) => return Err(PenaltyReply::Refused),
+            Err(error) => {
+                warn!(%error, "cannot settle the preceding save before recording a fall");
+                return Err(PenaltyReply::Unknown);
+            }
+        }
+        Ok(checkpoint)
+    }
+
     fn show_balance(&self) {
         let zen = match self.played.inventory.state.lock() {
             Ok(state) if state.pending.is_none() => state.zen,
@@ -748,6 +782,7 @@ impl Wallet for SessionWallet<'_> {
         id: OperationId,
         (expected, left): (u64, u64),
         vaults: Option<PlannedVaults>,
+        fall: Option<CharacterPosition>,
     ) -> Option<DeathPenalty> {
         let vaults = match vaults {
             None => None,
@@ -767,6 +802,7 @@ impl Wallet for SessionWallet<'_> {
             character: self.played.character.id,
             carried: ZenLoss::new(expected, left)?,
             vaults,
+            fall,
         })
     }
 
@@ -786,6 +822,15 @@ impl Wallet for SessionWallet<'_> {
     }
 
     async fn send(&self, penalty: &DeathPenalty) -> PenaltyReply {
+        // The exit already holds its checkpoint. The background charge must not wait on it.
+        let _checkpoint = if penalty.fall.is_some() && self.charging == Charging::WhilePlaying {
+            match self.checkpoint_for_fall().await {
+                Ok(checkpoint) => Some(checkpoint),
+                Err(reply) => return reply,
+            }
+        } else {
+            None
+        };
         let owner = InventoryParticipant {
             character: self.played.character.id,
             run: self.presence.0.run,
