@@ -4,12 +4,14 @@
 
 2026-12-26. **Decidido por el usuario: el nivel de personal se asigna al personaje, como en OpenMU.** La cuenta conserva la excepción de admisión VIP de administrador.
 
+2026-12-26. **Decidido por el usuario: el nivel queda siempre activo, el GM puede esconderse y el perfil elige si los monstruos cazan a los GM visibles.**
+
 ## Cómo lo hacen
 | | Dónde está el permiso | Niveles | Quién lo da | Registro |
 |---|---|---|---|---|
 | **AzerothCore, TrinityCore** | En la **cuenta**, para un reino o para todos (`account_access`) | Jugador, moderador, GM, administrador, y la consola por encima de todos. Además, permisos sueltos por comando (`rbac_*`) | Un comando. **Nadie puede dar un nivel igual o mayor que el suyo,** ni tocar a alguien de su nivel o más (`cs_account.cpp`) | Cada comando de un GM: quién, desde dónde y sobre quién (`LogCommandUsage`) |
 | **OpenMU** | En **dos lados:** la cuenta (`AccountState`: entra a cualquier servidor) y el personaje (`CharacterStatus`: usa los comandos y lleva la marca) | Uno solo: GM o no | Desde el panel | En el registro general |
-| **1.02i** | En el personaje, **o en el nombre** | Uno solo | La base, o llamarse «webzen» | No se miró |
+| **1.02i** | En el personaje. El GameServer reconstruido también reconoce el nombre exacto «Webzen» | Uno solo | La base o ese nombre | No se miró |
 
 ## Cómo queda
 **Cada personaje tiene su propio nivel de personal.** Los otros personajes de la cuenta necesitan su propia asignación.
@@ -32,10 +34,10 @@ inherits = "game_master"
 may = ["item.create", "character.edit", "role.grant"]
 ```
 
-4. **Hoy el traslado de personal sigue usando `/gm on` y `/gm off`.** Al entrar o volver al mundo, solo `game_master` activa el trato de GM ante los monstruos. En la segunda entrega, el nivel estará siempre activo, el cliente dibujará la marca para GM y administradores, y se agregarán `/hide` y `/unhide`. Los GM visibles podrán recibir golpes de jugadores. Los monstruos los atacarán según la regla del perfil. El de 1.02i usará `[monsters] hunt_game_masters = false`.
-5. **Pendiente:** dar y sacar niveles desde la consola. Nadie podrá dar un nivel igual o mayor que el suyo ni cambiar el propio. Hasta entonces se asignan [por SQL](traslados.md#configuración-del-mundo).
-6. **Se registran `/gm` y los traslados de personal**, incluidos los rechazos.
-7. **Pendiente:** registrar todos los comandos de personal, incluidos los rechazados, y cada cambio de nivel. También falta aplicar la revocación en el momento, aunque el personaje esté jugando.
+4. **El nivel está siempre activo.** El traslado de personal exige el permiso `player.move` del nivel vigente. El cliente dibuja la marca de GM y administradores al entrar y al aparecer ante otros. Véase la [evidencia del cliente](evidencia/marca-de-gm.md).
+5. **Con `/hide` el GM o administrador desaparece de la vista ajena y los monstruos dejan de elegirlo,** incluso si les pega. Él sigue viendo a los demás y puede atacar y lanzar habilidades. `/unhide` lo vuelve visible. Si se corta la conexión sigue escondido durante su permanencia en el mundo. En una entrada nueva empieza visible. Su invocado sigue visible y su nombre permanece en el grupo.
+6. **Un GM visible recibe golpes de jugadores y, con la regla del perfil incluida, de monstruos.** Se puede recuperar la regla del 1.02i con `hunt_game_masters = false` en la sección `[monsters]` del perfil o del archivo de ajustes del mundo. La clave debe resolverse al iniciar y se toma del mundo, el perfil o la generación, en ese orden de prioridad. En ese caso un golpe a distancia del GM visible aún puede provocar al monstruo. Se registran los traslados de personal, `/hide` y `/unhide`, incluidos los rechazos. Escribir el antiguo `/gm` también queda registrado y devuelve un aviso sobre el nivel vigente.
+7. **Pendiente:** dar y sacar niveles desde la consola, con la regla de jerarquía. Nadie podrá dar un nivel igual o mayor que el suyo ni cambiar el propio. Hasta entonces se asignan [por SQL](traslados.md#configuración-del-mundo). También falta registrar todos los comandos de personal, incluidos los rechazados, y cada cambio de nivel. El nivel usado para la marca y el trato ante los monstruos se vuelve a leer al entrar o reconectar.
 
 En la base, `characters.staff_role`. Solo las filas `administrator` de `account_roles` se usan para la [admisión VIP](entrada-y-vip.md). Crear ítems o editar personajes queda solo para el administrador: son los que pueden arruinar la economía.
 
@@ -45,7 +47,10 @@ En la base, `characters.staff_role`. Solo las filas `administrator` de `account_
 - El mismo personaje conserva su nivel al entrar en otro subservidor.
 - Al volver al mundo se lee el nivel actual del personaje.
 - Una cuenta con la excepción de administrador puede entrar al mundo VIP antes de elegir personaje.
-- Pendientes de la segunda entrega: un GM visible recibe golpes según las reglas del mundo y un GM escondido desaparece de la vista de los demás.
+- Un GM puede hacer un traslado autorizado desde que entra. El nivel de otro personaje de su cuenta no le presta permisos.
+- El GM y el administrador reciben la marca propia y la que ven los demás. El moderador y el jugador entran sin marca.
+- Al esconderse desaparece de cada vista y al volver reaparece. El escondido ve a quien acaba de llegar, pero el recién llegado no lo ve a él. Si se rechaza `/hide`, se avisa al jugador y se escribe el rechazo.
+- El monstruo golpea al GM visible cuando el perfil lo permite. El GM escondido no es elegido, deja de ser el blanco y no provoca un cambio de blanco al golpear a distancia.
 - Pendiente de la gestión de niveles: un GM no puede nombrar a otro GM ni bajar a un administrador.
 
 ## Qué falta decidir
