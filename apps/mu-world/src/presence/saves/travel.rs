@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use super::exit::Unshown;
 use super::{Checkpoint, Played, PresenceSession, database_deadline, direction_byte};
 use crate::presence::{Link, Playing, Presence, WorldPresence};
-use crate::world_thread::OnlineTarget;
+use crate::world_thread::{OnlineTarget, RelocationOutcome};
 
 pub(crate) struct TravelDestination {
     pub(crate) target: OnlineTarget,
@@ -25,6 +25,8 @@ pub(crate) enum TravelError {
     Funds,
     #[error("The character can no longer travel")]
     NotPlaying,
+    #[error("The character is unavailable for travel.")]
+    TargetUnavailable,
     #[error("The trip could not be confirmed")]
     Unavailable,
     #[error("The player.move permission is required.")]
@@ -221,7 +223,7 @@ impl TravelSession {
         let character = Arc::make_mut(&mut played.character);
         character.zen = remaining;
         let shown = (cost != 0).then_some(displayed_zen);
-        let published = self.presence.0.publish_travel(destination, shown).await;
+        let published = self.presence.0.publish_travel(destination, shown).await == RelocationOutcome::Moved;
         Ok((!published).then_some(Unshown::Paid(position)))
     }
 
@@ -318,18 +320,22 @@ impl WorldPresence {
         }
         let moved = self.publish_travel(destination, None).await;
         drop(locked_role);
-        if moved { Ok(()) } else { Err(TravelError::NotPlaying) }
+        match moved {
+            RelocationOutcome::Moved => Ok(()),
+            RelocationOutcome::Hidden => Err(TravelError::TargetUnavailable),
+            RelocationOutcome::Unavailable => Err(TravelError::NotPlaying),
+        }
     }
 
-    async fn publish_travel(&self, mut destination: TravelDestination, zen: Option<u32>) -> bool {
+    async fn publish_travel(&self, mut destination: TravelDestination, zen: Option<u32>) -> RelocationOutcome {
         let deadline = tokio::time::Instant::now() + self.limits.database_timeout;
         destination.target.finish_before(deadline.into_std());
         let relocation = self
             .world
-            .relocate(destination.target, destination.map, destination.cell, zen);
-        matches!(
-            tokio::time::timeout_at(deadline, self.simulation_lost.run_until_cancelled(relocation)).await,
-            Ok(Some(Ok(true)))
-        )
+            .relocate_with_status(destination.target, destination.map, destination.cell, zen);
+        match tokio::time::timeout_at(deadline, self.simulation_lost.run_until_cancelled(relocation)).await {
+            Ok(Some(Ok(outcome))) => outcome,
+            _ => RelocationOutcome::Unavailable,
+        }
     }
 }

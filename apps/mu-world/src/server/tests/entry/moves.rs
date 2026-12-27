@@ -654,3 +654,35 @@ async fn expect_noria_shop(client: &mut Wire) {
         ]
     );
 }
+
+#[sqlx::test]
+async fn a_hidden_staff_move_target_is_absent_at_lookup_and_commit(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, mut target, _) = enter_staff_pair(&pool, address).await?;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Second'")
+        .execute(&pool)
+        .await?;
+    let (paused, resume) = simulation.handle.pause_next_relocation();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+
+    command(&mut target, b"Second\0\0\0\0", "/hide").await?;
+    expect_notice(&mut target, "You are hidden.").await?;
+    receive_code(&mut staff, 0x14).await;
+    resume.send(()).map_err(|()| "relocation stopped while paused")?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+
+    assert!(
+        timeout(std::time::Duration::from_millis(200), receive_code(&mut target, 0x1c))
+            .await
+            .is_err()
+    );
+    return_to_selection(&mut target).await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}

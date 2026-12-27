@@ -48,6 +48,13 @@ struct BoundConnection {
     attachment: Arc<Mutex<()>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelocationOutcome {
+    Moved,
+    Unavailable,
+    Hidden,
+}
+
 pub enum RelocationRequest {
     Lookup {
         actor: ConnectionIdentity,
@@ -59,7 +66,7 @@ pub enum RelocationRequest {
         map: MapNumber,
         cell: Cell,
         zen: Option<u32>,
-        reply: oneshot::Sender<bool>,
+        reply: oneshot::Sender<RelocationOutcome>,
     },
 }
 
@@ -106,6 +113,18 @@ impl WorldHandle {
         cell: Cell,
         zen: Option<u32>,
     ) -> Result<bool, WorldGone> {
+        self.relocate_with_status(target, map, cell, zen)
+            .await
+            .map(|result| result == RelocationOutcome::Moved)
+    }
+
+    pub(crate) async fn relocate_with_status(
+        &self,
+        target: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+    ) -> Result<RelocationOutcome, WorldGone> {
         #[cfg(test)]
         {
             let gate = self.test_hooks.relocation_gate.lock().unwrap().take();
@@ -151,7 +170,7 @@ impl Simulation {
                 reply,
             } => {
                 if !reply.is_closed() {
-                    let _ = reply.send(self.relocate(target, map, cell, zen).is_some());
+                    let _ = reply.send(self.commit_relocation(target, map, cell, zen));
                 }
             }
         }
@@ -174,7 +193,7 @@ impl Simulation {
                 })?
             }
         };
-        if self.trades.participants(player).is_some() {
+        if self.hidden_from(actor.player, player) || self.trades.participants(player).is_some() {
             return None;
         }
         let target = client.online_connection()?;
@@ -187,6 +206,26 @@ impl Simulation {
             deadline: None,
             _reserved: Arc::clone(&target.relocation).try_lock_owned().ok()?,
         })
+    }
+
+    fn commit_relocation(
+        &mut self,
+        target: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+    ) -> RelocationOutcome {
+        if self.hidden_from(target.actor.identity.player, target.target.identity.player) {
+            return RelocationOutcome::Hidden;
+        }
+        match self.relocate(target, map, cell, zen) {
+            Some(()) => RelocationOutcome::Moved,
+            None => RelocationOutcome::Unavailable,
+        }
+    }
+
+    fn hidden_from(&self, actor: PlayerId, target: PlayerId) -> bool {
+        actor != target && self.world.is_hidden(target)
     }
 
     fn bound_connection(&self, bound: &BoundConnection) -> Option<&Connection> {

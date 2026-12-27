@@ -69,7 +69,7 @@ pub use ground::{
 pub(crate) use loot::MonsterLoot;
 use movement::{Movement, MovementSlots};
 pub use party::PartyAction;
-pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
+pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationOutcome, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
 pub use snapshot::SaveSnapshot;
