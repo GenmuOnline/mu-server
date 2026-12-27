@@ -18,7 +18,7 @@ drop_delay_milliseconds = 800 # Minimum time from death until the pile can appea
 [loot.monsters] # The draws of the 1.02i; the item lists arrive with the equipment that can be worn.
 common_threshold = 70 # Over the ItemRate of the species, before the common chance rate.
 excellent_one_in = 60
-excellent_mask_below = [100, 32, 32, 0, 0, 0] # F81. Stop at the first failed attempt.
+excellent_mask_below = [100, 32, 32, 0, 0, 0] # F81. Nonincreasing thresholds; stop at the first failed attempt.
 zen_threshold = 10 # A roll of the MoneyRate below this leaves the ordinary pile.
 zen_extra = 7.0 # Added to the ordinary pile after its percent.
 extra_zen = { one_in = 400, remainder = 1, offset_from = -2, offset_count = 3 } # Four piles around the death.

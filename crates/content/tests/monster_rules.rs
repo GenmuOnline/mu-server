@@ -60,6 +60,7 @@ fn a_world_accepts_replacement_odds_for_the_excellent_mask() -> io::Result<()> {
         "[100, 50, 25, 0, 0, 0, 0]",
         "[99, 50, 25, 0, 0, 0]",
         "[100, 101, 0, 0, 0, 0]",
+        "[100, 0, 50, 0, 0, 0]",
     ] {
         let error = rejection(&format!("[loot.monsters]\nexcellent_mask_below = {invalid}\n"))?;
         assert!(

@@ -33,11 +33,6 @@ pub struct MonsterDropNumbers {
     pub additional: [AdditionalTier; 3],
 }
 
-impl MonsterDropNumbers {
-    /// The six successive thresholds read from the reference 1.02i table.
-    pub const REPACK_EXCELLENT_MASK: [u8; 6] = [100, 32, 32, 0, 0, 0];
-}
-
 /// The faces of a hundred an option roll must stay below.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct OptionOdds {
@@ -75,8 +70,8 @@ pub enum MonsterDropRulesError {
     /// Face one never comes out of a one-sided roll.
     #[error("the Excellent route needs a roll of at least two sides")]
     ExcellentNeverDrops,
-    /// The first mask attempt must be certain, and the rest must be possible.
-    #[error("the Excellent mask needs a first threshold of 100 and remaining thresholds between 0 and 100")]
+    /// The first mask attempt must be certain and further attempts cannot become more likely.
+    #[error("the Excellent mask must start at 100 and its thresholds cannot increase")]
     ExcellentMask,
     /// The winning face is not one of the roll.
     #[error("extra Zen remainder {remainder} is not below {one_in}")]
@@ -118,15 +113,20 @@ impl MonsterDropRules {
         if numbers.excellent_one_in == Some(NonZeroU32::MIN) {
             return Err(MonsterDropRulesError::ExcellentNeverDrops);
         }
-        let [first, rest @ ..] = numbers.excellent_mask_below;
-        if u32::from(first) != CERTAINTY || rest.iter().any(|&below| u32::from(below) > CERTAINTY) {
-            return Err(MonsterDropRulesError::ExcellentMask);
-        }
+        Self::check_excellent_mask(numbers.excellent_mask_below)?;
         if let Some(extra) = numbers.extra_zen {
             extra.check()?;
         }
         check_options(&numbers)?;
         Ok(Self(numbers))
+    }
+
+    /// Verifies an Excellent mask before a configuration layer can replace it.
+    pub fn check_excellent_mask(thresholds: [u8; 6]) -> Result<(), MonsterDropRulesError> {
+        if u32::from(thresholds[0]) != CERTAINTY || !thresholds.windows(2).all(|pair| pair[0] >= pair[1]) {
+            return Err(MonsterDropRulesError::ExcellentMask);
+        }
+        Ok(())
     }
 
     /// The fixed Zen added to the ordinary pile.
