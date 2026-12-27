@@ -457,10 +457,15 @@ impl WorldHandle {
     pub(crate) fn pause_next_visibility(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (reached, waiting) = oneshot::channel();
         let (resume, released) = std::sync::mpsc::channel();
-        let previous = self.test_hooks.visibility_gate.lock().unwrap().replace(VisibilityGate {
-            reached,
-            resume: released,
-        });
+        let previous = self
+            .test_hooks
+            .visibility_gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(VisibilityGate {
+                reached,
+                resume: released,
+            });
         assert!(previous.is_none());
         (waiting, resume)
     }

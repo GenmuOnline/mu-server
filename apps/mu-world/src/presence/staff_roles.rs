@@ -46,7 +46,10 @@ impl Presence {
     }
 
     #[cfg(all(test, feature = "obfuscation"))]
-    pub(crate) async fn capture_staff_change_for_test(&self, player: game::PlayerId) -> Option<StaffChange> {
+    pub(crate) async fn capture_staff_change_for_test(
+        &self,
+        player: game::PlayerId,
+    ) -> Result<Option<StaffChange>, StorageError> {
         for account in self.0.accounts.live() {
             let Some((token, link, actor)) = connected_character(&account) else {
                 continue;
@@ -54,17 +57,19 @@ impl Presence {
             if actor.player != player {
                 continue;
             }
-            let role = self
+            let Some(role) = self
                 .0
                 .database
                 .lock_active_session_role(account.id, self.0.world_id, self.0.run, token)
-                .await
-                .unwrap()?;
+                .await?
+            else {
+                return Ok(None);
+            };
             let marked = matches!(
                 role.role(),
                 Some(CharacterRole::GameMaster | CharacterRole::Administrator)
             );
-            return Some(StaffChange {
+            return Ok(Some(StaffChange {
                 actor,
                 outbox: link.outbox.clone(),
                 world: self.0.world_id,
@@ -72,13 +77,13 @@ impl Presence {
                 marked,
                 deadline: Instant::now() + self.0.limits.database_timeout,
                 role: StaffRoleGuard::new(role),
-            });
+            }));
         }
-        None
+        Ok(None)
     }
 
     #[cfg(all(test, feature = "obfuscation"))]
-    pub(crate) async fn replace_world_run_for_test(&self) {
+    pub(crate) async fn replace_world_run_for_test(&self) -> Result<bool, StorageError> {
         let announcement = storage::WorldAnnouncement {
             id: self.0.world_id,
             name: "Replacement".to_owned(),
@@ -87,13 +92,8 @@ impl Presence {
             max_players: 2,
             is_listed: true,
         };
-        let replaced = self
-            .0
-            .database
-            .announce_world(&announcement, Duration::ZERO)
-            .await
-            .unwrap();
-        assert!(matches!(replaced, storage::Announcement::Started(run) if run != self.0.run));
+        let replaced = self.0.database.announce_world(&announcement, Duration::ZERO).await?;
+        Ok(matches!(replaced, storage::Announcement::Started(run) if run != self.0.run))
     }
 
     pub(super) fn watch_staff_roles(&self) {

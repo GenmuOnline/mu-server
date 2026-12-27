@@ -788,7 +788,7 @@ async fn a_staff_answer_bound_to_an_old_socket_cannot_mark_a_returned_player(poo
         let mut late = server
             .presence
             .capture_staff_change_for_test(player)
-            .await
+            .await?
             .ok_or("locked role")?;
         late.actor.index = index;
         late.outbox = old_outbox.clone();
@@ -813,7 +813,7 @@ async fn a_staff_answer_follows_the_same_connection_to_its_new_map(pool: PgPool)
     let change = server
         .presence
         .capture_staff_change_for_test(player)
-        .await
+        .await?
         .ok_or("locked role")?;
     let world = &simulation.handle;
     let target = world
@@ -840,7 +840,7 @@ async fn a_replaced_world_cannot_refresh_its_old_characters_staff_role(pool: PgP
         .await
         .ok_or("online knight")?;
     set_knight_role(&pool, None).await?;
-    server.presence.replace_world_run_for_test().await;
+    assert!(server.presence.replace_world_run_for_test().await?);
     assert!(server.presence.refresh_staff_roles_for_test().await);
     assert!(simulation.handle.marked_staff(WAIT).await?.contains(&player));
     assert_no_appearance(&mut observer, "Knight").await?;

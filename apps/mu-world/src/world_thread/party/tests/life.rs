@@ -359,5 +359,5 @@ async fn the_party_roster_updates_when_a_member_hides_and_returns() {
         stage.sim.set_hidden(actor, false),
         crate::world_thread::VisibilityOutcome::Applied
     ));
-    assert_eq!(anna.packets_of(0x42).await, [initial.clone()]);
+    assert_eq!(anna.packets_of(0x42).await, std::slice::from_ref(initial));
 }
