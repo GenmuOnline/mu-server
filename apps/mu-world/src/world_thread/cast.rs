@@ -59,7 +59,7 @@ impl QueuedCast {
     }
 }
 
-/// The world decides whether the skill is cast; a refusal tells the client nothing.
+/// The world checks the cast and shows attempts refused by player combat rules.
 pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, facts: &mut Vec<Fact>) {
     // A summon names no monster, so it is taken before a target is required.
     if let Some(skill) = queued

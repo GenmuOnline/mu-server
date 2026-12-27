@@ -831,7 +831,7 @@ El Zen levantado se suma al saldo con su propia operación. Si el saldo resultan
 
 **Archivos.** `crates/game/src/world/area.rs`, `crates/game/tests/area.rs` y `protocols/custom-1.02.09/game/{area-skill.toml,area-skill-shown.toml,area-skill-hits.toml}`.
 
-**En juego.** La sesión recibe los anuncios y las listas en la misma cola que los ataques. Al aceptar el anuncio, el lanzador recibe los recursos restantes (`27`) y tanto él como los observadores reciben la animación (`1E`). El alcance limita la distancia del lanzador a la celda anunciada. Desde esa celda se mide el radio de daño. La ventana para las listas empieza al resolver el último lanzamiento aceptado de ese jugador. Si usa munición, la ventana se abre una vez confirmado el gasto. La velocidad se mide desde la llegada de la orden. Una lista con hora anterior se descarta sin consumir cupo. Cada entrada válida cuenta incluso si repite el blanco. Cambiar de mapa o morir cierra la ventana. Un teletransporte en el mismo mapa la conserva.
+**En juego.** La sesión recibe los anuncios y las listas en la misma cola que los ataques. Al aceptar el anuncio, el lanzador recibe los recursos restantes (`27`) y tanto él como los observadores reciben la animación (`1E`). El alcance limita la distancia del lanzador a la celda anunciada. Desde esa celda se mide el radio de daño. La ventana para las listas empieza al resolver el último lanzamiento aceptado de ese jugador. Si usa munición, la ventana se abre una vez confirmado el gasto. La velocidad se mide desde la llegada de la orden. Una lista con hora anterior se descarta sin consumir cupo. Cada entrada válida cuenta incluso si repite al mismo monstruo o jugador. El daño y el desgaste de una entrada se aplican antes de calcular la siguiente contra un jugador. Una entrada letal descarta las siguientes contra esa misma vida, sin tirada ni desgaste. Cambiar de mapa o morir cierra la ventana. Un teletransporte en el mismo mapa la conserva.
 
 **Pendiente.** Falta comprobar si la clave del anuncio (`magic_key`) y la tanda de la lista (`batch`) identifican el mismo lanzamiento. [F93](../evidencia/etapa-4.md#habilidades) solo documenta el uso del serial para la velocidad de Triple Shot. Por ahora una lista vieja que llega después de otro anuncio de la misma habilidad puede contar para el nuevo. El cliente arma la lista [P23](../evidencia/etapa-4.md#paquetes) con tres bytes por blanco. Falta confirmar el largo cifrado con una captura. La prueba de sesión cubre listas de cero a cinco blancos. Si el largo es inválido, la sesión [cierra la conexión](../../differences.md) como en los demás mensajes de combate.
 
@@ -1018,6 +1018,8 @@ Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra 
 - [ ] Un cliente con la demora normal de red no acumula faltas en una pelea de cinco minutos contra el servidor de prueba.
 - [ ] Caminar más rápido que el paso del personaje, o declarar un origen distinto de la celda actual una y otra vez, devuelve al personaje a su celda y cuenta una falta. Es el [error 21](../errores-del-1.02i.md).
 - [ ] Una habilidad no puede repetirse antes de su intervalo ni un anuncio de área aceptar más listas o entradas que las del perfil.
+
+**Pendiente de esta tarea.** Un golpe o una habilidad rechazada por las reglas de PvP puede mostrar su animación antes del control de velocidad. Un cliente modificado puede repetir el aviso sin respetar el intervalo. El golpe contra un monstruo fuera de alcance también se muestra antes de ese control.
 
 ### 36. Medir la carga con monstruos
 

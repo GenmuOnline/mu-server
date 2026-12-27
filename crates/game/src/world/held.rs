@@ -226,7 +226,7 @@ impl World {
         }))
     }
 
-    /// The monster is read again, since it may have moved or died while the ammunition was spent.
+    /// The target is read again, since it may have moved or died while the ammunition was spent.
     fn release_on_target(
         &mut self,
         (cast, range): (Cast<'_>, u8),

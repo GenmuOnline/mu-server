@@ -168,7 +168,7 @@ impl Projectile {
 }
 
 impl World {
-    /// Uses a skill on a monster; an accepted cast is paid and shown even if it misses.
+    /// Uses a skill on an opponent; an accepted cast is paid and shown even if it misses.
     pub fn cast(
         &mut self,
         cast: Cast<'_>,
