@@ -1,5 +1,6 @@
 //! Keeps each player's combat values in step with what they wear and the supports on them.
 
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use game::recovery::Amount;
@@ -122,13 +123,44 @@ impl Simulation {
                 continue;
             }
             self.refresh_aid(player);
-            // The end of the effect is told after the values it leaves.
-            let skills = self.skills();
-            Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding, skills).aid_ended(
-                &self.world,
-                player,
-                &ended,
-            );
+            self.tell_aid_ended(player, ended);
+        }
+    }
+
+    // The end of the effect is told after the values it leaves.
+    fn tell_aid_ended(&mut self, player: PlayerId, ended: Vec<SkillKey>) {
+        let Some(client) = self.clients.get_mut(&player) else {
+            return;
+        };
+        let (concealed, ordinary): (BTreeMap<_, _>, Vec<_>) = {
+            let mut concealed = BTreeMap::new();
+            let mut ordinary = Vec::new();
+            for skill in ended {
+                if let Some(cast) = client.concealed_aid.remove(&skill) {
+                    concealed.insert(skill, cast);
+                } else {
+                    ordinary.push(skill);
+                }
+            }
+            (concealed, ordinary)
+        };
+        let mut deliveries = Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        );
+        deliveries.aid_ended(&self.world, player, &ordinary);
+        for (skill, (caster, outbox)) in concealed {
+            if self.sees(caster, player)
+                && self
+                    .clients
+                    .get(&caster)
+                    .and_then(super::Client::connection)
+                    .is_some_and(|active| active.outbox.same_connection(&outbox))
+            {
+                deliveries.aid_ended_to(player, caster, &[skill]);
+            }
         }
     }
 

@@ -39,9 +39,33 @@ impl Simulation {
         // What the receiver gets is told before the skill, and what it cost after.
         match aided.aid {
             Aid::Heal(points) => self.heal_player(receiver, points),
-            Aid::Buffed => self.refresh_aid(receiver),
+            Aid::Buffed => {
+                self.remember_aid_audience(player, receiver, queued);
+                self.refresh_aid(receiver);
+            }
         }
         (facts, Some(aided.paid))
+    }
+
+    fn remember_aid_audience(&mut self, caster: PlayerId, receiver: PlayerId, queued: &QueuedCast) {
+        let Some(skill) = queued.skill.as_ref() else {
+            return;
+        };
+        let concealed = (caster != receiver && self.world.is_hidden(caster))
+            .then(|| {
+                self.clients
+                    .get(&caster)?
+                    .connection()
+                    .map(|active| active.outbox.clone())
+            })
+            .flatten();
+        if let Some(client) = self.clients.get_mut(&receiver) {
+            if let Some(outbox) = concealed {
+                client.concealed_aid.insert(skill.clone(), (caster, outbox));
+            } else {
+                client.concealed_aid.remove(skill);
+            }
+        }
     }
 
     /// The world decides whether the support is cast.

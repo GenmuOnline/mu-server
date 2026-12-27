@@ -882,6 +882,7 @@ struct Client {
     attachment: Attachment,
     equipment: [u8; 17],
     combat: Option<PlayerCombat>,
+    concealed_aid: BTreeMap<game::skills::SkillKey, (PlayerId, Outbox)>,
     death: Option<DeathHandle>,
     fallen: Option<death::Fallen>,
 }
@@ -1984,6 +1985,7 @@ impl Simulation {
                 attachment: Attachment::Online(connection),
                 equipment,
                 combat,
+                concealed_aid: BTreeMap::new(),
                 death,
                 fallen: None,
             },

@@ -191,6 +191,7 @@ fn elf() -> (Simulation, PlayerId) {
         combat: Some(combat),
         death: None,
         fallen: None,
+        concealed_aid: Default::default(),
     };
     sim.clients.insert(player, client);
     (sim, player)
