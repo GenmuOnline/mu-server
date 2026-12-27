@@ -324,7 +324,19 @@ async fn staff_pair(
     pool: &PgPool,
     role: Option<&str>,
 ) -> TestResult<(Server, Simulation, SocketAddr, storage::AccountId, Wire, Wire)> {
-    let (server, simulation, address, account) = start_staff_world(pool).await?;
+    staff_pair_with_period(pool, role, 1).await
+}
+
+async fn staff_pair_with_period(
+    pool: &PgPool,
+    role: Option<&str>,
+    seconds: u32,
+) -> TestResult<(Server, Simulation, SocketAddr, storage::AccountId, Wire, Wire)> {
+    let mut config = example()?;
+    config.world.max_players = 3.try_into()?;
+    config.world.staff_role_check_seconds = seconds.try_into()?;
+    config.commands.movement = None;
+    let (server, simulation, address, account) = start_staff_world_with(pool, config).await?;
     let mut staff = create_nearby(address, "Player", KNIGHT).await?;
     set_knight_role(pool, role).await?;
     select_knight(&mut staff).await?;
@@ -368,7 +380,8 @@ async fn observers_get_the_new_mark_in_both_directions_after_a_return(pool: PgPo
 
 #[sqlx::test]
 async fn a_hidden_character_can_unhide_after_its_role_is_revoked(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, _, _, mut staff, mut observer) = staff_pair(&pool, Some("game_master")).await?;
+    let (server, simulation, _, _, mut staff, mut observer) =
+        staff_pair_with_period(&pool, Some("game_master"), 60).await?;
     command(&mut staff, KNIGHT, "/hide").await?;
     receive_code(&mut observer, 0x14).await;
     set_knight_role(&pool, None).await?;
@@ -404,7 +417,8 @@ async fn a_hidden_character_returns_visible_after_its_role_is_revoked(pool: PgPo
 
 #[sqlx::test]
 async fn a_hide_waiting_for_revocation_is_refused(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, _, _, mut staff, mut observer) = staff_pair(&pool, Some("game_master")).await?;
+    let (server, simulation, _, _, mut staff, mut observer) =
+        staff_pair_with_period(&pool, Some("game_master"), 60).await?;
     let mut revocation = pool.begin().await?;
     let blocker: i32 =
         sqlx::query_scalar("UPDATE characters SET staff_role = NULL WHERE name = 'Knight' RETURNING pg_backend_pid()")
