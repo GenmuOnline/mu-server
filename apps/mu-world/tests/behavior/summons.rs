@@ -15,7 +15,7 @@ use crate::world::{OPEN_CELL, Player, seed};
 
 const WATCHER_CELL: [u8; 2] = [178, 117];
 const SUMMON_GOBLIN: u8 = 30;
-const GOBLIN_ONLY: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, SUMMON_GOBLIN, 6];
+pub(super) const GOBLIN_ONLY: [u8; 8] = [0xc1, 8, 0xf3, 0x11, 1, 0, SUMMON_GOBLIN, 6];
 // One cell west and one south of the elf.
 const BIRTH_CELL: [u8; 2] = [177, 117];
 const OWNER: [u8; 10] = *b"Caster\0\0\0\0";
@@ -54,7 +54,7 @@ async fn scene(pool: &PgPool, label: &str) -> Scene {
 }
 
 /// A skill on oneself names the caster's own object number.
-async fn cast_summon(elf: &mut Player) {
+pub(super) async fn cast_summon(elf: &mut Player) {
     let [high, low] = elf.key;
     let request = Packet::encrypted_short(0x19, &[SUMMON_GOBLIN, high, low]).unwrap();
     elf.client.send(request).await;
@@ -73,7 +73,7 @@ impl Summoned {
     }
 }
 
-fn key_of(appearance: &Packet) -> [u8; 2] {
+pub(super) fn key_of(appearance: &Packet) -> [u8; 2] {
     let bytes = appearance.as_bytes();
     [bytes[5] & !NEWCOMER, bytes[6]]
 }
@@ -104,7 +104,7 @@ async fn summoned(elf: &mut Player) -> Summoned {
 }
 
 /// Waits for a departure that names this object.
-async fn sees_withdrawn(player: &mut Player, key: [u8; 2]) {
+pub(super) async fn sees_withdrawn(player: &mut Player, key: [u8; 2]) {
     loop {
         let packet = next(&mut player.client, 0x14).await;
         if packet.as_bytes()[4..].chunks(2).any(|gone| gone == key) {

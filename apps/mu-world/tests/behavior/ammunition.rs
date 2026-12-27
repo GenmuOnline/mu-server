@@ -232,15 +232,42 @@ async fn an_arrow_cannot_hurt_a_party_member_or_leave_the_quiver(pool: PgPool) {
 
 #[sqlx::test]
 async fn an_arrow_can_kill_a_disconnected_player_during_grace(pool: PgPool) {
-    let (_running, mut archer, watcher) = versus_archer(&pool, true, (6, 1.0)).await;
+    let beside = [OPEN_CELL[0], OPEN_CELL[1] + 1];
+    seed_versus_archer(&pool, beside, (6, 1.0)).await;
+    seed_goblin_owner(&pool).await;
+    let running = start(&pool, "shoot-detached", "", |config| {
+        delay_resources(config.replace("pvp = false", "pvp = true"))
+    })
+    .await;
+    let mut archer = Player::login(&running, "Player", false).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
+    enter_archer(&mut archer).await;
+    watcher
+        .enter_listing("Watcher", beside, &crate::summons::GOBLIN_ONLY)
+        .await;
+    seen_monster(&mut archer, &mut watcher).await;
+    crate::summons::cast_summon(&mut watcher).await;
+    let summon = next(&mut archer.client, 0x1f).await;
     let target = watcher.key;
     drop(watcher);
+    // Detaching removes the goblin while the archer can still hit its owner.
+    crate::summons::sees_withdrawn(&mut archer, crate::summons::key_of(&summon)).await;
 
     attack(&mut archer, target).await;
 
     assert_eq!(next_item(&mut archer).await, [0xc1, 6, 0x2a, ARROW_HAND, 1, 0]);
     let death = next(&mut archer.client, 0x17).await;
     assert_eq!(&death.as_bytes()[3..], &target);
+}
+
+async fn seed_goblin_owner(pool: &PgPool) {
+    for statement in [
+        "UPDATE characters SET class = 'fairy_elf', energy = 200, current_mana = 100 WHERE name = 'Watcher'",
+        "INSERT INTO character_skills (character_id, position, skill_key, level)
+         SELECT id, 0, 'summon_goblin', 0 FROM characters WHERE name = 'Watcher'",
+    ] {
+        sqlx::query(statement).execute(pool).await.unwrap();
+    }
 }
 
 async fn join_party(archer: &mut Player, watcher: &mut Player) {
@@ -398,4 +425,41 @@ async fn ice_arrow(archer: &mut Player, [high, low]: [u8; 2]) {
         .client
         .send(Packet::encrypted_short(0x19, &[ICE_ARROW, high, low]).unwrap())
         .await;
+}
+
+#[sqlx::test]
+async fn a_refused_melee_blow_keeps_the_attackers_balances(pool: PgPool) {
+    let beside = [OPEN_CELL[0], OPEN_CELL[1] + 1];
+    seed_versus_archer(&pool, beside, (5, 110.0)).await;
+    sqlx::query("DELETE FROM items WHERE definition = 'short_bow'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "melee-refused-costs", "", |config| {
+        delay_resources(config.replace("pvp = false", "pvp = true"))
+    })
+    .await;
+    let mut fighter = Player::login(&running, "Player", false).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
+    let before = enter_melee(&mut fighter).await;
+    watcher.enter("Watcher", beside).await;
+    seen_monster(&mut fighter, &mut watcher).await;
+
+    attack(&mut fighter, watcher.key).await;
+    assert_eq!(&next(&mut watcher.client, 0x18).await.as_bytes()[3..5], &fighter.key);
+    fighter.client.expect_silence(Duration::from_millis(150)).await;
+    assert_eq!(stored_arrows(&pool).await, Some(2));
+    drop(fighter);
+    let mut returned = Player::login(&running, "Player", false).await;
+    let after = enter_melee(&mut returned).await;
+    assert_eq!(after, before);
+}
+
+async fn enter_melee(fighter: &mut Player) -> (u16, u16) {
+    fighter.select("Knight").await;
+    let entered = fighter.client.receive().await;
+    let entered = EnterWorld::read(&entered).unwrap().expect("the fighter entered");
+    fighter.client.receive().await;
+    fighter.client.expect_empty_skill_list().await;
+    (entered.mana, entered.bp)
 }
