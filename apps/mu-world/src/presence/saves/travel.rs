@@ -322,7 +322,7 @@ impl WorldPresence {
         drop(locked_role);
         match moved {
             RelocationOutcome::Moved => Ok(()),
-            RelocationOutcome::Hidden => Err(TravelError::TargetUnavailable),
+            RelocationOutcome::TargetUnavailable => Err(TravelError::TargetUnavailable),
             RelocationOutcome::Unavailable => Err(TravelError::NotPlaying),
         }
     }

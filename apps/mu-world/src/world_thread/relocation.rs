@@ -52,7 +52,7 @@ struct BoundConnection {
 pub enum RelocationOutcome {
     Moved,
     Unavailable,
-    Hidden,
+    TargetUnavailable,
 }
 
 pub enum RelocationRequest {
@@ -215,8 +215,10 @@ impl Simulation {
         cell: Cell,
         zen: Option<u32>,
     ) -> RelocationOutcome {
-        if self.hidden_from(target.actor.identity.player, target.target.identity.player) {
-            return RelocationOutcome::Hidden;
+        let actor = target.actor.identity.player;
+        let subject = target.target.identity.player;
+        if actor != subject && (self.hidden_from(actor, subject) || self.bound_connection(&target.target).is_none()) {
+            return RelocationOutcome::TargetUnavailable;
         }
         match self.relocate(target, map, cell, zen) {
             Some(()) => RelocationOutcome::Moved,
