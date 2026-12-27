@@ -398,13 +398,15 @@ Los [mensajes de 74 y 75 monstruos](../../../crates/protocol/tests/npcs_appear_w
 **Interfaz.** `World::attack(order, attacker, judges, facts) -> Result<AttackOutcome, AttackRefusal>`. `Hit` es `Missed` o `Damaged { amount, critical, excellent }`. `AttackRefusal` distingue fuera de alcance, fuera de la vista, blanco muerto, atacante muerto, zona segura y demasiado pronto. `Fact::Attacked` lleva la acción a los observadores con el `ActionShown` que ya existe, y el resultado al atacante.
 
 - [x] Los bytes del golpe y de su resultado salen de la captura. El fallo viaja como daño 0 con su marca.
-- [x] Contra el Bull Fighter (esquive 6) con puntería 42, el dado bruto 2 falla y el 3 acierta. Los restos son 4 y 6, porque primero se duplica el dado (F21 y F22). Con puntería menor que el esquive, el dado 2 acierta con el 20 % del daño y el 3 falla.
-- [x] El daño nunca baja del mínimo de la evidencia. Crítico y Excelente usan el daño máximo. Solo Excelente suma un 20 % a ese máximo.
+- [x] Contra el Bull Fighter (esquive 6) con puntería 42, el dado bruto 2 falla y el 3 acierta. Los restos son 4 y 6, porque primero se duplica el dado (F21 y F22). Con los porcentajes distribuidos y puntería menor que el esquive, el dado 2 acierta con el 20 % del daño y el 3 falla.
+- [x] El daño nunca baja del mínimo de la evidencia. Crítico y Excelente usan el daño máximo. Con los porcentajes distribuidos, el golpe Excelente de un jugador suma un 20 % a ese máximo.
 - [x] Se rechazan sin daño un blanco a dos celdas con alcance 1, un blanco fuera de la vista, un monstruo muerto y un golpe desde o hacia zona segura. Hasta la tarea 29, un jugador no puede dañar a otro jugador.
 
 **Decisión del dueño sobre la cadencia.** Seguir el enfoque de OpenMU. Cada personaje conserva hasta dos golpes disponibles. Se mide el tiempo de llegada a la sesión y se conserva el saldo al reingresar durante la gracia. Con `observe`, el mundo registra los excesos y procesa el golpe. Con `limit`, descarta el golpe sin crédito sin mostrarlo ni dejarlo en espera. El perfil inicial usa `observe`. Las sanciones corresponden a la tarea 35.
 
 **Alcance.** Se usa la distancia en línea recta del cliente, de 1,8 celdas en general, 2,2 con lanza y 6 con arco o ballesta. Es una decisión de implementación. El servidor original carecía de este control. Falta identificar la condición del alcance 7 y medir el ritmo del puño antes de recomendar el modo estricto.
+
+**Tabla `[combat]`.** La generación distribuida declara `lucky_hit_percent = 3` y `lucky_damage_percent = 20` según F21, y `excellent_extra_percent = 20` según F25. Se aceptan porcentajes enteros entre 0 y 100 y se pueden reemplazar por separado en el perfil o en los ajustes del mundo. Las tres claves deben quedar definidas al combinar las capas. Al arrancar, el mundo carga las tres para los golpes de jugadores. Los monstruos y las invocaciones usan solo los dos porcentajes del golpe afortunado. La proporción de daño afortunado se aplica después de restar la defensa.
 
 ### 9. Matar al monstruo y hacerlo reaparecer
 

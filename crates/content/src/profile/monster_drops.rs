@@ -8,7 +8,7 @@ use game::loot::{
 use serde::Deserialize;
 use toml::Spanned;
 
-use super::{Table, missing};
+use super::{RuleLocation, Table, missing};
 use crate::{ContentError, Source, line_at};
 
 #[derive(Deserialize)]
@@ -16,6 +16,7 @@ use crate::{ContentError, Source, line_at};
 pub(super) struct MonsterDropLayer {
     common_threshold: Option<Spanned<u32>>,
     excellent_one_in: Option<Spanned<NonZeroU32>>,
+    excellent_mask_below: Option<Spanned<Vec<u8>>>,
     zen_threshold: Option<Spanned<u32>>,
     zen_extra: Option<Spanned<f64>>,
     common_options: Option<Table<OptionLayer>>,
@@ -119,6 +120,7 @@ const EXCELLENT: [&str; 2] = [
     "loot.monsters.excellent_options.luck_below",
 ];
 const ONE_IN: &str = "loot.monsters.extra_zen.one_in";
+const EXCELLENT_MASK: &str = "loot.monsters.excellent_mask_below";
 const REMAINDER: &str = "loot.monsters.extra_zen.remainder";
 const OFFSET_FROM: &str = "loot.monsters.extra_zen.offset_from";
 const OFFSET_COUNT: &str = "loot.monsters.extra_zen.offset_count";
@@ -152,9 +154,10 @@ impl ExtraDraft {
 /// Each number uses the last layer that declares it, and the tier list is replaced whole.
 #[derive(Default)]
 pub(super) struct MonsterDropDraft {
-    declared: bool,
+    location: Option<RuleLocation>,
     common_threshold: Slot<u32>,
     excellent_one_in: Slot<NonZeroU32>,
+    excellent_mask_below: Slot<[u8; 6]>,
     zen_threshold: Slot<u32>,
     zen_extra: Slot<ExactDecimal>,
     common_options: OptionDraft,
@@ -169,8 +172,8 @@ impl MonsterDropDraft {
         source: &Source,
         layer: Spanned<Table<MonsterDropLayer>>,
     ) -> Result<(), ContentError> {
+        self.location = Some(RuleLocation::of(source, &layer));
         let Table(layer) = layer.into_inner();
-        self.declared = true;
         if let Some(extra) = layer.zen_extra {
             let amount = ExactDecimal::canonical(*extra.get_ref())
                 .ok_or_else(|| source.wrong(&extra, "loot.monsters.zen_extra must be finite and not negative"))?;
@@ -180,6 +183,14 @@ impl MonsterDropDraft {
         if let Some(tiers) = layer.additional {
             let tiers = three_tiers(source, tiers)?;
             self.additional = Some(Setting::new(source, tiers, "loot.monsters.additional"));
+        }
+        if let Some(mask) = layer.excellent_mask_below {
+            let thresholds = <[u8; 6]>::try_from(mask.get_ref().as_slice())
+                .map_err(|_| source.wrong(&mask, format!("{EXCELLENT_MASK} needs six thresholds")))?;
+            MonsterDropRules::check_excellent_mask(thresholds)
+                .map_err(|error| source.wrong(&mask, format!("{EXCELLENT_MASK}: {error}")))?;
+            let thresholds = Spanned::new(mask.span(), thresholds);
+            self.excellent_mask_below = Some(Setting::new(source, thresholds, EXCELLENT_MASK));
         }
         let field = "loot.monsters.common_threshold";
         keep(&mut self.common_threshold, source, layer.common_threshold, field);
@@ -197,7 +208,7 @@ impl MonsterDropDraft {
 
     /// `None` when no layer declares the table.
     pub(super) fn resolve(self, profile: &Source) -> Result<Option<MonsterDropRules>, ContentError> {
-        if !self.declared {
+        if self.location.is_none() {
             return Ok(None);
         }
         let numbers = self.numbers(profile)?;
@@ -211,6 +222,11 @@ impl MonsterDropDraft {
         Ok(MonsterDropNumbers {
             common_threshold: required(&self.common_threshold, profile, "loot.monsters.common_threshold")?,
             excellent_one_in: self.excellent_one_in.as_ref().map(|setting| setting.value),
+            excellent_mask_below: self
+                .excellent_mask_below
+                .as_ref()
+                .map(|setting| setting.value)
+                .ok_or_else(|| RuleLocation::missing(self.location.as_ref(), profile, EXCELLENT_MASK))?,
             zen_threshold: required(&self.zen_threshold, profile, "loot.monsters.zen_threshold")?,
             zen_extra: required(&self.zen_extra, profile, "loot.monsters.zen_extra")?,
             extra_zen: extra_zen.transpose()?,
@@ -225,6 +241,7 @@ impl MonsterDropDraft {
         let reason = error.to_string();
         match error {
             MonsterDropRulesError::ExcellentNeverDrops => Some(self.excellent_one_in.as_ref()?.error(&reason)),
+            MonsterDropRulesError::ExcellentMask => Some(self.excellent_mask_below.as_ref()?.error(&reason)),
             MonsterDropRulesError::ExtraRemainder { .. } => {
                 let extra = self.extra_zen.as_ref()?;
                 let against = extra.one_in.as_ref()?.origin();
@@ -294,6 +311,7 @@ extra_zen = { one_in = 400, remainder = 1, offset_from = -2, offset_count = 3 }
 common_options = { skill_below = 6, luck_below = 4 }
 excellent_options = { skill_below = 100, luck_below = 1 }
 additional = [{ below = 4, grade = 3 }, { below = 8, grade = 2 }, { below = 12, grade = 1 }]
+excellent_mask_below = [100, 32, 32, 0, 0, 0]
 ";
 
     #[derive(Deserialize)]

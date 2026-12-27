@@ -312,10 +312,10 @@ impl Field {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([
-            (MAP, rules(cells)),
-            (OTHER_MAP, rules(Box::new([0; 65_536]))),
-        ]));
+        let mut world = World::new(
+            BTreeMap::from([(MAP, rules(cells)), (OTHER_MAP, rules(Box::new([0; 65_536])))]),
+            hit_rules::REPACK,
+        );
         let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max);
         assert_eq!(omitted, Ok(Vec::new()));
         let arrival = Arrival {
@@ -1528,3 +1528,5 @@ fn a_held_announcement_is_dropped_when_a_step_leaves_its_cell_out_of_range() {
 
     assert_dropped(&mut field, TRIPLE_SHOT, index, AttackRefusal::OutOfRange);
 }
+
+mod hit_rules;

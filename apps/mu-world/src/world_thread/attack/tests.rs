@@ -157,7 +157,7 @@ fn world_with_resistances(at: Cell, resistances: [u8; 4]) -> World {
         life: None,
         respawn: None,
     };
-    let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+    let mut world = World::new(BTreeMap::from([(MAP, rules)]), crate::test_monsters::HIT_RULES);
     assert_eq!(
         world.set_monsters(&[kind], &[spawn], &mut Scripted::new([])),
         Ok(Vec::new())

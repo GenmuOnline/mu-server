@@ -1,5 +1,6 @@
 mod attack_reach;
 mod attack_speed;
+mod combat;
 mod death;
 mod loot;
 mod monster_drops;
@@ -13,7 +14,7 @@ use std::fmt;
 use std::io;
 use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use game::items::ItemCatalog;
@@ -30,6 +31,8 @@ use attack_reach::AttackReachDraft;
 pub(super) use attack_reach::AttackReachLayer;
 use attack_speed::AttackSpeedDraft;
 pub(super) use attack_speed::AttackSpeedLayer;
+use combat::CombatDraft;
+pub(super) use combat::CombatLayer;
 use death::DeathDraft;
 pub(super) use death::DeathLayer;
 use loot::LootDraft;
@@ -61,6 +64,8 @@ pub struct GameRules {
     pub monsters: MonsterRules,
     /// When dead monsters return and which attackers still count.
     pub monster_lifecycle: LifecycleRules,
+    /// How lucky hits and Excellent damage are resolved.
+    pub combat: game::HitRules,
     /// Attack pace control; absent when no layer declares it.
     pub attack_speed: Option<game::AttackSpeedRules>,
     /// How far each kind of weapon reaches; absent when no layer declares it.
@@ -131,6 +136,7 @@ struct Profile {
     death: Option<Table<DeathLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
     monsters: Option<Table<MonsterLayer>>,
+    combat: Option<Spanned<Table<CombatLayer>>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
@@ -234,6 +240,7 @@ pub(super) struct GameRuleLayers {
     death: DeathDraft,
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
+    combat: CombatDraft,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
@@ -328,10 +335,19 @@ impl GameRuleLayers {
         self.apply_skills(profile.skills);
         self.apply_party(source, profile.party)?;
         self.apply_versus(source, profile.versus)?;
+        self.apply_combat(source, profile.combat)?;
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
         self.apply_death(source, profile.death)
+    }
+
+    pub(super) fn apply_combat(
+        &mut self,
+        source: &Source,
+        layer: Option<Spanned<Table<CombatLayer>>>,
+    ) -> Result<(), ContentError> {
+        layer.map_or(Ok(()), |layer| self.combat.apply(source, layer))
     }
 
     pub(super) fn apply_progression(
@@ -476,7 +492,7 @@ impl GameRuleLayers {
 
     pub(super) fn resolve(
         self,
-        profile: &Source,
+        (generation, profile): (&Source, &Source),
         catalog: &ItemCatalog,
         classes: &[ClassData],
     ) -> Result<GameRules, ContentError> {
@@ -493,6 +509,7 @@ impl GameRuleLayers {
             loot,
             monsters,
             monster_lifecycle,
+            combat: self.combat.resolve(generation)?,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
             area_skills: self.area_skills.resolve(profile)?,
@@ -555,4 +572,26 @@ fn missing(profile: &Source, field: &'static str) -> ContentError {
         profile: profile.path.clone(),
         field,
     })
+}
+
+/// The source location of the last layer to declare a rule table.
+struct RuleLocation {
+    path: PathBuf,
+    line: usize,
+}
+
+impl RuleLocation {
+    fn of<T>(source: &Source, value: &Spanned<T>) -> Self {
+        Self {
+            path: source.path.clone(),
+            line: crate::line_at(source.text.as_bytes(), value.span().start),
+        }
+    }
+
+    fn missing(location: Option<&Self>, fallback: &Source, key: &str) -> ContentError {
+        let (path, line) = location.map_or((fallback.path.as_path(), 1), |location| {
+            (location.path.as_path(), location.line)
+        });
+        ContentError::new(path, line, format!("missing rule {key}"))
+    }
 }

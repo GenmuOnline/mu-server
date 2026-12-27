@@ -109,7 +109,7 @@ impl Stage {
     /// A world with one Bull Fighter per birthplace and count.
     fn world(self, births: &[(Cell, u16)]) -> World {
         let maps = BTreeMap::from([(MAP, open_map(self.view_cells))]);
-        let mut world = World::with_visibility(maps, self.visibility);
+        let mut world = World::with_visibility(maps, self.visibility, hit_rules::REPACK);
         assert!(world.set_npcs(self.npcs));
         let spawns: Vec<_> = births
             .iter()
@@ -996,3 +996,5 @@ fn a_returned_monster_stands_at_its_new_origin_without_the_old_route() {
     // It decides again at the next decision pulse.
     run(&mut world, Scripted::default().rest(), 5050, 5500);
 }
+
+mod hit_rules;

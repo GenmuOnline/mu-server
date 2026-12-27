@@ -175,7 +175,14 @@ fn one_monster() -> Result<World, String> {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]));
+    let mut world = World::new(
+        BTreeMap::from([(MapNumber(0), rules)]),
+        game::HitRules {
+            lucky_hit_percent: 0,
+            lucky_damage_percent: 0,
+            excellent_extra_percent: 0,
+        },
+    );
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),

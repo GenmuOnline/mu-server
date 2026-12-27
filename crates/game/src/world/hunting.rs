@@ -184,7 +184,7 @@ impl World {
         let monster = self.monsters.get(monster).filter(|monster| !monster.life.is_dead())?;
         let map = self.maps.get(&monster.map)?;
         map.players.get(player).filter(|player| !player.fallen)?;
-        let hit = resolve_monster_hit(&monster.hunt.kind, victim, dice)?;
+        let hit = resolve_monster_hit(&monster.hunt.kind, victim, self.hits, dice)?;
         facts.push(Fact::PlayerDamaged { to: player, hit });
         Some(hit)
     }

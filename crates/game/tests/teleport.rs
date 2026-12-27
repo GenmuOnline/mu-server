@@ -31,7 +31,7 @@ fn world(attributes: &[(Cell, u8)]) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]))
+    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
 }
 
 fn enter(world: &mut World, name: &str, at: Cell) -> PlayerId {
@@ -373,3 +373,5 @@ fn a_teleport_drops_the_walk_in_progress() {
     };
     assert!(facts.contains(&arrived), "{facts:?}");
 }
+
+mod hit_rules;

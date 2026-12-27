@@ -7,11 +7,10 @@ use super::versus::{Combatants, PlayerCombatTarget, Target, player_blow};
 use super::viewport::Subject;
 use super::wandering;
 use super::{Map, MapNumber, MonsterId, MonsterTarget, PlayerId, Strike, World};
-use crate::combat::resolve_player_hit;
+use crate::combat::{resolve_hit, resolve_player_hit};
 use crate::engagement::Quarry;
 use crate::{
     AttackOutcome, Attacker, Cell, DamageError, Defender, Dice, Direction, Fact, Hit, Pace, ShareMode, Terrain,
-    resolve_hit,
 };
 
 use crate::PlayerDefense;
@@ -129,7 +128,7 @@ impl World {
         };
         let aim = self.admit_swing((order, target), attacker, judges.pace, facts)?;
         self.point_summon(order.player, order.target);
-        let mut outcome = resolve_hit(attacker, aim.defender, judges.dice)?;
+        let mut outcome = resolve_hit(attacker, aim.defender, self.hits, judges.dice)?;
         outcome.pace = aim.pace;
         let blow = Blow {
             player: order.player,
@@ -165,7 +164,7 @@ impl World {
         let Target::Player(target) = order.target else {
             return Err(AttackRefusal::TargetDead);
         };
-        attacker.check_damage()?;
+        attacker.check_damage(self.hits)?;
         let aim = self.check_opponent(
             (order.player, attacker.level),
             target,
@@ -197,7 +196,7 @@ impl World {
             return Err(AttackRefusal::TargetDead);
         };
         self.point_summon(order.player, order.target);
-        let mut outcome = resolve_player_hit(attacker, (defense, self.buffs(target.player)), dice)?;
+        let mut outcome = resolve_player_hit(attacker, (defense, self.buffs(target.player)), self.hits, dice)?;
         outcome.pace = pace;
         player_blow(
             (order.player, attacker.damage.minimum()),
@@ -283,7 +282,7 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<Aim, AttackRefusal> {
         let (at, aim) = self.aim_at(target)?;
-        attacker.check_damage()?;
+        attacker.check_damage(self.hits)?;
         let (number, map) = self.map_of_player(order.player)?;
         let reached = map.check_aim(number == at, order.player, aim, attacker.reach);
         if let Err(refusal) = reached {
