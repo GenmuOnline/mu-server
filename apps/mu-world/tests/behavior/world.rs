@@ -629,6 +629,20 @@ async fn warn_level_keeps_staff_chat_and_move_audits(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_three_argument_staff_move_typo_is_audited(pool: PgPool) {
+    let log = staff_command_log(&pool, "", &[b"Knight\0\0\0\0/move Alice lorencia 1\0"]).await;
+    assert_eq!(log.matches("staff move command").count(), 2, "{log}");
+    assert!(log.contains("Use /move"), "{log}");
+}
+
+#[sqlx::test]
+async fn a_five_argument_move_typo_without_staff_level_is_not_audited(pool: PgPool) {
+    let ordinary = &[&b"Knight\0\0\0\0/move Alice lorencia 1 2 extra\0"[..]];
+    let log = staff_command_log_with_ordinary_input(&pool, "", &[], ordinary).await;
+    assert_eq!(log.matches("staff move command").count(), 1, "{log}");
+}
+
+#[sqlx::test]
 async fn the_audit_target_can_be_turned_off(pool: PgPool) {
     let log = staff_command_log(&pool, "targets = { audit = 'off' }\n", &[]).await;
     assert!(!log.contains("staff chat command"), "{log}");

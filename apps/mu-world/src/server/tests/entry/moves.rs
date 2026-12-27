@@ -457,7 +457,7 @@ async fn staff_relocation_finishes_before_a_waiting_role_revocation(pool: PgPool
     Ok(())
 }
 
-async fn wait_for_revocation_lock(pool: &PgPool, waiter: i32) -> TestResult<()> {
+pub(super) async fn wait_for_revocation_lock(pool: &PgPool, waiter: i32) -> TestResult<()> {
     timeout(WAIT, async {
         while !sqlx::query_scalar::<_, bool>("SELECT cardinality(pg_blocking_pids($1)) > 0")
             .bind(waiter)
@@ -778,6 +778,30 @@ async fn a_staff_move_to_a_target_that_closes_during_send_answers_as_if_it_had_h
     outbox.close();
     resume.send(())?;
     expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+#[sqlx::test]
+async fn a_staff_move_to_a_target_whose_outbox_fills_answers_as_if_it_had_hidden(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, target, _) = enter_staff_pair(&pool, address).await?;
+    let (_, _, outbox) = server
+        .presence
+        .trade_connection_for_test("Second")
+        .await
+        .ok_or("online target")?;
+    let (paused, resume) = simulation.handle.pause_next_relocation_send();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+    let mut batch = outbox.batch();
+    batch.push(Packet::long(0x71, &vec![0; 65_530])?)?;
+    resume.send(())?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    assert!(outbox.is_closed());
+    drop(batch);
     assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
     drop((staff, target));
     server.stop(WAIT).await;

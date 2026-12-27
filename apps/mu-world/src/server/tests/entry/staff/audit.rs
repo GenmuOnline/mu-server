@@ -15,7 +15,7 @@ use crate::world_thread::{ConnectionIdentity, WorldHandle};
 #[derive(Clone, Default)]
 struct Capture(Arc<Mutex<Vec<(String, String)>>>, Option<Arc<Mutex<std::fs::File>>>);
 
-struct AuditFile(std::path::PathBuf);
+struct AuditFile(std::path::PathBuf, Arc<Mutex<std::fs::File>>);
 
 impl AuditFile {
     fn new() -> TestResult<(Self, Capture)> {
@@ -27,10 +27,12 @@ impl AuditFile {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let file = std::fs::File::create_new(&path)?;
-        Ok((Self(path), Capture(Arc::default(), Some(Arc::new(Mutex::new(file))))))
+        let file = Arc::new(Mutex::new(file));
+        Ok((Self(path, Arc::clone(&file)), Capture(Arc::default(), Some(file))))
     }
 
     fn records(&self) -> TestResult<Vec<(String, String)>> {
+        let _writer = self.1.lock().map_err(|_| "audit file lock poisoned")?;
         let text = std::fs::read_to_string(&self.0)?;
         Ok(text.lines().map(serde_json::from_str).collect::<Result<_, _>>()?)
     }
