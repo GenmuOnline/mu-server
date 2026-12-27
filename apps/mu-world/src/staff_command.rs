@@ -51,19 +51,11 @@ impl<'a> StaffCommand<'a> {
             }
         };
         let deadline = presence.staff_role_deadline();
-        let release = match role.map(|role| presence.hold_staff_role(role, deadline)) {
-            Some(None) => {
-                audit.outcome = "Could not change your visibility.";
-                return audit.outcome;
-            }
-            Some(Some(release)) => Some(release),
-            None => None,
-        };
         let success = if hidden { "You are hidden." } else { "You are visible." };
         let applied = world
             .set_hidden(actor, hidden, deadline, move |outcome| {
                 audit.finish(outcome, success);
-                drop(release);
+                drop(role);
             })
             .await;
         if applied {
@@ -120,7 +112,6 @@ impl Audit {
             VisibilityOutcome::Applied => success,
             VisibilityOutcome::AppliedWithoutAnswer => "applied, the answer was lost",
             VisibilityOutcome::Unavailable => "Could not change your visibility.",
-            VisibilityOutcome::Cancelled => "cancelled",
         };
     }
 }

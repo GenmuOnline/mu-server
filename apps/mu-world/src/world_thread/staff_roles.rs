@@ -2,16 +2,17 @@ use std::collections::BTreeSet;
 
 use game::PlayerId;
 use runtime::Outbox;
-use storage::{AccountId, WorldId};
+use storage::{AccountId, LockedSessionRole, WorldId};
 use tokio::sync::oneshot;
 use tracing::info;
 
-use super::{ConnectionIdentity, Simulation, ToWorld, WorldGone, WorldHandle};
+use super::{ConnectionIdentity, Simulation, ToWorld, WorldChange, WorldGone, WorldHandle};
 
 pub enum StaffRequest {
     Marked(oneshot::Sender<BTreeSet<PlayerId>>),
     Apply {
-        staff: StaffChange,
+        staff: WorldChange<StaffChange>,
+        deadline: std::time::Instant,
         reply: oneshot::Sender<()>,
     },
 }
@@ -23,7 +24,7 @@ pub struct StaffChange {
     pub(crate) account: AccountId,
     pub(crate) marked: bool,
     pub(crate) deadline: tokio::time::Instant,
-    pub(crate) release: oneshot::Sender<()>,
+    pub(crate) role: LockedSessionRole,
 }
 
 impl WorldHandle {
@@ -36,11 +37,13 @@ impl WorldHandle {
     pub(crate) async fn apply_staff_role(&self, staff: StaffChange) -> Result<(), WorldGone> {
         let (reply, result) = oneshot::channel();
         let deadline = staff.deadline;
-        self.send(ToWorld::StaffRoles(StaffRequest::Apply { staff, reply }))?;
-        tokio::time::timeout_at(deadline, result)
-            .await
-            .map_err(|_| WorldGone)?
-            .map_err(|_| WorldGone)
+        let (waiting, staff) = WorldChange::prepare(staff);
+        self.send(ToWorld::StaffRoles(StaffRequest::Apply {
+            staff,
+            deadline: deadline.into_std(),
+            reply,
+        }))?;
+        waiting.wait(deadline, result).await.map_err(|_| WorldGone)
     }
 }
 
@@ -58,8 +61,10 @@ impl Simulation {
                     .collect();
                 let _ = reply.send(marked);
             }
-            StaffRequest::Apply { staff, reply } => {
-                if !reply.is_closed() && std::time::Instant::now() < staff.deadline.into_std() {
+            StaffRequest::Apply { staff, deadline, reply } => {
+                if !reply.is_closed()
+                    && let Some(staff) = staff.claim(deadline)
+                {
                     self.apply_staff_change(staff);
                     let _ = reply.send(());
                 }
@@ -74,7 +79,7 @@ impl Simulation {
             world,
             account,
             marked,
-            release,
+            role,
             ..
         } = staff;
         if !self
@@ -90,6 +95,6 @@ impl Simulation {
         if revealed && let Some(client) = self.clients.get(&actor.player) {
             info!(target: "audit", world = world.number(), ?account, character = %client.name, "staff role revoked; character revealed");
         }
-        drop(release);
+        drop(role);
     }
 }

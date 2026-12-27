@@ -1,8 +1,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use storage::{AccountId, CharacterRole, LockedSessionRole, SessionToken, StorageError};
-use tokio::sync::oneshot;
+use storage::{AccountId, CharacterRole, SessionToken, StorageError};
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
@@ -41,15 +40,6 @@ async fn watch(world: Weak<WorldPresence>, shutdown: CancellationToken, every: D
 }
 
 impl WorldPresence {
-    pub(super) fn hold_staff_role(&self, role: LockedSessionRole, deadline: Instant) -> Option<oneshot::Sender<()>> {
-        let (release, held) = oneshot::channel();
-        self.jobs.spawn(async move {
-            let _ = tokio::time::timeout_at(deadline, held).await;
-            drop(role);
-        })?;
-        Some(release)
-    }
-
     async fn refresh_staff_roles(&self) -> Result<(), StorageError> {
         if *self.world.subscribe_player_count().borrow() == 0 {
             return Ok(());
@@ -100,9 +90,6 @@ impl WorldPresence {
             Some(CharacterRole::GameMaster | CharacterRole::Administrator)
         );
         let deadline = Instant::now() + self.limits.database_timeout;
-        let Some(release) = self.hold_staff_role(role, deadline) else {
-            return Ok(());
-        };
         let staff = StaffChange {
             actor,
             outbox: link.outbox.clone(),
@@ -110,7 +97,7 @@ impl WorldPresence {
             world: self.world_id,
             marked,
             deadline,
-            release,
+            role,
         };
         let _ = self.world.apply_staff_role(staff).await;
         Ok(())

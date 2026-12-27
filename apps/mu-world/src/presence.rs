@@ -1170,14 +1170,6 @@ impl PresenceSession {
         tokio::time::Instant::now() + self.presence.0.limits.database_timeout
     }
 
-    pub(crate) fn hold_staff_role(
-        &self,
-        role: storage::LockedSessionRole,
-        deadline: tokio::time::Instant,
-    ) -> Option<tokio::sync::oneshot::Sender<()>> {
-        self.presence.0.hold_staff_role(role, deadline)
-    }
-
     /// Whether the selected character has a game master or administrator role.
     pub(crate) async fn is_game_master(&self) -> bool {
         game_master(self.staff_role().await)

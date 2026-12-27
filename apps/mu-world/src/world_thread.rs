@@ -102,37 +102,58 @@ pub enum VisibilityOutcome {
     Applied,
     AppliedWithoutAnswer,
     Unavailable,
-    Cancelled,
 }
 
 type VisibilityCallback = Box<dyn FnOnce(VisibilityOutcome) + Send>;
 
-// The deadline and the simulation use the same callback so a late answer cannot audit twice.
-#[derive(Clone)]
-pub struct VisibilityCompletion(Arc<std::sync::Mutex<Option<VisibilityCallback>>>);
+// The waiter and the world can each take the action, which also owns its database guard.
+pub struct WorldChange<T>(std::sync::Weak<std::sync::Mutex<Option<T>>>);
 
-impl VisibilityCompletion {
-    fn new(callback: impl FnOnce(VisibilityOutcome) + Send + 'static) -> Self {
-        Self(Arc::new(std::sync::Mutex::new(Some(Box::new(callback)))))
+struct WaitingChange<T>(Arc<std::sync::Mutex<Option<T>>>);
+
+impl<T> WorldChange<T> {
+    fn prepare(action: T) -> (WaitingChange<T>, Self) {
+        let pending = Arc::new(std::sync::Mutex::new(Some(action)));
+        let queued = Self(Arc::downgrade(&pending));
+        (WaitingChange(pending), queued)
     }
 
-    fn finish(&self, outcome: VisibilityOutcome) {
-        let callback = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-        if let Some(callback) = callback {
-            callback(outcome);
+    fn claim(self, deadline: Instant) -> Option<T> {
+        let pending = self.0.upgrade()?;
+        let mut action = pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if Instant::now() >= deadline {
+            return None;
+        }
+        action.take()
+    }
+}
+
+impl<T> WaitingChange<T> {
+    fn cancel(&self) -> Option<T> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
+
+    async fn wait<R>(self, deadline: tokio::time::Instant, mut result: oneshot::Receiver<R>) -> Result<R, Option<T>> {
+        match tokio::time::timeout_at(deadline, &mut result).await {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(_)) => Err(self.cancel()),
+            Err(_) => match self.cancel() {
+                Some(action) => Err(Some(action)),
+                None => result.await.map_err(|_| None),
+            },
         }
     }
 }
 
 pub struct VisibilityAnswer {
     applied: bool,
-    complete: Option<VisibilityCompletion>,
+    complete: Option<VisibilityCallback>,
 }
 
 impl VisibilityAnswer {
     fn answered(mut self) -> bool {
         if let Some(complete) = self.complete.take() {
-            complete.finish(if self.applied {
+            complete(if self.applied {
                 VisibilityOutcome::Applied
             } else {
                 VisibilityOutcome::Unavailable
@@ -145,7 +166,7 @@ impl VisibilityAnswer {
 impl Drop for VisibilityAnswer {
     fn drop(&mut self) {
         if let Some(complete) = self.complete.take() {
-            complete.finish(if self.applied {
+            complete(if self.applied {
                 VisibilityOutcome::AppliedWithoutAnswer
             } else {
                 VisibilityOutcome::Unavailable
@@ -184,7 +205,7 @@ pub enum ToWorld {
         hidden: bool,
         deadline: Instant,
         reply: oneshot::Sender<VisibilityAnswer>,
-        complete: VisibilityCompletion,
+        complete: WorldChange<VisibilityCallback>,
     },
     ValidateArrival {
         map: MapNumber,
@@ -522,22 +543,25 @@ impl WorldHandle {
         deadline: tokio::time::Instant,
         callback: impl FnOnce(VisibilityOutcome) + Send + 'static,
     ) -> bool {
-        let complete = VisibilityCompletion::new(callback);
+        let callback: VisibilityCallback = Box::new(callback);
+        let (waiting, complete) = WorldChange::prepare(callback);
         let (reply, result) = oneshot::channel();
-        let request = ToWorld::SetHidden {
+        let _ = self.send(ToWorld::SetHidden {
             actor,
             hidden,
             deadline: deadline.into_std(),
             reply,
-            complete: complete.clone(),
-        };
-        if self.send(request).is_ok()
-            && let Ok(Ok(answer)) = tokio::time::timeout_at(deadline, result).await
-        {
-            return answer.answered();
+            complete,
+        });
+        match waiting.wait(deadline, result).await {
+            Ok(answer) => answer.answered(),
+            Err(callback) => {
+                if let Some(callback) = callback {
+                    callback(VisibilityOutcome::Unavailable);
+                }
+                false
+            }
         }
-        complete.finish(VisibilityOutcome::Unavailable);
-        false
     }
 
     pub(crate) async fn publish_vault(&self, actor: ConnectionIdentity, publication: VaultPublication) -> bool {
@@ -1422,14 +1446,9 @@ impl Simulation {
         (actor, hidden): (ConnectionIdentity, bool),
         deadline: Instant,
         reply: oneshot::Sender<VisibilityAnswer>,
-        complete: VisibilityCompletion,
+        complete: WorldChange<VisibilityCallback>,
     ) {
-        if Instant::now() >= deadline {
-            complete.finish(VisibilityOutcome::Unavailable);
-            return;
-        }
         if reply.is_closed() {
-            complete.finish(VisibilityOutcome::Cancelled);
             return;
         }
         #[cfg(test)]
@@ -1437,6 +1456,9 @@ impl Simulation {
             let _ = gate.reached.send(());
             let _ = gate.resume.recv_timeout(Duration::from_secs(10));
         }
+        let Some(complete) = complete.claim(deadline) else {
+            return;
+        };
         let applied = self.set_hidden(actor, hidden);
         let _ = reply.send(VisibilityAnswer {
             applied,
@@ -2333,14 +2355,14 @@ mod vault_opening_tests {
 
 #[cfg(test)]
 mod visibility_answer_tests {
-    use super::{VisibilityAnswer, VisibilityCompletion, VisibilityOutcome, oneshot};
+    use super::{VisibilityAnswer, VisibilityOutcome, oneshot};
 
     #[test]
     fn dropping_an_applied_visibility_answer_preserves_its_audit_outcome() {
         let (send, mut recorded) = oneshot::channel();
         let answer = VisibilityAnswer {
             applied: true,
-            complete: Some(VisibilityCompletion::new(move |outcome| {
+            complete: Some(Box::new(move |outcome| {
                 let _ = send.send(outcome);
             })),
         };
