@@ -630,6 +630,7 @@ async fn a_hide_that_expires_after_the_world_checks_cannot_hide_later(pool: PgPo
     expect_notice(&mut staff, "Could not change your visibility.").await?;
     timeout(WAIT, set_knight_role(&pool, None)).await??;
     release.send(())?;
+    simulation.handle.marked_staff(WAIT).await?;
     assert!(
         timeout(Duration::from_millis(250), receive_code(&mut observer, 0x14))
             .await
@@ -669,6 +670,7 @@ async fn a_stalled_visibility_request_expires_and_releases_the_role_lock(pool: P
     expect_notice(&mut staff, "Could not change your visibility.").await?;
     timeout(WAIT, set_knight_role(&pool, Some("game_master"))).await??;
     release.send(())?;
+    simulation.handle.marked_staff(WAIT).await?;
     assert!(
         timeout(Duration::from_millis(250), receive_code(&mut observer, 0x14))
             .await

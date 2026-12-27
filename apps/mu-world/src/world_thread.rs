@@ -147,6 +147,12 @@ impl<T> WaitingChange<T> {
     }
 }
 
+impl<T> Drop for WaitingChange<T> {
+    fn drop(&mut self) {
+        drop(self.cancel());
+    }
+}
+
 pub struct VisibilityAnswer {
     outcome: VisibilityOutcome,
     complete: Option<VisibilityCallback>,
