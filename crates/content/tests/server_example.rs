@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use content::{ContentError, Generation, load_for_world};
-use game::{Arrival, Cell, Dice, Direction, MapNumber, Path as Walk, World};
+use game::{Arrival, Cell, Dice, Direction, HitRules, MapNumber, Path as Walk, World};
 
 struct NoRolls;
 
@@ -47,19 +47,47 @@ fn switching_the_example_to_public_access_requires_zero_priority() {
 }
 
 #[test]
-fn the_server_example_applies_the_monster_experience_override() -> Result<(), ContentError> {
+fn the_server_example_applies_the_reward_and_combat_overrides() -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let world = load_for_world(
-        &root.join("generations/season-1"),
-        "repack-1.02i",
-        Some(&root.join("config/content.example.toml")),
-        None,
-    )
-    .map(|server| server.generation)?;
+    let folder = root.join("generations/season-1");
+    let input = std::fs::read_to_string(root.join("config/content.example.toml"))?;
+    let mut enabled = input.clone();
+    for key in [
+        "[combat]",
+        "lucky_hit_percent =",
+        "lucky_damage_percent =",
+        "excellent_extra_percent =",
+        "[loot.monsters]",
+        "excellent_mask_below =",
+    ] {
+        enabled = enabled.replace(&format!("# {key}"), key);
+    }
+    let settings = support::TestDirectory::new()?;
+    let path = settings.path().join("world.toml");
+    std::fs::write(&path, &input)?;
+    let original = load_for_world(&folder, "repack-1.02i", Some(&path), None)?.generation;
+    std::fs::write(&path, enabled)?;
+    let world = load_for_world(&folder, "repack-1.02i", Some(&path), None)?.generation;
+    let rules = world.game_rules();
     assert_eq!(
-        world.game_rules().rewards.monster_experience_multiplier.get().to_bits(),
+        rules.rewards.monster_experience_multiplier.get().to_bits(),
         5.0_f64.to_bits()
     );
+    assert_eq!(
+        rules.combat,
+        HitRules {
+            lucky_hit_percent: 17,
+            lucky_damage_percent: 35,
+            excellent_extra_percent: 40,
+        }
+    );
+    std::fs::write(
+        &path,
+        "[loot.monsters]\nexcellent_mask_below = [100, 50, 25, 0, 0, 0]\n",
+    )?;
+    let explicit = load_for_world(&folder, "repack-1.02i", Some(&path), None)?.generation;
+    assert_eq!(rules.loot.for_monsters(), explicit.game_rules().loot.for_monsters());
+    assert_ne!(rules.loot.for_monsters(), original.game_rules().loot.for_monsters());
     Ok(())
 }
 
