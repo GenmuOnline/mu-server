@@ -869,9 +869,6 @@ impl TradeLease {
             )
             .is_ok()
     }
-    pub(crate) fn is_sealed(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire) == 1
-    }
     pub(crate) fn seal(&self) -> bool {
         self.0
             .compare_exchange(
@@ -889,7 +886,6 @@ pub struct TradeReservation {
     pub(crate) id: game::trade::TradeId,
     pub(crate) players: [game::PlayerId; 2],
     pub(crate) links: [TradeLink; 2],
-    pub(crate) connections: [(u16, Outbox); 2],
     pub(crate) restore: [Option<(Packet, u32)>; 2],
     pub(crate) lease: Arc<TradeLease>,
     gates: [Arc<crate::character_inventory::TradeGate>; 2],
@@ -1017,7 +1013,6 @@ impl crate::world_thread::TradePeers {
             id: self.id,
             players: self.players,
             links: self.links,
-            connections: [(a.player_index, a.outbox.clone()), (b.player_index, b.outbox.clone())],
             restore: [None, None],
             lease: Arc::new(TradeLease::default()),
             gates: [low_gate, high_gate],

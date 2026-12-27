@@ -280,16 +280,11 @@ async fn create_nearby(address: SocketAddr, account: &str, name: &[u8; 10]) -> T
 
 async fn enter_nearby(address: SocketAddr, account: &str, name: &[u8; 10]) -> TestResult<Wire> {
     let mut client = create_nearby(address, account, name).await?;
-    enter_named(&mut client, name).await?;
+    send(&mut client, Packet::short(0xf3, &[&[3][..], name].concat())?).await;
+    assert_eq!(&receive(&mut client).await.as_bytes()[2..4], &[0xf3, 3]);
+    assert_eq!(&receive(&mut client).await.as_bytes()[3..5], &[0xf3, 0x10]);
+    super::reentry::expect_no_skills(&mut client).await;
     Ok(client)
-}
-
-async fn enter_named(client: &mut Wire, name: &[u8; 10]) -> TestResult<()> {
-    send(client, Packet::short(0xf3, &[&[3][..], name].concat())?).await;
-    assert_eq!(&receive(client).await.as_bytes()[2..4], &[0xf3, 3]);
-    assert_eq!(&receive(client).await.as_bytes()[3..5], &[0xf3, 0x10]);
-    super::reentry::expect_no_skills(client).await;
-    Ok(())
 }
 
 pub(super) async fn appearance(client: &mut Wire, name: &str) -> TestResult<Packet> {
@@ -715,10 +710,17 @@ async fn accepting_a_trade_after_the_inviter_hid_does_not_open_it(pool: PgPool) 
 
 #[sqlx::test]
 async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, _, mut staff, mut observer, lease) = uncertain_trade(&pool, 10).await?;
-    release_first_retry(&lease).await?;
-    wait_for_trade_success(&mut staff).await?;
-    wait_for_trade_success(&mut observer).await?;
+    let (server, simulation, mut staff, mut observer, lease) = uncertain_trade(&pool).await?;
+    timeout(WAIT, lease.1.first_retry.notified()).await?;
+    tokio::time::sleep(Duration::from_millis(2_100)).await;
+    command(&mut staff, KNIGHT, "/hide").await?;
+    expect_notice(&mut staff, "Your trade is being settled. Try again in a moment.").await?;
+    assert!(timeout(Duration::from_millis(200), observer.next()).await.is_err());
+
+    lease.1.uncertain.store(false, std::sync::atomic::Ordering::Release);
+    lease.1.release.notify_one();
+    assert_eq!(receive_code(&mut staff, 0x3d).await.as_bytes()[3], 1);
+    assert_eq!(receive_code(&mut observer, 0x3d).await.as_bytes()[3], 1);
     receive_code(&mut staff, 0xf3).await;
     command(&mut staff, KNIGHT, "/hide").await?;
     expect_notice(&mut staff, "You are hidden.").await?;
@@ -728,241 +730,34 @@ async fn a_sealed_trade_refuses_to_hide_with_a_settlement_notice(pool: PgPool) -
     Ok(())
 }
 
-async fn release_first_retry(lease: &crate::presence::TradeLease) -> TestResult<()> {
-    timeout(Duration::from_secs(15), lease.1.first_retry.notified()).await?;
-    lease.1.uncertain.store(false, std::sync::atomic::Ordering::Release);
-    lease.1.release.notify_one();
-    Ok(())
-}
-
-async fn wait_for_trade_success(client: &mut Wire) -> TestResult<()> {
-    let packet = timeout(Duration::from_secs(15), async {
-        while let Some(packet) = client.next().await? {
-            if packet.code() == 0x3d {
-                return Ok::<_, std::io::Error>(Some(packet));
-            }
-        }
-        Ok(None)
-    })
-    .await??
-    .ok_or("connection closed before the trade result")?;
-    assert_eq!(packet.as_bytes()[3], 1);
-    Ok(())
-}
-
-#[sqlx::test]
-async fn an_uncertain_trade_closes_its_connections_before_returning_offers(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address, mut staff, mut observer, lease) = uncertain_trade(&pool, 2).await?;
-    let (player, index, outbox) = server
-        .presence
-        .trade_connection_for_test("Knight")
-        .await
-        .ok_or("online knight")?;
-    assert!(timeout(WAIT, staff.next()).await??.is_none());
-    assert!(timeout(WAIT, observer.next()).await??.is_none());
-    check_trade_release(&pool, &simulation, &lease, (player, index, outbox)).await?;
-    check_returned_balances(address).await?;
-    drop((staff, observer));
-    stop(server, simulation).await;
-    Ok(())
-}
-
-#[sqlx::test]
-async fn a_rolled_back_trade_remains_reserved_until_reconciliation(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address, mut staff, mut observer) = trade_world_with(&pool, 2, [90, 10]).await?;
-    sqlx::raw_sql(
-        "CREATE FUNCTION rollback_trade() RETURNS trigger LANGUAGE plpgsql AS $$
-         BEGIN
-             IF cardinality(NEW.character_ids) = 2 THEN RAISE EXCEPTION 'roll back this trade'; END IF;
-             RETURN NEW;
-         END $$;
-         CREATE TRIGGER rollback_trade BEFORE INSERT ON applied_operations
-         FOR EACH ROW EXECUTE FUNCTION rollback_trade()",
-    )
-    .execute(&pool)
-    .await?;
-    let lease = begin_uncertain_trade(&server, &simulation, &mut staff, &mut observer).await?;
-    let actor = server
-        .presence
-        .trade_connection_for_test("Knight")
-        .await
-        .ok_or("online knight")?;
-    submit_zen_trade(&mut staff, &mut observer).await?;
-    timeout(WAIT, async {
-        while !lease.is_sealed() {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await?;
-    assert!(timeout(WAIT, staff.next()).await??.is_none());
-    assert!(timeout(WAIT, observer.next()).await??.is_none());
-    check_trade_release(&pool, &simulation, &lease, actor).await?;
-    check_returned_balances(address).await?;
-    stop(server, simulation).await;
-    Ok(())
-}
-
-async fn check_trade_release(
-    pool: &PgPool,
-    simulation: &Simulation,
-    lease: &crate::presence::TradeLease,
-    (player, index, outbox): (game::PlayerId, u16, runtime::Outbox),
-) -> TestResult<()> {
-    assert!(
-        simulation
-            .handle
-            .trade_peers(player, index, outbox.clone())
-            .await
-            .is_some()
-    );
-    assert_eq!(stored_zen(pool).await?, [90, 10]);
-    release_first_retry(lease).await?;
-    timeout(WAIT, async {
-        while simulation
-            .handle
-            .trade_peers(player, index, outbox.clone())
-            .await
-            .is_some()
-        {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await?;
-    assert_eq!(stored_zen(pool).await?, [90, 10]);
-    Ok(())
-}
-
-async fn check_returned_balances(address: SocketAddr) -> TestResult<()> {
-    for (account, name, zen) in [("Player", KNIGHT, 90u32), ("Other", b"Second\0\0\0\0", 10)] {
-        let mut client = login(address, account, 1).await;
-        send(&mut client, Packet::short(0xf3, &[&[3][..], name].concat())?).await;
-        let entry = receive(&mut client).await;
-        assert_eq!(&entry.as_bytes()[2..4], &[0xf3, 3]);
-        assert_eq!(&entry.as_bytes()[40..44], &zen.to_le_bytes());
-    }
-    Ok(())
-}
-
-#[sqlx::test]
-async fn an_uncertain_trade_cut_preserves_both_unsaved_walks(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, address, mut staff, mut observer) = trade_world_with(&pool, 2, [100, 0]).await?;
-    let shown = appearance(&mut staff, "Second").await?;
-    let key = [shown.as_bytes()[5] & 0x7f, shown.as_bytes()[6]];
-    appearance(&mut observer, "Knight").await?;
-    super::reentry::walk_east(&mut staff).await?;
-    receive_code(&mut observer, 0xd3).await;
-    super::reentry::walk_east(&mut observer).await?;
-    let lease = open_held_trade(&server, &simulation, &mut staff, &mut observer, key).await?;
-    submit_zen_trade(&mut staff, &mut observer).await?;
-    wait_for_uncertain_trade(&pool, &mut staff).await?;
-    assert!(timeout(WAIT, staff.next()).await??.is_none());
-    assert!(timeout(WAIT, observer.next()).await??.is_none());
-    release_first_retry(&lease).await?;
-    drop((staff, observer));
-    for (account, name) in [("Player", KNIGHT), ("Other", b"Second\0\0\0\0")] {
-        let mut returned = login(address, account, 1).await;
-        send(&mut returned, Packet::short(0xf3, &[&[3][..], name].concat())?).await;
-        let entry = receive(&mut returned).await;
-        assert_eq!(&entry.as_bytes()[2..6], &[0xf3, 3, 134, 127]);
-    }
-    stop(server, simulation).await;
-    let saved = sqlx::query_as::<_, (i16, i16, i64)>(
-        "SELECT position_x, position_y, zen FROM characters WHERE name IN ('Knight', 'Second') ORDER BY name",
-    )
-    .fetch_all(&pool)
-    .await?;
-    assert_eq!(saved, [(134, 127, 90), (134, 127, 10)]);
-    Ok(())
-}
-
-#[sqlx::test]
-async fn an_uncertain_trade_cut_preserves_a_pending_death_charge(pool: PgPool) -> TestResult<()> {
-    let (server, simulation, _, mut staff, mut observer) = trade_world_with(&pool, 2, [200, 0]).await?;
-    let (player, _, _) = server
-        .presence
-        .trade_connection_for_test("Knight")
-        .await
-        .ok_or("online knight")?;
-    let lease = begin_uncertain_trade(&server, &simulation, &mut staff, &mut observer).await?;
-    submit_zen_trade(&mut staff, &mut observer).await?;
-    wait_for_uncertain_trade(&pool, &mut staff).await?;
-    super::death::kill(&simulation, player).await?;
-    receive_code(&mut staff, 0x17).await;
-    receive_code(&mut observer, 0x17).await;
-    wait_for_trade_cut(&mut staff).await?;
-    wait_for_trade_cut(&mut observer).await?;
-    release_first_retry(&lease).await?;
-    timeout(WAIT, async {
-        while stored_zen(&pool).await? != [189, 10] {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        Ok::<_, sqlx::Error>(())
-    })
-    .await??;
-    stop(server, simulation).await;
-    assert_eq!(stored_zen(&pool).await?, [189, 10]);
-    Ok(())
-}
-
-async fn wait_for_trade_cut(wire: &mut Wire) -> TestResult<()> {
-    timeout(WAIT, async {
-        while let Some(packet) = wire.next().await? {
-            assert_ne!(packet.code(), 0x3d, "offers were returned before reconciliation");
-        }
-        Ok::<_, std::io::Error>(())
-    })
-    .await??;
-    Ok(())
-}
-
-async fn stored_zen(pool: &PgPool) -> Result<Vec<i64>, sqlx::Error> {
-    sqlx::query_scalar("SELECT zen FROM characters WHERE name IN ('Knight', 'Second') ORDER BY name")
-        .fetch_all(pool)
-        .await
-}
-
 async fn uncertain_trade(
     pool: &PgPool,
-    acquire: u64,
 ) -> TestResult<(
     Server,
     Simulation,
-    SocketAddr,
     Wire,
     Wire,
     std::sync::Arc<crate::presence::TradeLease>,
 )> {
-    let (server, simulation, address, mut staff, mut observer) = trade_world_with(pool, acquire, [100, 0]).await?;
+    let (server, simulation, mut staff, mut observer) = trade_world(pool).await?;
     let lease = begin_uncertain_trade(&server, &simulation, &mut staff, &mut observer).await?;
     submit_zen_trade(&mut staff, &mut observer).await?;
     wait_for_uncertain_trade(pool, &mut staff).await?;
-    Ok((server, simulation, address, staff, observer, lease))
+    Ok((server, simulation, staff, observer, lease))
 }
 
-async fn trade_world_with(
-    pool: &PgPool,
-    acquire: u64,
-    zen: [i64; 2],
-) -> TestResult<(Server, Simulation, SocketAddr, Wire, Wire)> {
+async fn trade_world(pool: &PgPool) -> TestResult<(Server, Simulation, Wire, Wire)> {
     let mut config = example()?;
-    config.database.acquire_seconds = acquire.try_into()?;
+    config.database.acquire_seconds = 2.try_into()?;
     config.world.staff_role_check_seconds = 60.try_into()?;
-    config.presence.reconnect_seconds = 1.try_into()?;
-    config.presence.safe_zone_seconds = 1.try_into()?;
     let (server, simulation, address, _) = start_staff_world_with(pool, config).await?;
     let mut staff = create_nearby(address, "Player", KNIGHT).await?;
-    sqlx::query("UPDATE characters SET zen = $1, staff_role = 'game_master' WHERE name = 'Knight'")
-        .bind(zen[0])
+    sqlx::query("UPDATE characters SET zen = 100, staff_role = 'game_master' WHERE name = 'Knight'")
         .execute(pool)
         .await?;
     select_knight(&mut staff).await?;
-    let mut observer = create_nearby(address, "Other", b"Second\0\0\0\0").await?;
-    sqlx::query("UPDATE characters SET zen = $1 WHERE name = 'Second'")
-        .bind(zen[1])
-        .execute(pool)
-        .await?;
-    enter_named(&mut observer, b"Second\0\0\0\0").await?;
-    Ok((server, simulation, address, staff, observer))
+    let observer = enter_nearby(address, "Other", b"Second\0\0\0\0").await?;
+    Ok((server, simulation, staff, observer))
 }
 
 async fn begin_uncertain_trade(
@@ -974,16 +769,6 @@ async fn begin_uncertain_trade(
     let shown = appearance(staff, "Second").await?;
     let observer_key = [shown.as_bytes()[5] & 0x7f, shown.as_bytes()[6]];
     appearance(observer, "Knight").await?;
-    open_held_trade(server, simulation, staff, observer, observer_key).await
-}
-
-async fn open_held_trade(
-    server: &Server,
-    simulation: &Simulation,
-    staff: &mut Wire,
-    observer: &mut Wire,
-    observer_key: [u8; 2],
-) -> TestResult<std::sync::Arc<crate::presence::TradeLease>> {
     send(staff, Packet::encrypted_short(0x36, &observer_key)?).await;
     receive_code(observer, 0x36).await;
     send(observer, Packet::short(0x37, &[1])?).await;

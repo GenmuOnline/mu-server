@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use storage::{CharacterPosition, PaidTravel, SessionToken, StorageError, TravelRecovery};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
+use tracing::warn;
 
 use super::{Checkpoint, Sample};
 use crate::presence::death::{Settlement, Untrusted};
@@ -109,13 +110,8 @@ impl Presence {
         if !self.settle_trip(played, token, checkpoint).await? {
             return Ok(None);
         }
+        self.wait_for_trade_exit(played).await;
         if !played.progress.stale.is_completed() {
-            // A sealed trade owns the inventory until the durable result is installed.
-            self.0
-                .jobs
-                .shutdown
-                .run_until_cancelled(played.inventory.trade.wait_for_release())
-                .await;
             self.flush_wear_locked(played, token, checkpoint).await?;
         }
         let writes = match self.settle_deaths(played, token).await {
@@ -128,6 +124,20 @@ impl Presence {
             return Ok(None);
         }
         Ok(checkpoint.exit.frozen)
+    }
+
+    async fn wait_for_trade_exit(&self, played: &Played) {
+        let trade = &played.inventory.trade;
+        let wait = self.0.limits.database_timeout;
+        while trade.is_reserved() && !played.progress.stale.is_completed() {
+            let release = timeout(wait, trade.wait_for_release());
+            let Some(Err(_)) = self.0.jobs.shutdown.run_until_cancelled(release).await else {
+                return;
+            };
+            if trade.is_reserved() && !played.progress.stale.is_completed() {
+                warn!(character = %played.character.name, "still waiting for trade settlement before saving the exit");
+            }
+        }
     }
 
     /// `false` leaves the trip, and the deaths behind it, to the token that replaced this one.

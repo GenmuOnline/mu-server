@@ -887,7 +887,7 @@ async fn prepare_account(pool: &PgPool) -> TestResult {
     Ok(())
 }
 
-pub(super) async fn kill(simulation: &Simulation, player: game::PlayerId) -> TestResult {
+async fn kill(simulation: &Simulation, player: game::PlayerId) -> TestResult {
     let (outcome, hit) = oneshot::channel();
     simulation
         .handle
