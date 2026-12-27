@@ -441,7 +441,7 @@ async fn a_hide_waiting_for_revocation_is_refused(pool: PgPool) -> TestResult<()
     set_knight_role(&pool, Some("game_master")).await?;
     command(&mut staff, KNIGHT, "/hide").await?;
     expect_notice(&mut staff, "You are hidden.").await?;
-    timeout(Duration::from_millis(400), set_knight_role(&pool, Some("game_master"))).await??;
+    timeout(WAIT, set_knight_role(&pool, Some("game_master"))).await??;
 
     drop((staff, observer));
     stop(server, simulation).await;
@@ -473,7 +473,7 @@ async fn a_hidden_trade_peer_is_answered_as_absent(pool: PgPool) -> TestResult<(
 async fn connected_staff_retains_no_mark_after_sql_revokes_its_role(pool: PgPool) -> TestResult<()> {
     let (server, simulation, _, _, staff, mut observer) = staff_pair(&pool, Some("game_master")).await?;
     set_knight_role(&pool, None).await?;
-    timeout(Duration::from_secs(3), async {
+    timeout(WAIT, async {
         receive_code(&mut observer, 0x14).await;
         assert_eq!(&appearance(&mut observer, "Knight").await?.as_bytes()[29..33], &[0; 4]);
         Ok::<_, Box<dyn std::error::Error>>(())
@@ -488,7 +488,7 @@ async fn connected_staff_retains_no_mark_after_sql_revokes_its_role(pool: PgPool
 async fn connected_player_gets_a_mark_after_sql_grants_a_role(pool: PgPool) -> TestResult<()> {
     let (server, simulation, _, _, staff, mut observer) = staff_pair(&pool, None).await?;
     set_knight_role(&pool, Some("administrator")).await?;
-    timeout(Duration::from_secs(3), async {
+    timeout(WAIT, async {
         receive_code(&mut observer, 0x14).await;
         assert_eq!(
             &appearance(&mut observer, "Knight").await?.as_bytes()[29..33],
@@ -509,7 +509,7 @@ async fn connected_hidden_staff_reappears_after_sql_revokes_its_role(pool: PgPoo
     expect_notice(&mut staff, "You are hidden.").await?;
     receive_code(&mut observer, 0x14).await;
     set_knight_role(&pool, None).await?;
-    let shown = timeout(Duration::from_secs(3), appearance(&mut observer, "Knight")).await??;
+    let shown = timeout(WAIT, appearance(&mut observer, "Knight")).await??;
     assert_eq!(&shown.as_bytes()[29..33], &[0; 4]);
     expect_notice(&mut staff, "You are visible: your staff level changed.").await?;
     drop((staff, observer));
@@ -604,7 +604,7 @@ async fn a_monster_can_choose_revealed_staff_after_revocation(pool: PgPool) -> T
     command(&mut staff, KNIGHT, "/hide").await?;
     expect_notice(&mut staff, "You are hidden.").await?;
     set_knight_role(&pool, None).await?;
-    timeout(Duration::from_secs(4), receive_code(&mut staff, ATTACK_RESULT)).await?;
+    timeout(WAIT, receive_code(&mut staff, ATTACK_RESULT)).await?;
     drop(staff);
     stop(server, simulation).await;
     Ok(())
@@ -666,12 +666,8 @@ async fn a_stalled_visibility_request_expires_and_releases_the_role_lock(pool: P
     timeout(WAIT, paused).await??;
 
     command(&mut staff, KNIGHT, "/hide").await?;
-    timeout(
-        Duration::from_secs(2),
-        expect_notice(&mut staff, "Could not change your visibility."),
-    )
-    .await??;
-    timeout(Duration::from_millis(400), set_knight_role(&pool, Some("game_master"))).await??;
+    expect_notice(&mut staff, "Could not change your visibility.").await?;
+    timeout(WAIT, set_knight_role(&pool, Some("game_master"))).await??;
     release.send(())?;
     assert!(
         timeout(Duration::from_millis(250), receive_code(&mut observer, 0x14))

@@ -766,10 +766,14 @@ async fn a_role_check_outage_preserves_hidden_state_and_warns_once_until_recover
         .execute(&pool)
         .await
         .unwrap();
-    observer
-        .client
-        .expect_none_of(&[0x12], Duration::from_millis(2400))
-        .await;
+    tokio::time::timeout(crate::support::WAIT, async {
+        while !crate::login::log_text(&running).contains("cannot refresh character staff roles") {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("a refresh notices the outage");
+    observer.client.expect_none_of(&[0x12], Duration::from_secs(2)).await;
     sqlx::query("UPDATE unavailable_characters SET staff_role = NULL WHERE name = 'Knight'")
         .execute(&pool)
         .await

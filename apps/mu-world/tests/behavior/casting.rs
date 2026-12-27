@@ -399,7 +399,6 @@ async fn a_hidden_offensive_caster_is_not_named_to_the_victim_or_observer(pool: 
         let _ = packet_of(&mut recipient.client, 0x14).await;
     }
     for attack in [cast(FIRE_BALL, victim.key), attack(0xd7, victim.key, 0x78, EAST)] {
-        tokio::time::sleep(Duration::from_millis(400)).await;
         caster.client.send(attack).await;
         expect_anonymous_blow(&mut victim, &mut observer).await;
     }
