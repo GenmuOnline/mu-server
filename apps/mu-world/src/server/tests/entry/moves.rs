@@ -695,6 +695,7 @@ async fn a_staff_move_to_a_disconnected_target_answers_as_if_it_had_hidden(pool:
     command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
     timeout(WAIT, paused).await??;
     return_to_selection(&mut target).await?;
+    receive_code(&mut staff, 0x14).await;
     resume.send(()).map_err(|()| "relocation stopped while paused")?;
     expect_notice(&mut staff, "The character is unavailable for travel.").await?;
     assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
