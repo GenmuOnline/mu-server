@@ -108,11 +108,11 @@ fn two_servers_can_give_the_same_elf_different_spawns_and_paces() -> Result<(), 
 
 fn position_after_350_ms(generation: Generation) -> Option<(MapNumber, Cell)> {
     let hits = generation.game_rules().combat;
+    let engagement = generation.game_rules().monster_engagement;
     let elf = generation
         .classes
         .into_iter()
         .find(|class| class.key.0 == "fairy_elf")?;
-    let engagement = generation.game_rules().monster_engagement;
     let mut world = World::with_visibility(generation.maps, generation.visibility_update, hits, engagement);
     let mut facts = Vec::new();
     let arrival = Arrival {
