@@ -175,7 +175,15 @@ fn one_monster() -> Result<World, String> {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]));
+    let mut world = World::new(
+        BTreeMap::from([(MapNumber(0), rules)]),
+        game::HitRules {
+            lucky_hit_percent: 0,
+            lucky_damage_percent: 0,
+            excellent_extra_percent: 0,
+        },
+        measure_engagement(),
+    );
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -189,7 +197,7 @@ fn one_monster() -> Result<World, String> {
         respawn: None,
     };
     world
-        .set_monsters(&[bull_fighter()], &[spawn], &mut Lowest)
+        .set_monsters(&[bull_fighter()], &[spawn], &mut Lowest, measurement_limits())
         .map_err(|error| format!("{error:?}"))?;
     Ok(world)
 }
@@ -219,6 +227,27 @@ fn bull_fighter() -> MonsterKind {
         max_item_level: 5,
         skill: 0,
         resistances: [0; 4],
+    }
+}
+
+fn measurement_limits() -> game::MonsterLimits {
+    game::MonsterLimits {
+        birth_attempts: std::num::NonZeroU16::MIN,
+        pending_messages: NonZeroU8::MIN,
+    }
+}
+
+fn measure_engagement() -> game::engagement::EngagementRules {
+    game::engagement::EngagementRules {
+        noticed_turns: std::num::NonZeroU8::MIN,
+        hit_turns: std::num::NonZeroU8::MIN,
+        blocked_turns: std::num::NonZeroU8::MIN,
+        flee_turns: std::num::NonZeroU8::MIN,
+        interrupted_turns: std::num::NonZeroU8::MIN,
+        rest_one_in: std::num::NonZeroU32::MIN,
+        summon_neighbor_one_in: std::num::NonZeroU32::MIN,
+        interrupt_min_damage: std::num::NonZeroU32::MIN,
+        interrupt_one_in: std::num::NonZeroU32::MIN,
     }
 }
 

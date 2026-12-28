@@ -1,5 +1,8 @@
 //! The jump of a character within its map, as players see it.
 
+mod engagement_rules;
+mod monster_limits;
+
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -31,7 +34,11 @@ fn world(attributes: &[(Cell, u8)]) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]))
+    World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    )
 }
 
 fn enter(world: &mut World, name: &str, at: Cell) -> PlayerId {
@@ -158,7 +165,10 @@ fn furnished_world() -> (World, PlayerId, Furniture) {
     let mut world = world(&[]);
     assert!(world.set_npcs(vec![npc(NEAR), npc(LOST), npc(FOUND)]));
     let spawns = [dragon_at(LOST), dragon_at(FOUND), dragon_at(KEPT)];
-    assert_eq!(world.set_monsters(&[dragon()], &spawns, &mut NoRolls), Ok(Vec::new()));
+    assert_eq!(
+        world.set_monsters(&[dragon()], &spawns, &mut NoRolls, monster_limits::monster_limits()),
+        Ok(Vec::new())
+    );
     let wizard = enter(&mut world, "wizard", START);
     let lost_monster = monster_on(&world, wizard, LOST);
     let kept_monster = monster_on(&world, wizard, KEPT);
@@ -373,3 +383,5 @@ fn a_teleport_drops_the_walk_in_progress() {
     };
     assert!(facts.contains(&arrived), "{facts:?}");
 }
+
+mod hit_rules;

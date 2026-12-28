@@ -24,11 +24,6 @@ use crate::death_zen::{DeathAccount, DeathCharge, DeathZen, ReadVaults};
 #[cfg(test)]
 mod tests;
 
-// The shortest time the login server can be configured to keep a receipt: one day.
-const MINIMUM_RECEIPT_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
-
-// Half of it, so that neither a slow write nor a clock step lets a resend outlive the receipt.
-pub(super) const RESEND_WINDOW: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// The charging state of one character, shared by its background task and its exit.
 pub(crate) struct DeathSession {
@@ -568,8 +563,8 @@ async fn settle_within<W: Wallet>(
 }
 
 /// A retained character can return during the grace period, never past the shortest receipt.
-fn retry_window_of(reconnect_grace: Duration, database_timeout: Duration) -> Duration {
-    reconnect_grace.min(MINIMUM_RECEIPT_RETENTION.saturating_sub(database_timeout))
+fn retry_window_of(reconnect_grace: Duration, receipt_floor: Duration, database_timeout: Duration) -> Duration {
+    reconnect_grace.min(receipt_floor.saturating_sub(database_timeout))
 }
 
 /// What the receipt says to a session that may no longer write.
@@ -654,11 +649,15 @@ impl Wallet for SessionWallet<'_> {
 
     fn retry_window(&self) -> Duration {
         let limits = &self.presence.0.limits;
-        retry_window_of(limits.reconnect_grace, limits.database_timeout)
+        retry_window_of(
+            limits.reconnect_grace,
+            limits.receipt_retention_floor,
+            limits.database_timeout,
+        )
     }
 
     fn resend_window(&self) -> Duration {
-        RESEND_WINDOW
+        self.presence.0.limits.receipt_resend
     }
 
     async fn settle_earlier_write(&self, own: Option<OperationId>) {

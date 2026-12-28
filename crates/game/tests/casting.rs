@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
+mod monster_limits;
+
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
@@ -490,7 +493,11 @@ impl Duel {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+        let mut world = World::new(
+            BTreeMap::from([(MAP, rules)]),
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let spawn = Spawn {
             id: None,
             monster: "bull_fighter".into(),
@@ -503,7 +510,12 @@ impl Duel {
             life: None,
             respawn: None,
         };
-        let omitted = world.set_monsters(&[kind], &[spawn], &mut Scripted::new([]));
+        let omitted = world.set_monsters(
+            &[kind],
+            &[spawn],
+            &mut Scripted::new([]),
+            monster_limits::monster_limits(),
+        );
         assert_eq!(omitted, Ok(Vec::new()));
         let player = enter(&mut world, "Caster", cell(100, 100));
         let index = world.monster_sightings(player).first().expect("in view").index;
@@ -1734,3 +1746,5 @@ fn check_costly_targeted_refusal(
             .all(|fact| matches!(fact, Fact::SkillCast { succeeded: false, .. }))
     );
 }
+
+mod hit_rules;

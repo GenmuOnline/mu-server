@@ -19,6 +19,7 @@ fn rules() -> WearRules {
         staff_limit: 1050,
         armor_limit: 69,
         periodic_limit: 2,
+        periodic_points: std::num::NonZeroU32::MIN,
         periodic_interval: NonZeroU8::new(10).unwrap(),
         shield_factor: 5,
         armor_factors: vec![(ClassKey("dark_knight".to_owned()), 3)],
@@ -130,6 +131,18 @@ fn periodic_wear_reaches_wings_in_town_and_jewelry_outside_it() {
     let field = steps(&mut ledger, false);
     assert_eq!((&town[9], &field[9]), (&vec![7], &vec![7, 10]));
     assert!(town[..9].iter().all(Vec::is_empty));
+}
+
+#[test]
+fn a_periodic_step_adds_the_selected_number_of_points() {
+    let mut ledger = Ledger::default();
+    let mut durability = 22;
+    let wear = WearRules {
+        periodic_points: std::num::NonZeroU32::MIN.saturating_add(2),
+        ..rules()
+    };
+    assert!(ledger.wear_periodically(&wear, 7_u8, &mut durability));
+    assert_eq!(durability, 21);
 }
 
 #[test]
