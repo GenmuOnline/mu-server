@@ -831,6 +831,21 @@ fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
 }
 
 #[test]
+fn an_unarmed_swing_cannot_use_a_spear_equipped_before_its_turn() {
+    let mut duel = duel_at(cell(102, 100));
+    let swing = duel.admit(duel.monster);
+    let mut character = combat(knight());
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Spear,
+            ..knight()
+        })
+        .expect("equip the spear");
+
+    assert_eq!(duel.resolve(swing, Some(&character), Scripted::new([])), []);
+}
+
+#[test]
 fn an_unarmed_swing_cannot_use_a_bow_equipped_before_its_turn() {
     let mut duel = duel_at(cell(104, 100));
     let swing = duel.admit(duel.monster);
