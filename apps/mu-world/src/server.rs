@@ -162,8 +162,8 @@ fn layer(_enabled: bool) -> Arc<dyn ClientLayer> {
 }
 
 #[cfg(all(test, feature = "obfuscation"))]
-mod tests {
-    mod entry;
+pub(crate) mod tests {
+    pub(crate) mod entry;
 
     use std::time::Duration;
 
@@ -197,7 +197,7 @@ mod tests {
         config::load(&file)
     }
 
-    async fn announced_world(
+    pub(crate) async fn announced_world(
         pool: &sqlx::PgPool,
         config: &Config,
     ) -> Result<(Database, storage::RunId), Box<dyn std::error::Error>> {

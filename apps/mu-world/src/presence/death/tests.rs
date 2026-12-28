@@ -11,9 +11,8 @@ use game::{Cell, DeathRules, LevelTier, LevelTiers, MapNumber, PenaltyReply, Ran
 use storage::{CharacterPosition, InventoryOutcome, InventoryRecovery, ItemId, OperationId};
 
 use super::{
-    Charge, Charging, DeathDrop, DeathSession, Forfeited, MINIMUM_RECEIPT_RETENTION, PlannedVaults, VaultRead, Vaults,
-    Wallet, ZenState, forfeit, left_unpaid, may_charge, recorded_reply, retry_window_of, round, settle_within,
-    zen_unpaid,
+    Charge, Charging, DeathDrop, DeathSession, Forfeited, PlannedVaults, VaultRead, Vaults, Wallet, ZenState, forfeit,
+    left_unpaid, may_charge, recorded_reply, retry_window_of, round, settle_within, zen_unpaid,
 };
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::death_zen::DeathZen;
@@ -331,7 +330,7 @@ async fn an_unknown_outcome_resends_the_same_command_without_reading_again() {
     assert_eq!(wallet.reads.get(), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_send_cancelled_midway_is_resent_as_it_was() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
@@ -380,7 +379,7 @@ async fn a_refusal_is_never_retried() {
     assert!(session.handle.inbox.zen_abandoned());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_death_waits_for_the_operation_already_writing_the_inventory() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
@@ -397,7 +396,7 @@ async fn a_death_waits_for_the_operation_already_writing_the_inventory() {
     assert_eq!(*wallet.dropped.borrow(), [item(14)]);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_charge_that_waited_through_the_end_of_the_stay_is_left_to_the_exit() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
@@ -430,10 +429,15 @@ fn a_session_that_may_not_write_keeps_an_unrecorded_charge() {
 fn item_retries_stop_with_the_grace_period_and_before_the_receipt_can_be_gone() {
     let timeout = Duration::from_secs(5);
     let grace = Duration::from_secs(30);
-    assert_eq!(retry_window_of(grace, timeout), grace);
+    let floor = Duration::from_secs(86_400);
+    assert_eq!(retry_window_of(grace, floor, timeout), grace);
     assert_eq!(
-        retry_window_of(Duration::MAX, timeout),
-        MINIMUM_RECEIPT_RETENTION - timeout
+        retry_window_of(Duration::MAX, floor, timeout),
+        Duration::from_secs(86_395)
+    );
+    assert_eq!(
+        retry_window_of(grace, Duration::from_secs(12), timeout),
+        Duration::from_secs(7)
     );
 }
 
@@ -634,6 +638,24 @@ impl DeathSession {
     /// Keeps the charge of every death from starting while it lives.
     pub(crate) async fn hold_charges_for_test(&self) -> impl Drop + '_ {
         self.ledger.lock().await
+    }
+
+    pub(crate) async fn retry_charge_sent_ago_for_test(&self, age: Duration) {
+        self.wait_until_sent_for_test().await;
+        {
+            let mut ledger = self.ledger.lock().await;
+            let charge = ledger.front_mut().expect("the unconfirmed charge");
+            assert!(!charge.closed);
+            charge.first_sent = Some(tokio::time::Instant::now() - age);
+        }
+        self.character_returned();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.ledger.lock().await.front().is_some_and(|charge| !charge.closed) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the retried charge must settle");
     }
 
     pub(crate) async fn wait_until_charging_for_test(&self) {
@@ -905,9 +927,19 @@ async fn a_charge_given_up_unpaid_stays_unpaid_while_its_item_is_owed() {
     assert!(left_unpaid(&session, &owed));
 }
 
-/// Whether `work` was still waiting when it was dropped.
-async fn cancelled(work: impl Future) -> bool {
-    tokio::time::timeout(Duration::from_millis(10), work).await.is_err()
+async fn cancel_during_receipt(work: impl Future, wallet: &Scripted) {
+    let before = wallet.recoveries.get();
+    let mut work = std::pin::pin!(work);
+    std::future::poll_fn(|context| {
+        assert!(work.as_mut().poll(context).is_pending());
+        assert_eq!(
+            wallet.recoveries.get(),
+            before + 1,
+            "the receipt read must be in flight"
+        );
+        std::task::Poll::Ready(())
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -920,27 +952,31 @@ async fn a_forfeited_debt_stays_unpaid_after_its_entry_is_gone() {
     assert!(left_unpaid(&session, &again));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_cancelled_forfeit_does_not_lose_the_debt() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Unknown]);
     assert!(!round(&session, &mut ledger, &wallet).await);
     wallet.receipt_hangs.set(true);
-    assert!(cancelled(forfeit(&session, &mut ledger, &wallet)).await);
+    cancel_during_receipt(forfeit(&session, &mut ledger, &wallet), &wallet).await;
     wallet.receipt_hangs.set(false);
     let owed = forfeit(&session, &mut ledger, &wallet).await;
+    assert_eq!((wallet.recoveries.get(), wallet.sent.borrow().len()), (2, 1));
+    assert!(zen_unpaid(&owed));
     assert!(left_unpaid(&session, &owed));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_cancelled_give_up_still_holds_the_fallen() {
     let (session, mut ledger) = fallen(DeathCause::Monster);
     let wallet = Scripted::new(1000, &[PenaltyReply::Unknown]);
     wallet.window.set(Duration::ZERO);
     assert!(!round(&session, &mut ledger, &wallet).await);
     wallet.receipt_hangs.set(true);
-    assert!(cancelled(round(&session, &mut ledger, &wallet)).await);
+    cancel_during_receipt(round(&session, &mut ledger, &wallet), &wallet).await;
+    assert_eq!(respawn_balance(&session), None);
     wallet.receipt_hangs.set(false);
     assert!(round(&session, &mut ledger, &wallet).await);
+    assert_eq!((wallet.recoveries.get(), wallet.sent.borrow().len()), (2, 1));
     assert_eq!(respawn_balance(&session), None);
 }

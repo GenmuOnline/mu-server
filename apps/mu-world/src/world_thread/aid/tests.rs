@@ -147,7 +147,11 @@ fn elf() -> (Simulation, PlayerId) {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MapNumber(0), map)]));
+    let mut world = World::new(
+        BTreeMap::from([(MapNumber(0), map)]),
+        crate::test_monsters::HIT_RULES,
+        crate::test_monsters::engagement_rules(),
+    );
     let arrival = Arrival {
         name: "Elf".into(),
         class: ClassKey(ELF.into()),

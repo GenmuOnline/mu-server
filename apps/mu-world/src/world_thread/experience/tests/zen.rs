@@ -35,6 +35,7 @@ fn numbers(extra_piles: bool) -> MonsterDropNumbers {
         }),
         common_options: odds(6, 4),
         excellent_options: odds(100, 1),
+        excellent_mask_below: [100, 32, 32, 0, 0, 0],
         additional: [(4, 3), (8, 2), (12, 1)].map(|(below, grade)| AdditionalTier { below, grade }),
     }
 }

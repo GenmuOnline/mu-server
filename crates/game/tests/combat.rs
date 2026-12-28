@@ -1,5 +1,8 @@
 //! Basic attacks against monsters as the player and the observers see them.
 
+mod engagement_rules;
+mod monster_limits;
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
@@ -63,7 +66,11 @@ fn world(view_cells: u8, attributes: &[(Cell, u8)]) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]))
+    World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    )
 }
 
 fn bull_fighter() -> MonsterKind {
@@ -115,7 +122,7 @@ fn install_species(world: &mut World, number: u16, at: Cell) {
         life: None,
         respawn: None,
     };
-    let omitted = world.set_monsters(&[kind], &[spawn], &mut no_rolls());
+    let omitted = world.set_monsters(&[kind], &[spawn], &mut no_rolls(), monster_limits::monster_limits());
     assert_eq!(omitted, Ok(Vec::new()));
 }
 
@@ -1019,3 +1026,5 @@ fn the_same_player_can_be_hit_during_a_disconnect_but_not_in_a_new_life() {
     assert_eq!(result, Err(AttackRefusal::TargetDead));
     assert!(facts.is_empty());
 }
+
+mod hit_rules;

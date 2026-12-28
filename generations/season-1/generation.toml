@@ -18,6 +18,8 @@ priority_seconds = 0
 lifetime_seconds = 30
 
 [monsters]
+birth_attempts = 100 # F128. Area births and respawns.
+pending_messages = 10 # F115. Delayed messages held by one monster.
 decision_milliseconds = 500
 path_step_milliseconds = 300
 path_nodes = 14
@@ -39,6 +41,24 @@ summon_leash_cells = 14 # A summon farther than this from its owner is brought b
 summon_roam_cells = 15 # Roaming range of a summon, whatever its species.
 summon_step_milliseconds = 200 # One step of a summon, whatever its species.
 summon_follow_milliseconds = 1000 # Wait between an idle summon's steps after its owner.
+
+[monsters.engagement]
+noticed_turns = 30 # F05
+hit_turns = 10 # F06
+blocked_turns = 10 # F07
+flee_turns = 2 # F06
+rest_one_in = 2 # F04
+summon_neighbor_one_in = 3 # F06
+# Existing server policy for interrupting a monster.
+interrupted_turns = 1
+interrupt_min_damage = 5
+interrupt_one_in = 26
+
+# Keep combat above the progression header where the no-progression test truncates the manifest.
+[combat] # F21, F25. Lucky damage uses the result after defense.
+lucky_hit_percent = 3
+lucky_damage_percent = 20
+excellent_extra_percent = 20
 
 [progression]
 maximum_level = 400

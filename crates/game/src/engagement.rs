@@ -1,5 +1,6 @@
 //! Whom a monster goes after and what it does about them. Walking and hitting happen elsewhere.
 
+use std::num::{NonZeroU8, NonZeroU32};
 use std::time::Duration;
 
 use crate::monster::SUMMON;
@@ -13,13 +14,33 @@ pub(crate) use pursuit::heel;
 pub use reaction::Blow;
 pub(crate) use sight::distance;
 
-const NOTICED_TURNS: u8 = 30;
-const BLOCKED_TURNS: u8 = 10;
-const INTERRUPTED_TURNS: u8 = 1;
 // Species from this attack type on reach further than their catalog range.
 const LONG_REACH_TYPES: u16 = 100;
 const LONG_REACH_BONUS: u8 = 2;
 const NEVER_ACTS: Attribute = Attribute(0);
+
+/// The counters and odds used by a world's monsters.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EngagementRules {
+    /// Counter when a monster notices a quarry.
+    pub noticed_turns: NonZeroU8,
+    /// Counter when a hit puts a monster on alert.
+    pub hit_turns: NonZeroU8,
+    /// Counter when the way to a quarry is blocked.
+    pub blocked_turns: NonZeroU8,
+    /// Counter when a wounded monster flees.
+    pub flee_turns: NonZeroU8,
+    /// Counter when a blow interrupts a monster.
+    pub interrupted_turns: NonZeroU8,
+    /// A resting monster stays in place on face zero of this roll.
+    pub rest_one_in: NonZeroU32,
+    /// An ownerless monster in reach draws its victim's attention on face zero of this roll.
+    pub summon_neighbor_one_in: NonZeroU32,
+    /// Smallest hit that can interrupt a monster.
+    pub interrupt_min_damage: NonZeroU32,
+    /// A qualifying hit interrupts on face zero of this roll.
+    pub interrupt_one_in: NonZeroU32,
+}
 
 /// Whom a monster can go after.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -196,14 +217,24 @@ impl Turn {
     }
 }
 
-/// What a monster remembers between turns. A reborn monster starts from the default.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+/// What a monster remembers between turns. A reborn monster keeps its selected rules and forgets its quarry and mood.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Mind {
     target: Option<Quarry>,
     mood: Mood,
+    pub(crate) rules: EngagementRules,
 }
 
 impl Mind {
+    /// Starts without a quarry or mood, with the selected engagement rules.
+    pub fn with_rules(rules: EngagementRules) -> Self {
+        Self {
+            target: None,
+            mood: Mood::Calm,
+            rules,
+        }
+    }
+
     /// Whom the monster is after.
     pub fn target(&self) -> Option<Quarry> {
         self.target
@@ -223,14 +254,16 @@ impl Mind {
     pub fn take(&mut self, quarry: Quarry) {
         if self.target.is_none() {
             self.target = Some(quarry);
-            self.mood = Mood::Alert { turns: NOTICED_TURNS };
+            self.mood = Mood::Alert {
+                turns: self.rules.noticed_turns.get(),
+            };
         }
     }
 
     /// Stops the monster deciding for its next turns, whether or not it has a quarry.
     pub fn interrupt(&mut self) {
         self.mood = Mood::Interrupted {
-            turns: INTERRUPTED_TURNS,
+            turns: self.rules.interrupted_turns.get(),
         };
     }
 
@@ -258,7 +291,9 @@ impl Mind {
         self.mood = Mood::Calm;
         if let Some(noticed) = nearest_prey(hunter, around) {
             self.target = Some(noticed);
-            self.mood = Mood::Alert { turns: NOTICED_TURNS };
+            self.mood = Mood::Alert {
+                turns: self.rules.noticed_turns.get(),
+            };
         }
         Turn::untimed(Action::Rest)
     }
@@ -270,7 +305,9 @@ impl Mind {
         }
         let action = if around.terrain.is_safe(quarry.cell) {
             self.lose_target();
-            self.mood = Mood::Alert { turns: NOTICED_TURNS };
+            self.mood = Mood::Alert {
+                turns: self.rules.noticed_turns.get(),
+            };
             Action::Hold
         } else if quarry.standing == Standing::Teleporting {
             Action::Hold
@@ -288,7 +325,9 @@ impl Mind {
         if sight::no_wall(around.terrain, hunter.cell, goal) {
             return Turn::lasting(Action::Chase(goal), tempo.chase);
         }
-        self.mood = Mood::Blocked { turns: BLOCKED_TURNS };
+        self.mood = Mood::Blocked {
+            turns: self.rules.blocked_turns.get(),
+        };
         Turn::untimed(Action::Detour(emotion))
     }
 }

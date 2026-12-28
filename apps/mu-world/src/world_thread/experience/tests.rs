@@ -139,8 +139,17 @@ fn arena_spawning(experience: Experience, kind: MonsterKind, class: &str, spawns
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MAP, map()), (OTHER_MAP, map())]));
-    let Ok(_) = world.set_monsters(&[kind, goblin()], spawns, &mut Lowest) else {
+    let mut world = World::new(
+        BTreeMap::from([(MAP, map()), (OTHER_MAP, map())]),
+        crate::test_monsters::HIT_RULES,
+        crate::test_monsters::engagement_rules(),
+    );
+    let Ok(_) = world.set_monsters(
+        &[kind, goblin()],
+        spawns,
+        &mut Lowest,
+        crate::test_monsters::monster_limits(),
+    ) else {
         panic!("invalid spawn");
     };
     let arrival = Arrival {

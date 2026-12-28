@@ -357,6 +357,10 @@ impl World {
         if self.states.due(now).is_none() {
             return;
         }
+        let Some(limits) = self.monster_limits else {
+            debug_assert!(self.respawns.is_empty(), "a queued monster respawn requires limits");
+            return;
+        };
         let due: Vec<_> = self
             .respawns
             .iter()
@@ -372,7 +376,7 @@ impl World {
             let Some(map) = self.maps.get_mut(&monster.map) else {
                 continue;
             };
-            let Some(cell) = birth_cell(&monster.spawn, &map.rules.terrain, dice) else {
+            let Some(cell) = birth_cell(&monster.spawn, &map.rules.terrain, limits.birth_attempts, dice) else {
                 self.respawns
                     .insert((self.lifecycle.respawn_deadline(now, monster.respawn), id));
                 continue;

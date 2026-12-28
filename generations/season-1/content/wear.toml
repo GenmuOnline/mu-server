@@ -5,6 +5,7 @@ bow_limit = 780
 staff_limit = 1050
 armor_limit = 69
 periodic_limit = 564
+periodic_points = 1 # F110. One meter point on a periodic step.
 periodic_interval = 10
 shield_factor = 5
 armor_factors = [["dark_wizard", 3], ["dark_knight", 3], ["fairy_elf", 2], ["magic_gladiator", 7]]
