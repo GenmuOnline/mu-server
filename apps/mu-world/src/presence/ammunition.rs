@@ -230,6 +230,14 @@ impl Presence {
         self.spend(played, token, operation, &aimed.unit()).await
     }
 
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(super) async fn reserve_aimed_shot_for_test(&self, played: &Played) -> Option<bool> {
+        let Aim::Ranged(aimed) = aim(&*played.inventory.state.lock().ok()?) else {
+            return None;
+        };
+        Some(self.reserve_shot(played, aimed).await.is_some())
+    }
+
     async fn reserve_shot(&self, played: &Played, aimed: AimedShot) -> Option<InventoryOperation> {
         let id = self.spend_id().await?;
         let mut state = played.inventory.state.lock().ok()?;

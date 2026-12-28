@@ -846,4 +846,34 @@ fn a_wall_consumes_four_configured_blocked_turns_before_the_zero_pulse() {
     assert_eq!(mind.mood(), Mood::Calm);
 }
 
+#[test]
+fn a_hidden_player_is_not_noticed() {
+    let kind = bull_fighter();
+    let [player] = players();
+    let hidden = Candidate {
+        standing: Standing::Hidden,
+        ..at(player, 181, 127)
+    };
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
+
+    turn(&mut mind, &standing(&kind), &terrain(&[]), &[hidden]);
+
+    assert_eq!(mind.target(), None);
+}
+
+#[test]
+fn a_hidden_player_hitting_from_afar_is_not_turned_on() {
+    let kind = bull_fighter();
+    let [player] = players();
+    let hidden = Candidate {
+        standing: Standing::Hidden,
+        ..at(player, 186, 127)
+    };
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
+
+    strike(&mut mind, &standing(&kind), &terrain(&[]), &[hidden], (100, &[]));
+
+    assert_eq!(mind.target(), None);
+}
+
 mod hit_rules;

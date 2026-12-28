@@ -21,17 +21,21 @@ pub(super) enum Reading {
 /// Blocks while it reads and runs modules, within the budgets the world started with.
 pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
     let config = config::load(&startup.path).map_err(|error| error.to_string())?;
-    let content = config.database_content().map_err(|error| error.to_string())?;
-    if let Some(settings) = &content.muna {
-        crate::muna::check_api(settings).map_err(|error| config.muna_closed(error).to_string())?;
-    }
+    let content = config.reload_content().map_err(|error| error.to_string())?;
     let death = death_script(&config);
     let read = Snapshot::of(config, content.files, content.muna.is_some(), death)?;
+    let restart = restart::compare(&startup.snapshot, &read);
+    if let Some(settings) = &content.muna {
+        let running = startup.muna_limits.filter(|_| !restart.keeps_everything);
+        settings
+            .check_module_count(running.map(|limits| limits.modules))
+            .map_err(|error| error.to_string())?;
+        crate::muna::check_api(settings).map_err(|error| read.config.muna_closed(error).to_string())?;
+    }
     if let Some(moves) = &read.config.commands.movement {
         move_command::check_declarations(moves, &content.generation)
             .map_err(|error| refused_moves(&read.config, &error))?;
     }
-    let restart = restart::compare(&startup.snapshot, &read);
     if restart.keeps_everything {
         return Ok(Reading::Kept(restart));
     }
@@ -97,10 +101,6 @@ fn classes(
     let (Some(mut settings), Some(limits)) = (read, startup.muna_limits) else {
         return Ok(base.classes.clone());
     };
-    if settings.modules.len() > limits.modules.get() {
-        let maximum = limits.modules;
-        return Err(format!("muna.modules has more than muna.limits.modules ({maximum})"));
-    }
     settings.limits = limits;
     effective
         .module_kits(scripts, base, &settings)

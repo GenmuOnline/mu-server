@@ -1,0 +1,5 @@
+[monsters]
+hunt_game_masters = false
+
+[recovery.resources]
+every_pulses = 86400

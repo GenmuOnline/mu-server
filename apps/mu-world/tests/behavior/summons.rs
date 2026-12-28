@@ -265,3 +265,31 @@ async fn a_view_with_a_wild_monster_and_a_summon_shows_each_as_what_it_is(pool: 
     assert_eq!((seen_wild.as_bytes()[4], key_of(&seen_wild)), (1, wild));
     assert_eq!((seen_summon.as_bytes()[4], key_of(&seen_summon)), (1, summon));
 }
+
+#[sqlx::test]
+async fn a_hidden_owner_does_not_name_its_summon_to_a_new_observer(pool: PgPool) {
+    seed_elf(&pool).await;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Caster'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = start(&pool, "summon-hidden-owner", "", delay_resources).await;
+    let mut elf = Player::login(&running, "Player", false).await;
+    elf.enter_listing("Caster", OPEN_CELL, &GOBLIN_ONLY).await;
+    elf.client
+        .send(Packet::short(0, b"Caster\0\0\0\0/hide\0").unwrap())
+        .await;
+    assert_eq!(elf.client.receive().await.code(), 0x0d);
+    cast_summon(&mut elf).await;
+    let summon = summoned(&mut elf).await;
+    let mut watcher = Player::login(&running, "Second", false).await;
+    watcher.enter("Watcher", WATCHER_CELL).await;
+    let shown = loop {
+        let packet = watcher.client.receive().await;
+        if packet.code() == 0x1f {
+            break packet;
+        }
+    };
+    assert_eq!(key_of(&shown), summon.key());
+    assert_eq!(&shown.as_bytes()[18..28], &[0; 10]);
+}

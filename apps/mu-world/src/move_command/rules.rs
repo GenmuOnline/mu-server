@@ -94,7 +94,7 @@ fn register(
     let options = CommandConfig {
         aliases: overrides.as_slice().as_flattened(),
         // The session takes the vault commands before movement sees them.
-        reserved: &["gm", "vault", "wh"],
+        reserved: &["gm", "vault", "wh", "hide", "unhide"],
         disabled: &["post", "reset"],
     };
     let registry = CommandRegistry::prepare_with_move(&[&module], &classes, options, limits)

@@ -182,6 +182,7 @@ max_players = {clients}
 listed = true
 pvp = false
 generation = "{GENERATION}"
+staff_role_check_seconds = 10
 game_profile = "repack-1.02i"
 
 [client]

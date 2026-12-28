@@ -54,7 +54,7 @@ pub struct Config {
     #[serde(skip)]
     config_file: Option<PathBuf>,
     #[serde(skip)]
-    module_lines: declarations::ModuleLines,
+    declaration_lines: declarations::DeclarationLines,
     #[serde(deserialize_with = "world_table")]
     pub world: WorldConfig,
     pub client: ClientConfig,
@@ -102,11 +102,29 @@ pub struct WorldConfig {
     pub pvp: bool,
     pub generation: PathBuf,
     pub game_profile: String,
+    #[serde(deserialize_with = "staff_role_check_seconds")]
+    pub staff_role_check_seconds: NonZeroU32,
     pub content_settings: Option<PathBuf>,
     pub vip_profile: Option<PathBuf>,
     pub required_vip: Option<String>,
     #[serde(default = "default_ground_item_lifetime")]
     pub ground_item_lifetime_seconds: NonZeroU64,
+}
+
+impl WorldConfig {
+    pub(crate) fn game_profile_path(&self) -> PathBuf {
+        self.generation
+            .join("profiles")
+            .join(format!("{}.toml", self.game_profile))
+    }
+}
+
+fn staff_role_check_seconds<'de, D: Deserializer<'de>>(input: D) -> Result<NonZeroU32, D::Error> {
+    let seconds = NonZeroU32::deserialize(input)?;
+    if seconds.get() > 60 {
+        return Err(de::Error::custom("must be at most 60 seconds"));
+    }
+    Ok(seconds)
 }
 
 fn world_table<'de, D: Deserializer<'de>>(input: D) -> Result<WorldConfig, D::Error> {
@@ -422,7 +440,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         other => ConfigError::new(path, other),
     })?;
     config.config_file = Some(path.to_owned());
-    config.module_lines = declarations::ModuleLines::read(&text);
+    config.declaration_lines = declarations::DeclarationLines::read(&text);
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
@@ -930,7 +948,7 @@ mod tests {
     #[test]
     fn fills_in_what_the_file_leaves_out() {
         let minimal = "[world]\nid = 1\nname = \"Two\"\nhost = \"192.0.2.10\"\nmax_players = 10\nlisted = false\npvp = false\n\
-                       generation = \"../generations/season-1\"\ngame_profile = \"repack-1.02i\"\n\n\
+                       generation = \"../generations/season-1\"\ngame_profile = \"repack-1.02i\"\nstaff_role_check_seconds = 10\n\n\
                        [client]\nlisten = \"127.0.0.1:55902\"\n";
         let config = parse(minimal).expect("minimal file");
         assert_eq!(config.login, LoginConfig::default());

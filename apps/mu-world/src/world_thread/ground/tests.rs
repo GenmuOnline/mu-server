@@ -136,7 +136,11 @@ impl Floor {
         found.try_recv().expect("reply").expect("a target")
     }
 
-    fn queue_move(&self, target: OnlineTarget, map: MapNumber) -> oneshot::Receiver<bool> {
+    fn queue_move(
+        &self,
+        target: OnlineTarget,
+        map: MapNumber,
+    ) -> oneshot::Receiver<crate::world_thread::RelocationOutcome> {
         let (reply, moved) = oneshot::channel();
         let commit = RelocationRequest::Commit {
             target,
@@ -164,6 +168,23 @@ impl Floor {
             self.sim.handle(message);
         }
     }
+}
+
+#[tokio::test]
+async fn cancelling_a_delivered_death_reservation_frees_the_only_floor_slot() {
+    let mut floor = Floor::new(1).await;
+    let handle = floor.handle.clone();
+    let mut received = Box::pin(handle.reserve_death_drop(MAP, 9, HERO));
+    std::future::poll_fn(|context| {
+        assert!(received.as_mut().poll(context).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    floor.run_inbox();
+    drop(received);
+    floor.run_inbox();
+
+    assert!(floor.sim.world.reserve_ground_drop_on(MAP, 10, HERO).is_some());
 }
 
 fn open_map() -> MapRules {
@@ -260,7 +281,10 @@ async fn a_pickup_queued_behind_a_move_never_reserves_the_destination_pile_under
     let mut late = floor.ask(asked);
     floor.run_inbox();
 
-    assert_eq!(moved.try_recv().ok(), Some(true));
+    assert_eq!(
+        moved.try_recv().ok(),
+        Some(crate::world_thread::RelocationOutcome::Moved)
+    );
     assert_eq!(late.try_recv().ok().as_ref().and_then(zen), None);
     let mut next = floor.ask(asked);
     floor.run_inbox();

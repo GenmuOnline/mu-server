@@ -437,7 +437,7 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Interfaz.** El monstruo en reposo busca al jugador vivo más cercano dentro de su vista. Lo persigue con el caminante, lo ataca cuando está en alcance y sin pared en medio, y lo abandona si sale de la vista, muere o entra a zona segura. Al recibir daño puede cambiar de blanco con la regla de la evidencia. Los observadores reciben la animación por `Fact::MonsterAttacked`. La víctima recibe el daño por `Fact::PlayerDamaged`.
 
-- [x] Con vista 5, un Bull Fighter detecta al jugador a 4 celdas y lo excluye a 5. F05 usa distancia truncada estrictamente menor que la vista. La evidencia fija a quién saltea: el 1.02i no elige a un GM ni a quien se está teletransportando.
+- [x] Con vista 5, un Bull Fighter detecta al jugador a 4 celdas y lo excluye a 5. F05 usa distancia truncada estrictamente menor que la vista. La evidencia del 1.02i saltea a quien se está teletransportando. El servidor saltea a los GM escondidos y, con `monsters.hunt_game_masters = false`, también a los GM visibles al elegir presa, como en 1.02i.
 - [x] En el primer ataque tras una marcha, cada observador recibe [la posición y la orientación del golpe](../evidencia/giro-al-atacar.md). Al girar quieto, en Chaos Castle y en los modelos con efectos de posición especiales se conserva el aviso de ataque solo.
 - [x] El monstruo pega con el ritmo que fije la tarea 1 para un ataque de 1600 ms y hace entre 19 y 26 menos la defensa del jugador, con la misma cuenta de acierto que la tarea 8.
 - [x] Si el blanco pasa a zona segura, el monstruo lo suelta en el siguiente pulso y corta la persecución. Si ya estaba a salvo cuando lo vio por primera vez, puede acercarse hasta tenerlo a tiro (F05). Nunca lo golpea ahí. La persecución evita las celdas seguras.
@@ -445,7 +445,7 @@ En ese instante `World` copia en `Kill.rates` las tasas vigentes de tipo `game::
 
 **Comportamiento observado en las pruebas.** Con pulsos regulares de 500 ms, un intervalo de 1600 ms da un golpe cada 2000 ms (F08). Los testigos reciben la animación y la víctima recibe el daño y el cambio de vida. La gracia de reconexión conserva al personaje como blanco aunque se haya desconectado su único observador. El monstruo pierde el blanco cuando el personaje cae. Un impacto de 5 o más puede interrumpir dos decisiones con probabilidad 1 en 26 si queda lugar en la cola de reacciones. Una ruta en curso puede continuar.
 
-**Límites.** Se lee el rol de GM al entrar y al reconectar. Si la consulta falla se usa el trato ordinario. Un cambio de rol mientras juega se ve en el siguiente ingreso. El rol de moderador no da inmunidad. Un GM puede provocar una reacción al golpear a distancia. El traslado actual es instantáneo. El estado intermedio de la habilidad de teletransporte queda para esa habilidad.
+**Límites.** Al entrar y al reconectar se lee el nivel del personaje. Si la consulta falla se usa el trato ordinario. GM y administrador cuentan para la regla de caza. Aunque la caza de GM esté apagada, un golpe a distancia de un GM visible puede provocar la reacción del monstruo. Un GM escondido no provoca esa reacción. El traslado actual es instantáneo. El estado intermedio de la habilidad de teletransporte queda para esa habilidad.
 
 ### 11. Recuperar vida y maná, y usar pociones
 
@@ -473,6 +473,8 @@ Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máxi
 
 **Interfaz.** `GameRules.death` lleva el tiempo de reaparición, los tramos de pérdida de XP y de Zen, la pérdida opcional del baúl principal y la probabilidad de tirar un ítem, todo por reputación. El perfil del repack carga para el personaje común los números de héroe, porque la VM usa `ApplyHeroSystem = 1`. Al morir, el personaje deja de ser blanco y se cierran sus ventanas. Reaparece con vida y maná completos en la zona segura que la evidencia asigna a su mapa. Puede volver desde el primer pulso posterior a los 5 s, siempre que se haya resuelto el cobro de Zen. `Database::apply_death_penalty` descuenta el Zen de la mochila y de los baúles que correspondan y guarda la XP con su nivel y el estado de reaparición en una transacción.
 
+Si se cargan especies de monstruos, `world.pvp` está activo o se configura `[death_zen_module]`, el conjunto resuelto debe contener `[death]`. Cualquiera de las tres capas (generación, perfil o ajustes del mundo) puede aportarlo. Si falta, el arranque indica el archivo y la línea que declaran `world.game_profile`, la ruta del perfil elegido y la clave `[death]`. Si el módulo exige la sección, el diagnóstico también identifica su declaración y su archivo. Un mundo sin especies, con `world.pvp = false` y sin módulo de Zen por muerte puede omitir esa sección.
+
 - [x] Un personaje de nivel 50 con la mitad del tramo de XP pierde el 2 % del tramo. Uno de nivel 5 no pierde. Uno con menos XP que la pérdida queda en el mínimo de su nivel y no baja.
 - [x] Con 10.000 de Zen en la mochila, el perfil inicial cobra 100 a nivel 50, 200 a nivel 150, nada a nivel 200 y 300 a nivel 250. Ningún baúl pierde Zen por defecto. Si el operador configura los mismos tramos en `main_vault_zen`, sobre 50.000 del principal se cobran 500, 1.000, 0 y 1.500 respectivamente.
 - [x] Una [regla de MUna](../perdida-de-zen.md) recibe todos los baúles disponibles de la cuenta y permite cobrar combinaciones distintas, incluso eximirlos a todos. Si falla, se registra el error y se aplica el TOML completo. La decisión se toma una vez por muerte y el cobro se confirma en una sola transacción.
@@ -485,6 +487,8 @@ Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máxi
 
 - [x] Salir durante la muerte y volver a entrar, tanto por selección de personaje como después de vencer la gracia. Comprobar destino, recursos completos y un solo cobro. Reconectar dentro de la gracia y comprobar la celda y el aviso de muerte.
 - [x] Cortar el proceso después de guardar un personaje caído sin cargo de Zen. Cortarlo también después de confirmar el cobro y antes de recibir su respuesta. En ambos casos verificar la posición, los recursos y la XP al volver. En el segundo, verificar nivel y un solo recibo.
+
+**Caída de ítems.** Se reserva en memoria el ID de la pieza sorteada durante el intento y sus reintentos. El Zen puede liquidarse mientras una caída manual demora la elección de la pieza. La elección reserva el ID bajo el mismo bloqueo que protege el inventario y la caída manual coteja los ítems sin depender del saldo de Zen. La salida definitiva puede terminar con el Zen liquidado aunque el intento de caída siga pendiente. Una transferencia confirmada se publica con el resultado de la escritura. Si vence una transferencia de resultado incierto, se descarta la copia del inventario y el guardado final de XP y posición continúa si la sesión sigue siendo válida. También continúa cuando la caída ya se confirmó y falla la instalación de la copia del inventario. Si el proceso se corta antes de que confirme la transferencia al piso, el ítem sigue en el inventario. Si se corta después, la salida queda registrada y la limpieza habitual retira el piso de la ejecución anterior. Se conservan los débitos de Zen y las pérdidas de XP ya confirmados.
 
 ### 13. Desgastar y reparar el equipo
 
@@ -616,7 +620,7 @@ Se pueden cambiar la lista y el código con los límites vigentes, incluidas las
 
 En todos esos casos validar la configuración y retener **todo** para reinicio, incluidas las tasas. Hasta entonces siguen los modos, permisos, límites y reglas anteriores. No ejecutar módulos con permisos o presupuestos nuevos. Con `[muna]` ya presente se vacía la lista con `modules = []`.
 
-**Publicación.** La preparación compara tasas resueltas, lista ordenada, rutas y código con la [revisión en uso](../muna.md#cómo-se-publica-una-revisión). Si el conjunto debe esperar íntegro al reinicio, responder sin cambio y conservar las capas. Si se admite y coincide con la revisión, responder sin cambio y actualizar las capas. Ninguno de estos resultados publica ni cuenta una aplicación. Si falla cualquier comprobación, rechazar el conjunto entero con el diagnóstico de 15a. Al reiniciar solo rigen los archivos.
+**Publicación.** La preparación compara tasas resueltas, lista ordenada, rutas y código con la [revisión en uso](../muna.md#cómo-se-publica-una-revisión). Si el conjunto debe esperar íntegro al reinicio, responder sin cambio y conservar las capas. Si se admite y coincide con la revisión, responder sin cambio y actualizar las capas. Ninguno de estos resultados publica ni cuenta una aplicación. Si falla cualquier comprobación, rechazar el conjunto entero con el diagnóstico de 15a. Por ejemplo, habilitar PvP sin reglas efectivas de `[death]` rechaza la recarga, conserva la tasa de XP vigente e indica el origen de `world.game_profile`. Al reiniciar solo rigen los archivos.
 
 Cuando corresponde publicar con `reload` o `apply`, `Program` envía un pedido tipado con mundo, arranque, base, candidato y resultado compartido. Solo el hilo del mundo publica, en `world_thread/reload.rs`, al empezar la primera vuelta tras recibirlo y antes del combate. Una base vencida descarta el candidato con `<orden> refused: the base revision has changed`. Un identificador ajeno, usado o vencido de S3 tampoco se aplica. La tarea de preparación nunca puede publicar.
 
@@ -981,7 +985,7 @@ Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra 
 - [ ] Con el dado guionado, tira un ítem con 0 sobre 16 el común, sobre 8 el advertido, sobre 4 el forajido y sobre 2 el asesino. Con el perfil del repack el común usa 32.
 - [ ] Desde advertido se sortea primero una pieza equipada, con hasta 24 intentos sobre las 12 casillas, y después la mochila.
 - [ ] Con la regla del repack no cae nada si quien mata es advertido o peor.
-- [ ] El ítem pasa al piso con la transferencia de la etapa 3. Un corte no lo duplica ni lo pierde.
+- [ ] El ítem pasa al piso con la transferencia de la etapa 3.
 
 ### 31. Defenderse sin quedar como asesino
 

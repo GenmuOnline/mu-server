@@ -30,7 +30,7 @@ pub use classes::ClassData;
 pub use classes::grants::StarterAddition;
 pub use files::FileDigests;
 use files::Reader;
-pub use generation::{CharacterRules, Generation, ServerContent, load_for_database, load_for_world};
+pub use generation::{CharacterRules, Generation, ServerContent, load_for_database, load_for_reload, load_for_world};
 pub use muna::{MunaLimits, MunaModule, MunaSettings};
 pub use profile::{GameRules, LootAccess, LootRule, LootRules, RewardRate, RewardRates, validate_game_profile_name};
 pub use shops::{ShopEntry, ShopStock};
