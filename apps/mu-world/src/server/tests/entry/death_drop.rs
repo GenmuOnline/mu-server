@@ -12,7 +12,10 @@ use tokio::time::timeout;
 use super::super::Config;
 use super::reentry::select_knight;
 use super::wire::Wire;
-use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_admission};
+use super::{
+    GameServices, Server, Services, Simulation, WAIT, announced_world, example, login, receive, send,
+    start_with_admission,
+};
 use crate::death::{DeathCause, DeathFacts};
 use crate::registry::Presence;
 use crate::world_thread::ConnectionIdentity;
@@ -24,6 +27,129 @@ const LORENCIA: MapNumber = MapNumber(0);
 const SLOW: Duration = Duration::from_secs(40);
 /// Map, column and row of an item on the floor; all absent while the character holds it.
 type Floor = (Option<i16>, Option<i16>, Option<i16>);
+
+#[sqlx::test]
+async fn a_cut_before_the_death_charge_commits_keeps_the_owed_item(pool: PgPool) -> TestResult {
+    cut_during_item_settlement(&pool, Cut::BeforeCharge).await
+}
+
+#[sqlx::test]
+async fn a_cut_after_the_death_charge_commits_removes_the_owed_item_on_entry(pool: PgPool) -> TestResult {
+    cut_during_item_settlement(&pool, Cut::AfterCharge).await
+}
+
+#[derive(Clone, Copy)]
+enum Cut {
+    BeforeCharge,
+    AfterCharge,
+}
+
+async fn cut_during_item_settlement(pool: &PgPool, cut: Cut) -> TestResult {
+    let mut config = example()?;
+    config.limits.ground_items_per_map = 1;
+    let world = TestWorld::start_with(pool, config.clone()).await?;
+    let place = world.simulation.handle.reserve_death_drop(LORENCIA, 9, DEATH).await;
+    assert!(place.is_some());
+    if matches!(cut, Cut::BeforeCharge) {
+        refuse_the_death_commit(pool).await?;
+    }
+    let inventory = world.server.presence.active_inventory_for_test().await;
+    let item = inventory.state.lock().unwrap().slots[&12].id;
+    let death = world
+        .server
+        .presence
+        .report_death_for_test(DeathFacts {
+            serial: 1,
+            cause: DeathCause::Monster,
+            map: LORENCIA,
+            cell: DEATH,
+            level: 1,
+            item: Some(item),
+        })
+        .await;
+    let expected = match cut {
+        Cut::BeforeCharge => {
+            wait_for_refused_death_commit(pool).await?;
+            (1_000, true, 0, 0)
+        }
+        Cut::AfterCharge => {
+            timeout(WAIT, death.handle.inbox.settled()).await?;
+            assert!(death.item_waiting_for_floor_for_test(item).await);
+            (990, false, 1, 1)
+        }
+    };
+    assert_eq!(floor(pool).await?, (None, None, None));
+    world.cut().await;
+    if matches!(cut, Cut::BeforeCharge) {
+        sqlx::query("DROP TRIGGER refuse_death_commit ON applied_operations")
+            .execute(pool)
+            .await?;
+    }
+    assert_eq!(recovered_death(pool, config, item).await?, expected);
+    Ok(())
+}
+
+async fn refuse_the_death_commit(pool: &PgPool) -> Result<(), sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE SEQUENCE refused_death_commits;
+         CREATE FUNCTION refuse_death_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+           BEGIN
+             PERFORM nextval('refused_death_commits');
+             RAISE EXCEPTION 'the death has not committed';
+           END
+         $$;
+         CREATE TRIGGER refuse_death_commit BEFORE INSERT ON applied_operations
+           FOR EACH ROW WHEN (NEW.kind = 'inventory') EXECUTE FUNCTION refuse_death_commit();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn wait_for_refused_death_commit(pool: &PgPool) -> TestResult {
+    timeout(WAIT, async {
+        loop {
+            if sqlx::query_scalar::<_, bool>("SELECT is_called FROM refused_death_commits")
+                .fetch_one(pool)
+                .await?
+            {
+                break Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+async fn recovered_death(
+    pool: &PgPool,
+    mut config: Config,
+    item: storage::ItemId,
+) -> TestResult<(i64, bool, i64, i64)> {
+    let mut world = TestWorld::restart(pool, &mut config).await?;
+    select_knight(&mut world.traveler).await?;
+    let inventory = world.server.presence.active_inventory_for_test().await;
+    let held = inventory
+        .state
+        .lock()
+        .unwrap()
+        .slots
+        .values()
+        .any(|held| held.id == item);
+    let id = sqlx::types::Uuid::from_u128(item.as_u128());
+    let (zen, charges, losses) = sqlx::query_as(
+        "SELECT zen, (SELECT count(*) FROM applied_operations
+                       WHERE kind = 'inventory' AND outcome = 'applied' AND position(uuid_send($1) in command) > 0),
+                     (SELECT count(*) FROM item_history_entries WHERE item_id = $1 AND kind = 'destroyed')
+         FROM characters WHERE name = 'Knight'",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await?;
+    world.stop().await;
+    Ok((zen, held, charges, losses))
+}
 
 #[sqlx::test]
 async fn the_item_lands_on_the_map_of_the_death_after_the_player_has_left_it(pool: PgPool) -> TestResult {
@@ -239,6 +365,53 @@ impl TestWorld {
         })
     }
 
+    async fn restart(pool: &PgPool, config: &mut Config) -> TestResult<Self> {
+        sqlx::query("UPDATE worlds SET last_seen_at = clock_timestamp() - interval '1 minute'")
+            .execute(pool)
+            .await?;
+        config.client.listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+        let (database, run) = announced_world(pool, config).await?;
+        let world_id = storage::WorldId::new(config.world.id);
+        database.clear_sessions_of(world_id, run).await?;
+        assert_eq!(
+            database.clear_ground_of(world_id, run).await?,
+            storage::Renewal::Renewed
+        );
+
+        let mut generation = config.load_database_generation()?;
+        let rules = GameServices::prepare_rules(config, &generation)?;
+        let simulation = Simulation::start(config, &mut generation, rules.experience_rule())?;
+        let world = simulation.handle.clone();
+        let game = GameServices::new(config, &generation, database.clone(), world.clone(), rules)?;
+        let registry = watch::channel(Presence {
+            player_count: 0,
+            is_accepting_players: true,
+        })
+        .0;
+        let services = Services::new(
+            config,
+            registry.clone(),
+            database,
+            (world, run),
+            std::sync::Arc::new(game),
+        );
+        let server = Server::start(config, services, runtime::Stats::default())?;
+        let traveler = login(config.client.listen, "Player", 1).await;
+        Ok(Self {
+            server,
+            simulation,
+            registry,
+            traveler,
+        })
+    }
+
+    async fn cut(self) {
+        self.server.presence.cut_jobs_for_test();
+        drop(self.server);
+        drop(self.traveler);
+        assert!(self.simulation.stop().await);
+    }
+
     async fn travel_to_noria(&self) -> TestResult {
         let (player, index, _) = self
             .server
@@ -265,7 +438,7 @@ async fn enter_with_kris(pool: &PgPool, address: SocketAddr) -> TestResult<Wire>
     let mut traveler = login(address, "Player", 1).await;
     send(&mut traveler, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
     assert_eq!(&receive(&mut traveler).await.as_bytes()[2..5], &[0xf3, 1, 1]);
-    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145 WHERE name = 'Knight'")
+    sqlx::query("UPDATE characters SET position_x = 147, position_y = 145, zen = 1000 WHERE name = 'Knight'")
         .execute(pool)
         .await?;
     sqlx::query(

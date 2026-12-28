@@ -272,6 +272,10 @@ impl super::Presence {
         Arc::clone(death)
     }
 
+    pub(crate) fn cut_jobs_for_test(&self) {
+        self.0.jobs.shutdown.cancel();
+    }
+
     /// The balance a respawn would send now.
     pub(crate) async fn death_balance_for_test(&self) -> Option<u32> {
         let link = self.only_online_link().await;
