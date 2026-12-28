@@ -1,11 +1,14 @@
 //! What a death leaves behind for the session to charge, shared with the simulation.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use game::{Cell, DeathRules, ExperienceBand, MapNumber, PlayerId, Reputation};
+use game::{Cell, CharacterSlot, DeathRules, Dice, ExperienceBand, MapNumber, PlayerId, Reputation};
+use storage::ItemId;
 use tokio::sync::Notify;
+
+use crate::character_inventory::{CharacterInventory, GroundRequestKind, SharedInventory, wire_slot};
 
 /// Who killed a character. Only monsters cost experience, Zen and items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +26,8 @@ pub struct DeathFacts {
     pub cell: Cell,
     /// The level held when it fell, which decides the losses even if it grows before the charge.
     pub level: u16,
+    /// Identity held when the character fell, even if the transfer has to wait.
+    pub item: Option<ItemId>,
 }
 
 /// The rank of a stored reputation name; the schema admits no other.
@@ -41,6 +46,8 @@ pub(crate) fn reputation_of(stored: &str) -> Reputation {
 #[derive(Default)]
 pub(crate) struct DeathInbox {
     pending: Mutex<VecDeque<DeathFacts>>,
+    /// An entry with no ID is a roll waiting for an inventory write to finish.
+    items_owed: Mutex<BTreeMap<u64, Option<ItemId>>>,
     dead: AtomicBool,
     /// Serial of the newest death whose Zen has no known outcome, or zero.
     zen_owed: AtomicU64,
@@ -57,9 +64,12 @@ impl DeathInbox {
     }
 
     pub(crate) fn push(&self, facts: DeathFacts) {
-        self.dead.store(true, Ordering::Release);
+        self.mark_dead();
         if facts.cause == DeathCause::Monster {
             self.zen_owed.store(facts.serial, Ordering::Release);
+            if let Some(item) = facts.item {
+                self.item_chosen(facts.serial, Some(item));
+            }
         }
         self.pending().push_back(facts);
         self.arrived.notify_one();
@@ -67,6 +77,38 @@ impl DeathInbox {
 
     pub(crate) fn pop(&self) -> Option<DeathFacts> {
         self.pending().pop_front()
+    }
+
+    fn items_owed(&self) -> MutexGuard<'_, BTreeMap<u64, Option<ItemId>>> {
+        self.items_owed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn owes_item(&self, item: ItemId) -> bool {
+        self.items_owed().values().any(|&owed| owed == Some(item))
+    }
+
+    pub(crate) fn defer_item_choice(&self, serial: u64) {
+        self.items_owed().insert(serial, None);
+    }
+
+    pub(crate) fn item_choice_is_pending(&self, serial: u64) -> bool {
+        self.item_choice(serial) == Some(None)
+    }
+
+    pub(crate) fn item_choice(&self, serial: u64) -> Option<Option<ItemId>> {
+        self.items_owed().get(&serial).copied()
+    }
+
+    pub(crate) fn item_chosen(&self, serial: u64, item: Option<ItemId>) {
+        if let Some(id) = item {
+            self.items_owed().insert(serial, Some(id));
+        } else {
+            self.item_settled(serial);
+        }
+    }
+
+    pub(crate) fn item_settled(&self, serial: u64) {
+        self.items_owed().remove(&serial);
     }
 
     /// The outcome of the Zen of death `serial` is known; a newer death stays owed.
@@ -101,6 +143,10 @@ impl DeathInbox {
 
     pub(crate) fn zen_abandoned(&self) -> bool {
         self.zen_abandoned.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn mark_dead(&self) {
+        self.dead.store(true, Ordering::Release);
     }
 
     pub(crate) fn revived(&self) {
@@ -164,11 +210,79 @@ impl DeathHandle {
         self
     }
 
+    pub(crate) fn choose_item(
+        &self,
+        serial: u64,
+        inventory: &SharedInventory,
+        dice: &mut dyn Dice,
+    ) -> Option<Option<ItemId>> {
+        let _hold = inventory.try_hold()?;
+        let state = inventory.state.try_lock().ok()?;
+        if inventory.trade.is_reserved()
+            || state.pending.is_some()
+            || state.vault_pending.is_some()
+            || state.wear.is_held()
+            || state.repair_unsettled
+            || !matches!(state.ground_pending, None | Some(GroundRequestKind::DeathDrop))
+        {
+            return None;
+        }
+        let mut owed = self.inbox.items_owed();
+        let item = self.roll_item(&state, &owed, dice);
+        if let Some(id) = item {
+            owed.insert(serial, Some(id));
+        } else {
+            owed.remove(&serial);
+        }
+        Some(item)
+    }
+
+    fn roll_item(
+        &self,
+        state: &CharacterInventory,
+        owed: &BTreeMap<u64, Option<ItemId>>,
+        dice: &mut dyn Dice,
+    ) -> Option<ItemId> {
+        let penalty = self.rules.penalty(self.reputation);
+        let (equipped, backpack) = droppable(state, owed);
+        let slot = match penalty.roll_dropped_item(&equipped, &backpack, dice)? {
+            CharacterSlot::Equipment(index) => storage::ItemSlot::Equipment(index),
+            CharacterSlot::Backpack(index) => storage::ItemSlot::Inventory(index),
+        };
+        state.slots.get(&wire_slot(slot).ok()?).map(|item| item.id)
+    }
+
+    pub(crate) fn risks_item(&self, cause: DeathCause) -> bool {
+        cause == DeathCause::Monster && self.rules.penalty(self.reputation).item_drop.is_some()
+    }
+
     /// Experience left after a monster kills a character who has `experience`.
     pub(crate) fn experience_after_death(&self, experience: u64) -> u64 {
         let penalty = self.rules.penalty(self.reputation);
         penalty.experience_after_death(self.level, experience, ExperienceBand::of_level(self.level))
     }
+}
+
+/// Equipment indices and backpack indices of the items a death may leave.
+fn droppable(state: &CharacterInventory, owed: &BTreeMap<u64, Option<ItemId>>) -> (Vec<u8>, Vec<u8>) {
+    let (mut equipped, mut backpack) = (Vec::new(), Vec::new());
+    for (&slot, item) in &state.slots {
+        let Ok(definition) = state.catalog.validate_instance(&item.instance) else {
+            continue;
+        };
+        // The same item the client may not drop by hand.
+        if (definition.client.group == 14 && definition.client.number == 11)
+            || owed.values().any(|&id| id == Some(item.id))
+        {
+            continue;
+        }
+        match CharacterSlot::from_index(slot) {
+            Some(CharacterSlot::Equipment(index)) => equipped.push(index),
+            Some(CharacterSlot::Backpack(index)) => backpack.push(index),
+            None => {}
+        }
+    }
+    (equipped, backpack)
 }
 
 #[cfg(test)]
@@ -188,6 +302,7 @@ mod tests {
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
             level: 1,
+            item: None,
         });
         inbox
     }

@@ -289,7 +289,8 @@ fn prepare(played: &Played, request: ShopRequest, lease: &ShopLease) -> Option<P
     let character = played.character.id;
     match request {
         ShopRequest::Buy(_) => prepare_buy(&state, character, lease.entry.as_ref()?),
-        ShopRequest::Sell(slot) => prepare_sale(&state, character, slot),
+        ShopRequest::Sell(slot) => prepare_sale(&state, character, slot)
+            .filter(|plan| plan.sold_id.is_none_or(|item| !played.owes_death_item(item))),
     }
 }
 

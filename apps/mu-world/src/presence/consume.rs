@@ -153,6 +153,14 @@ impl Presence {
         let Some(_hold) = played.inventory.try_hold() else {
             return refused(ready.life);
         };
+        if played.inventory.state.lock().is_ok_and(|state| {
+            state
+                .slots
+                .get(&request.slot)
+                .is_some_and(|item| played.owes_death_item(item.id))
+        }) {
+            return refused(ready.life);
+        }
         if refuses_full_potion(played, &drink, ready) {
             return refused(ready.life);
         }
@@ -414,6 +422,9 @@ pub(super) fn spend_operation(
     item: &CharacterItem,
     unit: &Unit,
 ) -> Option<InventoryOperation> {
+    if played.owes_death_item(item.id) {
+        return None;
+    }
     let at = item_position(played, unit.slot)?;
     if unit.remaining == 0 {
         return Some(InventoryOperation::spend_last_unit(id, item.id, at));

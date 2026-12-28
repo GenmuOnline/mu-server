@@ -1,6 +1,9 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
+#[cfg(feature = "obfuscation")]
+use std::sync::Arc;
+
 use storage::{CharacterRole, StorageError};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -91,6 +94,7 @@ impl super::Presence {
                 map: game::MapNumber(0),
                 cell: game::Cell { x: 178, y: 116 },
                 level: 10,
+                item: None,
             });
             return true;
         }
@@ -131,6 +135,18 @@ impl super::Presence {
     }
 
     pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
+        self.set_ground_mark_for_test(
+            name,
+            pending.then_some(crate::character_inventory::GroundRequestKind::DeathDrop),
+        )
+        .await
+    }
+
+    pub(crate) async fn set_ground_mark_for_test(
+        &self,
+        name: &str,
+        pending: Option<crate::character_inventory::GroundRequestKind>,
+    ) -> bool {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;
             let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
@@ -141,8 +157,7 @@ impl super::Presence {
                 continue;
             };
             if played.character.name == name {
-                played.inventory.state.lock().unwrap().ground_pending =
-                    pending.then_some(crate::character_inventory::GroundRequestKind::Drop);
+                played.inventory.state.lock().unwrap().ground_pending = pending;
                 return true;
             }
         }
@@ -157,13 +172,57 @@ impl super::Presence {
         )
     }
 
-    /// `true` when the drop answered before knowing, and confirmed later that the item left.
-    pub(crate) async fn doubtful_death_drop_for_test(&self, map: game::MapNumber, cell: game::Cell) -> bool {
+    pub(crate) async fn reserve_aimed_shot_from_death_test(&self) -> Option<bool> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        self.reserve_aimed_shot_for_test(played).await
+    }
+
+    pub(crate) async fn expire_death_drop_projection_for_test(&self) {
+        let link = self.only_online_link().await;
+        let played = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = played.as_ref() else {
+            panic!("expected an active character");
+        };
+        self.expire_death_inventory(played);
+    }
+
+    pub(crate) async fn death_drop_reports_locked_items_for_test(
+        &self,
+        map: game::MapNumber,
+        cell: game::Cell,
+    ) -> bool {
+        matches!(
+            self.death_drop_for_test(map, cell).await,
+            super::ground::DeathDrop::Abandoned("storage rejected the death drop because items are locked")
+        )
+    }
+
+    pub(crate) async fn death_drop_rejects_a_replaced_slot_for_test(
+        &self,
+        map: game::MapNumber,
+        cell: game::Cell,
+    ) -> bool {
+        let link = self.only_online_link().await;
+        let played = match link.playing.lock().await.as_ref() {
+            Some(super::Playing::Active(played)) => played.clone(),
+            _ => panic!("expected an active character"),
+        };
+        self.death_drop_with_replaced_slot_for_test(&played, (12, map, cell))
+            .await
+            == Some(true)
+    }
+
+    /// Whether the item left, when a drop had to wait for its receipt.
+    pub(crate) async fn doubtful_death_drop_for_test(&self, map: game::MapNumber, cell: game::Cell) -> Option<bool> {
         match self.death_drop_for_test(map, cell).await {
             super::ground::DeathDrop::InDoubt(answer) => {
-                matches!(answer.await, Ok(super::ground::DeathDrop::Left))
+                Some(matches!(answer.await, Ok(super::ground::DeathDrop::Left)))
             }
-            _ => false,
+            _ => None,
         }
     }
 
@@ -200,7 +259,8 @@ impl super::Presence {
             .get(&12)
             .expect("an item")
             .id;
-        self.drop_on_death(&played, token, (item, map, cell)).await
+        self.drop_on_death(&played, token, (item, map, cell), self.death_drop_window())
+            .await
     }
 
     pub(crate) async fn set_inventory_pending_for_test(&self, pending: bool) {
@@ -267,6 +327,34 @@ impl super::Presence {
             panic!("expected an active character");
         };
         played.inventory.clone()
+    }
+
+    pub(crate) async fn report_death_for_test(
+        &self,
+        facts: crate::death::DeathFacts,
+    ) -> Arc<super::death::DeathSession> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        let death = played.death.as_ref().expect("the profile has death rules");
+        death.handle.inbox.push(facts);
+        Arc::clone(death)
+    }
+
+    pub(crate) fn cut_jobs_for_test(&self) {
+        self.0.jobs.shutdown.cancel();
+    }
+
+    pub(crate) async fn death_item_choice_is_pending_for_test(&self, serial: u64) -> bool {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        let death = played.death.as_ref().expect("the profile has death rules");
+        death.handle.inbox.item_choice_is_pending(serial)
     }
 
     /// The balance a respawn would send now.

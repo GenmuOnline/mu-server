@@ -748,23 +748,8 @@ impl PlayingService {
             return Ok(None);
         }
         let operation_id = operation.id;
-        {
-            let mut state = playing
-                .inventory
-                .state
-                .lock()
-                .map_err(|_| Flow::Close(CloseReason::Refused))?;
-            if playing.inventory.trade.is_reserved()
-                || state.economic_operation_is_pending()
-                || state.zen != u64::from(snapshot.carried_zen)
-            {
-                return Err(Flow::Close(CloseReason::Refused));
-            }
-            // A death charge can take the inventory while this one was quoted: refuse, without closing.
-            if state.pending.is_some() {
-                return Ok(None);
-            }
-            state.vault_pending = Some(operation.clone());
+        if !admit_vault_operation(playing, &context.live, snapshot.carried_zen, &operation)? {
+            return Ok(None);
         }
         let pending_operation = operation.clone();
         let guard = context.lease.guard();
@@ -1100,6 +1085,32 @@ fn valid_vault_pin(pin: u16) -> bool {
     }
     let digits = format!("{pin:04}");
     !digits.bytes().all(|digit| digit == digits.as_bytes()[0])
+}
+
+fn admit_vault_operation(
+    playing: &Playing,
+    live: &VaultActionGuard,
+    carried_zen: u32,
+    operation: &VaultOperation,
+) -> Result<bool, Flow> {
+    let mut state = playing
+        .inventory
+        .state
+        .lock()
+        .map_err(|_| Flow::Close(CloseReason::Refused))?;
+    if playing.inventory.trade.is_reserved()
+        || state.economic_operation_is_pending()
+        || state.zen != u64::from(carried_zen)
+    {
+        return Err(Flow::Close(CloseReason::Refused));
+    }
+    let reserved_deposit = matches!(&operation.change, VaultChange::MoveItem { movement, .. }
+        if matches!(movement.from, VaultItemLocation::Character(_)) && live.owes_death_item(movement.id));
+    if state.pending.is_some() || reserved_deposit {
+        return Ok(false);
+    }
+    state.vault_pending = Some(operation.clone());
+    Ok(true)
 }
 
 fn clear_vault_pending(playing: &Playing, id: storage::OperationId) {

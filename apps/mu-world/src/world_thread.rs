@@ -315,6 +315,14 @@ pub enum ToWorld {
         player: PlayerId,
         slot: u8,
     },
+    DeathDropUnconfirmed {
+        player: PlayerId,
+    },
+    ChooseDeathItem {
+        player: PlayerId,
+        serial: u64,
+        reply: oneshot::Sender<Option<Option<storage::ItemId>>>,
+    },
     Damage {
         player: PlayerId,
         amount: u32,
@@ -389,6 +397,8 @@ impl ToWorld {
             Self::Damage { .. } => "damage",
             Self::ZenChanged { .. } => "zen change",
             Self::ItemLost { .. } => "item loss",
+            Self::DeathDropUnconfirmed { .. } => "death drop unconfirmed",
+            Self::ChooseDeathItem { .. } => "death item choice",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Snapshot { .. } => "save snapshot",
@@ -1419,8 +1429,7 @@ impl Simulation {
 
     fn handle_remaining(&mut self, message: ToWorld) {
         match message {
-            enter @ ToWorld::Enter { .. } => self.handle(enter),
-            message @ (ToWorld::Join { .. } | ToWorld::Snapshot { .. }) => self.handle(message),
+            message @ (ToWorld::Enter { .. } | ToWorld::Join { .. } | ToWorld::Snapshot { .. }) => self.handle(message),
             ToWorld::ValidateArrival { map, cell, checked } => {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
             }
@@ -1457,9 +1466,11 @@ impl Simulation {
             message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. } | ToWorld::VaultAction { .. }) => {
                 self.handle_vault_message(message)
             }
-            message @ (ToWorld::ZenChanged { .. } | ToWorld::ItemLost { .. } | ToWorld::Damage { .. }) => {
-                self.handle_death_message(message)
-            }
+            message @ (ToWorld::ZenChanged { .. }
+            | ToWorld::ItemLost { .. }
+            | ToWorld::DeathDropUnconfirmed { .. }
+            | ToWorld::Damage { .. }
+            | ToWorld::ChooseDeathItem { .. }) => self.handle_death_message(message),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),

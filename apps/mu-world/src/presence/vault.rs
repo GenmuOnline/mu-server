@@ -21,9 +21,16 @@ pub(crate) struct VaultActionGuard {
     gone: CancellationToken,
     outbox: Outbox,
     progress: std::sync::Arc<Progress>,
+    death: Option<std::sync::Arc<super::death::DeathSession>>,
 }
 
 impl VaultActionGuard {
+    pub(crate) fn owes_death_item(&self, item: storage::ItemId) -> bool {
+        self.death
+            .as_ref()
+            .is_some_and(|death| death.handle.inbox.owes_item(item))
+    }
+
     pub(crate) fn is_current(&self) -> bool {
         self.presence.economy_open()
             && !self.gone.is_cancelled()
@@ -48,6 +55,7 @@ impl PresenceSession {
             gone: self.link.gone.clone(),
             outbox: self.link.outbox.clone(),
             progress: std::sync::Arc::clone(&played.progress),
+            death: played.death.clone(),
         })
     }
 

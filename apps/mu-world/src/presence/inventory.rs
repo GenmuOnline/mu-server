@@ -6,7 +6,7 @@ use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken, StoredCharacter,
+    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, OperationId, SessionToken, StoredCharacter,
     StoredInventory,
 };
 use tracing::warn;
@@ -230,6 +230,15 @@ impl Presence {
         }
     }
 
+    /// A pending drop changes only the items, so it need not finish before the balance is installed.
+    pub(super) async fn reconcile_death_charge(&self, played: &Played, id: OperationId) -> Option<Resolution> {
+        let operation = {
+            let state = played.inventory.state.lock().ok()?;
+            state.pending.as_ref().filter(|operation| operation.id == id)?.clone()
+        };
+        self.reconcile_inventory_operation(played, &operation).await
+    }
+
     async fn reconcile_inventory_operation(
         &self,
         played: &Played,
@@ -407,7 +416,6 @@ pub(super) fn combat_attributes(played: &Played, inventory: &CharacterInventory)
         .ok()
 }
 
-// Only a death charge changes balances and nothing else.
 fn takes_only_zen(operation: &InventoryOperation) -> bool {
     operation
         .changes
@@ -425,6 +433,9 @@ fn prepare(played: &Played, character: &StoredCharacter, request: &MoveItem, loc
     let state = played.inventory.state.lock().ok()?;
     let from = CharacterSlot::from_index(request.source_slot)?;
     let to = CharacterSlot::from_index(request.target_slot)?;
+    if !matches!(to, CharacterSlot::Backpack(_)) && played.owes_death_item(state.slots.get(&request.source_slot)?.id) {
+        return None;
+    }
     let source = lookup(&state, from)?.item;
     let bytes = inventory_bytes(Item {
         definition: source.definition,
