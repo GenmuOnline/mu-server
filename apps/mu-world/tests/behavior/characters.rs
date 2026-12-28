@@ -23,7 +23,7 @@ fn name_field(name: &[u8]) -> [u8; 10] {
     field
 }
 
-async fn signed_in(running: &Running) -> Client {
+pub(super) async fn signed_in(running: &Running) -> Client {
     let mut client = greet(running).await;
     client.login("Player", PASSWORD, VERSION, true).await;
     client.expect_login_result(1).await;
@@ -37,14 +37,14 @@ async fn list(client: &mut Client) -> Packet {
     reply
 }
 
-async fn create_character(client: &mut Client, name: &[u8], class: u8) {
+pub(super) async fn create_character(client: &mut Client, name: &[u8], class: u8) {
     let mut body = vec![1];
     body.extend(name_field(name));
     body.push(class << 4);
     client.send(Packet::short(0xf3, &body).unwrap()).await;
 }
 
-async fn creation_result(client: &mut Client, result: u8) -> Packet {
+pub(super) async fn creation_result(client: &mut Client, result: u8) -> Packet {
     let reply = client.receive().await;
     assert_eq!(&reply.as_bytes()[..5], &[0xc1, 0x2c, 0xf3, 1, result]);
     if result != 1 {
@@ -632,6 +632,8 @@ async fn a_filtered_name_has_the_pattern_refusal_packet_even_without_database_ac
     let mut outage = crate::support::cut_database_connections(&pool).await;
     create_character(&mut client, b"webzen1", 0).await;
     let filtered = creation_result(&mut client, 0).await;
+    create_character(&mut client, b"xWeBzEn9", 0).await;
+    creation_result(&mut client, 0).await;
     client.expect_silence(Duration::from_millis(100)).await;
     outage.reopen().await;
     drop(client);
@@ -644,8 +646,8 @@ async fn a_filtered_name_has_the_pattern_refusal_packet_even_without_database_ac
         .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
         .filter(|event| event["fields"]["message"] == "character creation refused by the client name filter")
         .collect();
-    assert_eq!(events.len(), 1, "{log}");
-    assert_eq!(events[0]["level"], "INFO");
+    assert_eq!(events.len(), 2, "{log}");
+    assert!(events.iter().all(|event| event["level"] == "INFO"), "{log}");
 
     let generation = Generation::copy("name-filter-pattern");
     generation.write(

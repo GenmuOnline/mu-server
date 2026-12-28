@@ -9,7 +9,7 @@ use std::time::Duration;
 use protocol::Packet;
 use sqlx::PgPool;
 
-use crate::characters::Generation;
+use crate::characters::{Generation, create_character, creation_result, signed_in};
 use crate::login::{log_text, start};
 use crate::program::{Running, type_into, wait_for_exit};
 use crate::support::{Client, PASSWORD, WAIT, account};
@@ -181,11 +181,16 @@ async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
 
 #[sqlx::test]
 async fn reloading_name_parts_reports_that_the_client_settings_need_a_restart(pool: PgPool) {
+    account(&pool, "Player").await;
     let mut world = World::start(&pool, "reload-client-name-parts", "").await;
     world.edit_config("[client]", "[client]\nrefused_name_parts = []");
 
     assert_eq!(world.reload(), UNCHANGED);
     assert_eq!(world.answer(), "restart to apply: client");
+    let mut client = signed_in(&world.running).await;
+    create_character(&mut client, b"webzen1", 0).await;
+    creation_result(&mut client, 0).await;
+    drop(client);
     let (_, log) = world.quit_and_read_log();
     assert_eq!(log.matches(r#""restart_to_apply":"client""#).count(), 1, "{log}");
 }
