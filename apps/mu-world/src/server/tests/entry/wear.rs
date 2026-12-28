@@ -128,6 +128,69 @@ async fn exiting_resolves_an_abandoned_inventory_mark_before_saving_banked_wear(
     leave_with_banked_wear(&pool, true).await
 }
 
+#[sqlx::test]
+async fn banked_exit_wear_persists_once_after_an_uncertain_reservation_clears(pool: PgPool) -> TestResult {
+    let (server, simulation, mut client) = wear_exit_world(&pool).await?;
+    freeze_exit_with_banked_wear(&server, &simulation, true).await?;
+    assert!(server.presence.set_ground_pending_for_test("Knight", true).await);
+    assert!(matches!(
+        server.presence.settle_wear_exit_for_test(false).await,
+        Err(storage::StorageError::Unavailable(_))
+    ));
+    let inventory = server.presence.active_inventory_for_test().await;
+    {
+        let state = inventory.state.lock().unwrap();
+        assert!(state.pending.is_some());
+        assert!(state.wear.has_banked());
+    }
+    assert_eq!(stored(&pool).await?, (ZEN, 12));
+
+    assert!(server.presence.set_ground_pending_for_test("Knight", false).await);
+    assert_returned_wear(&pool, &server, &mut client).await?;
+    timeout(WAIT, back_to_the_selection(&mut client)).await??;
+    assert_eq!(stored(&pool).await?, (ZEN, 11));
+    let writes: i64 = sqlx::query_scalar("SELECT count(*) FROM applied_operations WHERE kind = 'inventory'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(writes, 1, "only one wear receipt");
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_exit_blocked_by_an_inventory_id_conflict_can_give_up_its_death_debt(pool: PgPool) -> TestResult {
+    let (server, simulation, client) = wear_exit_world(&pool).await?;
+    freeze_exit_with_banked_wear(&server, &simulation, true).await?;
+    let inventory = server.presence.active_inventory_for_test().await;
+    let starter: sqlx::types::Uuid =
+        sqlx::query_scalar("SELECT id FROM applied_operations WHERE kind = 'starter_items'")
+            .fetch_one(&pool)
+            .await?;
+    let conflict = storage::OperationId::from_u128(starter.as_u128());
+    inventory.state.lock().unwrap().pending.as_mut().unwrap().id = conflict;
+    assert!(server.presence.owe_zen_for_test("Knight").await);
+
+    assert!(matches!(
+        server.presence.settle_wear_exit_for_test(false).await,
+        Err(storage::StorageError::Unavailable(_))
+    ));
+    assert!(server.presence.settle_wear_exit_for_test(true).await?);
+    {
+        let state = inventory.state.lock().unwrap();
+        assert_eq!(state.pending.as_ref().unwrap().id, conflict);
+        assert!(state.wear.has_banked());
+    }
+    assert_eq!(stored(&pool).await?, (ZEN, 12));
+
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
 async fn leave_with_banked_wear(pool: &PgPool, abandoned: bool) -> TestResult {
     let (server, simulation, mut client) = wear_exit_world(pool).await?;
     freeze_exit_with_banked_wear(&server, &simulation, abandoned).await?;

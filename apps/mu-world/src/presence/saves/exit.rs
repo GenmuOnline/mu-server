@@ -251,6 +251,20 @@ impl Presence {
 
 #[cfg(all(test, feature = "obfuscation"))]
 impl Presence {
+    /// Runs one final settlement, optionally after the configured wait for an existing debt.
+    pub(crate) async fn settle_wear_exit_for_test(&self, expire_wait: bool) -> Result<bool, StorageError> {
+        let accounts = self.0.accounts.live();
+        let account = accounts.first().expect("active account");
+        let token = account.owner.lock().await.as_ref().expect("owner").token;
+        let played = self.active_played_for_test().await;
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        if expire_wait && let Debt::Since(since) = &mut checkpoint.exit.debt {
+            *since -= self.0.limits.receipt_resend;
+        }
+        self.settle_exit(&played, token, &mut checkpoint).await?;
+        Ok(matches!(checkpoint.exit.debt, Debt::GivenUp))
+    }
+
     pub(crate) async fn wait_for_trade_exit_for_test(&self, name: &str) {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;
