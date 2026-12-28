@@ -890,7 +890,8 @@ fn ten_pending_reflections_leave_room_for_a_monsters_reaction() {
         arena.world.queue_monster_reflection(monster, reflected, millis(500));
     }
 
-    arena.swing(player, 550, (20, 0));
+    // A regular hit requests a reaction without interrupting the next decision.
+    assert!(matches!(arena.hit_monster(player, 550), Hit::Damaged { .. }));
 
     let reaction = arena.pulse();
     assert!(
