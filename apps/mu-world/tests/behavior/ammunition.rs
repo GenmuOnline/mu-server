@@ -46,8 +46,12 @@ async fn hold(pool: &PgPool, slot: i16, definition: &str, durability: i32) {
 
 /// An archer with one monster beside them, whose object number is returned.
 async fn archer(pool: &PgPool, label: &str) -> (Running, Player, [u8; 2]) {
+    archer_in(pool, label, |config| config).await
+}
+
+async fn archer_in(pool: &PgPool, label: &str, configure: impl FnOnce(String) -> String) -> (Running, Player, [u8; 2]) {
     still_monster(pool).await;
-    let running = start(pool, label, "", |config| config).await;
+    let running = start(pool, label, "", configure).await;
     let mut player = Player::login(&running, "Player", false).await;
     enter_archer(&mut player).await;
     let monster = appearance(&mut player).await;
@@ -88,7 +92,12 @@ async fn next_item(player: &mut Player) -> Vec<u8> {
 }
 
 async fn stored_arrows(pool: &PgPool) -> Option<i32> {
-    sqlx::query_scalar("SELECT durability FROM items WHERE definition = 'arrow_plus_4'")
+    stored_ammunition(pool, "arrow_plus_4").await
+}
+
+async fn stored_ammunition(pool: &PgPool, definition: &str) -> Option<i32> {
+    sqlx::query_scalar("SELECT durability FROM items WHERE definition = $1")
+        .bind(definition)
         .fetch_optional(pool)
         .await
         .unwrap()
@@ -139,21 +148,39 @@ async fn catalog_crossbow_twenty_three_shoots_a_bolt(pool: PgPool) {
     .await;
 }
 
-async fn catalog_shot(
-    pool: &PgPool,
-    label: &str,
-    (weapon, grip, weapon_slot): (u8, &str, i16),
-    (projectile, stack, projectile_slot): (u8, &str, u8),
-) {
+async fn catalog_shot(pool: &PgPool, label: &str, weapon: (u8, &str, i16), projectile: (u8, &str, u8)) {
+    let (number, _, slot) = projectile;
+    let projectile_key = if number == 15 { "arrow" } else { "test_bolts" };
+    let generation = ranged_catalog(label, weapon, projectile, projectile_key);
+    seed_catalog_archer(pool, weapon.2, (slot, projectile_key)).await;
+    let (_running, mut player, monster) = archer_in(pool, label, |config| generation.apply(config)).await;
+
+    expect_loaded_shot(&mut player, monster, slot).await;
+    assert_eq!(stored_ammunition(pool, projectile_key).await, Some(1));
+}
+
+async fn expect_loaded_shot(player: &mut Player, monster: [u8; 2], slot: u8) {
+    attack(player, monster).await;
+    assert_eq!(next_item(player).await, [0xc1, 6, 0x2a, slot, 1, 0]);
+    assert_eq!(&next(&mut player.client, 0xd7).await.as_bytes()[3..5], &monster);
+}
+
+async fn seed_catalog_archer(pool: &PgPool, weapon_slot: i16, (slot, projectile): (u8, &str)) {
     seed_archer(pool, None).await;
     sqlx::query("DELETE FROM items WHERE definition = 'short_bow'")
         .execute(pool)
         .await
         .unwrap();
-    let projectile_key = if projectile == 15 { "arrow" } else { "test_bolts" };
     hold(pool, weapon_slot, "test_ranged_weapon", 20).await;
-    hold(pool, i16::from(projectile_slot), projectile_key, 2).await;
-    still_monster(pool).await;
+    hold(pool, i16::from(slot), projectile, 2).await;
+}
+
+fn ranged_catalog(
+    label: &str,
+    (weapon, grip, _): (u8, &str, i16),
+    (projectile, stack, _): (u8, &str, u8),
+    projectile_key: &str,
+) -> Generation {
     let generation = Generation::copy(label);
     let path = "content/items.toml";
     let items = std::fs::read_to_string(generation.path(path)).unwrap();
@@ -170,20 +197,7 @@ async fn catalog_shot(
         String::new()
     };
     generation.write(path, &format!("{items}{weapon_row}{ammunition_row}"));
-    let running = start(pool, label, "", |config| generation.apply(config)).await;
-    let mut player = Player::login(&running, "Player", false).await;
-    enter_archer(&mut player).await;
-    let monster = appearance(&mut player).await;
-
-    attack(&mut player, monster).await;
-    assert_eq!(next_item(&mut player).await, [0xc1, 6, 0x2a, projectile_slot, 1, 0]);
-    assert_eq!(&next(&mut player.client, 0xd7).await.as_bytes()[3..5], &monster);
-    let stored: i32 = sqlx::query_scalar("SELECT durability FROM items WHERE definition = $1")
-        .bind(projectile_key)
-        .fetch_one(pool)
-        .await
-        .unwrap();
-    assert_eq!(stored, 1);
+    generation
 }
 
 fn ranged_row(key: &str, number: u8, equip: &str, durability: u8, weapon: &str) -> String {

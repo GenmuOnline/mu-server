@@ -261,22 +261,27 @@ impl Presence {
         &self,
         aimed: oneshot::Sender<()>,
         recheck: oneshot::Receiver<()>,
-    ) -> bool {
+    ) -> Result<bool, &'static str> {
         let played = self.active_played_for_test().await;
         let accounts = self.0.accounts.live();
-        let account = accounts.first().expect("one account");
-        let token = account.owner.lock().await.as_ref().expect("the owner").token;
-        let Aim::Ranged(planned) = aim(&played.inventory.state.lock().unwrap()) else {
-            panic!("there is a ranged shot to plan");
+        let account = accounts.first().ok_or("no playing account")?;
+        let token = account.owner.lock().await.as_ref().ok_or("no owner")?.token;
+        let planned = {
+            let state = played.inventory.state.lock().map_err(|_| "inventory poisoned")?;
+            let Aim::Ranged(planned) = aim(&state) else {
+                return Err("expected a ranged shot to plan");
+            };
+            planned
         };
-        aimed.send(()).expect("the test waits for the shot");
-        recheck.await.expect("the equipment changed");
+        aimed.send(()).map_err(|_| "test missed the aim")?;
+        recheck.await.map_err(|_| "test did not finish changing equipment")?;
         let Some(operation) = self.reserve_shot(&played, planned).await else {
-            return false;
+            return Ok(false);
         };
-        matches!(
-            self.spend(&played, token, operation, &planned.unit()).await,
-            Spend::Spent
-        )
+        match self.spend(&played, token, operation, &planned.unit()).await {
+            Spend::Spent => Ok(true),
+            Spend::Refused => Ok(false),
+            Spend::Disowned | Spend::Lost => Err("the spend lost the inventory or its owner"),
+        }
     }
 }
