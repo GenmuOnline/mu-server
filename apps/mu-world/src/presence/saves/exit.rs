@@ -111,8 +111,21 @@ impl Presence {
             return Ok(None);
         }
         self.wait_for_trade_exit(played).await;
-        if !played.progress.stale.is_completed() && !played.progress.inventory_expired.is_completed() {
-            self.save_exit_wear(played, token, checkpoint).await?;
+        if !played.progress.stale.is_completed()
+            && !played.progress.inventory_expired.is_completed()
+            && let Err(wear) = self.save_exit_wear(played, token, checkpoint).await
+        {
+            // Keep the write in order while the inventory is in doubt, but start the death's wait.
+            if played.owes_zen() && checkpoint.exit.overdue(self.0.limits.receipt_resend) {
+                if !self.holds_session(played, token).await? {
+                    return Ok(None);
+                }
+                if self.try_forfeit_deaths(played, token, Untrusted::GaveUp).await == Some(true) {
+                    checkpoint.exit.debt = Debt::GivenUp;
+                    return Ok(None);
+                }
+            }
+            return Err(wear);
         }
         // The death may change fields used to recover the last checkpoint.
         if played.owes_zen() && self.settle_position(played, token, checkpoint).await?.is_some() {

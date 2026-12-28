@@ -177,7 +177,14 @@ async fn an_exit_blocked_by_an_inventory_id_conflict_can_give_up_its_death_debt(
         server.presence.settle_wear_exit_for_test(false).await,
         Err(storage::StorageError::Unavailable(_))
     ));
-    assert!(server.presence.settle_wear_exit_for_test(true).await?);
+    let death = server.presence.active_death_for_test().await;
+    let ledger = death.hold_charges_for_test().await;
+    assert!(matches!(
+        timeout(WAIT, server.presence.settle_wear_exit_for_test(true)).await?,
+        Err(storage::StorageError::Unavailable(_))
+    ));
+    drop(ledger);
+    assert!(server.presence.settle_wear_exit_for_test(false).await?);
     {
         let state = inventory.state.lock().unwrap();
         assert_eq!(state.pending.as_ref().unwrap().id, conflict);
