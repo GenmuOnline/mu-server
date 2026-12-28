@@ -8,8 +8,10 @@ use game::{CombatAttributes, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 
+use super::attack::Loaded;
 use super::movement::Movement;
 use super::{Client, Deliveries, PlayerCombat, PlayerPosition, Simulation};
+use crate::wear::WeaponItems;
 
 /// What a confirmed change of equipment means for the player and for those who see them.
 pub struct EquipmentChange {
@@ -38,7 +40,8 @@ pub struct Reentry {
 impl Simulation {
     pub(super) fn change_equipment(&mut self, player: PlayerId, change: EquipmentChange) {
         // The session may have calculated them before a level or a spent point reached it.
-        let attributes = self.gear_attributes(player).unwrap_or(change.attributes);
+        let (attributes, items) = self.current_gear(player).unwrap_or((change.attributes, [None; 2]));
+        self.set_weapon_items(player, items);
         self.refit_player(player, attributes);
         self.wear_skills(player, &change.skills);
         self.show_equipment(player, change.equipment, change.changes);
@@ -62,20 +65,26 @@ impl Simulation {
     }
 
     /// Applies the change at once, and returns the loaded equipment for the shots already paid.
-    pub(super) fn empty_hand(&mut self, player: PlayerId, change: EquipmentChange) -> Option<(CombatAttributes, u64)> {
-        let armed = self.combat_of(player).map(PlayerCombat::gear);
+    pub(super) fn empty_hand(&mut self, player: PlayerId, change: EquipmentChange) -> Option<Loaded> {
+        let armed = self.combat_of(player).map(Loaded::worn);
         self.change_equipment(player, change);
-        let (armed, revision) = (armed?, self.combat_of(player).map(PlayerCombat::revision)?);
+        let armed = armed?.with_revision(self.combat_of(player)?.revision());
         for queued in self.pending.get_mut(&player).into_iter().flatten() {
             if let Movement::Attack(queued) = queued {
-                queued.keep(armed, revision);
+                queued.keep(armed);
             }
         }
-        Some((armed, revision))
+        Some(armed)
     }
 
     pub(super) fn combat_of(&self, player: PlayerId) -> Option<&PlayerCombat> {
         self.clients.get(&player)?.combat.as_ref()
+    }
+
+    pub(super) fn set_weapon_items(&mut self, player: PlayerId, items: WeaponItems) {
+        if let Some(combat) = self.clients.get_mut(&player).and_then(Client::combat_mut) {
+            combat.set_weapon_items(items);
+        }
     }
 
     /// A detached player is refitted too, so that the return shows the current values.

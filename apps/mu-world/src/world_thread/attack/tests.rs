@@ -11,7 +11,7 @@ use game::{
     PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Strike, Support, SupportCast, Terrain, WeaponReach, World,
 };
 
-use super::{Actor, AttackRequest, AttackRules, Attacks, Struck, Swing, resolve};
+use super::{Actor, AttackRequest, AttackRules, Attacks, Loaded, Struck, Swing, resolve};
 use crate::combat::PlayerCombat;
 
 const MAP: MapNumber = MapNumber(0);
@@ -883,10 +883,10 @@ fn loaded() -> CombatAttributes {
 
 /// What the world does when a shot empties the hand: change the values, then mark the swings.
 fn empty_hand(combat: &mut PlayerCombat, swings: &mut [&mut Swing]) {
-    let armed = *combat.attributes();
+    let armed = Loaded::worn(combat);
     combat.refit(knight()).expect("packets");
     for swing in swings {
-        swing.keep(armed, combat.revision());
+        swing.keep(armed.with_revision(combat.revision()));
     }
 }
 

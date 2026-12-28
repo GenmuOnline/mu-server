@@ -1905,9 +1905,9 @@ impl Simulation {
         let mut swing = Swing::admit(&self.world, &request);
         swing.hold = request.hold.take();
         if let Some(change) = request.emptied.take()
-            && let Some((armed, revision)) = self.empty_hand(request.player, change)
+            && let Some(armed) = self.empty_hand(request.player, change)
         {
-            swing.keep(armed, revision);
+            swing.keep(armed);
         }
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
@@ -1963,8 +1963,8 @@ impl Simulation {
             emptied,
             announced,
         } = request;
-        if let Some((armed, revision)) = emptied.and_then(|change| self.empty_hand(player, change)) {
-            self.attacks.keep_loaded(player, armed, revision);
+        if let Some(armed) = emptied.and_then(|change| self.empty_hand(player, change)) {
+            self.attacks.keep_loaded(player, armed);
         }
         self.queue_movement(player, Movement::Loose { announced }, Some(player_index));
     }

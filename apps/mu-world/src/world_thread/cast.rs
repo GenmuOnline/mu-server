@@ -14,7 +14,7 @@ use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::Mana;
 
 use super::arming::{Arming, unless_held, wears_a_bow};
-use super::attack::{Actor, AttackRules, Struck, attacker, report, wearing_blow};
+use super::attack::{Actor, AttackRules, Struck, WeaponWear, attacker, report, wearing_blow};
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 
 // The `27` packet tells the current values apart from the maximums by this byte.
@@ -77,6 +77,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     let rules = rules.clone();
     let speed = rules.speed;
     let attributes = *combat.attributes();
+    let weapons = WeaponWear::of(combat);
     let attacker = attacker(combat.life(), &attributes, rules.reach);
     let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
     let caster = caster((combat, vitals), &attacker, &rules, queued.arming.shot);
@@ -105,7 +106,9 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         pace: &mut paced,
     };
     let outcome = match queued.arming.held {
-        Some(held) => unless_held(held, world.hold_cast(cast, &caster, judges, facts)),
+        Some(held) => unless_held(held, world.hold_cast(cast, &caster, judges, facts), || {
+            actor.attacks.keep_held(actor.player, weapons);
+        }),
         None => world.cast(cast, &caster, judges, facts).inspect_err(report_cast).ok(),
     };
     let Some(outcome) = outcome else {
@@ -116,7 +119,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         ag: outcome.ag,
         ..caster.vitals
     });
-    actor.struck.extend(struck(&outcome, defenses));
+    actor.struck.extend(struck(&outcome, defenses, weapons));
 }
 
 pub(super) fn report_cast(refusal: &CastRefusal) {
@@ -146,7 +149,7 @@ pub(super) fn caster<'a>(
 }
 
 /// A staff wears against the magic defense, a weapon against the physical one.
-fn struck(outcome: &CastOutcome, (physical, magic): (Option<u32>, Option<u32>)) -> Option<Struck> {
+fn struck(outcome: &CastOutcome, (physical, magic): (Option<u32>, Option<u32>), weapons: WeaponWear) -> Option<Struck> {
     let defense = match outcome.stroke {
         Stroke::Physical => physical,
         Stroke::Magical => magic,
@@ -154,6 +157,7 @@ fn struck(outcome: &CastOutcome, (physical, magic): (Option<u32>, Option<u32>)) 
     wearing_blow(outcome.attack).and(defense).map(|defense| Struck {
         defense,
         stroke: outcome.stroke,
+        weapons,
     })
 }
 
@@ -202,8 +206,8 @@ mod tests {
     fn a_staff_wears_against_the_magic_defense_and_a_weapon_against_the_physical_one() {
         let defenses = (Some(6), Some(9));
 
-        let magic = struck(&landed(Stroke::Magical, true), defenses).expect("wears");
-        let physical = struck(&landed(Stroke::Physical, true), defenses).expect("wears");
+        let magic = struck(&landed(Stroke::Magical, true), defenses, Default::default()).expect("wears");
+        let physical = struck(&landed(Stroke::Physical, true), defenses, Default::default()).expect("wears");
 
         assert_eq!((magic.defense, magic.stroke), (9, Stroke::Magical));
         assert_eq!((physical.defense, physical.stroke), (6, Stroke::Physical));
@@ -213,7 +217,7 @@ mod tests {
     fn a_blow_that_did_not_beat_the_defense_or_a_monster_that_died_wears_nothing() {
         let defenses = (Some(6), Some(9));
 
-        assert!(struck(&landed(Stroke::Magical, false), defenses).is_none());
-        assert!(struck(&landed(Stroke::Magical, true), (None, None)).is_none());
+        assert!(struck(&landed(Stroke::Magical, false), defenses, Default::default()).is_none());
+        assert!(struck(&landed(Stroke::Magical, true), (None, None), Default::default()).is_none());
     }
 }

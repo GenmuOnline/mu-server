@@ -4,10 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use content::WearSettings;
-use game::durability::{Blow, HitWear, HitWearError, WearRules, armor_blow_wear, weapon_blow_wear};
+use game::durability::{HitWear, HitWearError, WearRules, WielderHands, armor_blow_wear, weapon_hit, weapon_item_wear};
 use game::experience::Progress;
+use game::inventory::equipment::EquipmentItem;
 use game::items::CatalogError;
-use game::{CombatAttributes, CountedHands, Dice, Fact, PlayerId, Stats};
+use game::{CombatAttributes, Dice, Fact, PlayerId, Stats};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use runtime::Outbox;
@@ -19,7 +20,7 @@ use super::{Attachment, Client, PlayerCombat, Simulation};
 use crate::character_inventory::{CharacterInventory, SharedInventory};
 use crate::combat::level_packet;
 use crate::live_character::stat_points_of;
-use crate::wear::item_durability;
+use crate::wear::{WeaponItems, item_durability};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -76,11 +77,18 @@ fn wear_second(rules: &WearRules, state: &mut CharacterInventory, safe_zone: boo
         .collect()
 }
 
+type GearValues = (CombatAttributes, WeaponItems);
+
+fn gear_values(gear: &GearTracking, state: &CharacterInventory) -> Result<GearValues, CatalogError> {
+    let attributes = state.combat_attributes(&gear.inventory.class, &gear.character)?;
+    Ok((attributes, state.weapon_items()))
+}
+
 /// The attributes worn and the ones without equipment, at the level the character has now.
-fn level_attributes(gear: &GearTracking) -> Option<(CombatAttributes, CombatAttributes)> {
+fn level_attributes(gear: &GearTracking) -> Option<(GearValues, CombatAttributes)> {
     let state = gear.inventory.state.lock().ok()?;
     let class = &gear.inventory.class;
-    let worn = state.combat_attributes(class, &gear.character);
+    let worn = gear_values(gear, &state);
     let bare = state.bare_attributes(class, &gear.character);
     match (worn, bare) {
         (Ok(worn), Ok(bare)) => Some((worn, bare)),
@@ -106,6 +114,17 @@ fn announce(outbox: &Outbox, lost: &[(u8, u8)]) {
 impl Simulation {
     pub(super) fn track_gear(&mut self, player: PlayerId, gear: GearTracking) {
         if self.clients.contains_key(&player) {
+            let worn = gear
+                .inventory
+                .state
+                .lock()
+                .ok()
+                .and_then(|state| gear_values(&gear, &state).ok());
+            if let Some((attributes, items)) = worn
+                && self.combat_of(player).is_some_and(|combat| combat.gear() == attributes)
+            {
+                self.set_weapon_items(player, items);
+            }
             self.record_attributes(player, &gear.character, gear.inventory.takes_command);
             self.gear.insert(player, gear);
         }
@@ -191,26 +210,37 @@ impl Simulation {
     }
 
     fn wear_weapon(&mut self, player: PlayerId, struck: Struck) {
-        let counted = self
-            .clients
-            .get(&player)
-            .and_then(|client| client.combat.as_ref())
-            .map(|combat| combat.attributes().counted_hands);
-        let Some(counted) = counted else {
-            return;
-        };
         self.change_gear(
             player,
             Self::refit_after_weapon_wear,
             move |rules: &WearSettings, state: &mut CharacterInventory, dice: &mut dyn Dice, frozen: bool| {
-                let catalog = state.catalog.clone();
-                let equipment = state.equipment_items()?;
-                let blow = Blow {
-                    both_hands: counted == CountedHands::Both,
-                    target_defense: struck.defense,
-                    stroke: struck.stroke,
+                let [right, left] = struck.weapons.items.map(|item| item.map(|(_, kind)| kind));
+                let hands = WielderHands {
+                    right,
+                    left,
+                    dual_wielder: struck.weapons.both_hands,
                 };
-                let wear = weapon_blow_wear(&rules.wear, catalog.durability_rules(), &equipment, blow, dice)?;
+                let Some(hand) = weapon_hit(hands, struck.stroke, dice) else {
+                    return Ok(Vec::new());
+                };
+                let Some((id, _)) = struck.weapons.items.get(usize::from(hand.slot)).copied().flatten() else {
+                    return Ok(Vec::new());
+                };
+                let Some((&slot, item)) = state.slots.iter().find(|(_, item)| item.id == id) else {
+                    return Ok(Vec::new());
+                };
+                let item = EquipmentItem {
+                    definition: state.catalog.validate_instance(&item.instance)?,
+                    instance: &item.instance,
+                };
+                let wear = weapon_item_wear(
+                    &rules.wear,
+                    state.catalog.durability_rules(),
+                    item,
+                    hand,
+                    struck.defense,
+                )?
+                .map(|wear| HitWear { slot, ..wear });
                 Ok(apply_hit(state, wear, frozen))
             },
         );
@@ -245,11 +275,17 @@ impl Simulation {
             .ok()
     }
 
+    #[cfg(test)]
     pub(super) fn gear_attributes(&self, player: PlayerId) -> Option<CombatAttributes> {
-        level_attributes(self.gear.get(&player)?).map(|(worn, _)| worn)
+        self.current_gear(player).map(|(attributes, _)| attributes)
     }
 
-    /// Recalculates what the new level changes, tells it and refills.
+    pub(super) fn current_gear(&self, player: PlayerId) -> Option<GearValues> {
+        let gear = self.gear.get(&player)?;
+        let state = gear.inventory.state.lock().ok()?;
+        gear_values(gear, &state).ok()
+    }
+
     pub(super) fn reach_level(&mut self, player: PlayerId, level: u16, unspent_stat_points: u16) {
         if let Some(death) = self.clients.get_mut(&player).and_then(|client| client.death.as_mut()) {
             death.set_level(level);
@@ -261,13 +297,14 @@ impl Simulation {
             gear.inventory.live.reach(stat_points_of(character));
             level_attributes(gear)
         });
-        let Some((attributes, base)) = attributes else {
+        let Some(((attributes, items), base)) = attributes else {
             return;
         };
         let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
         let told = combat.map_or(attributes, |combat| combat.under_aid(attributes));
         let level = level_packet(level, unspent_stat_points, &told);
         self.send_level(player, level.map(|packet| vec![packet]));
+        self.set_weapon_items(player, items);
         self.refit_player(player, attributes);
         let Some(combat) = self.clients.get_mut(&player).and_then(Client::combat_mut) else {
             return;
@@ -306,7 +343,10 @@ impl Simulation {
             announce(&connection.outbox, &lost);
         }
         match attributes {
-            Ok(attributes) => refit(self, player, attributes),
+            Ok((attributes, items)) => {
+                self.set_weapon_items(player, items);
+                refit(self, player, attributes);
+            }
             Err(error) => warn!(%error, "cannot recompute worn equipment"),
         }
     }
@@ -323,7 +363,7 @@ impl<Change> GearChange for Change where
 {
 }
 
-type Worn = (Vec<(u8, u8)>, Result<CombatAttributes, CatalogError>);
+type Worn = (Vec<(u8, u8)>, Result<GearValues, CatalogError>);
 
 // The lost units and the values that follow from them, read under the same lock.
 fn changed(gear: &GearTracking, dice: &mut dyn Dice, change: impl GearChange) -> Option<Worn> {
@@ -334,6 +374,6 @@ fn changed(gear: &GearTracking, dice: &mut dyn Dice, change: impl GearChange) ->
         .inspect_err(|error| warn!(%error, "cannot wear equipment"))
         .ok()
         .filter(|lost| !lost.is_empty())?;
-    let attributes = state.combat_attributes(&gear.inventory.class, &gear.character);
+    let attributes = gear_values(gear, &state);
     Some((lost, attributes))
 }

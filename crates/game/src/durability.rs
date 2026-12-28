@@ -4,7 +4,7 @@ mod hits;
 mod repair;
 mod single;
 
-pub use hits::{Blow, HitWear, HitWearError, armor_blow_wear, weapon_blow_wear};
+pub use hits::{Blow, HitWear, HitWearError, armor_blow_wear, weapon_blow_wear, weapon_item_wear};
 pub use repair::{
     RepairCustomer, RepairError, RepairItem, RepairOutcome, RepairPlace, RepairPlan, RepairResponse, RepairRules,
     RepairStep, is_repairable, plan_repairs, repair_place, repair_price,

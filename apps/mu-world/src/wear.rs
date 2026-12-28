@@ -13,9 +13,12 @@ use game::shop::gear_purchase_value;
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{ItemDurability, RepairResult};
+use storage::ItemId;
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) type WeaponItems = [Option<(ItemId, ClientItem)>; 2];
 
 #[derive(Clone, Copy)]
 struct Tracked {

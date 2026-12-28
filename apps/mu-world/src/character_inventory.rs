@@ -20,7 +20,7 @@ use thiserror::Error;
 use crate::live_character::LiveCharacter;
 use crate::profile::items::{Equipment, Item, ItemWireError, inventory_bytes};
 use crate::profile::skills::SkillPacketError;
-use crate::wear::Ledger;
+use crate::wear::{Ledger, WeaponItems};
 
 #[derive(Default)]
 pub(crate) struct TradeGate {
@@ -291,6 +291,15 @@ impl CharacterInventory {
     /// The worn items as the game rules read them, by equipment slot.
     pub(crate) fn equipment_items(&self) -> Result<[Option<EquipmentItem<'_>>; 12], CatalogError> {
         Ok(pieces(self.equipment()?))
+    }
+
+    /// The identities and types of the items in the right and left hands.
+    pub(crate) fn weapon_items(&self) -> WeaponItems {
+        [0, 1].map(|slot| {
+            let item = self.slots.get(&slot)?;
+            let definition = self.catalog.get(&item.instance.definition.0)?;
+            Some((item.id, definition.client))
+        })
     }
 
     /// The same calculation without equipment: the maximums that potions tell apart.
