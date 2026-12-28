@@ -239,8 +239,11 @@ impl CharacterInventory {
     }
 
     pub(crate) fn matches(&self, stored: &StoredInventory) -> bool {
-        self.zen == stored.zen
-            && self.slots.len() == stored.items.len()
+        self.zen == stored.zen && self.matches_items(stored)
+    }
+
+    pub(crate) fn matches_items(&self, stored: &StoredInventory) -> bool {
+        self.slots.len() == stored.items.len()
             && stored.items.iter().all(|row| {
                 let Some(item) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
                     return false;

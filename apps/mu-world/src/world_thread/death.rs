@@ -9,7 +9,6 @@ use protocol::profiles::custom_1_02_09::game::{ItemRemoved, Life, ObjectDied, Re
 
 use super::combat::Softened;
 use super::{Attachment, Client, Simulation, ToWorld};
-use crate::character_inventory::GroundRequestKind;
 use crate::combat::resource_word;
 use crate::death::{DeathCause, DeathFacts, DeathHandle, DeathInbox};
 use crate::profile::direction_byte;
@@ -49,12 +48,17 @@ impl Simulation {
                 }
             }
             ToWorld::ChooseDeathItem { player, serial, reply } => {
-                let pending = self
+                let choice = self
                     .clients
                     .get(&player)
                     .and_then(|client| client.death.as_ref())
-                    .is_some_and(|death| death.inbox.item_choice_is_pending(serial));
-                let _ = reply.send(pending.then(|| self.choose_death_item(player)).flatten());
+                    .and_then(|death| death.inbox.item_choice(serial));
+                let decision = if choice == Some(None) {
+                    self.choose_death_item(player, serial)
+                } else {
+                    Some(choice.flatten())
+                };
+                let _ = reply.send(decision);
             }
             ToWorld::Damage {
                 player,
@@ -152,30 +156,19 @@ impl Simulation {
     }
 
     fn capture_death_item(&mut self, player: PlayerId, facts: &mut DeathFacts, inbox: &DeathInbox) {
-        let Some(inventory) = self.gear.get(&player).map(|gear| &gear.inventory) else {
-            return;
-        };
-        let hold = inventory.try_hold();
-        let ready = hold.is_some()
-            && !inventory.trade.is_reserved()
-            && inventory.state.try_lock().is_ok_and(|state| {
-                state.pending.is_none()
-                    && state.vault_pending.is_none()
-                    && matches!(state.ground_pending, None | Some(GroundRequestKind::DeathDrop))
-            });
-        if ready {
-            facts.item = self.choose_death_item(player);
-            inbox.item_chosen(facts.serial, facts.item);
+        if let Some(item) = self.choose_death_item(player, facts.serial) {
+            facts.item = item;
         } else {
             inbox.defer_item_choice(facts.serial);
         }
     }
 
-    fn choose_death_item(&mut self, player: PlayerId) -> Option<storage::ItemId> {
-        let client = self.clients.get(&player)?;
-        let death = client.death.as_ref()?;
-        let gear = self.gear.get(&player)?;
-        death.item_at_death(DeathCause::Monster, &gear.inventory, &mut self.dice)
+    fn choose_death_item(&mut self, player: PlayerId, serial: u64) -> Option<Option<storage::ItemId>> {
+        let death = self.clients.get(&player)?.death.as_ref()?;
+        let Some(gear) = self.gear.get(&player) else {
+            return Some(None);
+        };
+        death.choose_item(serial, &gear.inventory, &mut self.dice)
     }
 
     fn close_windows(&mut self, player: PlayerId) {

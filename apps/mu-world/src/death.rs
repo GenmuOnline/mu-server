@@ -8,7 +8,7 @@ use game::{Cell, CharacterSlot, DeathRules, Dice, ExperienceBand, MapNumber, Pla
 use storage::ItemId;
 use tokio::sync::Notify;
 
-use crate::character_inventory::{CharacterInventory, SharedInventory, wire_slot};
+use crate::character_inventory::{CharacterInventory, GroundRequestKind, SharedInventory, wire_slot};
 
 /// Who killed a character. Only monsters cost experience, Zen and items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,7 +92,11 @@ impl DeathInbox {
     }
 
     pub(crate) fn item_choice_is_pending(&self, serial: u64) -> bool {
-        self.items_owed().get(&serial).is_some_and(Option::is_none)
+        self.item_choice(serial) == Some(None)
+    }
+
+    pub(crate) fn item_choice(&self, serial: u64) -> Option<Option<ItemId>> {
+        self.items_owed().get(&serial).copied()
     }
 
     pub(crate) fn item_chosen(&self, serial: u64, item: Option<ItemId>) {
@@ -206,19 +210,41 @@ impl DeathHandle {
         self
     }
 
-    pub(crate) fn item_at_death(
+    pub(crate) fn choose_item(
         &self,
-        cause: DeathCause,
+        serial: u64,
         inventory: &SharedInventory,
         dice: &mut dyn Dice,
-    ) -> Option<ItemId> {
-        if !self.risks_item(cause) {
+    ) -> Option<Option<ItemId>> {
+        let _hold = inventory.try_hold()?;
+        let state = inventory.state.try_lock().ok()?;
+        if inventory.trade.is_reserved()
+            || state.pending.is_some()
+            || state.vault_pending.is_some()
+            || state.wear.is_held()
+            || state.repair_unsettled
+            || !matches!(state.ground_pending, None | Some(GroundRequestKind::DeathDrop))
+        {
             return None;
         }
+        let mut owed = self.inbox.items_owed();
+        let item = self.roll_item(&state, &owed, dice);
+        if let Some(id) = item {
+            owed.insert(serial, Some(id));
+        } else {
+            owed.remove(&serial);
+        }
+        Some(item)
+    }
+
+    fn roll_item(
+        &self,
+        state: &CharacterInventory,
+        owed: &BTreeMap<u64, Option<ItemId>>,
+        dice: &mut dyn Dice,
+    ) -> Option<ItemId> {
         let penalty = self.rules.penalty(self.reputation);
-        let state = inventory.state.lock().ok()?;
-        let owed = self.inbox.items_owed();
-        let (equipped, backpack) = droppable(&state, &owed);
+        let (equipped, backpack) = droppable(state, owed);
         let slot = match penalty.roll_dropped_item(&equipped, &backpack, dice)? {
             CharacterSlot::Equipment(index) => storage::ItemSlot::Equipment(index),
             CharacterSlot::Backpack(index) => storage::ItemSlot::Inventory(index),

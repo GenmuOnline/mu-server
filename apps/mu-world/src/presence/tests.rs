@@ -333,6 +333,16 @@ impl super::Presence {
         self.0.jobs.shutdown.cancel();
     }
 
+    pub(crate) async fn death_item_choice_is_pending_for_test(&self, serial: u64) -> bool {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        let death = played.death.as_ref().expect("the profile has death rules");
+        death.handle.inbox.item_choice_is_pending(serial)
+    }
+
     /// The balance a respawn would send now.
     pub(crate) async fn death_balance_for_test(&self) -> Option<u32> {
         let link = self.only_online_link().await;

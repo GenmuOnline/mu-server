@@ -170,7 +170,9 @@ impl PresenceSession {
                 .run_ground(&work_played, &work_request, attempt, reserved)
                 .await;
             // Freed before anyone waits to hear: an exit holds `playing` while it settles deaths.
-            clear_pending(&work_played);
+            if !work_played.progress.inventory_expired.is_completed() {
+                clear_pending(&work_played);
+            }
             if let Err(flow) = reply.send(flow) {
                 deliver_late(&link, &work_played, flow).await;
             }
@@ -210,7 +212,11 @@ impl PresenceSession {
             return Err(Flow::Close(CloseReason::Refused));
         };
         let played = played.clone();
-        match mark_pending(&played, open, request.kind()) {
+        let source_slot = match request {
+            Request::Drop(drop) => Some(drop.slot),
+            Request::PickUp(..) => None,
+        };
+        match mark_pending(&played, open, request.kind(), source_slot) {
             GroundStart::Started => Ok((playing, played)),
             GroundStart::Pending => Err(Flow::Ignore),
             GroundStart::Refused => Err(request.refused()),
@@ -231,7 +237,7 @@ impl PresenceSession {
     }
 }
 
-fn mark_pending(played: &Played, open: bool, kind: GroundRequestKind) -> GroundStart {
+fn mark_pending(played: &Played, open: bool, kind: GroundRequestKind, source_slot: Option<u8>) -> GroundStart {
     let Ok(mut state) = played.inventory.state.lock() else {
         return GroundStart::Unavailable;
     };
@@ -248,6 +254,12 @@ fn mark_pending(played: &Played, open: bool, kind: GroundRequestKind) -> GroundS
         || played.inventory.trade.is_reserved()
         || state.pending.is_some()
         || state.economic_operation_is_pending()
+    {
+        return GroundStart::Refused;
+    }
+    if source_slot
+        .and_then(|slot| state.slots.get(&slot))
+        .is_some_and(|item| played.owes_death_item(item.id))
     {
         return GroundStart::Refused;
     }
@@ -411,24 +423,23 @@ impl Presence {
             run: self.0.run,
             token,
         };
-        let query = self
-            .0
-            .database
-            .apply_ground_operation(operation, participant, |inventory, ground| {
-                let current = (snapshot.is_some() || self.economy_open())
-                    && !played.progress.stale.is_completed()
-                    && !played.progress.inventory_expired.is_completed()
-                    && played
-                        .inventory
-                        .state
-                        .lock()
-                        .is_ok_and(|state| state.matches(inventory))
-                    && ground_matches(operation, &plan.instance, ground);
-                if current && let Some(snapshot) = snapshot {
-                    *snapshot = Some(inventory.clone());
-                }
-                current
-            });
+        let item_only = snapshot.is_none() && matches!(operation.transfer, GroundTransfer::Drop(_));
+        let query =
+            self.0
+                .database
+                .apply_ground_operation(operation, participant, |inventory, ground| {
+                    let current = (snapshot.is_some() || self.economy_open())
+                        && !played.progress.stale.is_completed()
+                        && !played.progress.inventory_expired.is_completed()
+                        && played.inventory.state.lock().is_ok_and(|state| {
+                            state.matches_items(inventory) && (item_only || state.zen == inventory.zen)
+                        })
+                        && ground_matches(operation, &plan.instance, ground);
+                    if current && let Some(snapshot) = snapshot {
+                        *snapshot = Some(inventory.clone());
+                    }
+                    current
+                });
         let attempted = cancellable_attempt(
             cancel,
             database_deadline(self.0.limits.database_timeout, "ground transfer", query),
@@ -605,7 +616,8 @@ impl Presence {
             Lease::Drop(_) => here && exact,
             Lease::PickUp(_) => !here,
         };
-        let publish_here = here && (!matches!(&lease, Lease::Drop(_)) || exact);
+        let is_drop = matches!(&lease, Lease::Drop(_));
+        let publish_here = here && (!is_drop || exact);
         let settled = self
             .settle_ground(
                 lease,
@@ -618,7 +630,11 @@ impl Presence {
             )
             .await;
         if projected.is_none() || !settled || (applied && (!coherent || !inventory_matches)) {
-            invalidate_inventory(played);
+            if applied && is_drop {
+                self.expire_death_inventory(played);
+            } else {
+                invalidate_inventory(played);
+            }
             return (Flow::Close(CloseReason::Refused), true);
         }
         if !applied && projected == Some(false) {
@@ -636,16 +652,21 @@ impl Presence {
             .into_iter()
             .find(|inventory| inventory.character == played.character.id)?;
         let mut state = played.inventory.state.lock().ok()?;
-        let unchanged = state.matches(&stored);
+        let preserve_zen = matches!(
+            state.ground_pending,
+            Some(GroundRequestKind::Drop | GroundRequestKind::DeathDrop)
+        );
+        let unchanged = if preserve_zen {
+            state.matches_items(&stored)
+        } else {
+            state.matches(&stored)
+        };
         let mut latest = CharacterInventory::load(state.catalog.clone(), stored).ok()?;
         latest.adopt_wear(&state);
         latest.restored_equipment(&played.character).ok()?;
         self.refresh_equipment(played, &state, &latest)?;
         latest.ground_pending = state.ground_pending;
-        if matches!(
-            state.ground_pending,
-            Some(GroundRequestKind::Drop | GroundRequestKind::DeathDrop)
-        ) {
+        if preserve_zen {
             // A death charge can have updated Zen after this item receipt read the inventory.
             latest.zen = state.zen;
             latest.pending = state.pending.take();
@@ -705,7 +726,7 @@ impl Presence {
             return DeathDrop::Unconfirmed("the local inventory was discarded");
         }
         let deadline = Instant::now() + remaining;
-        match mark_pending(played, true, GroundRequestKind::DeathDrop) {
+        match mark_pending(played, true, GroundRequestKind::DeathDrop, None) {
             GroundStart::Started => {}
             GroundStart::Pending | GroundStart::Refused => return DeathDrop::Busy,
             GroundStart::Unavailable => return DeathDrop::Abandoned("the inventory is unusable"),
@@ -943,6 +964,9 @@ impl Presence {
         }
         if played.progress.stale.is_completed() {
             return DeathDrop::Unconfirmed("the transfer left the local inventory unusable");
+        }
+        if played.progress.inventory_expired.is_completed() {
+            return DeathDrop::Left;
         }
         // A new session token, a failed write or a refusal leave it where it was.
         if slot_of(played, item).is_some() {

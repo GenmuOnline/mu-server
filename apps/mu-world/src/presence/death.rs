@@ -237,20 +237,21 @@ async fn attempt<W: Wallet>(
     wallet: &W,
     item_turn: bool,
 ) -> Owed {
-    // Held from before anything is read until every outcome of this attempt is recorded.
+    if wallet.withdrawn() {
+        return Owed::Zen;
+    }
+    if matches!(charge.item, ItemStage::Choosing)
+        && let Some(item) = wallet.choose_item(charge.facts.serial).await
+    {
+        charge.facts.item = item;
+        charge.item = ItemStage::chosen(item);
+    }
     let _hold = wallet.hold().await;
     if wallet.withdrawn() {
         return Owed::Zen;
     }
     let own = charge.command.as_ref().map(W::id).or(charge.reload);
     wallet.settle_earlier_write(own).await;
-    if matches!(charge.item, ItemStage::Choosing)
-        && let Some(item) = wallet.choose_item(charge.facts.serial).await
-    {
-        session.handle.inbox.item_chosen(charge.facts.serial, item);
-        charge.facts.item = item;
-        charge.item = ItemStage::chosen(item);
-    }
     if !charge_zen(session, charge, wallet).await {
         return Owed::Zen;
     }
@@ -800,10 +801,6 @@ impl Wallet for SessionWallet<'_> {
     }
 
     async fn choose_item(&self, serial: u64) -> Option<Option<ItemId>> {
-        self.balance()?;
-        if self.played.inventory.state.lock().ok()?.ground_pending == Some(GroundRequestKind::Drop) {
-            return None;
-        }
         let (reply, received) = oneshot::channel();
         self.presence
             .0
@@ -814,7 +811,7 @@ impl Wallet for SessionWallet<'_> {
                 reply,
             })
             .ok()?;
-        received.await.ok()
+        received.await.ok().flatten()
     }
 
     async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop {

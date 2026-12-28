@@ -230,7 +230,7 @@ pub enum ToWorld {
     ChooseDeathItem {
         player: PlayerId,
         serial: u64,
-        reply: oneshot::Sender<Option<storage::ItemId>>,
+        reply: oneshot::Sender<Option<Option<storage::ItemId>>>,
     },
     Damage {
         player: PlayerId,

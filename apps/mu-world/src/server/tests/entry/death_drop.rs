@@ -29,6 +29,148 @@ const SLOW: Duration = Duration::from_secs(40);
 type Floor = (Option<i16>, Option<i16>, Option<i16>);
 
 #[sqlx::test]
+async fn a_real_manual_drop_defers_the_choice_and_transfers_with_the_paid_death(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.database.acquire_seconds = 15.try_into()?;
+    config.registry.renew_seconds = 1.try_into()?;
+    let mut world = TestWorld::start_with(&pool, config).await?;
+    slow_commit(&pool).await?;
+    send(&mut world.traveler, Packet::encrypted_short(0x23, &[147, 145, 12])?).await;
+    wait_for_floor_commit_to_sleep(&pool)
+        .await
+        .map_err(|error| format!("waiting for the manual write: {error}"))?;
+
+    let presence = &world.server.presence;
+    let (player, _, _) = presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("active Knight")?;
+    presence.kill_for_test(player).await?;
+    assert!(presence.death_item_choice_is_pending_for_test(1).await);
+
+    let reply = timeout(WAIT, async {
+        loop {
+            let packet = receive(&mut world.traveler).await;
+            if packet.code() == 0x23 {
+                break packet;
+            }
+        }
+    })
+    .await
+    .map_err(|error| format!("waiting for the floor reply: {error}"))?;
+    assert_eq!(reply.as_bytes(), [0xc1, 5, 0x23, 1, 12]);
+    timeout(WAIT, async {
+        while presence.death_item_choice_is_pending_for_test(1).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|error| format!("waiting for deferred selection: {error}"))?;
+    let zen: i64 = sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(zen, 990);
+    assert_eq!(moves(&pool).await?, 1);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_manual_drop_compares_items_while_a_paid_death_balance_is_being_installed(pool: PgPool) -> TestResult {
+    let mut world = TestWorld::start(&pool).await?;
+    let death = world
+        .server
+        .presence
+        .report_death_for_test(DeathFacts {
+            serial: 1,
+            cause: DeathCause::Monster,
+            map: LORENCIA,
+            cell: DEATH,
+            level: 1,
+            item: None,
+        })
+        .await;
+    timeout(WAIT, death.handle.inbox.settled()).await?;
+    death.handle.inbox.revived();
+    // Reproduce the interval between the committed charge and the installation of its balance.
+    world.server.presence.set_live_zen_for_test(1_000).await;
+
+    send(&mut world.traveler, Packet::encrypted_short(0x23, &[147, 145, 12])?).await;
+    let reply = timeout(WAIT, async {
+        loop {
+            let packet = receive(&mut world.traveler).await;
+            if packet.code() == 0x23 {
+                break packet;
+            }
+        }
+    })
+    .await?;
+
+    assert_eq!(reply.as_bytes(), [0xc1, 5, 0x23, 1, 12]);
+    assert_eq!(moves(&pool).await?, 1);
+    let zen: i64 = sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Knight'")
+        .fetch_one(&pool)
+        .await?;
+    assert_eq!(zen, 990);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_committed_drop_with_an_unloadable_inventory_keeps_the_final_checkpoint(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    config.database.acquire_seconds = 15.try_into()?;
+    let world = TestWorld::start_with(&pool, config.clone()).await?;
+    world.cut().await;
+    sqlx::query("UPDATE characters SET level = 10, experience = 18000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+    let mut world = TestWorld::restart(&pool, &mut config).await?;
+    select_knight(&mut world.traveler).await?;
+    slow_commit(&pool).await?;
+    let presence = &world.server.presence;
+    let (player, _, _) = presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("active Knight")?;
+    presence.kill_for_test(player).await?;
+    timeout(WAIT, async {
+        while presence.death_balance_for_test().await != Some(990) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+
+    let change_catalogue = async {
+        wait_for_floor_commit_to_sleep(&pool).await?;
+        let inventory = presence.active_inventory_for_test().await;
+        let mut state = inventory.state.lock().unwrap();
+        let rules = state.catalog.durability_rules().clone();
+        state.catalog = std::sync::Arc::new(game::items::ItemCatalog::new(rules));
+        Ok::<_, Box<dyn std::error::Error>>(())
+    };
+    let (_, changed) = tokio::join!(presence.drop_death_item_for_test(LORENCIA, DEATH), change_catalogue);
+    changed?;
+    timeout(WAIT, async {
+        while moves(&pool).await? == 0 {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    world.stop().await;
+
+    let (zen, experience, x, y): (i64, i64, i16, i16) =
+        sqlx::query_as("SELECT zen, experience, position_x, position_y FROM characters WHERE name = 'Knight'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!((zen, experience), (990, 17_912));
+    assert_ne!((x, y), (147, 145));
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_cut_before_the_death_charge_commits_keeps_the_owed_item(pool: PgPool) -> TestResult {
     let (world, config, _place) = TestWorld::with_full_floor(&pool).await?;
     refuse_the_death_commit(&pool).await?;
