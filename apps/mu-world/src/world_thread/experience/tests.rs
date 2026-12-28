@@ -142,6 +142,7 @@ fn arena_spawning(experience: Experience, kind: MonsterKind, class: &str, spawns
     let mut world = World::new(
         BTreeMap::from([(MAP, map()), (OTHER_MAP, map())]),
         crate::test_monsters::HIT_RULES,
+        crate::test_monsters::engagement_rules(),
     );
     let Ok(_) = world.set_monsters(
         &[kind, goblin()],

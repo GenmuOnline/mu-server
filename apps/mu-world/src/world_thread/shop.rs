@@ -167,7 +167,11 @@ mod tests {
             start_tolerance_cells: 1,
             longest_path_steps: 1,
         };
-        let mut game = World::new([(MapNumber(0), rules)].into(), crate::test_monsters::HIT_RULES);
+        let mut game = World::new(
+            [(MapNumber(0), rules)].into(),
+            crate::test_monsters::HIT_RULES,
+            crate::test_monsters::engagement_rules(),
+        );
         let player = game
             .enter(
                 Arrival {

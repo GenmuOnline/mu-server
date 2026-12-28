@@ -245,7 +245,7 @@ impl World {
             routine: Routine::new(birth.spawn, birth.kind, cell),
             facing: birth.facing,
             contributions: Contributions::default(),
-            hunt: Hunt::new(Arc::clone(birth.kind)),
+            hunt: Hunt::new(Arc::clone(birth.kind), self.engagement),
         });
         if let Some(map) = self.maps.get_mut(&birth.spawn.map) {
             map.place_monster(MonsterSighting {

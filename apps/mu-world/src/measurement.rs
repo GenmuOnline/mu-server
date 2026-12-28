@@ -182,6 +182,7 @@ fn one_monster() -> Result<World, String> {
             lucky_damage_percent: 0,
             excellent_extra_percent: 0,
         },
+        measure_engagement(),
     );
     let spawn = Spawn {
         id: None,
@@ -233,6 +234,20 @@ fn measurement_limits() -> game::MonsterLimits {
     game::MonsterLimits {
         birth_attempts: std::num::NonZeroU16::MIN,
         pending_messages: NonZeroU8::MIN,
+    }
+}
+
+fn measure_engagement() -> game::engagement::EngagementRules {
+    game::engagement::EngagementRules {
+        noticed_turns: std::num::NonZeroU8::MIN,
+        hit_turns: std::num::NonZeroU8::MIN,
+        blocked_turns: std::num::NonZeroU8::MIN,
+        flee_turns: std::num::NonZeroU8::MIN,
+        interrupted_turns: std::num::NonZeroU8::MIN,
+        rest_one_in: std::num::NonZeroU32::MIN,
+        summon_neighbor_one_in: std::num::NonZeroU32::MIN,
+        interrupt_min_damage: std::num::NonZeroU32::MIN,
+        interrupt_one_in: std::num::NonZeroU32::MIN,
     }
 }
 

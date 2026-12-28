@@ -64,6 +64,7 @@ impl Floor {
         let mut world = World::new(
             [(MAP, open_map()), (ELSEWHERE, open_map())].into(),
             crate::test_monsters::HIT_RULES,
+            crate::test_monsters::engagement_rules(),
         );
         assert!(world.set_ground_capacity(capacity));
         let mut dice = SystemDice::from_system().expect("dice");

@@ -1,5 +1,6 @@
 //! Basic attacks against monsters as the player and the observers see them.
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::cell::RefCell;
@@ -65,7 +66,11 @@ fn world(view_cells: u8, attributes: &[(Cell, u8)]) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
+    World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    )
 }
 
 fn bull_fighter() -> MonsterKind {

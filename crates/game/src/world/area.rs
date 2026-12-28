@@ -419,7 +419,9 @@ impl World {
         let index = aim.index();
         let attacker = &mut sweep.attacker;
         let attack = match aim {
-            CastAim::Monster(aim) => resolve_skill_hit(attacker, sweep.force, aim.defender, self.hits, dice)?,
+            CastAim::Monster(aim) => {
+                resolve_skill_hit(attacker, sweep.force, aim.defender, (self.hits, self.engagement), dice)?
+            }
             CastAim::Player { player, defense, .. } => {
                 resolve_player_skill_hit(attacker, sweep.force, (defense, self.buffs(player)), self.hits, dice)?
             }

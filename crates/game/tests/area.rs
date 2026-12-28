@@ -2,6 +2,7 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -317,6 +318,7 @@ impl Field {
         let mut world = World::new(
             BTreeMap::from([(MAP, rules(cells)), (OTHER_MAP, rules(Box::new([0; 65_536])))]),
             hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
         );
         let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max, monster_limits::monster_limits());
         assert_eq!(omitted, Ok(Vec::new()));

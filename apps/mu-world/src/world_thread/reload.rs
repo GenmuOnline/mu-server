@@ -117,7 +117,11 @@ mod tests {
         };
         let dice = SystemDice::from_system()?;
         Ok(simulation(
-            World::new(Default::default(), crate::test_monsters::HIT_RULES),
+            World::new(
+                Default::default(),
+                crate::test_monsters::HIT_RULES,
+                crate::test_monsters::engagement_rules(),
+            ),
             limits,
             dice,
             Features::default(),

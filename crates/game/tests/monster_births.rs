@@ -1,5 +1,6 @@
 //! Monster births as observed by a player and by the operator.
 
+mod engagement_rules;
 mod monster_limits;
 
 use std::collections::{BTreeMap, VecDeque};
@@ -56,7 +57,11 @@ fn world_with_range(attributes: &[(Cell, u8)], view_cells: u8) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
+    World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    )
 }
 
 fn kind(key: &str, number: u16, life: u32) -> MonsterKind {

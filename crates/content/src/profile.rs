@@ -2,6 +2,7 @@ mod attack_reach;
 mod attack_speed;
 mod combat;
 mod death;
+mod engagement;
 mod loot;
 mod monster_drops;
 mod party;
@@ -17,6 +18,7 @@ use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use game::engagement::EngagementRules;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
 use game::{DeathRules, ProgressionRules};
@@ -35,6 +37,7 @@ use combat::CombatDraft;
 pub(super) use combat::CombatLayer;
 use death::DeathDraft;
 pub(super) use death::DeathLayer;
+use engagement::{EngagementDraft, EngagementLayer};
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
@@ -64,6 +67,8 @@ pub struct GameRules {
     pub monsters: MonsterRules,
     /// Bounds on births and delayed messages.
     pub monster_limits: MonsterLimits,
+    /// Turn counters and chances for rest and reactions.
+    pub monster_engagement: EngagementRules,
     /// When dead monsters return and which attackers still count.
     pub monster_lifecycle: LifecycleRules,
     /// How lucky hits and Excellent damage are resolved.
@@ -152,6 +157,7 @@ struct Profile {
 pub(super) struct MonsterLayer {
     birth_attempts: Option<NonZeroU16>,
     pending_messages: Option<NonZeroU8>,
+    engagement: Option<Spanned<Table<EngagementLayer>>>,
     decision_milliseconds: Option<NonZeroU32>,
     chase_milliseconds: Option<NonZeroU32>,
     blocked_milliseconds: Option<NonZeroU32>,
@@ -245,6 +251,7 @@ pub(super) struct GameRuleLayers {
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
     combat: CombatDraft,
+    monster_engagement: EngagementDraft,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
@@ -406,6 +413,9 @@ impl GameRuleLayers {
             )
         });
         let Table(layer) = layer.into_inner();
+        if let Some(engagement) = layer.engagement {
+            self.monster_engagement.apply(source, engagement);
+        }
         draft.birth_attempts = layer.birth_attempts.or(draft.birth_attempts);
         draft.pending_messages = layer.pending_messages.or(draft.pending_messages);
         draft.decision = layer.decision_milliseconds.or(draft.decision);
@@ -538,6 +548,7 @@ impl GameRuleLayers {
             loot,
             monsters,
             monster_limits,
+            monster_engagement: self.monster_engagement.resolve(profile)?,
             monster_lifecycle,
             combat: self.combat.resolve(generation)?,
             attack_speed: self.attack_speed.resolve(profile)?,
