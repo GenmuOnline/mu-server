@@ -21,7 +21,10 @@ pub(super) enum Reading {
 /// Blocks while it reads and runs modules, within the budgets the world started with.
 pub(super) fn read(startup: &Startup) -> Result<Reading, String> {
     let config = config::load(&startup.path).map_err(|error| error.to_string())?;
-    let content = config.database_content().map_err(|error| error.to_string())?;
+    let running_modules = startup.muna_limits.map(|limits| limits.modules);
+    let content = config
+        .reload_content(running_modules)
+        .map_err(|error| error.to_string())?;
     if let Some(settings) = &content.muna {
         crate::muna::check_api(settings).map_err(|error| config.muna_closed(error).to_string())?;
     }
@@ -97,9 +100,6 @@ fn classes(
     let (Some(mut settings), Some(limits)) = (read, startup.muna_limits) else {
         return Ok(base.classes.clone());
     };
-    settings
-        .check_module_limit(limits.modules)
-        .map_err(|error| error.to_string())?;
     settings.limits = limits;
     effective
         .module_kits(scripts, base, &settings)

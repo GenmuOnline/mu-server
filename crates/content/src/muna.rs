@@ -22,16 +22,6 @@ pub struct MunaSettings {
     pub api_line: usize,
 }
 
-impl MunaSettings {
-    /// Locates the first module beyond the supplied budget, including a running world's budget.
-    pub fn check_module_limit(&self, maximum: NonZeroUsize) -> Result<(), ContentError> {
-        if let Some(excess) = self.modules.get(maximum.get()) {
-            return Err(module_limit_error(&self.file, excess.line, maximum));
-        }
-        Ok(())
-    }
-}
-
 /// One selected module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MunaModule {
@@ -66,11 +56,16 @@ pub(crate) struct MunaSection {
 }
 
 impl MunaSection {
-    pub(crate) fn read(self, source: &Source) -> Result<MunaSettings, ContentError> {
+    pub(crate) fn read(
+        self,
+        source: &Source,
+        running_modules: Option<NonZeroUsize>,
+    ) -> Result<MunaSettings, ContentError> {
         let line = |offset| line_at(source.text.as_bytes(), offset);
-        let maximum = self.limits.modules;
-        if let Some(excess) = self.modules.get_ref().get(maximum.get()) {
-            return Err(module_limit_error(&source.path, line(excess.span().start), maximum));
+        for maximum in running_modules.into_iter().chain([self.limits.modules]) {
+            if let Some(excess) = self.modules.get_ref().get(maximum.get()) {
+                return Err(module_limit_error(&source.path, line(excess.span().start), maximum));
+            }
         }
         let mut seen = BTreeMap::new();
         let modules = self
