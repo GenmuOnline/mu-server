@@ -46,6 +46,47 @@ async fn the_paid_last_arrow_keeps_its_bonus_after_the_bow_wears_in_a_list(pool:
     hero.expects(&[0xc1, 6, 0x2a, 1, 9, 0]).await;
 }
 
+#[sqlx::test]
+async fn the_paid_last_arrow_keeps_its_bonus_in_a_second_list(pool: PgPool) {
+    let mut arena = monster_arena(6, 2).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    queue_bow_release(&mut arena, hero.player, &inventory);
+    arena.sim.turn(Duration::from_millis(20));
+    let targets = monster_indices(&arena, hero.player);
+    assert_eq!(targets.len(), 2);
+
+    // F19 and F40: the bow hand reaches 30, then 29. The +2 arrow adds 2 to each.
+    arena.sim.dice.script([
+        (180, 3),
+        (12, 0),
+        (15, 14),
+        (26, 1),
+        (180, 3),
+        (12, 0),
+        (14, 13),
+        (26, 1),
+    ]);
+    for (target, turn) in targets.iter().copied().zip([30, 40]) {
+        queue_bow_area(
+            &mut arena,
+            hero.player,
+            AreaOrder::Hits {
+                skill: Some(bow_skill()),
+                targets: vec![target],
+            },
+            Arming {
+                shot: Err(NoAmmunition),
+                held: None,
+            },
+        );
+        arena.sim.turn(Duration::from_millis(turn));
+    }
+
+    assert_monster_damage(&mut hero, targets[0], 26).await;
+    assert_monster_damage(&mut hero, targets[1], 25).await;
+    hero.expects(&[0xc1, 6, 0x2a, 1, 9, 0]).await;
+}
+
 const AXE_BLOWS: [(u32, u32); 6] = [(67, 3), (6, 0), (4, 0), (67, 3), (4, 0), (4, 0)];
 
 #[sqlx::test]

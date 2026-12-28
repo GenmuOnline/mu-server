@@ -120,37 +120,96 @@ async fn wear_refused_for_changed_rows_is_saved_over_what_they_hold(pool: PgPool
 
 #[sqlx::test]
 async fn exiting_saves_a_unit_banked_during_an_inventory_write(pool: PgPool) -> TestResult {
+    leave_with_banked_wear(&pool, false).await
+}
+
+#[sqlx::test]
+async fn exiting_resolves_an_abandoned_inventory_mark_before_saving_banked_wear(pool: PgPool) -> TestResult {
+    leave_with_banked_wear(&pool, true).await
+}
+
+async fn leave_with_banked_wear(pool: &PgPool, abandoned: bool) -> TestResult {
+    let (server, simulation, mut client) = wear_exit_world(pool).await?;
+    freeze_exit_with_banked_wear(&server, &simulation, abandoned).await?;
+    assert_returned_wear(pool, &server, &mut client).await?;
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn wear_exit_world(
+    pool: &PgPool,
+) -> Result<(super::Server, super::Simulation, Wire), Box<dyn std::error::Error>> {
     let mut config = example()?;
     config.presence.leave_seconds = 1.try_into()?;
     config.presence.save_interval_seconds = 3600.try_into()?;
     let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
-    let mut client = armed(&pool, address).await?;
+    let client = armed(pool, address).await?;
+    Ok((server, simulation, client))
+}
+
+async fn freeze_exit_with_banked_wear(
+    server: &super::Server,
+    simulation: &super::Simulation,
+    abandoned: bool,
+) -> TestResult {
     let inventory = server.presence.active_inventory_for_test().await;
-    let (player, _, _) = server.presence.trade_connection_for_test("Knight").await.unwrap();
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("the knight is playing")?;
+    let operation = if abandoned {
+        Some(server.presence.trade_operation_id_for_test().await)
+    } else {
+        None
+    };
     let write = inventory.hold().await;
-    let held = inventory.state.lock().unwrap().wear.hold();
-    {
-        let mut state = inventory.state.lock().unwrap();
-        let item = &state.slots[&0];
-        let (id, durability) = (item.id, item.instance.durability);
-        let limit = inventory.rules.as_ref().unwrap().wear.normal_weapon_limit;
-        state.wear.bank(id, durability, limit.saturating_add(1), limit);
-    }
+    let held = bank_exit_wear(&inventory, operation)?;
     assert_eq!(server.presence.weapon_durability_for_test().await, 12);
     // Freeze the world before releasing the write so that only the final save can settle this unit.
     assert!(simulation.handle.stop_for_exit(player).await.is_some());
     drop(held);
     drop(write);
 
-    back_to_the_selection(&mut client).await?;
-    select_knight(&mut client).await?;
-
-    assert_eq!(stored(&pool).await?.1, 11);
-    assert_eq!(server.presence.weapon_durability_for_test().await, 11);
-    drop(client);
-    server.stop(WAIT).await;
-    assert!(simulation.stop().await);
     Ok(())
+}
+
+async fn assert_returned_wear(pool: &PgPool, server: &super::Server, client: &mut Wire) -> TestResult {
+    timeout(WAIT, back_to_the_selection(client)).await??;
+    select_knight(client).await?;
+
+    assert_eq!(stored(pool).await?.1, 11);
+    assert_eq!(server.presence.weapon_durability_for_test().await, 11);
+    Ok(())
+}
+
+fn bank_exit_wear(
+    inventory: &crate::character_inventory::SharedInventory,
+    operation: Option<storage::OperationId>,
+) -> Result<crate::wear::Hold, &'static str> {
+    let mut state = inventory.state.lock().map_err(|_| "inventory lock poisoned")?;
+    let held = state.wear.hold();
+    let item = &state.slots[&0];
+    let (id, durability) = (item.id, item.instance.durability);
+    state.pending = operation.map(|operation| storage::InventoryOperation {
+        id: operation,
+        changes: vec![storage::InventoryChange::Move(storage::ItemMove {
+            id,
+            from: storage::ItemPosition {
+                character: inventory.character,
+                slot: storage::ItemSlot::Equipment(0),
+            },
+            to: storage::ItemPosition {
+                character: inventory.character,
+                slot: storage::ItemSlot::Inventory(0),
+            },
+        })],
+    });
+    let limit = inventory.rules.as_ref().ok_or("wear rules")?.wear.normal_weapon_limit;
+    state.wear.bank(id, durability, limit.saturating_add(1), limit);
+    Ok(held)
 }
 
 /// A level 50 knight in the world with a damaged axe in hand.

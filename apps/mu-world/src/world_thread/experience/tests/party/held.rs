@@ -109,7 +109,13 @@ fn a_held_shot_is_judged_with_the_finishers_level_when_it_kills() {
     arm(&mut band.arena);
     hold_shot(&mut band.arena);
     reach_level(&mut band.arena, 11);
-    push(&mut band.arena, Movement::Loose { announced: false });
+    push(
+        &mut band.arena,
+        Movement::Loose {
+            announced: false,
+            loaded: None,
+        },
+    );
     band.arena.turn(1_100);
     reach_level(&mut band.arena, 20);
 
@@ -127,7 +133,13 @@ fn zen_of_a_shot_across_an_armor_change(announced: u32, landing: u32) -> Vec<u32
     wear_zen_armor(&mut band.arena, announced);
     hold_shot(&mut band.arena);
     wear_zen_armor(&mut band.arena, landing);
-    push(&mut band.arena, Movement::Loose { announced: false });
+    push(
+        &mut band.arena,
+        Movement::Loose {
+            announced: false,
+            loaded: None,
+        },
+    );
     band.arena.turn(1_100);
     // Changing back while the experience is awaited no longer counts.
     wear_zen_armor(&mut band.arena, announced);

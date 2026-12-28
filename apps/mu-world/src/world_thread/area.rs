@@ -9,7 +9,7 @@ use game::{
 };
 
 use super::arming::{Arming, unless_held};
-use super::attack::{Struck, WeaponWear, attacker, report, wearing_blow};
+use super::attack::{Loaded, Struck, WeaponWear, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
 use super::{Moved, Simulation, experience, versus::Fighters};
 
@@ -147,6 +147,7 @@ impl Simulation {
                 .inspect_err(report_cast)
                 .ok()?,
         };
+        self.attacks.keep_loaded(player, None);
         Some((paid(&outcome, before), hits))
     }
 
@@ -164,13 +165,19 @@ impl Simulation {
     }
 
     /// The ammunition has been spent. Settle any targets of that paid cast in order.
-    pub(super) fn settle_release(&mut self, player: PlayerId, announced: bool, moved: &mut Moved) {
+    pub(super) fn settle_release(
+        &mut self,
+        player: PlayerId,
+        announced: bool,
+        loaded: Option<Loaded>,
+        moved: &mut Moved,
+    ) {
         let Some(combat) = self.combat_of(player) else {
             return;
         };
         let before = combat.vitals();
         let weapon = combat.attributes().reach;
-        let ammunition = self.attacks.loaded(player, combat);
+        let ammunition = Loaded::or_worn(loaded, combat);
         let weapons = self.attacks.released_weapons(player);
         let mut facts = Vec::new();
         let fighters = Fighters::new(&self.clients, self.parties.as_ref());
@@ -184,6 +191,9 @@ impl Simulation {
             self.finish_area_step(facts, (player, None, announced), moved);
             return;
         };
+        if announced && release.paid_skill {
+            self.attacks.keep_loaded(player, loaded);
+        }
         let paid = release.paid_skill.then_some(Vitals {
             mana: release.mana,
             ag: release.ag,

@@ -1963,10 +1963,8 @@ impl Simulation {
             emptied,
             announced,
         } = request;
-        if let Some(armed) = emptied.and_then(|change| self.empty_hand(player, change)) {
-            self.attacks.keep_loaded(player, armed);
-        }
-        self.queue_movement(player, Movement::Loose { announced }, Some(player_index));
+        let loaded = emptied.and_then(|change| self.empty_hand(player, change));
+        self.queue_movement(player, Movement::Loose { announced, loaded }, Some(player_index));
     }
 
     fn handle_skill_message(&mut self, message: ToWorld) {
@@ -2346,7 +2344,7 @@ impl Simulation {
                 self.tell_movement_facts(facts, (player, paid, false));
             }
             Movement::Area(queued) => self.settle_area(player, queued, moved),
-            Movement::Loose { announced } => self.settle_release(player, announced, moved),
+            Movement::Loose { announced, loaded } => self.settle_release(player, announced, loaded, moved),
             _ => {}
         }
     }

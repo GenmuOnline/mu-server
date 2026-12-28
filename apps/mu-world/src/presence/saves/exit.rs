@@ -136,21 +136,20 @@ impl Presence {
         token: SessionToken,
         checkpoint: &mut Checkpoint,
     ) -> Result<(), StorageError> {
-        if self
-            .flush_wear_locked(played, token, checkpoint)
-            .await?
-            .refusal()
-            .is_some()
-        {
-            return Ok(());
-        }
         let poisoned = |_| StorageError::Failed("save exit wear: inventory lock poisoned".into());
         if !played.inventory.state.lock().map_err(poisoned)?.wear.has_banked() {
+            self.flush_wear_locked(played, token, checkpoint).await?;
             return Ok(());
         }
         let busy = || StorageError::Unavailable("save exit wear: inventory write in progress".into());
         // Writers can need the checkpoint, so a busy inventory is retried without this checkpoint lock.
         let _hold = played.inventory.try_hold().ok_or_else(busy)?;
+        if self.settle_position(played, token, checkpoint).await?.is_some()
+            || self.settle_gear(played, token, checkpoint).await?.refusal().is_some()
+        {
+            return Ok(());
+        }
+        self.reconcile_inventory(played).await.ok_or_else(busy)?;
         {
             let mut state = played.inventory.state.lock().map_err(poisoned)?;
             if state.wear_is_frozen() {

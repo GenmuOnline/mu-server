@@ -109,9 +109,13 @@ impl Simulation {
         let Some(combat) = self.combat_of(player) else {
             return;
         };
+        let revision = combat.revision();
         self.attacks
             .before_weapon_wear(player, combat.attributes().attack_interval_speed);
         self.apply_refit(player, attributes);
+        if let Some(worn) = self.combat_of(player).map(Loaded::worn) {
+            self.attacks.wear_loaded(player, revision, worn);
+        }
     }
 
     fn apply_refit(&mut self, player: PlayerId, attributes: CombatAttributes) {

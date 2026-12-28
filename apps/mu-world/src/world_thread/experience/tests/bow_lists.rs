@@ -157,7 +157,13 @@ fn a_reservation_keeps_a_spent_shot_ahead_of_its_list() {
     push(&mut arena, Movement::Area(queued));
     arena.turn(1_000);
     assert_eq!(accepted.try_recv(), Ok(()));
-    push(&mut arena, Movement::Loose { announced: true });
+    push(
+        &mut arena,
+        Movement::Loose {
+            announced: true,
+            loaded: None,
+        },
+    );
     let targets = list_all(&mut arena);
 
     arena.sim.stop_reserved_walk(arena.hero);

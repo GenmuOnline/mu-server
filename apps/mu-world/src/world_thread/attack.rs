@@ -83,7 +83,7 @@ impl Loaded {
         self
     }
 
-    fn or_worn(loaded: Option<Self>, combat: &PlayerCombat) -> CombatAttributes {
+    pub(super) fn or_worn(loaded: Option<Self>, combat: &PlayerCombat) -> CombatAttributes {
         match loaded {
             Some(loaded) if loaded.revision == combat.revision() => combat.under_aid(loaded.attributes),
             _ => *combat.attributes(),
@@ -228,8 +228,23 @@ impl Attacks {
         self.held_weapons.remove(&player);
     }
 
-    pub(super) fn keep_loaded(&mut self, player: PlayerId, loaded: Loaded) {
-        self.quivers.insert(player, loaded);
+    pub(super) fn keep_loaded(&mut self, player: PlayerId, loaded: Option<Loaded>) {
+        if let Some(loaded) = loaded {
+            self.quivers.insert(player, loaded);
+        } else {
+            self.quivers.remove(&player);
+        }
+    }
+
+    pub(super) fn wear_loaded(&mut self, player: PlayerId, revision: u64, mut worn: Loaded) {
+        if let Some(loaded) = self
+            .quivers
+            .get_mut(&player)
+            .filter(|loaded| loaded.revision == revision)
+        {
+            worn.attributes = worn.attributes.with_paid_ammunition(&loaded.attributes);
+            *loaded = worn;
+        }
     }
 
     pub(super) fn keep_held(&mut self, player: PlayerId, weapons: WeaponWear) {
