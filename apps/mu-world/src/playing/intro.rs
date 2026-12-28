@@ -61,12 +61,12 @@ impl EntryPackets {
 
     pub(super) fn write(
         &self,
-        (character, listed_level): (&StoredCharacter, Option<u16>),
+        (character, listed_level, game_master): (&StoredCharacter, Option<u16>, bool),
         position: PlayerPosition,
         (inventory, zen): (Packet, u64),
         combat: &PlayerCombat,
     ) -> Result<Vec<Packet>, SkillPacketError> {
-        let entry = entry_packet(character, position, zen, combat);
+        let entry = entry_packet(character, position, zen, combat, game_master);
         // The captured order: weapon skills, the entry, the inventory and then the whole list.
         let mut packets = combat.granted_skills()?;
         packets.push(entry.write()?);
@@ -82,7 +82,13 @@ impl EntryPackets {
     }
 }
 
-fn entry_packet(character: &StoredCharacter, position: PlayerPosition, zen: u64, combat: &PlayerCombat) -> EnterWorld {
+fn entry_packet(
+    character: &StoredCharacter,
+    position: PlayerPosition,
+    zen: u64,
+    combat: &PlayerCombat,
+    game_master: bool,
+) -> EnterWorld {
     let attributes = combat.attributes();
     EnterWorld {
         x: position.cell.x,
@@ -104,7 +110,7 @@ fn entry_packet(character: &StoredCharacter, position: PlayerPosition, zen: u64,
         max_bp: ag_word(attributes.max_ag),
         zen: u32::try_from(zen).unwrap_or(u32::MAX),
         pk_level: pk_level(&character.reputation),
-        control_code: 0,
+        control_code: if game_master { 0x08 } else { 0 },
         added_points: 0,
         max_added_points: 0,
         leadership: character.command,

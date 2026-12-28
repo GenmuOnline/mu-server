@@ -552,7 +552,7 @@ async fn a_profile_with_monsters_requires_death_rules(pool: PgPool) {
     let error = read_stderr(&mut running);
 
     assert!(!status.success(), "the world started without death rules");
-    assert!(error.contains("mu-world.toml:9: world.game_profile"), "{error}");
+    assert!(error.contains("mu-world.toml:10: world.game_profile"), "{error}");
     assert!(
         error.contains(generation.path(DEATH_PROFILE).to_str().unwrap()),
         "{error}"
@@ -585,7 +585,7 @@ async fn death_zen_module_without_death_rules_names_the_selected_profile(pool: P
     assert_eq!(
         error.trim_end(),
         format!(
-            "{}:9: world.game_profile: {}: the [death] table is required by the death Zen module ({}:19: death_zen_module.path: {})",
+            "{}:10: world.game_profile: {}: the [death] table is required by the death Zen module ({}:20: death_zen_module.path: {})",
             declaration.display(),
             generation.path(DEATH_PROFILE).display(),
             declaration.display(),

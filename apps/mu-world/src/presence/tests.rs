@@ -25,6 +25,20 @@ impl super::Presence {
         link.clone()
     }
 
+    pub(crate) async fn staff_role_reads_for_test(&self) -> usize {
+        self.only_online_link()
+            .await
+            .staff_role_reads
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    pub(crate) async fn fail_staff_role_reads_for_test(&self) {
+        self.only_online_link()
+            .await
+            .fail_staff_role_reads
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
     pub(crate) async fn trade_inventories_for_test(
         &self,
         participants: &[storage::InventoryParticipant; 2],
@@ -508,6 +522,7 @@ fn a_world_stops_blocking_logins_when_its_renewal_expires() {
 #[test]
 fn safe_zones_have_a_shorter_grace() {
     let limits = PresenceLimits {
+        staff_role_check: Duration::from_secs(10),
         ground_lifetime: Duration::from_secs(120),
         save_interval: Duration::from_secs(60),
         ping_wait: Duration::from_secs(3),
@@ -684,12 +699,12 @@ fn trade_cancellation_and_receipt_publication_have_one_winner() {
 }
 
 #[test]
-fn only_the_game_master_role_hides_a_player_from_monsters() {
+fn game_masters_and_administrators_count_as_game_masters() {
     use CharacterRole::{Administrator, GameMaster, Moderator};
 
     assert!(game_master(Ok(Some(GameMaster))));
     assert!(!game_master(Ok(Some(Moderator))));
-    assert!(!game_master(Ok(Some(Administrator))));
+    assert!(game_master(Ok(Some(Administrator))));
     assert!(!game_master(Ok(None)));
 }
 

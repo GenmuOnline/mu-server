@@ -35,6 +35,7 @@ pub(crate) mod reload;
 mod relocation;
 pub(crate) mod shop;
 mod snapshot;
+mod staff_roles;
 pub(crate) mod stats;
 mod summons;
 mod teleport;
@@ -68,10 +69,11 @@ pub use ground::{
 pub(crate) use loot::MonsterLoot;
 use movement::{Movement, MovementSlots};
 pub use party::PartyAction;
-pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationRequest};
+pub use relocation::{ConnectionIdentity, OnlineTarget, RelocationOutcome, RelocationRequest};
 pub use shop::ShopCommand;
 use shop::{ActiveShop, ShopSnapshot};
 pub use snapshot::SaveSnapshot;
+pub(crate) use staff_roles::StaffChange;
 pub use teleport::{Jump, TeleportSkill};
 pub use trade::{TradeBalanceCandidate, TradeCommand, TradeItemCandidate, TradeItemSnapshot, TradePeers};
 
@@ -94,6 +96,87 @@ pub(crate) fn pending_introduction<T>(
         introduce(value, outbox)
     };
     (request, Box::new(publish))
+}
+
+#[derive(Clone, Copy)]
+pub enum VisibilityOutcome {
+    Applied,
+    AppliedWithoutAnswer,
+    Unavailable,
+    TradeSettling,
+}
+
+type VisibilityCallback = Box<dyn FnOnce(VisibilityOutcome) + Send>;
+
+// The waiter and the world can each take the action, which also owns its database guard.
+pub struct WorldChange<T>(std::sync::Weak<std::sync::Mutex<Option<T>>>);
+
+struct WaitingChange<T>(Arc<std::sync::Mutex<Option<T>>>);
+
+impl<T> WorldChange<T> {
+    fn prepare(action: T) -> (WaitingChange<T>, Self) {
+        let pending = Arc::new(std::sync::Mutex::new(Some(action)));
+        let queued = Self(Arc::downgrade(&pending));
+        (WaitingChange(pending), queued)
+    }
+
+    fn claim(self, deadline: Instant) -> Option<T> {
+        let pending = self.0.upgrade()?;
+        let mut action = pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if Instant::now() >= deadline {
+            return None;
+        }
+        action.take()
+    }
+}
+
+impl<T> WaitingChange<T> {
+    fn cancel(&self) -> Option<T> {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
+
+    async fn wait<R>(self, deadline: tokio::time::Instant, mut result: oneshot::Receiver<R>) -> Result<R, Option<T>> {
+        match tokio::time::timeout_at(deadline, &mut result).await {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(_)) => Err(self.cancel()),
+            Err(_) => match self.cancel() {
+                Some(action) => Err(Some(action)),
+                None => result.await.map_err(|_| None),
+            },
+        }
+    }
+}
+
+impl<T> Drop for WaitingChange<T> {
+    fn drop(&mut self) {
+        drop(self.cancel());
+    }
+}
+
+pub struct VisibilityAnswer {
+    outcome: VisibilityOutcome,
+    complete: Option<VisibilityCallback>,
+}
+
+impl VisibilityAnswer {
+    fn answered(mut self) -> VisibilityOutcome {
+        if let Some(complete) = self.complete.take() {
+            complete(self.outcome);
+        }
+        self.outcome
+    }
+}
+
+impl Drop for VisibilityAnswer {
+    fn drop(&mut self) {
+        if let Some(complete) = self.complete.take() {
+            let outcome = match self.outcome {
+                VisibilityOutcome::Applied => VisibilityOutcome::AppliedWithoutAnswer,
+                outcome => outcome,
+            };
+            complete(outcome);
+        }
+    }
 }
 
 /// Commands accepted by the simulation on its dedicated thread.
@@ -119,6 +202,14 @@ pub enum ToWorld {
         gear: Box<wear::GearTracking>,
         introduce: Introduction<PlayerId>,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
+    },
+    StaffRoles(staff_roles::StaffRequest),
+    SetHidden {
+        actor: ConnectionIdentity,
+        hidden: bool,
+        deadline: Instant,
+        reply: oneshot::Sender<VisibilityAnswer>,
+        complete: WorldChange<VisibilityCallback>,
     },
     ValidateArrival {
         map: MapNumber,
@@ -254,6 +345,11 @@ pub enum ToWorld {
     },
     /// Starts a turn using elapsed time since the world's clock started.
     Time(Duration),
+    #[cfg(test)]
+    Pause {
+        reached: oneshot::Sender<()>,
+        resume: std::sync::mpsc::Receiver<()>,
+    },
     Stop,
 }
 
@@ -263,6 +359,10 @@ impl ToWorld {
             Self::Enter { .. } => "enter",
             Self::Join { .. } => "join",
             Self::ValidateArrival { .. } => "validate arrival",
+            Self::SetHidden { .. } => "set hidden",
+            #[cfg(test)]
+            Self::Pause { .. } => "test pause",
+            Self::StaffRoles(_) => "refresh staff roles",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
@@ -340,12 +440,59 @@ pub struct WorldHandle {
 #[cfg(test)]
 #[derive(Default)]
 struct WorldTestHooks {
+    claimed_visibility_gate: std::sync::Mutex<Option<VisibilityGate>>,
+    relocation_send_gate: std::sync::Mutex<Option<VisibilityGate>>,
+    visibility_gate: std::sync::Mutex<Option<VisibilityGate>>,
     relocation_gate: std::sync::Mutex<Option<relocation::RelocationGate>>,
     #[cfg(feature = "obfuscation")]
     enqueued_returns: AtomicU64,
 }
 
+#[cfg(test)]
+struct VisibilityGate {
+    reached: oneshot::Sender<()>,
+    resume: std::sync::mpsc::Receiver<()>,
+}
+
 impl WorldHandle {
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn pause_next_visibility(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        Self::pause_world_at(&self.test_hooks.visibility_gate)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn pause_next_claimed_visibility(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        Self::pause_world_at(&self.test_hooks.claimed_visibility_gate)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn pause_next_relocation_send(&self) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        Self::pause_world_at(&self.test_hooks.relocation_send_gate)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    fn pause_world_at(
+        gate: &std::sync::Mutex<Option<VisibilityGate>>,
+    ) -> (oneshot::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        let (reached, waiting) = oneshot::channel();
+        let (resume, released) = std::sync::mpsc::channel();
+        let previous = gate
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(VisibilityGate {
+                reached,
+                resume: released,
+            });
+        assert!(previous.is_none());
+        (waiting, resume)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn without_receiver_for_test(&self) -> Self {
+        let (inbox, _) = mpsc::unbounded_channel();
+        Self { inbox, ..self.clone() }
+    }
+
     pub fn send(&self, message: ToWorld) -> Result<(), WorldGone> {
         if self.stopping.load(Ordering::Acquire) {
             return Err(WorldGone);
@@ -413,6 +560,34 @@ impl WorldHandle {
         let _ = self
             .vault_control(player, player_index, VaultControl::FinishSelection)
             .await;
+    }
+
+    pub(crate) async fn set_hidden(
+        &self,
+        actor: ConnectionIdentity,
+        hidden: bool,
+        deadline: tokio::time::Instant,
+        callback: impl FnOnce(VisibilityOutcome) + Send + 'static,
+    ) -> VisibilityOutcome {
+        let callback: VisibilityCallback = Box::new(callback);
+        let (waiting, complete) = WorldChange::prepare(callback);
+        let (reply, result) = oneshot::channel();
+        let _ = self.send(ToWorld::SetHidden {
+            actor,
+            hidden,
+            deadline: deadline.into_std(),
+            reply,
+            complete,
+        });
+        match waiting.wait(deadline, result).await {
+            Ok(answer) => answer.answered(),
+            Err(callback) => {
+                if let Some(callback) = callback {
+                    callback(VisibilityOutcome::Unavailable);
+                }
+                VisibilityOutcome::Unavailable
+            }
+        }
     }
 
     pub(crate) async fn publish_vault(&self, actor: ConnectionIdentity, publication: VaultPublication) -> bool {
@@ -632,9 +807,13 @@ pub(crate) fn spawn_world_with(
     features: Features,
 ) -> std::io::Result<(WorldHandle, JoinHandle<()>)> {
     let (handle, simulation, receiver) = simulation(world, limits, dice, features);
-    let thread = thread::Builder::new()
-        .name("mu-simulation".to_owned())
-        .spawn(move || simulation.run(receiver))?;
+    #[cfg(test)]
+    let dispatcher = tracing::dispatcher::get_default(Clone::clone);
+    let thread = thread::Builder::new().name("mu-simulation".to_owned()).spawn(move || {
+        #[cfg(test)]
+        let _subscriber = tracing::dispatcher::set_default(&dispatcher);
+        simulation.run(receiver);
+    })?;
     Ok((handle, thread))
 }
 
@@ -648,7 +827,6 @@ fn simulation(
     let (active_names, names) = watch::channel(Vec::new());
     let (active_count, count) = watch::channel(0);
     let movements = Arc::new(MovementSlots::default());
-    let turns = Arc::new(AtomicU64::new(0));
     let (completion, completed) = watch::channel((Instant::now(), None));
     let (handling, last_message) = watch::channel("startup");
     let (experience_stats, experience) = watch::channel(ExperienceStats::default());
@@ -659,7 +837,7 @@ fn simulation(
         inbox,
         movements: Arc::downgrade(&movements),
         stopping: Arc::default(),
-        turns: Arc::clone(&turns),
+        turns: Arc::default(),
         ground_revision: Arc::default(),
         names,
         count,
@@ -667,6 +845,8 @@ fn simulation(
         test_hooks: Arc::default(),
     };
     let simulation = Simulation {
+        #[cfg(test)]
+        test_hooks: Arc::clone(&handle.test_hooks),
         handling,
         completion,
         world,
@@ -698,7 +878,7 @@ fn simulation(
         wear_due: Duration::ZERO,
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
-        turns,
+        turns: Arc::clone(&handle.turns),
         active_names,
         active_count,
     };
@@ -729,6 +909,7 @@ struct Client {
     attachment: Attachment,
     equipment: [u8; 17],
     combat: Option<PlayerCombat>,
+    concealed_aid: BTreeMap<game::skills::SkillKey, (PlayerId, Outbox)>,
     death: Option<DeathHandle>,
     fallen: Option<death::Fallen>,
 }
@@ -768,6 +949,7 @@ impl Client {
 pub struct ReturningSession {
     pub(crate) trade_link: TradeLink,
     pub(crate) game_master: bool,
+    pub(crate) identity: (i16, storage::AccountId),
 }
 
 struct JoiningOutput {
@@ -1005,6 +1187,8 @@ struct Moved {
 }
 
 struct Simulation {
+    #[cfg(test)]
+    test_hooks: Arc<WorldTestHooks>,
     completion: watch::Sender<(Instant, Option<Duration>)>,
     handling: watch::Sender<&'static str>,
     world: World,
@@ -1178,6 +1362,26 @@ impl Simulation {
                 self.enter(arrival, output, entered, introduce);
             }
             ToWorld::Snapshot { player, exiting, reply } => self.answer_snapshot(player, exiting, reply),
+            ToWorld::StaffRoles(request) => self.handle_staff_roles(request),
+            ToWorld::SetHidden {
+                actor,
+                hidden,
+                deadline,
+                reply,
+                complete,
+            } => {
+                self.finish_visibility((actor, hidden), deadline, reply, complete);
+            }
+            #[cfg(test)]
+            ToWorld::CombatValues { player, reply } => {
+                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
+                let _ = reply.send(combat.map(|combat| *combat.attributes()));
+            }
+            #[cfg(test)]
+            ToWorld::Pause { reached, resume } => {
+                let _ = reached.send(());
+                let _ = resume.recv_timeout(Duration::from_secs(10));
+            }
             other => self.handle_remaining(other),
         }
     }
@@ -1197,12 +1401,19 @@ impl Simulation {
         let mut connection = Connection::new(player_index, outbox);
         let game_master = session.map(|session| {
             connection.trade_link = Some(session.trade_link);
-            session.game_master
+            (session.game_master, session.identity)
         });
         let returned = self.reattach(player, connection, introduce, attached);
         // No tick runs before this, so no monster sees the player with the previous role.
-        if let Some(game_master) = game_master.filter(|_| returned) {
-            self.world.set_game_master(player, game_master);
+        if let Some((game_master, (world, account))) = game_master.filter(|_| returned) {
+            let revealed = self.world.is_hidden(player) && !game_master;
+            let mut facts = Vec::new();
+            self.world.restore_staff_role(player, game_master, &mut facts);
+            self.send_facts(facts, None);
+            if revealed {
+                self.publish_party_visibility(player);
+                self.audit_staff_reveal(player, world, account);
+            }
         }
     }
 
@@ -1213,6 +1424,7 @@ impl Simulation {
             ToWorld::ValidateArrival { map, cell, checked } => {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
             }
+            message @ (ToWorld::SetHidden { .. } | ToWorld::StaffRoles(_)) => self.handle(message),
             ToWorld::Detach { player, safe } => reply_if_present(safe, self.detach(player)),
             reattach @ ToWorld::Reattach { .. } => self.handle_reattach(reattach),
             message @ (ToWorld::Walk { .. }
@@ -1251,11 +1463,6 @@ impl Simulation {
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),
-            #[cfg(test)]
-            ToWorld::CombatValues { player, reply } => {
-                let combat = self.clients.get(&player).and_then(|client| client.combat.as_ref());
-                let _ = reply.send(combat.map(|combat| *combat.attributes()));
-            }
             ToWorld::Leave { player } => self.leave(player),
             ToWorld::FinishExit {
                 player,
@@ -1263,8 +1470,66 @@ impl Simulation {
                 ended,
             } => self.finish_exit(player, response, ended),
             ToWorld::Time(now) => self.turn(now),
+            #[cfg(test)]
+            message @ (ToWorld::CombatValues { .. } | ToWorld::Pause { .. }) => self.handle(message),
             ToWorld::Publish(publication) => self.publication = Some(*publication),
             ToWorld::Stop => {}
+        }
+    }
+
+    #[cfg(test)]
+    fn pause_at(gate: &std::sync::Mutex<Option<VisibilityGate>>) {
+        if let Some(gate) = gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+            let _ = gate.reached.send(());
+            let _ = gate.resume.recv_timeout(Duration::from_secs(10));
+        }
+    }
+
+    fn finish_visibility(
+        &mut self,
+        (actor, hidden): (ConnectionIdentity, bool),
+        deadline: Instant,
+        reply: oneshot::Sender<VisibilityAnswer>,
+        complete: WorldChange<VisibilityCallback>,
+    ) {
+        #[cfg(test)]
+        Self::pause_at(&self.test_hooks.visibility_gate);
+        if reply.is_closed() {
+            return;
+        }
+        let Some(complete) = complete.claim(deadline) else {
+            return;
+        };
+        #[cfg(test)]
+        Self::pause_at(&self.test_hooks.claimed_visibility_gate);
+        let outcome = self.set_hidden(actor, hidden);
+        let _ = reply.send(VisibilityAnswer {
+            outcome,
+            complete: Some(complete),
+        });
+    }
+
+    fn set_hidden(&mut self, actor: ConnectionIdentity, hidden: bool) -> VisibilityOutcome {
+        if self.active_connection(actor).is_none() {
+            return VisibilityOutcome::Unavailable;
+        }
+        if hidden {
+            if self.trades.participants(actor.player).is_some() && !self.cancel_trade(actor.player) {
+                return VisibilityOutcome::TradeSettling;
+            }
+            self.cancel_party_invitation(actor.player);
+        }
+        let changed = self.world.is_hidden(actor.player) != hidden;
+        let mut facts = Vec::new();
+        let present = self.world.set_hidden(actor.player, hidden, &mut facts);
+        self.send_facts(facts, None);
+        if present && changed {
+            self.publish_party_visibility(actor.player);
+        }
+        if present {
+            VisibilityOutcome::Applied
+        } else {
+            VisibilityOutcome::Unavailable
         }
     }
 
@@ -1744,6 +2009,7 @@ impl Simulation {
                 attachment: Attachment::Online(connection),
                 equipment,
                 combat,
+                concealed_aid: BTreeMap::new(),
                 death,
                 fallen: None,
             },
@@ -2136,5 +2402,50 @@ mod vault_opening_tests {
         assert!(!interaction.is_vault_opening(17, &old));
         assert!(!interaction.is_vault_opening(18, &current));
         assert!(interaction.is_vault_opening(17, &current));
+    }
+}
+
+#[cfg(test)]
+mod visibility_answer_tests {
+    use super::{VisibilityAnswer, VisibilityOutcome, oneshot};
+
+    #[test]
+    fn dropping_the_waiter_cancels_even_if_the_world_already_reached_the_request() {
+        let (waiting, queued) = super::WorldChange::prepare("hide");
+        let running = queued.0.upgrade().expect("the world reached the queued request");
+        drop(waiting);
+        assert!(running.lock().unwrap().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_claimed_change_keeps_waiting_for_the_world_after_its_deadline() {
+        let (waiting, queued) = super::WorldChange::prepare("hide");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(1);
+        assert_eq!(queued.claim(deadline.into_std()), Some("hide"));
+        let (answer, result) = oneshot::channel();
+        let wait = tokio::spawn(waiting.wait(deadline, result));
+        tokio::time::advance(std::time::Duration::from_secs(2)).await;
+        tokio::task::yield_now().await;
+        assert!(!wait.is_finished());
+        answer.send("applied").unwrap();
+        assert_eq!(wait.await.unwrap(), Ok("applied"));
+    }
+
+    #[test]
+    fn dropping_an_applied_visibility_answer_preserves_its_audit_outcome() {
+        let (send, mut recorded) = oneshot::channel();
+        let answer = VisibilityAnswer {
+            outcome: VisibilityOutcome::Applied,
+            complete: Some(Box::new(move |outcome| {
+                let _ = send.send(outcome);
+            })),
+        };
+
+        drop(answer);
+
+        assert!(matches!(
+            recorded.try_recv(),
+            Ok(VisibilityOutcome::AppliedWithoutAnswer)
+        ));
     }
 }

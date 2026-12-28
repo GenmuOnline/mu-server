@@ -184,7 +184,7 @@ async fn enabling_pvp_without_death_rules_refuses_the_new_experience_rate(pool: 
     let config = world.running.scratch.join("mu-world.toml");
     assert!(refused.starts_with("reload refused: "), "{refused}");
     assert!(
-        refused.contains(&format!("{}:10: world.game_profile", config.display())),
+        refused.contains(&format!("{}:11: world.game_profile", config.display())),
         "{refused}"
     );
     assert!(

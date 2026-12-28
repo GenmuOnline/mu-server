@@ -8,7 +8,7 @@ const SETTINGS: &str = "world-settings.toml";
 #[test]
 fn file_monsters_require_death_rules_at_the_selected_profile() {
     let (_scratch, world, _) = monster_world("file-monsters-missing-death");
-    refuses(&world, &["world.toml:13: world.game_profile", PROFILE, "[death]"]);
+    refuses(&world, &["world.toml:14: world.game_profile", PROFILE, "[death]"]);
 }
 
 #[test]

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use crate::characters::classes::Classes;
 use crate::revision::{GameRevision, Published};
+use crate::staff_command::StaffCommand;
 use crate::vault_command::{self, VaultCommand};
 use crate::vault_fee::VaultFees;
 use crate::world_thread::stats::refused_stat;
@@ -1151,13 +1152,22 @@ impl GameSession {
             Some(VaultCommand::Invalid) => return self.notice(vault_command::usage()),
             None => {}
         }
+        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&self.state, &self.slot) else {
+            return Flow::Ignore;
+        };
+        let actor = ConnectionIdentity {
+            player: playing.player,
+            index: slot.index(),
+        };
         let game = &self.services.game;
+        if let Some(command) = StaffCommand::parse(text) {
+            let _request = presence.handling_character_request();
+            let outcome = command.execute(&game.playing.world, presence, actor).await;
+            return self.notice(outcome);
+        }
         // The filter in force now decides, whatever is published while it runs.
         let revision = game.published.current();
         let Some(moves) = revision.moves.as_ref() else {
-            return Flow::Ignore;
-        };
-        let (State::LoggedIn(presence, _, Some(playing)), Some(slot)) = (&mut self.state, &self.slot) else {
             return Flow::Ignore;
         };
         let _request = presence.handling_character_request();
@@ -1166,11 +1176,7 @@ impl GameSession {
                 &game.playing.world,
                 presence,
                 ChatCommand {
-                    actor: ConnectionIdentity {
-                        player: playing.player,
-                        index: slot.index(),
-                    },
-                    gm_active: &mut playing.gm_active,
+                    actor,
                     text,
                     encoding: self.services.encoding,
                 },

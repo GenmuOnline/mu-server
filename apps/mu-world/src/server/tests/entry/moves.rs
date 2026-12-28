@@ -13,11 +13,12 @@ use super::reconcile::wait_for_session_lock;
 use super::reentry::{enter, expect_lumen, select_knight, walk_east};
 use super::wire::Wire;
 use super::{
-    Presence, Server, Simulation, WAIT, example, login, receive, send, start_with_admission, start_with_config,
+    Presence, Server, Simulation, WAIT, example, login, receive, receive_code, send, start_with_admission,
+    start_with_config,
 };
 use crate::config::{Config, MoveConfig};
 
-const GM_REQUIRED: &str = "GM mode and the player.move permission are required.";
+const GM_REQUIRED: &str = "The player.move permission is required.";
 const KNIGHT_SENDER: &[u8; 10] = b"Knight\0\0\0\0";
 const NORIA_MOVE: [u8; 8] = [0xc3, 8, 0x1c, 1, 3, 175, 112, 1];
 const VIEWPORT_KEY_MASK: u16 = 0x7fff;
@@ -331,6 +332,28 @@ async fn a_tcp_cut_during_a_blocked_payment_preserves_the_paid_destination_on_re
 }
 
 #[sqlx::test]
+async fn malformed_staff_coordinates_get_two_notices_and_one_role_read(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut client, _) = enter(address).await?;
+    let before = server.presence.staff_role_reads_for_test().await;
+    timeout(WAIT, async {
+        for _ in 0..2 {
+            command(&mut client, KNIGHT_SENDER, "/move Alice lorencia x 2").await?;
+        }
+        for _ in 0..2 {
+            expect_notice(&mut client, "Coordinates must be integers from 0 to 255.").await?;
+        }
+        assert_eq!(server.presence.staff_role_reads_for_test().await, before + 1);
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address) = start_moves(&pool).await?;
     let (mut staff, _) = enter(address).await?;
@@ -339,12 +362,10 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
     let target_key = seen_player(&mut staff, "Second").await?;
     seen_player(&mut target, "Knight").await?;
 
-    command(&mut target, KNIGHT_SENDER, "/gm on").await?;
+    command(&mut target, KNIGHT_SENDER, "/move Second noria 175 112").await?;
     expect_notice(&mut target, GM_REQUIRED).await?;
-    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
-    expect_notice(&mut staff, GM_REQUIRED).await?;
-    command(&mut staff, KNIGHT_SENDER, "/gm on").await?;
-    expect_notice(&mut staff, "GM mode enabled.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/gm off").await?;
+    expect_notice(&mut staff, "Staff permissions follow your character's role.").await?;
     command(&mut staff, KNIGHT_SENDER, "/move Second noria 256 112").await?;
     expect_notice(&mut staff, "Coordinates must be integers from 0 to 255.").await?;
     command(&mut staff, KNIGHT_SENDER, "/move Second noria 179 112").await?;
@@ -373,19 +394,18 @@ async fn a_live_game_master_can_move_a_target_until_the_database_role_is_revoked
 }
 
 #[sqlx::test]
-async fn a_sibling_cannot_enable_staff_moves(pool: PgPool) -> TestResult<()> {
+async fn a_sibling_cannot_use_staff_moves(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address) = start_moves(&pool).await?;
     let (mut client, _) = enter(address).await?;
     grant_game_master(&pool).await?;
-    command(&mut client, KNIGHT_SENDER, "/gm on").await?;
-    expect_notice(&mut client, "GM mode enabled.").await?;
+    command(&mut client, KNIGHT_SENDER, "/move Knight lorencia 133 127").await?;
+    receive_code(&mut client, 0x1c).await;
+    expect_lumen(&mut client).await;
 
     return_to_selection(&mut client).await?;
     create_target(&mut client).await?;
     select_target(&mut client).await?;
 
-    command(&mut client, b"Second\0\0\0\0", "/gm on").await?;
-    expect_notice(&mut client, GM_REQUIRED).await?;
     command(&mut client, b"Second\0\0\0\0", "/move Second noria 175 112").await?;
     expect_notice(&mut client, GM_REQUIRED).await?;
 
@@ -448,8 +468,8 @@ async fn staff_relocation_finishes_before_a_waiting_role_revocation(pool: PgPool
     assert_eq!(receive(&mut target).await.as_bytes(), NORIA_MOVE);
     expect_noria_shop(&mut target).await;
     assert!(ObjectsDisappear::read(&receive(&mut staff).await)?.is_some());
-    command(&mut staff, KNIGHT_SENDER, "/gm off").await?;
-    expect_notice(&mut staff, "GM mode disabled.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second lorencia 133 127").await?;
+    expect_notice(&mut staff, GM_REQUIRED).await?;
     return_to_selection(&mut target).await?;
     assert_eq!(saved_character(&pool, "Second").await?, (3, 175, 112, 0));
 
@@ -459,7 +479,7 @@ async fn staff_relocation_finishes_before_a_waiting_role_revocation(pool: PgPool
     Ok(())
 }
 
-async fn wait_for_revocation_lock(pool: &PgPool, waiter: i32) -> TestResult<()> {
+pub(super) async fn wait_for_revocation_lock(pool: &PgPool, waiter: i32) -> TestResult<()> {
     timeout(WAIT, async {
         while !sqlx::query_scalar::<_, bool>("SELECT cardinality(pg_blocking_pids($1)) > 0")
             .bind(waiter)
@@ -479,8 +499,6 @@ async fn enter_staff_pair(pool: &PgPool, address: SocketAddr) -> TestResult<(Wir
     let mut target = enter_target(address).await?;
     seen_player(&mut staff, "Second").await?;
     seen_player(&mut target, "Knight").await?;
-    command(&mut staff, KNIGHT_SENDER, "/gm on").await?;
-    expect_notice(&mut staff, "GM mode enabled.").await?;
     Ok((staff, target, staff_character))
 }
 
@@ -572,7 +590,11 @@ async fn seen_player(client: &mut Wire, name: &str) -> TestResult<u16> {
     Ok(appearance.players[0].key & VIEWPORT_KEY_MASK)
 }
 
-async fn command(client: &mut Wire, claimed_sender: &[u8; 10], text: &str) -> Result<(), protocol::PacketError> {
+pub(super) async fn command(
+    client: &mut Wire,
+    claimed_sender: &[u8; 10],
+    text: &str,
+) -> Result<(), protocol::PacketError> {
     let mut body = claimed_sender.to_vec();
     body.extend_from_slice(text.as_bytes());
     body.push(0);
@@ -586,9 +608,12 @@ async fn send_unusable_chat(client: &mut Wire) -> Result<(), protocol::PacketErr
     Ok(())
 }
 
-async fn expect_notice(client: &mut Wire, text: &str) -> TestResult<()> {
-    let packet = receive(client).await;
-    let notice = Notice::read(&packet, TextEncoding::Ascii)?
+pub(super) async fn expect_notice(client: &mut Wire, text: &str) -> TestResult<()> {
+    check_notice(&receive(client).await, text)
+}
+
+pub(super) fn check_notice(packet: &Packet, text: &str) -> TestResult<()> {
+    let notice = Notice::read(packet, TextEncoding::Ascii)?
         .ok_or_else(|| format!("expected notice {text:?}, received {packet:?}"))?;
     assert_eq!(notice.text, text);
     Ok(())
@@ -653,4 +678,158 @@ async fn expect_noria_shop(client: &mut Wire) {
             0xc2, 0, 21, 0x13, 1, 0, 3, 0, 242, 0, 0, 0, 0, 173, 125, 173, 125, 0x10, 0, 0, 0
         ]
     );
+}
+
+#[sqlx::test]
+async fn a_hidden_staff_move_target_is_absent_at_lookup_and_commit(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, mut target, _) = enter_staff_pair(&pool, address).await?;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Second'")
+        .execute(&pool)
+        .await?;
+    let (paused, resume) = simulation.handle.pause_next_relocation();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+
+    command(&mut target, b"Second\0\0\0\0", "/hide").await?;
+    expect_notice(&mut target, "You are hidden.").await?;
+    receive_code(&mut staff, 0x14).await;
+    resume.send(()).map_err(|()| "relocation stopped while paused")?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+
+    assert!(
+        timeout(std::time::Duration::from_millis(200), receive_code(&mut target, 0x1c))
+            .await
+            .is_err()
+    );
+    return_to_selection(&mut target).await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_staff_move_to_a_disconnected_target_answers_as_if_it_had_hidden(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, mut target, _) = enter_staff_pair(&pool, address).await?;
+    let (paused, resume) = simulation.handle.pause_next_relocation();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+    return_to_selection(&mut target).await?;
+    receive_code(&mut staff, 0x14).await;
+    resume.send(()).map_err(|()| "relocation stopped while paused")?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn ordinary_map_travel_does_not_reveal_hidden_staff(pool: PgPool) -> TestResult<()> {
+    hidden_travel(&pool, "/move noria").await
+}
+
+#[sqlx::test]
+async fn moving_oneself_as_staff_does_not_reveal_hidden_staff(pool: PgPool) -> TestResult<()> {
+    hidden_travel(&pool, "/move Knight noria 175 112").await
+}
+
+async fn hidden_travel(pool: &PgPool, instruction: &str) -> TestResult<()> {
+    let (server, simulation, address) = start_moves(pool).await?;
+    let mut staff = qualified_staff(pool, address).await?;
+    let mut observer = observer_in_noria(address, &mut staff).await?;
+    assert_hidden_travel(instruction, &mut staff, &mut observer).await?;
+    command(&mut staff, KNIGHT_SENDER, "/unhide").await?;
+    super::staff::appearance(&mut observer, "Knight").await?;
+    drop((staff, observer));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn qualified_staff(pool: &PgPool, address: SocketAddr) -> TestResult<Wire> {
+    let (mut staff, _) = enter(address).await?;
+    return_to_selection(&mut staff).await?;
+    qualify_for_travel(pool, 5_000).await?;
+    grant_game_master(pool).await?;
+    select_knight(&mut staff).await?;
+    expect_lumen(&mut staff).await;
+    Ok(staff)
+}
+
+async fn observer_in_noria(address: SocketAddr, staff: &mut Wire) -> TestResult<Wire> {
+    let mut observer = enter_target(address).await?;
+    super::staff::appearance(staff, "Second").await?;
+    super::staff::appearance(&mut observer, "Knight").await?;
+    command(staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    assert_eq!(receive_code(&mut observer, 0x1c).await.as_bytes(), NORIA_MOVE);
+    expect_noria_shop(&mut observer).await;
+    receive_code(staff, 0x14).await;
+    Ok(observer)
+}
+
+async fn assert_hidden_travel(instruction: &str, staff: &mut Wire, observer: &mut Wire) -> TestResult<()> {
+    command(staff, KNIGHT_SENDER, "/hide").await?;
+    expect_notice(staff, "You are hidden.").await?;
+    command(staff, KNIGHT_SENDER, instruction).await?;
+    assert_eq!(receive_code(staff, 0x1c).await.as_bytes(), NORIA_MOVE);
+    super::staff::appearance(staff, "Second").await?;
+    assert!(
+        timeout(std::time::Duration::from_millis(200), receive_code(observer, 0x12))
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_staff_move_to_a_target_that_closes_during_send_answers_as_if_it_had_hidden(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, target, _) = enter_staff_pair(&pool, address).await?;
+    let (_, _, outbox) = server
+        .presence
+        .trade_connection_for_test("Second")
+        .await
+        .ok_or("online target")?;
+    let (paused, resume) = simulation.handle.pause_next_relocation_send();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+    outbox.close();
+    resume.send(())?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+#[sqlx::test]
+async fn a_staff_move_to_a_target_whose_outbox_fills_answers_as_if_it_had_hidden(pool: PgPool) -> TestResult<()> {
+    let (server, simulation, address) = start_revocation_race(&pool).await?;
+    let (mut staff, target, _) = enter_staff_pair(&pool, address).await?;
+    let (_, _, outbox) = server
+        .presence
+        .trade_connection_for_test("Second")
+        .await
+        .ok_or("online target")?;
+    let (paused, resume) = simulation.handle.pause_next_relocation_send();
+    command(&mut staff, KNIGHT_SENDER, "/move Second noria 175 112").await?;
+    timeout(WAIT, paused).await??;
+    let mut batch = outbox.batch();
+    batch.push(Packet::long(0x71, &vec![0; 65_530])?)?;
+    resume.send(())?;
+    expect_notice(&mut staff, "The character is unavailable for travel.").await?;
+    assert!(outbox.is_closed());
+    drop(batch);
+    assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
+    drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
 }

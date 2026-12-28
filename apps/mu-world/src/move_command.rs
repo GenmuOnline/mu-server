@@ -43,7 +43,7 @@ use execute::Outcome;
 use request::{MoveRequest, StaffRequest};
 use rules::MoveRules;
 
-const NO_PERMISSION: &str = "GM mode and the player.move permission are required.";
+const NO_PERMISSION: &str = "The player.move permission is required.";
 const UNAVAILABLE: &str = "The move could not be confirmed.";
 
 pub(crate) struct MoveService {
@@ -54,7 +54,6 @@ pub(crate) struct MoveService {
 
 pub(crate) struct ChatCommand<'a> {
     pub(crate) actor: ConnectionIdentity,
-    pub(crate) gm_active: &'a mut bool,
     pub(crate) text: &'a str,
     pub(crate) encoding: TextEncoding,
 }
@@ -63,27 +62,18 @@ struct MoveActor<'a> {
     presence: &'a PresenceSession,
     world: &'a WorldHandle,
     connection: ConnectionIdentity,
-    gm_active: &'a mut bool,
-}
-
-enum AdminRequest {
-    Staff {
-        target: String,
-        map: String,
-        x: String,
-        y: String,
-    },
-    GmMode {
-        requested: Option<bool>,
-        active: bool,
-    },
 }
 
 struct MoveAudit {
     world: u16,
     account: AccountId,
+    character: String,
+    arguments: String,
     player: PlayerId,
-    request: AdminRequest,
+    target: String,
+    map: String,
+    x: String,
+    y: String,
     outcome: &'static str,
 }
 
@@ -134,20 +124,11 @@ impl MoveService {
     }
 
     pub(crate) async fn chat(&self, world: &WorldHandle, presence: &PresenceSession, command: ChatCommand<'_>) -> Flow {
-        let mut actor = MoveActor {
+        let actor = MoveActor {
             presence,
             world,
             connection: command.actor,
-            gm_active: command.gm_active,
         };
-        let (verb, arguments) = command
-            .text
-            .split_once(char::is_whitespace)
-            .unwrap_or((command.text, ""));
-        if verb.eq_ignore_ascii_case("/gm") {
-            let result = self.gm_command(&mut actor, arguments.trim()).await;
-            return notice(result.unwrap_or_else(|reason| reason).to_owned(), command.encoding);
-        }
         let Some(route) = self
             .rules
             .registry
@@ -156,15 +137,19 @@ impl MoveService {
         else {
             return Flow::Ignore;
         };
-        let request = match self.parse_request(&actor, route.arguments()) {
+        let arguments = route.arguments();
+        let request = match MoveRequest::parse(arguments) {
             Ok(request) => request,
-            Err(reason) => return notice(reason.to_owned(), command.encoding),
+            Err(reason) => {
+                self.audit_staff_syntax(&actor, arguments, reason).await;
+                return notice(reason.to_owned(), command.encoding);
+            }
         };
         let mut audit = match request {
             MoveRequest::Travel { .. } => None,
-            MoveRequest::Staff(request) => Some(MoveAudit::staff(self.world_id, &actor, request)),
+            MoveRequest::Staff(request) => Some(MoveAudit::new(self.world_id, &actor, arguments, Some(request)).await),
         };
-        let result = self.run(&mut actor, command.text, request, &mut audit).await;
+        let result = self.run(&actor, command.text, request, &mut audit).await;
         if let Some(audit) = &mut audit {
             audit.outcome = match &result {
                 Ok(Outcome::Moved) => "moved",
@@ -180,66 +165,21 @@ impl MoveService {
         }
     }
 
-    fn parse_request<'a>(&self, actor: &MoveActor<'_>, arguments: &'a str) -> Result<MoveRequest<'a>, &'static str> {
-        MoveRequest::parse(arguments).inspect_err(|reason| {
-            info!(
-                world = self.world_id,
-                account = ?actor.presence.account_id(),
-                player = ?actor.connection.player,
-                ?arguments,
-                outcome = reason,
-                "invalid move command"
-            );
-        })
-    }
-
-    async fn gm_command(&self, actor: &mut MoveActor<'_>, argument: &str) -> Result<&'static str, &'static str> {
-        let requested = if argument.eq_ignore_ascii_case("on") {
-            Some(true)
-        } else if argument.eq_ignore_ascii_case("off") {
-            Some(false)
-        } else {
-            None
-        };
-        let mut audit = MoveAudit::new(
-            self.world_id,
-            actor,
-            AdminRequest::GmMode {
-                requested,
-                active: *actor.gm_active,
-            },
-        );
-        let result = match requested {
-            Some(true) => self.enable_gm(actor).await,
-            Some(false) => {
-                *actor.gm_active = false;
-                Ok("GM mode disabled.")
-            }
-            None => Err("Use /gm on or /gm off."),
-        };
-        audit.request = AdminRequest::GmMode {
-            requested,
-            active: *actor.gm_active,
-        };
-        audit.outcome = result.unwrap_or_else(|reason| reason);
-        result
-    }
-
-    async fn enable_gm(&self, actor: &mut MoveActor<'_>) -> Result<&'static str, &'static str> {
-        if !self.may_move(actor).await? {
-            return Err(NO_PERMISSION);
+    async fn audit_staff_syntax(&self, actor: &MoveActor<'_>, arguments: &str, reason: &'static str) {
+        if arguments.split_whitespace().nth(2).is_none() || !actor.presence.allow_move_syntax_audit() {
+            return;
         }
-        actor
-            .world
-            .online_target(actor.connection, None)
-            .await
-            .map_err(|_| UNAVAILABLE)?
-            .ok_or(UNAVAILABLE)?;
-        *actor.gm_active = true;
-        Ok("GM mode enabled.")
+        match actor.presence.staff_role().await {
+            Ok(Some(_)) => {
+                let mut audit = MoveAudit::new(self.world_id, actor, arguments, None).await;
+                audit.outcome = reason;
+            }
+            Ok(None) => {}
+            Err(problem) => warn!(?problem, "cannot read the staff level for movement syntax audit"),
+        }
     }
 
-    async fn may_move(&self, actor: &mut MoveActor<'_>) -> Result<bool, &'static str> {
+    async fn may_move(&self, actor: &MoveActor<'_>) -> Result<bool, &'static str> {
         let Some(roles) = &self.rules.staff else {
             return Ok(false);
         };
@@ -247,71 +187,43 @@ impl MoveService {
             warn!(?problem, "cannot read movement permissions");
             UNAVAILABLE
         })?;
-        let permitted = roles.may_move(role);
-        if !permitted {
-            *actor.gm_active = false;
-        }
-        Ok(permitted)
+        Ok(roles.may_move(role))
     }
 }
 
 impl MoveAudit {
-    fn new(world: u16, actor: &MoveActor<'_>, request: AdminRequest) -> Self {
+    async fn new(world: u16, actor: &MoveActor<'_>, arguments: &str, request: Option<StaffRequest<'_>>) -> Self {
+        let character = actor.presence.active_character_name(actor.connection.player).await;
         Self {
             world,
             account: actor.presence.account_id(),
+            character: character.unwrap_or_else(|| "unknown".to_owned()),
+            arguments: arguments.to_owned(),
             player: actor.connection.player,
-            request,
+            target: request.map_or("", |request| request.target).to_owned(),
+            map: request.map_or("", |request| request.map).to_owned(),
+            x: request.map_or("", |request| request.x).to_owned(),
+            y: request.map_or("", |request| request.y).to_owned(),
             outcome: "cancelled",
         }
-    }
-
-    fn staff(world: u16, actor: &MoveActor<'_>, request: StaffRequest<'_>) -> Self {
-        Self::new(
-            world,
-            actor,
-            AdminRequest::Staff {
-                target: request.target.to_owned(),
-                map: request.map.to_owned(),
-                x: request.x.to_owned(),
-                y: request.y.to_owned(),
-            },
-        )
-    }
-
-    fn log_staff(&self, request: StaffRequest<'_>) {
-        info!(
-            world = self.world,
-            account = ?self.account,
-            player = ?self.player,
-            target = ?request.target,
-            map = ?request.map,
-            x = ?request.x,
-            y = ?request.y,
-            outcome = self.outcome,
-            "staff move command"
-        );
-    }
-
-    fn log_gm_mode(&self, requested: Option<bool>, active: bool) {
-        info!(
-            world = self.world,
-            account = ?self.account,
-            player = ?self.player,
-            ?requested,
-            active,
-            outcome = self.outcome,
-            "GM mode command"
-        );
     }
 }
 
 impl Drop for MoveAudit {
     fn drop(&mut self) {
-        match &self.request {
-            AdminRequest::Staff { target, map, x, y } => self.log_staff(StaffRequest { target, map, x, y }),
-            AdminRequest::GmMode { requested, active } => self.log_gm_mode(*requested, *active),
-        }
+        info!(target: "audit",
+            world = self.world,
+            account = ?self.account,
+            character = %self.character,
+            arguments = ?self.arguments,
+            player = ?self.player,
+            target = ?self.target,
+            map = ?self.map,
+            x = ?self.x,
+            y = ?self.y,
+            outcome = self.outcome,
+            "staff move command"
+        );
     }
 }
 
