@@ -123,14 +123,16 @@ impl PreparedTradeOperation {
         Some(())
     }
 
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn authorize_for_test(&self, peers: &TradePeers, stored: &[storage::StoredInventory]) -> bool {
+        self.authorize(peers, stored)
+    }
+
     fn authorize(&self, peers: &TradePeers, stored: &[storage::StoredInventory]) -> bool {
         self.matches(stored)
             && self.belongs_to(peers)
             && peers.links.iter().all(TradeLink::is_online)
-            && peers
-                .outboxes
-                .as_ref()
-                .is_some_and(|outboxes| outboxes.iter().all(|outbox| !outbox.is_closed()))
+            && peers.outboxes.iter().all(|outbox| !outbox.is_closed())
             && self.played.iter().all(|played| {
                 played.inventory.trade.owns(self.trade_id)
                     && !played.progress.stale.is_completed()
@@ -238,6 +240,12 @@ impl TradePeers {
     pub(crate) async fn recover_operation(&self, prepared: &PreparedTradeOperation, wait: Duration) -> TradeSubmission {
         if !prepared.belongs_to(self) || prepared.submitted.load(Ordering::Acquire) != 2 {
             return TradeSubmission::Conflict;
+        }
+        #[cfg(test)]
+        if let Some(lease) = &self.lease
+            && forced_uncertainty(&lease.1).await
+        {
+            return TradeSubmission::Uncertain;
         }
         let Some(presence) = self.links[0].2.upgrade() else {
             return TradeSubmission::Uncertain;
@@ -672,4 +680,16 @@ impl TradePeers {
             }
         }
     }
+}
+
+#[cfg(test)]
+async fn forced_uncertainty(gate: &super::TradeRecoveryGate) -> bool {
+    if !gate.uncertain.load(Ordering::Acquire) {
+        return false;
+    }
+    if gate.attempts.fetch_add(1, Ordering::Relaxed) == 1 {
+        gate.first_retry.notify_one();
+        gate.release.notified().await;
+    }
+    gate.uncertain.load(Ordering::Acquire)
 }

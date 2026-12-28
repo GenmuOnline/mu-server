@@ -33,6 +33,7 @@ mod revision;
 mod server;
 mod session;
 mod simulation;
+mod staff_command;
 mod stat_points;
 mod vault_command;
 mod vault_fee;

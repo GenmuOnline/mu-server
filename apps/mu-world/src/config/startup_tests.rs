@@ -935,3 +935,45 @@ fn a_world_without_pvp_rejects_an_unknown_automatic_area_policy() {
         "{error}"
     );
 }
+
+#[test]
+fn missing_or_invalid_staff_role_check_period_names_its_world_file() {
+    let scratch = Scratch::new("staff-check-period");
+    let path = scratch.0.join("world.toml");
+    let example = without_obfuscation();
+    let line = "staff_role_check_seconds = 10";
+    assert!(example.contains(line));
+    for replacement in ["", "staff_role_check_seconds = 0", "staff_role_check_seconds = 'fast'"] {
+        scratch.write("world.toml", &example.replace(line, replacement));
+        let error = load(&path)
+            .expect_err("a positive staff role check period is required")
+            .to_string();
+        assert!(
+            error.contains("world.toml") && error.contains("line ") && error.contains("staff_role_check_seconds"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn staff_role_check_cannot_exceed_one_minute() {
+    let scratch = Scratch::new("staff-check-limit");
+    let path = scratch.0.join("world.toml");
+    let example = without_obfuscation();
+    let field = "staff_role_check_seconds = 10";
+    let line = example
+        .lines()
+        .position(|entry| entry.starts_with(field))
+        .expect("staff check period")
+        + 1;
+    scratch.write("world.toml", &example.replace(field, "staff_role_check_seconds = 60"));
+    load(&path).expect("one minute is valid");
+    scratch.write("world.toml", &example.replace(field, "staff_role_check_seconds = 61"));
+    let error = load(&path).expect_err("one minute is the maximum").to_string();
+    assert!(
+        error.contains("world.toml")
+            && error.contains(&format!("line {line},"))
+            && error.contains("world.staff_role_check_seconds"),
+        "{error}"
+    );
+}

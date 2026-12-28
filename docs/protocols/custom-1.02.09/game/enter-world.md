@@ -9,8 +9,8 @@
 | Cabecera y código | `C1 F3 03` |
 | Estado | comprobado |
 | Se manda cuando | El servidor puso al personaje elegido en el mundo. |
-| Qué provoca | El cliente pasa a la escena del juego, con el personaje en esa celda y con esos números. |
-| Evidencia | `docs/specs/evidencia/gameserver.md`, `main.exe 0x4c3940` |
+| Qué provoca | El cliente pasa a la escena del juego, con el personaje en esa celda y con esos números. 0x08 muestra la marca de GM en el propio cliente. El lector también acepta 0x20 para la marca. |
+| Evidencia | `docs/specs/evidencia/gameserver.md`, `main.exe 0x4c3940`, `docs/specs/evidencia/marca-de-gm.md` |
 
 ## Campos
 

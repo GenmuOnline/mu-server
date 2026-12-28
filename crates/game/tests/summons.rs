@@ -81,6 +81,7 @@ fn with_summon(summon: SummonRules) -> MonsterRules {
 
 fn rules() -> MonsterRules {
     MonsterRules {
+        hunt_game_masters: false,
         summon: summon_rules(),
         decision: millis(500),
         path_step: millis(300),
