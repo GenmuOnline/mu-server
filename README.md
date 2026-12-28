@@ -277,6 +277,7 @@ chase_milliseconds = 400
 blocked_milliseconds = 400
 flee_milliseconds = 800
 reaction_milliseconds = 100
+reflect_delay_milliseconds = 10
 summon_leash_cells = 14
 summon_roam_cells = 15
 summon_step_milliseconds = 200

@@ -317,7 +317,7 @@ impl MonsterDraft {
             blocked: period(self.blocked, "monsters.blocked_milliseconds")?,
             flee: period(self.flee, "monsters.flee_milliseconds")?,
             reaction: period(self.reaction, "monsters.reaction_milliseconds")?,
-            reflect_delay: Duration::from_millis(u64::from(self.reflect_delay.map_or(10, NonZeroU32::get))),
+            reflect_delay: period(self.reflect_delay, "monsters.reflect_delay_milliseconds")?,
             hunt_game_masters: self
                 .hunt_game_masters
                 .ok_or_else(|| absent("monsters.hunt_game_masters"))?,
