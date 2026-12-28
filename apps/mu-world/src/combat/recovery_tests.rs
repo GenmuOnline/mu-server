@@ -38,6 +38,9 @@ fn rules() -> Arc<RecoveryRules> {
             percent: 3,
         },
         equipment_every_pulses: 7,
+        kill_delay: Duration::from_secs(2),
+        kill_bonus_divisor: std::num::NonZeroU32::MIN.saturating_add(7),
+        kill_queue_capacity: std::num::NonZeroUsize::MIN.saturating_add(9),
         potion_pulse_percent: 30,
         refuse_full: false,
         potions: BTreeMap::new(),
@@ -183,4 +186,24 @@ fn a_cast_keeps_the_fraction_of_ag_that_it_does_not_spend() {
     combat.pay(0, 10).expect("packet");
 
     assert_eq!(combat.vitals().ag, Amount::from_thousandths(2_750));
+}
+
+#[test]
+fn kill_recovery_reports_life_and_equipped_mana_even_at_the_cap() {
+    let mut attributes = knight();
+    attributes.equipment_recovery.mana_per_kill = 1;
+    let mut combat = PlayerCombat::entering(attributes, 110.0, 20.0).recovering(rules(), &attributes, true);
+    combat.start_clock(ENTRY);
+    combat.queue_kill_recovery(ENTRY, 6);
+
+    let packets = combat
+        .advance(ENTRY + Duration::from_millis(2001), false)
+        .expect("packets");
+    assert_eq!(
+        bytes(&packets),
+        [
+            &[0xc1, 7, 0x26, 0xff, 0, 110, 0][..],
+            &[0xc1, 8, 0x27, 0xff, 0, 20, 0, 12]
+        ]
+    );
 }

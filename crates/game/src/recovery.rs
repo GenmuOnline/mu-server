@@ -1,6 +1,7 @@
-//! Life, mana and AG that come back over time or from potions.
+//! Life, mana and AG that come back over time, after kills or from potions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -267,12 +268,29 @@ pub struct RecoveryRules {
     pub rest: RestRules,
     /// Pulses between two recoveries granted by equipment.
     pub equipment_every_pulses: u32,
+    /// Delay between a direct monster kill and the recovery it gives.
+    pub kill_delay: Duration,
+    /// Divisor of each resource's maximum per Excellent recovery unit.
+    pub kill_bonus_divisor: NonZeroU32,
+    /// Pending kill recoveries a character can hold.
+    pub kill_queue_capacity: NonZeroUsize,
     /// Largest share of a cure delivered in one pulse.
     pub potion_pulse_percent: u32,
     /// Refuse potions when their resource is already full.
     pub refuse_full: bool,
     /// Usable potions by catalog key.
     pub potions: BTreeMap<ItemKey, Potion>,
+}
+
+/// Recovery bonuses from the equipment the character wears.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EquipmentRecovery {
+    /// Percentage of life granted each standing recovery pulse.
+    pub standing_life_percent: u32,
+    /// Excellent life recovery units earned per monster kill.
+    pub life_per_kill: u32,
+    /// Excellent mana recovery units earned per monster kill.
+    pub mana_per_kill: u32,
 }
 
 /// How a character is spending this pulse.
@@ -332,6 +350,13 @@ pub struct Recovery {
     next_pulse: Duration,
     counters: Counters,
     cure: Cure,
+    kills: VecDeque<KillRecovery>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct KillRecovery {
+    due: Duration,
+    level: u16,
 }
 
 impl Recovery {
@@ -342,6 +367,7 @@ impl Recovery {
             next_pulse: now.saturating_add(rules.pulse),
             counters: Counters::default(),
             cure: Cure::default(),
+            kills: VecDeque::new(),
         }
     }
 
@@ -350,12 +376,18 @@ impl Recovery {
         self.vitals
     }
 
-    /// Records damage or a cost; reaching zero life cancels the pending cure.
+    /// Records damage or a cost. Reaching zero life cancels pending cures and kill recoveries.
     pub fn set_life(&mut self, life: Amount) {
         self.vitals.life = life;
         if life == Amount::default() {
             self.cure = Cure::default();
+            self.clear_kill_recoveries();
         }
+    }
+
+    /// Discards recoveries already scheduled for this character.
+    pub fn clear_kill_recoveries(&mut self) {
+        self.kills.clear();
     }
 
     /// Records a mana cost.
@@ -383,6 +415,41 @@ impl Recovery {
             }
         }
         self.vitals
+    }
+
+    /// Schedules recovery from a direct monster kill at the current world time.
+    pub fn queue_monster_kill(&mut self, now: Duration, level: u16, rules: &RecoveryRules) {
+        if self.vitals.life > Amount::default() && self.kills.len() < rules.kill_queue_capacity.get() {
+            self.kills.push_back(KillRecovery {
+                due: now.saturating_add(rules.kill_delay),
+                level,
+            });
+        }
+    }
+
+    /// Applies each elapsed kill recovery with the current gear and maxima, returning its resulting vitals.
+    pub fn recover_monster_kills(
+        &mut self,
+        now: Duration,
+        maxima: Maxima,
+        gear: EquipmentRecovery,
+        rules: &RecoveryRules,
+    ) -> Vec<Vitals> {
+        let mut applications = Vec::new();
+        let divisor = rules.kill_bonus_divisor.get();
+        while let Some(kill) = self.kills.front().copied().filter(|kill| now > kill.due) {
+            self.kills.pop_front();
+            let Ok(level) = u8::try_from(kill.level) else {
+                continue;
+            };
+            add(&mut self.vitals.life, Amount::from_units(u32::from(level)), maxima.life);
+            let life = maxima.life.total().ratio(gear.life_per_kill, divisor);
+            add(&mut self.vitals.life, life, maxima.life);
+            let mana = maxima.mana.total().ratio(gear.mana_per_kill, divisor);
+            add(&mut self.vitals.mana, mana, maxima.mana);
+            applications.push(self.vitals);
+        }
+        applications
     }
 
     /// Restores what the potion gives; a life potion replaces any cure still pending.

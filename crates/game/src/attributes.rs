@@ -4,6 +4,7 @@ use std::num::NonZeroU16;
 
 use crate::inventory::equipment::EquipmentItem;
 use crate::items::{CatalogError, DurabilityRules, ItemAttributes, OptionKind, Requirements};
+use crate::recovery::EquipmentRecovery;
 use crate::{DamageRange, Substitutions, WeaponReach, Wizardry};
 
 const RIGHT: usize = 0;
@@ -151,6 +152,8 @@ pub struct CombatAttributes {
     pub damage_reduction: u32,
     /// Percentage of received damage returned to the attacker.
     pub damage_reflect: u32,
+    /// Standing and on-kill bonuses from worn equipment.
+    pub equipment_recovery: EquipmentRecovery,
     /// Percent the worn excellent options add to the Zen of a kill.
     pub zen_bonus_percent: u32,
     /// Flat damage added after defense by the buffs that are active.
@@ -219,6 +222,7 @@ impl CombatAttributes {
             excellent_rate: excellent.rate,
             damage_reduction: armor.damage_reduction,
             damage_reflect: armor.damage_reflect,
+            equipment_recovery: equipment_recovery(&gear, &excellent),
             zen_bonus_percent: armor.zen_bonus_percent,
             damage_bonus: 0,
             resistances: resistances(&gear),
@@ -586,6 +590,8 @@ impl Speed {
 struct WeaponExcellence {
     rate: u32,
     speed: u32,
+    life_per_kill: u32,
+    mana_per_kill: u32,
 }
 
 /// Excellent options of both hands and the pendant, in the original order.
@@ -612,6 +618,8 @@ fn weapon_excellence(level: u16, gear: &Gear, hands: &mut [[u32; 2]; 2], magic: 
         }
         total.rate += if piece.excellent & 0x20 != 0 { 10 } else { 0 };
         total.speed += if piece.excellent & 0x04 != 0 { 7 } else { 0 };
+        total.life_per_kill += u32::from(piece.excellent & 0x02 != 0);
+        total.mana_per_kill += u32::from(piece.excellent & 0x01 != 0);
     }
     total
 }
@@ -688,6 +696,25 @@ impl ArmorExcellence {
             total.zen_bonus_percent += if bit(0x01) { 40 } else { 0 };
         }
         total
+    }
+}
+
+/// Standing recovery from durable jewellery and wings, plus Excellent units on kills.
+fn equipment_recovery(gear: &Gear, excellent: &WeaponExcellence) -> EquipmentRecovery {
+    let wings = gear
+        .at(WINGS)
+        .filter(|piece| piece.group == 12 && matches!(piece.number, 0 | 3..=5) && piece.additional_kind().is_none());
+    let standing_life_percent = [RINGS[0], RINGS[1], PENDANT]
+        .into_iter()
+        .filter_map(|slot| gear.at(slot))
+        .chain(wings)
+        .filter(|piece| piece.durability > 0)
+        .map(|piece| u32::from(piece.additional))
+        .sum();
+    EquipmentRecovery {
+        standing_life_percent,
+        life_per_kill: excellent.life_per_kill,
+        mana_per_kill: excellent.mana_per_kill,
     }
 }
 

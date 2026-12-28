@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use game::items::{ItemCatalog, ItemDefinition, ItemKey};
@@ -15,6 +16,9 @@ use crate::{ContentError, Source};
 pub(crate) struct RecoveryLayer {
     pulse_milliseconds: Option<Spanned<u64>>,
     equipment_every_pulses: Option<Spanned<u32>>,
+    kill_delay_milliseconds: Option<Spanned<u32>>,
+    kill_bonus_divisor: Option<Spanned<u32>>,
+    kill_queue_capacity: Option<Spanned<usize>>,
     potion_pulse_percent: Option<Spanned<u32>>,
     refuse_full: Option<bool>,
     resources: Option<Table<ResourceLayer>>,
@@ -62,6 +66,9 @@ pub(super) struct RecoveryDraft {
     declared: bool,
     pulse: Option<u64>,
     equipment_every: Option<u32>,
+    kill_delay: Option<u32>,
+    kill_bonus_divisor: Option<NonZeroU32>,
+    kill_queue_capacity: Option<NonZeroUsize>,
     potion_pulse_percent: Option<u32>,
     refuse_full: Option<bool>,
     resources: ResourceLayer,
@@ -88,6 +95,10 @@ fn positive<T: Copy + Default + PartialEq>(
     }
 }
 
+fn need<T>(profile: &Source, value: Option<T>, field: &'static str) -> Result<T, ContentError> {
+    value.ok_or_else(|| missing(profile, field))
+}
+
 impl RecoveryDraft {
     pub(super) fn apply(
         &mut self,
@@ -100,6 +111,22 @@ impl RecoveryDraft {
         replace(&mut self.pulse, pulse);
         let every = positive(source, layer.equipment_every_pulses, "recovery.equipment_every_pulses")?;
         replace(&mut self.equipment_every, every);
+        let kill_delay = positive(
+            source,
+            layer.kill_delay_milliseconds,
+            "recovery.kill_delay_milliseconds",
+        )?;
+        replace(&mut self.kill_delay, kill_delay);
+        let kill_bonus_divisor = positive(source, layer.kill_bonus_divisor, "recovery.kill_bonus_divisor")?;
+        replace(
+            &mut self.kill_bonus_divisor,
+            kill_bonus_divisor.and_then(NonZeroU32::new),
+        );
+        let kill_queue_capacity = positive(source, layer.kill_queue_capacity, "recovery.kill_queue_capacity")?;
+        replace(
+            &mut self.kill_queue_capacity,
+            kill_queue_capacity.and_then(NonZeroUsize::new),
+        );
         let percent = positive(source, layer.potion_pulse_percent, "recovery.potion_pulse_percent")?;
         replace(&mut self.potion_pulse_percent, percent);
         replace(&mut self.refuse_full, layer.refuse_full);
@@ -160,37 +187,50 @@ impl RecoveryDraft {
         if !self.declared {
             return Ok(None);
         }
-        let need = |value: Option<u32>, field| value.ok_or_else(|| missing(profile, field));
         let resources = ResourceRules {
             every_pulses: need(
+                profile,
                 self.resources.every_pulses.map(Spanned::into_inner),
                 "recovery.resources.every_pulses",
             )?,
-            mana_per_mille: need(self.resources.mana_per_mille, "recovery.resources.mana_per_mille")?,
-            ag_safe_base: need(self.resources.ag_safe_base, "recovery.resources.ag_safe_base")?,
-            ag_open_base: need(self.resources.ag_open_base, "recovery.resources.ag_open_base")?,
-            ag_knight_percent: need(self.resources.ag_knight_percent, "recovery.resources.ag_knight_percent")?,
-            ag_other_percent: need(self.resources.ag_other_percent, "recovery.resources.ag_other_percent")?,
+            mana_per_mille: need(
+                profile,
+                self.resources.mana_per_mille,
+                "recovery.resources.mana_per_mille",
+            )?,
+            ag_safe_base: need(profile, self.resources.ag_safe_base, "recovery.resources.ag_safe_base")?,
+            ag_open_base: need(profile, self.resources.ag_open_base, "recovery.resources.ag_open_base")?,
+            ag_knight_percent: need(
+                profile,
+                self.resources.ag_knight_percent,
+                "recovery.resources.ag_knight_percent",
+            )?,
+            ag_other_percent: need(
+                profile,
+                self.resources.ag_other_percent,
+                "recovery.resources.ag_other_percent",
+            )?,
         };
         let rest = RestRules {
             every_pulses: need(
+                profile,
                 self.rest.every_pulses.map(Spanned::into_inner),
                 "recovery.rest.every_pulses",
             )?,
-            percent: need(self.rest.percent, "recovery.rest.percent")?,
+            percent: need(profile, self.rest.percent, "recovery.rest.percent")?,
         };
-        let pulse = self
-            .pulse
-            .ok_or_else(|| missing(profile, "recovery.pulse_milliseconds"))?;
+        let pulse = need(profile, self.pulse, "recovery.pulse_milliseconds")?;
+        let kill_delay = need(profile, self.kill_delay, "recovery.kill_delay_milliseconds")?;
         Ok(Some(RecoveryRules {
             pulse: Duration::from_millis(pulse),
             resources,
             rest,
-            equipment_every_pulses: need(self.equipment_every, "recovery.equipment_every_pulses")?,
-            potion_pulse_percent: need(self.potion_pulse_percent, "recovery.potion_pulse_percent")?,
-            refuse_full: self
-                .refuse_full
-                .ok_or_else(|| missing(profile, "recovery.refuse_full"))?,
+            equipment_every_pulses: need(profile, self.equipment_every, "recovery.equipment_every_pulses")?,
+            kill_delay: Duration::from_millis(u64::from(kill_delay)),
+            kill_bonus_divisor: need(profile, self.kill_bonus_divisor, "recovery.kill_bonus_divisor")?,
+            kill_queue_capacity: need(profile, self.kill_queue_capacity, "recovery.kill_queue_capacity")?,
+            potion_pulse_percent: need(profile, self.potion_pulse_percent, "recovery.potion_pulse_percent")?,
+            refuse_full: need(profile, self.refuse_full, "recovery.refuse_full")?,
             potions: potions(profile, self.potions)?,
         }))
     }
