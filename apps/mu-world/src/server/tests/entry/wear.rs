@@ -4,9 +4,9 @@ use protocol::Packet;
 use sqlx::PgPool;
 use tokio::time::timeout;
 
-use super::reentry::{expect_lumen, select_knight};
+use super::reentry::{back_to_the_selection, expect_lumen, select_knight};
 use super::wire::Wire;
-use super::{WAIT, login, receive, send, start};
+use super::{WAIT, example, login, receive, send, start, start_with_config};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -112,6 +112,41 @@ async fn wear_refused_for_changed_rows_is_saved_over_what_they_hold(pool: PgPool
     assert!(server.presence.flush_active_wear_for_test().await);
     assert_eq!(stored(&pool).await?.1, 14);
 
+    drop(client);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn exiting_saves_a_unit_banked_during_an_inventory_write(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.presence.leave_seconds = 1.try_into()?;
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    let (server, simulation, address, _) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut client = armed(&pool, address).await?;
+    let inventory = server.presence.active_inventory_for_test().await;
+    let (player, _, _) = server.presence.trade_connection_for_test("Knight").await.unwrap();
+    let write = inventory.hold().await;
+    let held = inventory.state.lock().unwrap().wear.hold();
+    {
+        let mut state = inventory.state.lock().unwrap();
+        let item = &state.slots[&0];
+        let (id, durability) = (item.id, item.instance.durability);
+        let limit = inventory.rules.as_ref().unwrap().wear.normal_weapon_limit;
+        state.wear.bank(id, durability, limit.saturating_add(1), limit);
+    }
+    assert_eq!(server.presence.weapon_durability_for_test().await, 12);
+    // Freeze the world before releasing the write so that only the final save can settle this unit.
+    assert!(simulation.handle.stop_for_exit(player).await.is_some());
+    drop(held);
+    drop(write);
+
+    back_to_the_selection(&mut client).await?;
+    select_knight(&mut client).await?;
+
+    assert_eq!(stored(&pool).await?.1, 11);
+    assert_eq!(server.presence.weapon_durability_for_test().await, 11);
     drop(client);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);

@@ -919,6 +919,34 @@ async fn a_bare_blow_cannot_wear_the_axe_equipped_after_its_rolls(pool: PgPool) 
         .handle(queued.try_recv().expect("the equipment notice was left queued"));
 }
 
+#[sqlx::test]
+async fn a_blow_banked_during_an_inventory_write_wears_without_another_blow(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let mut attacker = arena.hero("Alice", 1).await;
+    let player = attacker.player;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_axe(&mut arena, &pool, player).await;
+    enable_wear_pvp(&mut arena);
+    wear_target(&mut arena, victim.player);
+    arena.sim.attacks.rules = Some(super::summons::rules());
+    let inventory = arena.sim.gear[&player].inventory.clone();
+    let write = inventory.hold().await;
+    let held = inventory.state.lock().unwrap().wear.hold();
+    arena.sim.dice.script([(67, 0), (6, 0), (4, 0)]);
+
+    queue_wear_attacks(&mut arena, player, 1);
+    arena.sim.turn(Duration::from_millis(20));
+    attacker.expects(&[0xc1, 8, 0xd7, 0, 2, 0, 3, 0]).await;
+    assert_eq!(inventory.state.lock().unwrap().slots[&0].instance.durability, 1);
+    drop(held);
+    drop(write);
+
+    arena.sim.turn(Duration::from_millis(40));
+
+    assert_eq!(inventory.state.lock().unwrap().slots[&0].instance.durability, 0);
+    attacker.expects(&[0xc1, 6, 0x2a, 0, 0, 0]).await;
+}
+
 fn queue_wear_attacks(arena: &mut Arena, attacker: PlayerId, count: u8) {
     let received = std::time::Instant::now();
     for _ in 0..count {
