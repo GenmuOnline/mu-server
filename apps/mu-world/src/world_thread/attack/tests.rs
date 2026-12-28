@@ -508,6 +508,84 @@ fn a_request_names_the_same_player_life_during_a_disconnect() {
     assert_eq!(duel.admit(OPPONENT).target, Some(initial));
 }
 
+struct DefendedOpponent;
+
+impl game::Combatants for DefendedOpponent {
+    fn defense(&self, _: PlayerId) -> Option<game::PlayerDefense> {
+        Some(game::PlayerDefense {
+            level: 6,
+            defender: game::Defender {
+                evasion: 6,
+                defense: 3,
+                resistances: Default::default(),
+                running: Default::default(),
+            },
+            reduction: 0,
+        })
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_paid_player_shot_is_discarded_after_changing_from_bow_to_crossbow() {
+    let mut duel = duel();
+    add_opponent(&mut duel);
+    duel.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::new(6).unwrap(),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    let bow = CombatAttributes {
+        reach: WeaponReach::Bow,
+        level: 6,
+        ..knight()
+    };
+    let attacker = combat(bow);
+    let mut swing = duel.admit(OPPONENT);
+    swing.ammunition = Some(Ammunition::Arrow);
+    let (hold, mut admitted) = tokio::sync::oneshot::channel();
+    swing.hold = Some(hold);
+
+    let mut facts = Vec::new();
+    let mut struck = Vec::new();
+    let mut paid = None;
+    let mut dice = Scripted::new([]);
+    let actor = Actor {
+        player: duel.player,
+        now: Duration::from_secs(1),
+        combat: Some(&attacker),
+        dice: &mut dice,
+        combatants: &DefendedOpponent,
+        attacks: &mut duel.attacks,
+        struck: &mut struck,
+        purse: None,
+        paid: &mut paid,
+    };
+    resolve(&mut duel.world, actor, swing, &mut facts);
+    assert_eq!(admitted.try_recv(), Ok(()));
+    facts.clear();
+
+    let switched = combat(CombatAttributes {
+        reach: WeaponReach::Crossbow,
+        ..bow
+    });
+    let actor = Actor {
+        player: duel.player,
+        now: Duration::from_secs(2),
+        combat: Some(&switched),
+        dice: &mut dice,
+        combatants: &DefendedOpponent,
+        attacks: &mut duel.attacks,
+        struck: &mut struck,
+        purse: None,
+        paid: &mut paid,
+    };
+    super::super::area::release(&mut duel.world, actor, &mut facts);
+    assert!(facts.is_empty());
+}
+
 #[test]
 fn a_request_names_a_different_player_life_after_death() {
     let mut duel = duel();
