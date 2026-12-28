@@ -869,6 +869,56 @@ async fn a_shield_uses_the_minimum_after_the_attackers_axe_breaks(pool: PgPool) 
     assert_eq!(combat.life(), 101.0);
 }
 
+#[sqlx::test]
+async fn a_bare_blow_cannot_wear_the_axe_equipped_after_its_rolls(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let mut attacker = arena.hero("Alice", 1).await;
+    let player = attacker.player;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_axe(&mut arena, &pool, player).await;
+    let armed = *arena.sim.combat_of(player).unwrap().attributes();
+    let gear = arena.sim.gear.remove(&player).unwrap();
+    let inventory = gear.inventory.state.clone();
+    let axe = inventory.lock().unwrap().slots.remove(&0).unwrap();
+    let bare = inventory
+        .lock()
+        .unwrap()
+        .combat_attributes(&gear.inventory.class, &gear.character)
+        .unwrap();
+    arena.sim.refit_player(player, bare);
+    arena.sim.track_gear(player, gear);
+    enable_wear_pvp(&mut arena);
+    wear_target(&mut arena, victim.player);
+    arena.sim.attacks.rules = Some(super::summons::rules());
+
+    let (notice, queued) = std::sync::mpsc::channel();
+    let imported = inventory.clone();
+    arena.sim.dice.script([(67, 0), (4, 0), (4, 0)]);
+    arena.sim.dice.after_script(move || {
+        imported.lock().unwrap().slots.insert(0, axe);
+        notice
+            .send(crate::world_thread::ToWorld::EquipmentChanged {
+                player,
+                change: EquipmentChange {
+                    equipment: crate::profile::EMPTY_APPEARANCE,
+                    changes: Vec::new(),
+                    attributes: armed,
+                    skills: Vec::new(),
+                },
+            })
+            .unwrap();
+    });
+
+    queue_wear_attacks(&mut arena, player, 1);
+    arena.sim.turn(Duration::from_millis(20));
+
+    attacker.expects(&[0xc1, 8, 0xd7, 0, 2, 0, 2, 0]).await;
+    assert_eq!(inventory.lock().unwrap().slots[&0].instance.durability, 1);
+    arena
+        .sim
+        .handle(queued.try_recv().expect("the equipment notice was left queued"));
+}
+
 fn queue_wear_attacks(arena: &mut Arena, attacker: PlayerId, count: u8) {
     let received = std::time::Instant::now();
     for _ in 0..count {
