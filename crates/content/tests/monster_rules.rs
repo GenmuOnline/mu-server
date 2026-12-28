@@ -223,6 +223,7 @@ fn the_repack_profile_wanders_at_the_original_pace() {
             blocked: Duration::from_millis(400),
             flee: Duration::from_millis(800),
             reaction: Duration::from_millis(100),
+            reflect_delay: Duration::from_millis(10),
         }
     );
 }
@@ -319,7 +320,41 @@ fn a_world_overrides_one_monster_rule_without_changing_the_others() -> io::Resul
             blocked: Duration::from_millis(400),
             flee: Duration::from_millis(800),
             reaction: Duration::from_millis(100),
+            reflect_delay: Duration::from_millis(10),
         }
+    );
+    Ok(())
+}
+
+#[test]
+fn a_world_overrides_the_monster_reflection_delay() -> io::Result<()> {
+    let generation = load_with("[monsters]\nreflect_delay_milliseconds = 15\n")?.expect("valid settings");
+    assert_eq!(
+        generation.game_rules().monsters.reflect_delay,
+        Duration::from_millis(15)
+    );
+    Ok(())
+}
+
+#[test]
+fn missing_monster_reflection_delay_is_reported_by_name() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    for file in ["generation.toml", "profiles/repack-1.02i.toml"] {
+        let path = directory.path().join(file);
+        let original = fs::read_to_string(&path)?;
+        let declaration = original
+            .lines()
+            .find(|line| line.starts_with("reflect_delay_milliseconds = "))
+            .expect("the shipped reflection delay");
+        fs::write(path, original.replacen(declaration, "", 1))?;
+    }
+    let Err(error) = load_for_world(directory.path(), "repack-1.02i", None, None) else {
+        panic!("loaded a monster table without monsters.reflect_delay_milliseconds");
+    };
+    assert!(
+        error.to_string().contains("monsters.reflect_delay_milliseconds"),
+        "{error}"
     );
     Ok(())
 }
@@ -378,6 +413,7 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
         "blocked_milliseconds",
         "flee_milliseconds",
         "reaction_milliseconds",
+        "reflect_delay_milliseconds",
         "summon_leash_cells",
         "summon_roam_cells",
         "summon_step_milliseconds",

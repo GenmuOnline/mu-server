@@ -82,6 +82,7 @@ fn rules() -> MonsterRules {
         blocked: Duration::from_millis(400),
         flee: Duration::from_millis(800),
         reaction: Duration::from_millis(100),
+        reflect_delay: Duration::from_millis(10),
     }
 }
 
@@ -807,6 +808,7 @@ fn the_profile_sets_how_much_longer_a_diagonal_step_takes() {
         blocked: Duration::from_millis(400),
         flee: Duration::from_millis(800),
         reaction: Duration::from_millis(100),
+        reflect_delay: Duration::from_millis(10),
         ..rules()
     };
     let (mut world, player) = one_monster(level, 5);

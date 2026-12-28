@@ -337,16 +337,6 @@ pub(crate) fn resolve_monster_hit(
     rules: HitRules,
     dice: &mut dyn Dice,
 ) -> Option<Hit> {
-    resolve_monster_hit_reduced(kind, victim, 0, rules, dice)
-}
-
-pub(crate) fn resolve_monster_hit_reduced(
-    kind: &MonsterKind,
-    victim: Victim,
-    reduction: u32,
-    rules: HitRules,
-    dice: &mut dyn Dice,
-) -> Option<Hit> {
     let range = DamageRange {
         min: kind.min_damage,
         max: kind.max_damage,
@@ -362,7 +352,7 @@ pub(crate) fn resolve_monster_hit_reduced(
     if accuracy == Accuracy::Reduced {
         damage = damage * i64::from(rules.lucky_damage_percent) / 100;
     }
-    damage -= damage * i64::from(reduction.min(100)) / 100;
+    damage -= damage * i64::from(victim.reduction.min(100)) / 100;
     Some(Hit::Damaged {
         amount: u32::try_from(floored(damage, kind.level)).unwrap_or(u32::MAX),
         critical: false,

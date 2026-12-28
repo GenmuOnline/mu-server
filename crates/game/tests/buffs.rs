@@ -425,6 +425,7 @@ fn blow(world: &mut World, victim: PlayerId) -> Option<Hit> {
     let opposed = Victim {
         evasion: attributes.dodge,
         defense: attributes.defense,
+        reduction: attributes.damage_reduction,
     };
     let mut facts: Vec<Fact> = Vec::new();
     world.monster_strike((monster, victim), opposed, &mut Highest, &mut facts)

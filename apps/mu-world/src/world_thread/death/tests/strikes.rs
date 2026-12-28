@@ -1,9 +1,15 @@
-use std::num::{NonZeroU8, NonZeroU16};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
+use std::path::Path;
 use std::time::Duration;
 
-use game::{Cell, Fact, MapNumber, MonsterRules, Spawn, SpawnFacing, SummonRules};
+use game::inventory::equipment::EquipmentItem;
+use game::items::{ItemInstance, OptionKind, Requirements};
+use game::{
+    Cell, CombatAttributes, Fact, MapNumber, MonsterKind, MonsterRules, MonsterSighting, Spawn, SpawnFacing,
+    SummonRules,
+};
 
-use super::{AT, Arena};
+use super::{AT, Arena, DamageOutcome, Hero};
 use crate::test_monsters::bull_fighter;
 
 const MAP: MapNumber = MapNumber(0);
@@ -30,6 +36,7 @@ pub(super) fn rules() -> MonsterRules {
         blocked: millis(400),
         flee: millis(800),
         reaction: millis(100),
+        reflect_delay: millis(10),
     }
 }
 
@@ -38,6 +45,10 @@ pub(super) async fn with_bull_fighter() -> Arena {
 }
 
 pub(super) async fn with_bull_fighters(count: u8) -> Arena {
+    with_monsters(count, bull_fighter()).await
+}
+
+async fn with_monsters(count: u8, mut kind: MonsterKind) -> Arena {
     let mut arena = Arena::new().await;
     let spawns: Vec<_> = (1..=count)
         .map(|offset| {
@@ -59,7 +70,6 @@ pub(super) async fn with_bull_fighters(count: u8) -> Arena {
             }
         })
         .collect();
-    let mut kind = bull_fighter();
     kind.accuracy = 1;
     kind.max_damage = kind.min_damage;
     let sim = &mut arena.sim;
@@ -134,4 +144,109 @@ async fn a_missed_blow_shows_a_miss_without_taking_life() {
         110.0
     );
     assert!(hero.handle.inbox.pop().is_none());
+}
+
+#[tokio::test]
+async fn an_excellent_shield_reduces_twenty_five_damage_and_reflects_one() {
+    let (mut arena, mut hero, seen) = excellent_match().await;
+    let player = hero.player;
+    let sim = &mut arena.sim;
+    sim.land_monster_blows(vec![Fact::MonsterStrike {
+        monster: seen.monster,
+        player,
+    }]);
+    assert_eq!(sim.clients[&player].combat.as_ref().unwrap().life(), 86.0);
+    hero.expects(&[0xc1, 8, 0xd7, 0, 1, 0, 24, 0]).await;
+    sim.turn(Duration::from_millis(10));
+    assert_eq!(sim.world.monster_sightings(player), [seen]);
+
+    let mut facts = Vec::new();
+    sim.world.advance(Duration::from_millis(11), &mut sim.dice, &mut facts);
+    let kills: Vec<_> = crate::world_thread::experience::kills_in(&facts).collect();
+    assert_eq!(kills.len(), 1);
+    assert_eq!(kills[0].finisher.player, player);
+    assert_eq!(kills[0].finishing_damage, 1);
+    sim.request_experience(kills);
+    sim.land_monster_blows(facts);
+    assert!(sim.world.monster_sightings(player).is_empty());
+    let [high, low] = seen.index.to_be_bytes();
+    hero.expects(&[0xc1, 5, 0x17, high, low]).await;
+    let damage = [0xc1, 8, 0xd7, high, low, 0, 1, 0];
+    assert!(!hero.seen.windows(damage.len()).any(|packet| packet == damage));
+    assert_eq!(sim.experience_stats.borrow().without_experience, 1);
+}
+
+#[tokio::test]
+async fn a_blow_that_kills_the_shield_bearer_can_still_reflect() {
+    let (mut arena, hero, seen) = excellent_match().await;
+    let player = hero.player;
+    assert_eq!(arena.hit(player, 86), DamageOutcome::Hurt { life: 24 });
+    arena.sim.land_monster_blows(vec![Fact::MonsterStrike {
+        monster: seen.monster,
+        player,
+    }]);
+    assert!(hero.handle.inbox.is_dead());
+    assert_eq!(arena.sim.world.monster_sightings(player), [seen]);
+
+    arena.sim.turn(Duration::from_millis(11));
+
+    assert!(arena.sim.world.monster_sightings(player).is_empty());
+    assert_eq!(arena.sim.experience_stats.borrow().without_experience, 1);
+}
+
+async fn excellent_match() -> (Arena, Hero, MonsterSighting) {
+    let mut attributes = excellent_shield();
+    attributes.dodge = 0;
+    let mut kind = bull_fighter();
+    kind.min_damage = attributes.defense + 25;
+    kind.life = NonZeroU32::MIN;
+    let mut arena = with_monsters(1, kind).await;
+    let hero = arena.hero("Alice", 1).await;
+    let player = hero.player;
+    let sim = &mut arena.sim;
+    let seen = sim.world.monster_sightings(player)[0];
+    let combat = sim.clients.get_mut(&player).unwrap().combat.as_mut().unwrap();
+    combat.refit(attributes).expect("Excellent shield attributes");
+    (arena, hero, seen)
+}
+
+fn excellent_shield() -> CombatAttributes {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .expect("season 1")
+        .generation;
+    let catalog = generation.items();
+    let definition = catalog.get("small_shield").expect("small shield");
+    let instance = ItemInstance {
+        definition: definition.key.clone(),
+        level: 0,
+        durability: 22,
+        // F123: 0x08 removes 4%, and 0x04 reflects 5%.
+        options: [(OptionKind::Excellent, 0x0c)].into(),
+    };
+    let mut equipment = [None; 12];
+    equipment[1] = Some(EquipmentItem {
+        definition,
+        instance: &instance,
+    });
+    let class = generation
+        .classes
+        .iter()
+        .find(|class| class.key.0 == "dark_knight")
+        .expect("knight");
+    let stats = Requirements {
+        level: 1,
+        strength: 100,
+        agility: 20,
+        vitality: 25,
+        energy: 10,
+        command: 0,
+    };
+    CombatAttributes::of(
+        &class.class_combat().expect("class combat"),
+        stats,
+        &equipment,
+        catalog.durability_rules(),
+    )
+    .expect("worn shield")
 }
