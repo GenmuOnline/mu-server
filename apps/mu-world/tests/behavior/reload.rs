@@ -410,6 +410,7 @@ async fn exceeding_the_running_module_limit_points_at_the_first_excess_declarati
     let startup = MUNA.replace("modules = 8", "modules = 1");
     let mut world = World::start(&pool, "reload-module-count", &startup).await;
     world.generation.add_module("festival", WELCOME);
+    world.generation.add_module("market", WELCOME);
     let candidate = startup
         .replace("modules = []", "modules = [\n  'welcome',\n  'festival',\n]")
         .replace("modules = 1", "modules = 2");
@@ -427,9 +428,12 @@ async fn exceeding_the_running_module_limit_points_at_the_first_excess_declarati
     );
     assert_eq!(world.reload(), expected);
 
+    world.edit("world.toml", "  'festival',\n]", "  'festival',\n  'market',\n]");
+    assert_eq!(world.reload(), expected);
+
     world.edit(
         "world.toml",
-        "modules = [\n  'welcome',\n  'festival',\n]",
+        "modules = [\n  'welcome',\n  'festival',\n  'market',\n]",
         "modules = []",
     );
     world.edit("world.toml", "modules = 2", "modules = 1");
