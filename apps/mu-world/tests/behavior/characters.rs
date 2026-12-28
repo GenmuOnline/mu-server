@@ -740,12 +740,20 @@ async fn an_existing_character_named_webzen_has_no_staff_move_permission(pool: P
     let running = start(&pool, "webzen-no-staff", settings, |config| config).await;
     let mut player = Player::login(&running, "Player", false).await;
     player.enter("Webzen", cell).await;
-    for command in [b"/gm on\0".as_slice(), b"/move Webzen lorencia 134 127\0"] {
+    for (command, text) in [
+        (
+            b"/gm on\0".as_slice(),
+            b"Staff permissions follow your character's role.".as_slice(),
+        ),
+        (
+            b"/move Webzen lorencia 134 127\0",
+            b"The player.move permission is required.",
+        ),
+    ] {
         let mut body = name_field(b"Webzen").to_vec();
         body.extend_from_slice(command);
         player.client.send(Packet::short(0, &body).unwrap()).await;
         let reply = crate::attack::next(&mut player.client, 0x0d).await;
-        let text = b"GM mode and the player.move permission are required.";
         assert!(
             reply.as_bytes().windows(text.len()).any(|part| part == text),
             "{reply:?}"
