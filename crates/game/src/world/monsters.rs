@@ -129,6 +129,7 @@ impl World {
         self.monster_limits = Some(limits);
         self.monsters.clear();
         self.respawns.clear();
+        self.reflections.clear();
         for map in self.maps.values_mut() {
             map.monsters.clear();
             map.summons.clear();

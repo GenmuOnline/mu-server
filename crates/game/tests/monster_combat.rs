@@ -17,6 +17,7 @@ use game::{
 };
 
 const MAP: MapNumber = MapNumber(0);
+const OTHER_MAP: MapNumber = MapNumber(1);
 const SAFE: u8 = 0x01;
 const WALL: u8 = 0x04;
 const DEN: Cell = Cell { x: 101, y: 100 };
@@ -75,6 +76,7 @@ fn rules() -> MonsterRules {
         blocked: millis(400),
         flee: millis(800),
         reaction: millis(100),
+        reflect_delay: millis(10),
     }
 }
 
@@ -166,7 +168,8 @@ impl Arena {
             life: None,
             respawn: None,
         };
-        let mut world = World::new(BTreeMap::from([(number, map)]), hit_rules::REPACK, engagement);
+        let maps = BTreeMap::from([(OTHER_MAP, map.clone()), (number, map)]);
+        let mut world = World::new(maps, hit_rules::REPACK, engagement);
         assert_eq!(
             world.set_monsters(&[kind], &[spawn], &mut Quiet::default(), limits),
             Ok(Vec::new())
@@ -449,7 +452,11 @@ fn a_strike_uses_the_shared_accuracy_and_takes_defense_from_19_to_26() {
     let mut arena = Arena::new(&[]);
     let player = arena.enter("Alice", BESIDE);
     let (monster, ..) = arena.monster(player);
-    let knight = Victim { evasion: 6, defense: 3 };
+    let knight = Victim {
+        evasion: 6,
+        defense: 3,
+        reduction: 0,
+    };
     let mut judge = |rolls: &[(u32, u32)]| {
         let mut dice = Quiet::script(rolls.iter().copied());
         let mut facts = Vec::new();
@@ -582,6 +589,7 @@ fn a_monster_strike_uses_the_worlds_lucky_hit_and_damage_percentages() {
     let victim = Victim {
         evasion: 31,
         defense: 3,
+        reduction: 0,
     };
     let mut dice = Quiet::script([(100, 16), (8, 7)]);
     let hit = arena
@@ -679,7 +687,11 @@ fn a_fallen_player_is_released_until_they_stand_again() {
     arena.world.set_fallen(player, true);
     assert_eq!(arena.strikes_on(player, 6_000), []);
     let (monster, ..) = arena.monster(player);
-    let knight = Victim { evasion: 6, defense: 3 };
+    let knight = Victim {
+        evasion: 6,
+        defense: 3,
+        reduction: 0,
+    };
     let refused = arena
         .world
         .monster_strike((monster, player), knight, &mut Quiet::default(), &mut Vec::new());
@@ -900,6 +912,199 @@ fn a_wandering_route_over_safe_ground_is_dropped_on_noticing_a_player() {
     let trail = arena.trail(player, 4_000);
 
     assert!(!trail.contains(&safe), "{trail:?}");
+}
+
+#[test]
+fn a_reflection_cannot_hit_a_monsters_next_life() {
+    let mut kind = bull_fighter();
+    kind.life = NonZeroU32::MIN;
+    kind.respawn = millis(1);
+    let mut arena = Arena::with_kind(&[], kind);
+    arena.world.set_lifecycle_rules(game::LifecycleRules {
+        state_pulse: millis(2),
+        respawn_grace: Duration::ZERO,
+        ..game::LifecycleRules::default()
+    });
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, key, _) = arena.monster(player);
+    let strike = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    arena.world.queue_monster_reflection(monster, strike, Duration::ZERO);
+    let target = arena.world.monster_at(player, key).expect("first life");
+    assert_eq!(
+        arena
+            .world
+            .strike_monster(target, strike, Duration::ZERO, &mut Vec::new()),
+        Ok(game::StrikeOutcome::Killed)
+    );
+
+    arena.world.advance(millis(2), &mut arena.dice, &mut Vec::new());
+    let reborn = arena
+        .world
+        .monster_at(player, key)
+        .expect("reborn before the reflection");
+    assert_ne!(target, reborn);
+    let mut facts = Vec::new();
+    arena.world.advance(millis(11), &mut arena.dice, &mut facts);
+    assert_eq!(arena.world.monster_at(player, key), Some(reborn));
+    assert!(
+        !facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::AttackResult { .. } | Fact::MonsterKilled(_)))
+    );
+}
+
+#[test]
+fn an_old_reflection_neither_uses_nor_releases_the_reborn_monsters_slot() {
+    let mut kind = bull_fighter();
+    kind.life = NonZeroU32::MIN.saturating_add(1);
+    kind.respawn = millis(1);
+    let limits = MonsterLimits {
+        pending_messages: NonZeroU8::MIN,
+        ..monster_limits::monster_limits()
+    };
+    let mut arena = Arena::with_rules(MAP, &[], kind, 15, (limits, engagement_rules::engagement_rules()));
+    arena.world.set_lifecycle_rules(game::LifecycleRules {
+        state_pulse: millis(2),
+        respawn_grace: Duration::ZERO,
+        ..game::LifecycleRules::default()
+    });
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, key, _) = arena.monster(player);
+    let strike = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    arena.world.queue_monster_reflection(monster, strike, Duration::ZERO);
+    let target = arena.world.monster_at(player, key).expect("first life");
+    let lethal = Strike { damage: 2, ..strike };
+    assert_eq!(
+        arena
+            .world
+            .strike_monster(target, lethal, Duration::ZERO, &mut Vec::new()),
+        Ok(game::StrikeOutcome::Killed)
+    );
+
+    arena.world.advance(millis(2), &mut arena.dice, &mut Vec::new());
+    assert_ne!(arena.world.monster_at(player, key), Some(target));
+    arena.world.queue_monster_reflection(monster, strike, millis(2));
+    let mut facts = Vec::new();
+    arena.world.advance(millis(11), &mut arena.dice, &mut facts);
+    assert!(!facts.iter().any(|fact| matches!(fact, Fact::AttackResult { .. })));
+    // The previous life expired, but the new reflection still holds the only slot.
+    arena.world.queue_monster_reflection(monster, strike, millis(11));
+    arena.world.advance(millis(13), &mut arena.dice, &mut facts);
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::AttackResult { to, .. } if *to == player))
+    );
+    arena.world.advance(millis(22), &mut arena.dice, &mut facts);
+    assert!(arena.world.living_monster_in_view(player, key).is_some());
+}
+
+#[test]
+fn ten_pending_reflections_leave_room_for_a_monsters_reaction() {
+    let mut arena = Arena::new(&[]);
+    arena.world.set_monster_rules(MonsterRules {
+        reflect_delay: millis(1_000),
+        ..rules()
+    });
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.pulse();
+    let (monster, ..) = arena.monster(player);
+    let reflected = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    for _ in 0..10 {
+        arena.world.queue_monster_reflection(monster, reflected, millis(500));
+    }
+
+    // A regular hit requests a reaction without interrupting the next decision.
+    assert!(matches!(arena.hit_monster(player, 550), Hit::Damaged { .. }));
+
+    let reaction = arena.pulse();
+    assert!(
+        reaction
+            .iter()
+            .any(|fact| { matches!(fact, Fact::MonsterWalking { target, .. } if *target == Cell { x: 107, y: 100 }) })
+    );
+    let mut facts = Vec::new();
+    arena.world.advance(millis(1_501), &mut arena.dice, &mut facts);
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| matches!(fact, Fact::AttackResult { to, .. } if *to == player))
+            .count(),
+        10
+    );
+}
+
+#[test]
+fn moving_to_another_map_cancels_a_pending_reflection() {
+    let mut kind = bull_fighter();
+    kind.life = NonZeroU32::MIN;
+    let mut arena = Arena::with_kind(&[], kind);
+    let player = arena.enter("Alice", BESIDE);
+    let observer = arena.enter("Bobby", BESIDE);
+    let (monster, index, _) = arena.monster(player);
+    let aim = arena.world.monster_at(observer, index);
+    let reflected = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    arena.world.queue_monster_reflection(monster, reflected, Duration::ZERO);
+    let destination = Location {
+        map: OTHER_MAP,
+        cell: BESIDE,
+        facing: Direction::North,
+    };
+    arena.world.relocate(player, destination, &mut Vec::new()).unwrap();
+
+    let mut facts = Vec::new();
+    arena.world.advance(millis(11), &mut arena.dice, &mut facts);
+
+    assert!(aim.is_some());
+    assert_eq!(arena.world.monster_at(observer, index), aim);
+    assert!(
+        !facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::AttackResult { .. } | Fact::MonsterKilled(_)))
+    );
+}
+
+#[test]
+fn excellent_reduction_cannot_push_a_monster_blow_below_its_level_floor() {
+    let mut kind = bull_fighter();
+    kind.level = 60;
+    kind.min_damage = 10;
+    kind.max_damage = 10;
+    let mut arena = Arena::with_kind(&[], kind);
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, ..) = arena.monster(player);
+    // Nine after defense becomes five after reduction. The level-sixty floor raises it to six.
+    let shield = Victim {
+        evasion: 6,
+        defense: 1,
+        reduction: 50,
+    };
+    let mut dice = Quiet::script([(30, 3), (1, 0)]);
+    let hit = arena
+        .world
+        .monster_strike((monster, player), shield, &mut dice, &mut Vec::new());
+
+    assert!(matches!(hit, Some(Hit::Damaged { amount: 6, .. })));
 }
 
 #[test]

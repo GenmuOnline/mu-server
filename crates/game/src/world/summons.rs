@@ -13,7 +13,6 @@ use super::kills::BlowBy;
 use super::monsters::{Birth, LAST_OBJECT, Monster};
 use super::wandering::Wandering;
 use super::{CastRefusal, Caster, MapNumber, MonsterId, MonsterTarget, PlayerId, ShareMode, Strike, SwingPace, World};
-use crate::combat::resolve_monster_hit_reduced;
 use crate::engagement;
 use crate::engagement::Quarry;
 use crate::monster::SUMMON;
@@ -441,6 +440,7 @@ impl World {
         let defense = Victim {
             evasion: victim.defender.evasion,
             defense: victim.defender.defense,
+            reduction: 0,
         };
         let hit = resolve_monster_hit(striker.hunt.kind(), defense, self.hits, dice)?;
         match hit {
@@ -480,8 +480,9 @@ impl World {
         let victim = Victim {
             evasion: defense.defender.evasion,
             defense: defense.defender.defense,
+            reduction: defense.reduction,
         };
-        let mut hit = resolve_monster_hit_reduced(kind, victim, defense.reduction, self.hits, dice)?;
+        let mut hit = resolve_monster_hit(kind, victim, self.hits, dice)?;
         if let (Hit::Damaged { amount, .. }, Some(buffs)) = (&mut hit, self.buffs(target.player)) {
             *amount = buffs.guard(*amount);
         }

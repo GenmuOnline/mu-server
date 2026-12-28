@@ -13,6 +13,60 @@ fn paid_after(change: impl FnOnce(&mut Band)) -> Vec<u64> {
 
 const EACH: [u64; 3] = [12, 12, 12];
 
+fn paid_after_reflection_and_step(from: Cell, direction: Direction, to: Cell) -> Vec<u64> {
+    let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT]);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let rules = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .expect("Season 1 content")
+        .generation
+        .game_rules()
+        .monsters;
+    let hero = band.members[0];
+    let member = band.members[1];
+    band.place(1, MAP, from.x, from.y);
+    let world = &mut band.arena.sim.world;
+    world.set_monster_rules(rules);
+    let monster = world.monster_sightings(hero)[0].monster;
+    let strike = Strike {
+        attacker: hero,
+        level: 10,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    world.queue_monster_reflection(monster, strike, Duration::ZERO);
+    let path = game::Path {
+        from,
+        steps: vec![direction],
+        facing: direction,
+    };
+    world.walk(member, path, Duration::ZERO, &mut Vec::new());
+    assert_eq!(world.where_is(member), Some((MAP, from)));
+
+    band.arena.turn(11);
+    assert_eq!(band.arena.sim.world.where_is(member), Some((MAP, to)));
+    band.answer(50);
+    band.paid()
+}
+
+#[test]
+fn stepping_out_of_range_does_not_lose_a_reflected_kills_share() {
+    let inside = Cell { x: 110, y: 100 };
+    let outside = Cell { x: 111, y: 100 };
+    assert_eq!(
+        paid_after_reflection_and_step(inside, Direction::East, outside),
+        [14, 14]
+    );
+}
+
+#[test]
+fn stepping_into_range_does_not_gain_a_reflected_kills_share() {
+    let inside = Cell { x: 110, y: 100 };
+    let outside = Cell { x: 111, y: 100 };
+    let paid = paid_after_reflection_and_step(outside, Direction::West, inside);
+    assert!(paid[0] > 0, "{paid:?}");
+    assert_eq!(paid[1], 0);
+}
+
 #[test]
 fn a_member_who_loses_the_connection_keeps_the_experience() {
     let paid = paid_after(|band| {
