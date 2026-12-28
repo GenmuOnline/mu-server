@@ -11,7 +11,7 @@ use protocol::profiles::custom_1_02_09::game::{BuyItem, BuyItemResult, EnterWorl
 use sqlx::PgPool;
 
 use crate::attack::still_monsters;
-use crate::characters::Generation;
+use crate::characters::{Generation, create_character, creation_result, signed_in};
 use crate::experience::{enter_among, hunt, rule_that_in_play, seed_hunt, until_experience};
 use crate::login::{greet, log_text, start};
 use crate::npc::{shop_window, talk};
@@ -247,6 +247,22 @@ async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
         "{log}"
     );
     assert_eq!(unread, Vec::<String>::new());
+}
+
+#[sqlx::test]
+async fn reloading_name_parts_reports_that_the_client_settings_need_a_restart(pool: PgPool) {
+    account(&pool, "Player").await;
+    let mut world = World::start(&pool, "reload-client-name-parts", "").await;
+    world.edit_config("[client]", "[client]\nrefused_name_parts = []");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: client");
+    let mut client = signed_in(&world.running).await;
+    create_character(&mut client, b"webzen1", 0).await;
+    creation_result(&mut client, 0).await;
+    drop(client);
+    let (_, log) = world.quit_and_read_log();
+    assert_eq!(log.matches(r#""restart_to_apply":"client""#).count(), 1, "{log}");
 }
 
 #[sqlx::test]

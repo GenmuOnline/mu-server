@@ -62,6 +62,7 @@ impl Drop for Place {
 
 pub(super) struct SessionRules {
     moves: Option<MoveService>,
+    refused_name_parts: Vec<String>,
     vault_fees: VaultFees,
     death_zen: DeathZen,
     rates: KillRates,
@@ -107,6 +108,7 @@ impl GameServices {
         generation: &content::Generation,
         scripts: &Scripts,
     ) -> Result<SessionRules, String> {
+        let refused_name_parts = config.client.effective_refused_name_parts(&generation.protocol)?;
         let rates = crate::preparation::kill_rates(generation)?;
         let (moves, vault_fees) = Self::prepare_reloadable(config, scripts, generation)?;
         let experience = Self::prepare_experience(config, scripts, generation)
@@ -117,6 +119,7 @@ impl GameServices {
         let death_zen = Self::prepare_death_zen(config, scripts, generation)?;
         Ok(SessionRules {
             moves,
+            refused_name_parts,
             vault_fees,
             death_zen,
             rates,
@@ -205,6 +208,7 @@ impl GameServices {
                 published.clone(),
                 generation,
                 config,
+                rules.refused_name_parts,
             )?,
             playing: crate::playing::PlayingService::new(
                 database,
