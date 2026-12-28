@@ -87,6 +87,73 @@ async fn the_paid_last_arrow_keeps_its_bonus_in_a_second_list(pool: PgPool) {
     hero.expects(&[0xc1, 6, 0x2a, 1, 9, 0]).await;
 }
 
+#[sqlx::test]
+async fn banked_wear_between_paid_lists_keeps_the_arrow_on_the_worn_bow(pool: PgPool) {
+    let mut arena = monster_arena(6, 2).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    queue_bow_release(&mut arena, hero.player, &inventory);
+    arena.sim.turn(Duration::from_millis(20));
+    let targets = monster_indices(&arena, hero.player);
+
+    let write = inventory.hold().await;
+    let held = inventory.state.lock().unwrap().wear.hold();
+    arena.sim.dice.script([(180, 3), (12, 0), (15, 14), (26, 1)]);
+    queue_bow_list(&mut arena, hero.player, targets[0]);
+    arena.sim.turn(Duration::from_millis(30));
+    assert_monster_damage(&mut hero, targets[0], 26).await;
+    assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 10);
+    drop(held);
+    drop(write);
+
+    // The banked unit puts the same Short Bow at 9/20 before the second list.
+    arena.sim.turn(Duration::from_millis(40));
+    assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 9);
+    arena.sim.dice.script([(180, 3), (12, 0), (14, 13), (26, 1)]);
+    queue_bow_list(&mut arena, hero.player, targets[1]);
+    arena.sim.turn(Duration::from_millis(50));
+    assert_monster_damage(&mut hero, targets[1], 25).await;
+}
+
+#[sqlx::test]
+async fn a_different_short_bow_cannot_inherit_the_list_paid_by_the_original(pool: PgPool) {
+    let mut arena = monster_arena(6, 1).await;
+    let (hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    queue_bow_release(&mut arena, hero.player, &inventory);
+    arena.sim.turn(Duration::from_millis(20));
+    let target = monster_indices(&arena, hero.player)[0];
+
+    inventory.state.lock().unwrap().slots.get_mut(&1).unwrap().id = ItemId::from_u128(3);
+    let attributes = arena.sim.gear_attributes(hero.player).unwrap();
+    arena.sim.handle(ToWorld::EquipmentChanged {
+        player: hero.player,
+        change: EquipmentChange {
+            equipment: crate::profile::EMPTY_APPEARANCE,
+            changes: Vec::new(),
+            attributes,
+            skills: Vec::new(),
+        },
+    });
+
+    arena.sim.dice.script([]);
+    queue_bow_list(&mut arena, hero.player, target);
+    arena.sim.turn(Duration::from_millis(30));
+}
+
+fn queue_bow_list(arena: &mut Arena, player: PlayerId, target: u16) {
+    queue_bow_area(
+        arena,
+        player,
+        AreaOrder::Hits {
+            skill: Some(bow_skill()),
+            targets: vec![target],
+        },
+        Arming {
+            shot: Err(NoAmmunition),
+            held: None,
+        },
+    );
+}
+
 const AXE_BLOWS: [(u32, u32); 6] = [(67, 3), (6, 0), (4, 0), (67, 3), (4, 0), (4, 0)];
 
 #[sqlx::test]
