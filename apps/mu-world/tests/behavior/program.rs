@@ -552,6 +552,7 @@ async fn a_profile_with_monsters_requires_death_rules(pool: PgPool) {
     let error = read_stderr(&mut running);
 
     assert!(!status.success(), "the world started without death rules");
+    assert!(error.contains("mu-world.toml:9: world.game_profile"), "{error}");
     assert!(
         error.contains(generation.path(DEATH_PROFILE).to_str().unwrap()),
         "{error}"
