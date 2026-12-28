@@ -495,17 +495,17 @@ fn disabled_movement() -> String {
 
 #[sqlx::test]
 async fn adding_disabled_movement_keeps_the_whole_reload_for_restart(pool: PgPool) {
-    let mut world = World::start(&pool, "reload-add-disabled-movement", "").await;
+    let world = World::start(&pool, "reload-add-disabled-movement", "").await;
     let path = world.running.scratch.join("mu-world.toml");
     let before = fs::read_to_string(&path).expect("startup configuration");
     let after = before.clone() + &world.generation.apply(disabled_movement());
 
-    expect_movement_restart(&mut world, &path, &before, &after);
+    expect_movement_restart(world, &path, &before, &after);
 }
 
 #[sqlx::test]
 async fn removing_disabled_movement_keeps_the_whole_reload_for_restart(pool: PgPool) {
-    let mut world = World::amended(&pool, "reload-remove-disabled-movement", "", |config| {
+    let world = World::amended(&pool, "reload-remove-disabled-movement", "", |config| {
         config + &disabled_movement()
     })
     .await;
@@ -514,10 +514,10 @@ async fn removing_disabled_movement_keeps_the_whole_reload_for_restart(pool: PgP
     let after = before.replacen(&world.generation.apply(disabled_movement()), "", 1);
     assert_ne!(before, after, "remove the actual movement section");
 
-    expect_movement_restart(&mut world, &path, &before, &after);
+    expect_movement_restart(world, &path, &before, &after);
 }
 
-fn expect_movement_restart(world: &mut World, path: &std::path::Path, before: &str, after: &str) {
+fn expect_movement_restart(mut world: World, path: &std::path::Path, before: &str, after: &str) {
     world.set_experience("5.0");
     fs::write(path, after).expect("change whether movement was declared");
     for _ in 0..2 {
@@ -528,6 +528,10 @@ fn expect_movement_restart(world: &mut World, path: &std::path::Path, before: &s
     fs::write(path, before).expect("restore the startup movement declaration");
     let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
     assert_applied(&world.reload(), "reward rates applied", &values);
+
+    let (remaining, log) = world.quit_and_read_log();
+    assert!(remaining.is_empty(), "{remaining:?}");
+    assert_eq!(log.matches(r#""restart_to_apply":"commands""#).count(), 2, "{log}");
 }
 
 const CLOSED: &str = "MUna.on_command('move', function(_, command) return command:deny('Closed.') end)";
