@@ -22,6 +22,22 @@ pub struct MunaSettings {
     pub api_line: usize,
 }
 
+impl MunaSettings {
+    /// The running limit takes precedence when preparing a live update.
+    pub fn check_module_count(&self, running: Option<NonZeroUsize>) -> Result<(), ContentError> {
+        for maximum in running.into_iter().chain([self.limits.modules]) {
+            if let Some(excess) = self.modules.get(maximum.get()) {
+                return Err(ContentError::new(
+                    &self.file,
+                    excess.line,
+                    format!("muna.modules has more than muna.limits.modules ({maximum})"),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// One selected module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MunaModule {
@@ -58,11 +74,6 @@ pub(crate) struct MunaSection {
 impl MunaSection {
     pub(crate) fn read(self, source: &Source) -> Result<MunaSettings, ContentError> {
         let line = |offset| line_at(source.text.as_bytes(), offset);
-        let maximum = self.limits.modules.get();
-        if let Some(excess) = self.modules.get_ref().get(maximum) {
-            let reason = format!("muna.modules has more than muna.limits.modules ({maximum})");
-            return Err(source.wrong(excess, reason));
-        }
         let mut seen = BTreeMap::new();
         let modules = self
             .modules

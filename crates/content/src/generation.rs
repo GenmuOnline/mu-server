@@ -159,6 +159,20 @@ pub fn load_for_database(
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
 ) -> Result<ServerContent, ContentError> {
+    let content = load_for_reload(folder, game_profile, settings, vip_profile)?;
+    if let Some(muna) = &content.muna {
+        muna.check_module_count(None)?;
+    }
+    Ok(content)
+}
+
+/// Reads content for reload, which must call [`MunaSettings::check_module_count`] with the applicable limit.
+pub fn load_for_reload(
+    folder: &Path,
+    game_profile: &str,
+    settings: Option<&Path>,
+    vip_profile: Option<&Path>,
+) -> Result<ServerContent, ContentError> {
     let mut files = Reader::default();
     let (source, mut manifest, game_profile_source) = open_manifests(&mut files, folder, game_profile)?;
     let vip = vip_catalog(&mut files, &source, manifest.vip.take(), vip_profile)?;
