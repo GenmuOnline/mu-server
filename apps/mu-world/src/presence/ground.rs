@@ -80,6 +80,8 @@ pub(super) enum DeathDrop {
     Retry(&'static str),
     /// Nothing more will be tried for this death.
     Abandoned(&'static str),
+    /// A cut or a deadline left the debt for a fresh entry to settle.
+    Unconfirmed(&'static str),
     /// The transfer may have committed; the answer comes once its receipt is read.
     InDoubt(oneshot::Receiver<DeathDrop>),
 }
@@ -688,7 +690,7 @@ impl Presence {
         remaining: Duration,
     ) -> DeathDrop {
         if played.progress.stale.is_completed() {
-            return DeathDrop::Abandoned("the local inventory was discarded");
+            return DeathDrop::Unconfirmed("the local inventory was discarded");
         }
         match mark_pending(played, true, GroundRequestKind::Drop) {
             GroundStart::Started => {}
@@ -754,7 +756,7 @@ impl Presence {
         });
         if task.is_none() {
             clear_pending(played);
-            return DeathDrop::Abandoned(UNCONFIRMED);
+            return DeathDrop::Unconfirmed(UNCONFIRMED);
         }
         DeathDrop::InDoubt(doubt)
     }
@@ -773,7 +775,7 @@ impl Presence {
             operation: None,
         };
         let _ = self.settle_ground(pending.lease, &pending.plan, status).await;
-        DeathDrop::Abandoned(reason)
+        DeathDrop::Unconfirmed(reason)
     }
 
     async fn start_death_drop(
@@ -827,7 +829,7 @@ impl Presence {
         // The reply is for a client request; here the item itself says whether it left.
         let _ = self.conclude_ground(played, &request, pending, receipt).await;
         if played.progress.stale.is_completed() {
-            return DeathDrop::Abandoned("the transfer left the local inventory unusable");
+            return DeathDrop::Unconfirmed("the transfer left the local inventory unusable");
         }
         // A new session token, a failed write or a refusal leave it where it was.
         if slot_of(played, item).is_some() {

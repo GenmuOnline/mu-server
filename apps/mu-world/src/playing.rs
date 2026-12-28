@@ -17,10 +17,10 @@ use protocol::profiles::custom_1_02_09::game::{
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{
-    Database, GuardedVaultPinCheck, GuardedVaultPinRequest, Selection, StorageError, StoredCharacter,
-    VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation,
-    VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult,
-    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
+    Database, GuardedVaultPinCheck, GuardedVaultPinRequest, InventoryParticipant, Selection, StorageError,
+    StoredCharacter, VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen,
+    VaultOperation, VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange,
+    VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -197,6 +197,7 @@ impl PlayingService {
             cell: arrival.cell,
             facing: arrival.facing,
         };
+        let game_master = self.claim_character(presence, &character).await?;
         // Entering must not depend on a table the rest of the entry never reads.
         let vip = presence.read_vip().await;
         let (loaded, combat) = self.load_inventory(&character, vip).await?;
@@ -211,7 +212,6 @@ impl PlayingService {
             .await?
             .and_then(|settings| settings_packet(character.id, &settings));
         intro.extend(settings.iter().cloned());
-        let game_master = self.claim_character(presence, &character).await?;
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
         let gear = Box::new(GearTracking {
@@ -278,6 +278,14 @@ impl PlayingService {
             .query(self.database.play_character(presence.token(), Some(character.id)))
             .await?;
         if selection != Selection::Selected {
+            return Err(Flow::Close(CloseReason::Refused));
+        }
+        let owner = InventoryParticipant {
+            character: character.id,
+            token: presence.token(),
+            run: presence.run_id(),
+        };
+        if !self.query(self.database.recover_death_items(owner)).await? {
             return Err(Flow::Close(CloseReason::Refused));
         }
         Ok(presence.is_game_master().await)

@@ -416,12 +416,14 @@ pub(super) fn combat_attributes(played: &Played, inventory: &CharacterInventory)
         .ok()
 }
 
-// Only a death charge changes balances and nothing else.
+// The owed-item marker in a death charge changes neither equipment nor slots.
 fn takes_only_zen(operation: &InventoryOperation) -> bool {
-    operation
-        .changes
-        .iter()
-        .all(|change| matches!(change, InventoryChange::SetZen(_) | InventoryChange::SetVaultZen(_)))
+    operation.changes.iter().all(|change| {
+        matches!(
+            change,
+            InventoryChange::SetZen(_) | InventoryChange::SetVaultZen(_) | InventoryChange::OweDeathItem { .. }
+        )
+    })
 }
 
 pub(super) enum Resolution {

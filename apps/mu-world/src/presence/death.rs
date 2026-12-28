@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use game::{MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
 use storage::{
-    DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery, InventoryRejection,
-    InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
+    DeathItem, DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery,
+    InventoryRejection, InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
 };
 use tokio::sync::oneshot::{self, error::TryRecvError};
 use tokio::time::Instant;
@@ -72,6 +72,8 @@ enum ItemStage {
     Chosen(OwedItem),
     /// A transfer was sent and its receipt is still being read.
     InDoubt(OwedItem, oneshot::Receiver<DeathDrop>),
+    /// The last transfer was known not to have moved the item.
+    Releasing(ItemId),
     Done,
 }
 
@@ -215,7 +217,13 @@ trait Wallet {
     async fn read_vaults(&self, positions: Vec<u16>) -> VaultRead;
     async fn new_id(&self) -> Option<OperationId>;
     /// The command for the balance expected and left, and for the vaults if any were consulted.
-    fn plan(&self, id: OperationId, carried: (u64, u64), vaults: Option<PlannedVaults>) -> Option<Self::Command>;
+    fn plan(
+        &self,
+        id: OperationId,
+        carried: (u64, u64),
+        vaults: Option<PlannedVaults>,
+        item: Option<ItemId>,
+    ) -> Option<Self::Command>;
     fn id(command: &Self::Command) -> OperationId;
     /// Holds the inventory for `command`; `false` while something else holds it.
     fn reserve(&self, command: &Self::Command) -> bool;
@@ -226,6 +234,8 @@ trait Wallet {
     async fn reload(&self, id: OperationId) -> bool;
     /// Leaves the item on the floor where the character died.
     async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop;
+    /// Clears the durable debt before a known failure leaves the item with its owner.
+    async fn release_item(&self, item: ItemId) -> bool;
 }
 
 /// What a death still owes after one attempt.
@@ -273,11 +283,21 @@ async fn leave_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> b
         ItemStage::InDoubt(owed, answer) => match answer.try_recv() {
             Ok(outcome) => (*owed, outcome),
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Closed) => (*owed, DeathDrop::Abandoned("its transfer was never confirmed")),
+            Err(TryRecvError::Closed) => (*owed, DeathDrop::Unconfirmed("its transfer was never confirmed")),
         },
+        ItemStage::Releasing(_) => return release_item(charge, wallet).await,
         ItemStage::Done => return true,
     };
     charge.item = next_stage(owed, outcome, (charge.facts.serial, wallet.retry_window()));
+    release_item(charge, wallet).await
+}
+
+async fn release_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> bool {
+    if let ItemStage::Releasing(item) = charge.item
+        && wallet.release_item(item).await
+    {
+        charge.item = ItemStage::Done;
+    }
     matches!(charge.item, ItemStage::Done)
 }
 
@@ -288,6 +308,7 @@ fn next_stage(owed: OwedItem, outcome: DeathDrop, (serial, window): (u64, Durati
             let next = owed.failed(window);
             if matches!(next, ItemStage::Done) {
                 report_drop(serial, owed.id, "the inventory stayed busy", false);
+                return ItemStage::Releasing(owed.id);
             }
             next
         }
@@ -301,9 +322,17 @@ fn next_stage(owed: OwedItem, outcome: DeathDrop, (serial, window): (u64, Durati
         DeathDrop::Retry(reason) => {
             let next = owed.failed(window);
             report_drop(serial, owed.id, reason, matches!(next, ItemStage::Chosen(_)));
-            next
+            if matches!(next, ItemStage::Done) {
+                ItemStage::Releasing(owed.id)
+            } else {
+                next
+            }
         }
         DeathDrop::Abandoned(reason) => {
+            report_drop(serial, owed.id, reason, false);
+            ItemStage::Releasing(owed.id)
+        }
+        DeathDrop::Unconfirmed(reason) => {
             report_drop(serial, owed.id, reason, false);
             ItemStage::Done
         }
@@ -395,7 +424,8 @@ async fn price<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command
     let Ok(price) = session.zen_rule.charge(rules, account).await else {
         return false;
     };
-    charge.closed = price.carried == 0 && price.vaults.iter().all(|&(_, loss)| loss == 0);
+    charge.closed =
+        charge.facts.item.is_none() && price.carried == 0 && price.vaults.iter().all(|&(_, loss)| loss == 0);
     charge.price = Some(price);
     charge.priced_over = vaults;
     true
@@ -452,7 +482,12 @@ async fn plan<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> Option<
     let id = wallet.new_id().await?;
     // Read last: other operations may have run while the database answered.
     let carried = wallet.balance()?;
-    wallet.plan(id, (carried, carried.saturating_sub(carried_loss)), vaults)
+    wallet.plan(
+        id,
+        (carried, carried.saturating_sub(carried_loss)),
+        vaults,
+        charge.facts.item,
+    )
 }
 
 /// The balances the losses were decided over, or, once a command used them, those of now.
@@ -727,6 +762,7 @@ impl Wallet for SessionWallet<'_> {
         id: OperationId,
         (expected, left): (u64, u64),
         vaults: Option<PlannedVaults>,
+        item: Option<ItemId>,
     ) -> Option<DeathPenalty> {
         let vaults = match vaults {
             None => None,
@@ -746,6 +782,10 @@ impl Wallet for SessionWallet<'_> {
             character: self.played.character.id,
             carried: ZenLoss::new(expected, left)?,
             vaults,
+            item: item.map(|id| DeathItem {
+                id,
+                run: self.presence.0.run,
+            }),
         })
     }
 
@@ -807,6 +847,22 @@ impl Wallet for SessionWallet<'_> {
         self.presence
             .drop_on_death(self.played, self.token, (item, facts.map, facts.cell), remaining)
             .await
+    }
+
+    async fn release_item(&self, id: ItemId) -> bool {
+        let item = DeathItem {
+            id,
+            run: self.presence.0.run,
+        };
+        let query = self
+            .presence
+            .0
+            .database
+            .release_death_item(self.played.character.id, item);
+        database_deadline(self.presence.0.limits.database_timeout, "release death item", query)
+            .await
+            .inspect_err(|error| warn!(%error, ?id, "cannot release the item of a death"))
+            .is_ok()
     }
 }
 

@@ -134,7 +134,13 @@ impl Wallet for Scripted {
         Some(OperationId::from_u128(self.ids.get()))
     }
 
-    fn plan(&self, id: OperationId, carried: (u64, u64), vaults: Option<PlannedVaults>) -> Option<Sent> {
+    fn plan(
+        &self,
+        id: OperationId,
+        carried: (u64, u64),
+        vaults: Option<PlannedVaults>,
+        _item: Option<ItemId>,
+    ) -> Option<Sent> {
         Some(Sent {
             id,
             carried,
@@ -183,6 +189,10 @@ impl Wallet for Scripted {
         }
         self.dropped.borrow_mut().push(item);
         self.floor.borrow_mut().pop_front().unwrap_or(DeathDrop::Left)
+    }
+
+    async fn release_item(&self, _item: ItemId) -> bool {
+        true
     }
 }
 
@@ -591,6 +601,7 @@ impl super::Presence {
             character: played.character.id,
             carried: storage::ZenLoss::new(expected, left).unwrap(),
             vaults: None,
+            item: None,
         };
         let mut state = played.inventory.state.lock().unwrap();
         state.zen = expected;
