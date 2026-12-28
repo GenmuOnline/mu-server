@@ -1,0 +1,407 @@
+use game::items::{ClassRequirement, EquipKind, ItemDefinition, ItemProblem, OptionKind};
+use game::skills::SkillCatalog;
+use serde::Deserialize;
+use toml::Spanned;
+
+use super::upgrades::{ProfileName, UpgradeFile};
+use super::{ClientRecord, ItemRecord, RequirementRecord, WeaponRecord};
+use crate::{ClassData, ContentError, Source, requirements};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct PublishedItem {
+    client: Spanned<ClientRecord>,
+    size: Spanned<[u8; 2]>,
+    #[serde(default)]
+    base_level: u8,
+    requires: Option<Spanned<Requires>>,
+    classes: Option<Spanned<Classes>>,
+    equip: Option<Spanned<Slot>>,
+    weapon: Option<Spanned<PublishedWeapon>>,
+    armor: Option<Spanned<Armor>>,
+    shield: Option<Spanned<Shield>>,
+    ammunition: Option<Spanned<Ammunition>>,
+    durability: Option<Spanned<u8>>,
+    quantity: Option<Spanned<u8>>,
+    life: Option<Spanned<u8>>,
+    upgrade: Option<Spanned<Upgrade>>,
+    options: Option<Spanned<Vec<Spanned<String>>>>,
+    grants_skill: Option<Spanned<String>>,
+    teaches_skill: Option<Spanned<String>>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Requires {
+    level: u16,
+    strength_factor: u16,
+    agility_factor: u16,
+    energy_factor: u16,
+}
+
+impl From<Requires> for RequirementRecord {
+    fn from(value: Requires) -> Self {
+        Self {
+            level: value.level,
+            strength: value.strength_factor,
+            agility: value.agility_factor,
+            energy: value.energy_factor,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Classes {
+    All(AllClasses),
+    Names(Vec<String>),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AllClasses {
+    All,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Slot {
+    RightHand,
+    LeftHand,
+    Wings,
+    Ring,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublishedWeapon {
+    family: WeaponFamily,
+    #[serde(default)]
+    two_handed: bool,
+    damage: [u16; 2],
+    attack_speed: u16,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WeaponFamily {
+    Sword,
+    Axe,
+    Mace,
+    Scepter,
+    Spear,
+    Bow,
+    Crossbow,
+    Staff,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Armor {
+    defense: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shield {
+    blocking: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Ammunition {
+    Arrow,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Upgrade {
+    profile: ProfileName,
+    max: u8,
+}
+
+impl PublishedItem {
+    pub(super) fn definition(
+        &self,
+        entry: (&Spanned<String>, &Source),
+        (classes, skills): (&[ClassData], &SkillCatalog),
+        profiles: &UpgradeFile,
+    ) -> Result<ItemDefinition, ContentError> {
+        let (key, source) = entry;
+        let equip = self.equipment(entry)?;
+        if equip.is_none()
+            && let Some(grants) = &self.grants_skill
+        {
+            return Err(invalid(entry, grants, "grants_skill", "requires equipment"));
+        }
+        let durability = self.condition(entry, equip)?;
+        let upgrade = self.upgrade(entry, equip)?;
+        if (self.weapon.is_some() || self.armor.is_some()) && self.base_level == 0 {
+            return Err(invalid(
+                entry,
+                key,
+                "base_level",
+                "must be positive for weapons and armor",
+            ));
+        }
+        if equip.is_none()
+            && let Some(requires) = &self.requires
+        {
+            return Err(invalid(entry, requires, "requires", "requires equipment"));
+        }
+        let classes = self.classes(entry, classes, equip.is_some() || self.teaches_skill.is_some())?;
+        let options = self.options(entry, equip)?;
+        let record = ItemRecord {
+            key: key.clone(),
+            client: self.client.clone(),
+            size: self.size.clone(),
+            durability,
+            base_level: u16::from(self.base_level),
+            requirements: self.requires.as_ref().map(|record| (*record.get_ref()).into()),
+            classes: Vec::new(),
+            equip: equip.map(super::EquipRecord::from),
+            weapon: self.weapon.as_ref().map(|weapon| {
+                let PublishedWeapon {
+                    damage, attack_speed, ..
+                } = *weapon.get_ref();
+                Spanned::new(weapon.span(), WeaponRecord { damage, attack_speed })
+            }),
+            defense: self.armor.as_ref().map(|armor| armor.get_ref().defense),
+            blocking: self.shield.as_ref().map_or(0, |shield| shield.get_ref().blocking),
+            max_level: upgrade.map_or(0, |upgrade| upgrade.max),
+            options,
+            grants_skill: self.grants_skill.clone(),
+            teaches_skill: self.teaches_skill.clone(),
+            resistance: [0; 4],
+        };
+        let mut item = record.definition(source, skills, classes)?;
+        item.upgrade_profile = upgrade.map(|upgrade| profiles.profile(upgrade.profile));
+        Ok(item)
+    }
+
+    pub(super) fn replacement_error(
+        &self,
+        source: &Source,
+        entry: &Spanned<Self>,
+        problem: ItemProblem,
+        reason: &str,
+    ) -> ContentError {
+        match problem {
+            ItemProblem::ChangedGeometry => source.wrong(&self.size, reason),
+            ItemProblem::ChangedRepresentation => source.wrong(&self.client, reason),
+            _ => source.wrong(entry, reason),
+        }
+    }
+
+    fn equipment(&self, entry: (&Spanned<String>, &Source)) -> Result<Option<EquipKind>, ContentError> {
+        let slot = self.equip.as_ref().map(|slot| *slot.get_ref());
+        if let Some(weapon) = &self.weapon {
+            let PublishedWeapon { family, two_handed, .. } = *weapon.get_ref();
+            return match (slot, family, two_handed) {
+                (Some(Slot::LeftHand), WeaponFamily::Bow, true) => Ok(Some(EquipKind::Bow)),
+                (_, WeaponFamily::Bow | WeaponFamily::Crossbow, _) | (_, _, true) => Err(invalid(
+                    entry,
+                    weapon,
+                    "weapon",
+                    "unsupported family, hands or equip slot",
+                )),
+                (Some(Slot::RightHand), _, false) => Ok(Some(EquipKind::OneHand)),
+                _ => Err(invalid(entry, weapon, "weapon", "requires a hand slot")),
+            }
+            .and_then(|equip| self.check_parts(entry, equip));
+        }
+        let equip = match slot {
+            Some(Slot::Wings) => Some(EquipKind::Wings),
+            Some(Slot::Ring) => Some(EquipKind::Ring),
+            Some(Slot::RightHand) if self.ammunition.is_some() => Some(EquipKind::Arrow),
+            Some(Slot::LeftHand) if self.life.is_some() => Some(EquipKind::Raven),
+            Some(Slot::LeftHand) if self.shield.is_some() => Some(EquipKind::Shield),
+            Some(_) => return Err(invalid(entry, entry.0, "equip", "hand slot needs a supported part")),
+            None => None,
+        };
+        self.check_parts(entry, equip)
+    }
+
+    fn check_parts(
+        &self,
+        entry: (&Spanned<String>, &Source),
+        equip: Option<EquipKind>,
+    ) -> Result<Option<EquipKind>, ContentError> {
+        if let Some(shield) = &self.shield
+            && (equip != Some(EquipKind::Shield) || self.armor.is_none())
+        {
+            return Err(invalid(
+                entry,
+                shield,
+                "shield",
+                "requires left_hand and armor, without a weapon",
+            ));
+        }
+        if let Some(armor) = &self.armor
+            && !matches!(equip, Some(EquipKind::Wings | EquipKind::Shield))
+        {
+            return Err(invalid(entry, armor, "armor", "requires an armor slot or shield"));
+        }
+        if let Some(ammunition) = &self.ammunition
+            && equip != Some(EquipKind::Arrow)
+        {
+            return Err(invalid(
+                entry,
+                ammunition,
+                "ammunition",
+                "requires the off hand of its weapon",
+            ));
+        }
+        Ok(equip)
+    }
+
+    fn condition(
+        &self,
+        entry: (&Spanned<String>, &Source),
+        equip: Option<EquipKind>,
+    ) -> Result<Spanned<u8>, ContentError> {
+        let conditions = [
+            ("durability", self.durability.as_ref()),
+            ("quantity", self.quantity.as_ref()),
+            ("life", self.life.as_ref()),
+        ];
+        let mut present = conditions
+            .into_iter()
+            .filter_map(|(field, value)| Some((field, value?)));
+        let Some((field, value)) = present.next() else {
+            return Ok(Spanned::new(self.client.span(), 1));
+        };
+        if let Some((other, duplicate)) = present.next() {
+            return Err(invalid(
+                entry,
+                duplicate,
+                other,
+                "only one of durability, quantity and life is allowed",
+            ));
+        }
+        if *value.get_ref() == 0 {
+            return Err(invalid(entry, value, field, "must be positive"));
+        }
+        if field == "life" && equip != Some(EquipKind::Raven) {
+            return Err(invalid(entry, value, field, "requires a companion"));
+        }
+        Ok(value.clone())
+    }
+
+    fn upgrade(
+        &self,
+        entry: (&Spanned<String>, &Source),
+        equip: Option<EquipKind>,
+    ) -> Result<Option<&Upgrade>, ContentError> {
+        let Some(upgrade) = &self.upgrade else {
+            return Ok(None);
+        };
+        let rule = upgrade.get_ref();
+        if self.client.get_ref().level.is_some()
+            || !rule.profile.fits(equip)
+            || self.durability.is_none()
+            || !(1..super::CLIENT_LEVELS).contains(&rule.max)
+        {
+            return Err(invalid(
+                entry,
+                upgrade,
+                "upgrade",
+                "needs a compatible profile, durability and an unfixed level with max 1–15",
+            ));
+        }
+        Ok(Some(rule))
+    }
+
+    fn classes(
+        &self,
+        entry: (&Spanned<String>, &Source),
+        classes: &[ClassData],
+        needed: bool,
+    ) -> Result<Vec<ClassRequirement>, ContentError> {
+        match (needed, &self.classes) {
+            (false, None) => Ok(Vec::new()),
+            (false, Some(value)) => Err(invalid(entry, value, "classes", "requires equipment or teaches_skill")),
+            (true, Some(value)) => match value.get_ref() {
+                Classes::All(_) => Ok(classes
+                    .iter()
+                    .map(|class| ClassRequirement {
+                        key: class.key.clone(),
+                        promoted: false,
+                    })
+                    .collect()),
+                Classes::Names(names) if !names.is_empty() => {
+                    let names: Vec<_> = names
+                        .iter()
+                        .map(|name| Spanned::new(value.span(), name.clone()))
+                        .collect();
+                    requirements::resolve_names(entry.1, classes, &names)
+                }
+                Classes::Names(_) => Err(invalid(entry, value, "classes", "must name at least one class")),
+            },
+            (true, None) => Err(invalid(
+                entry,
+                entry.0,
+                "classes",
+                "equipment and scrolls require classes",
+            )),
+        }
+    }
+
+    fn options(
+        &self,
+        entry: (&Spanned<String>, &Source),
+        equip: Option<EquipKind>,
+    ) -> Result<Option<Spanned<Vec<Spanned<String>>>>, ContentError> {
+        if equip.is_none()
+            && let Some(record) = &self.options
+        {
+            return Err(invalid(entry, record, "options", "requires equipment"));
+        }
+        let names = self
+            .options
+            .as_ref()
+            .map_or(&[][..], |record| record.get_ref().as_slice());
+        let mut options = Vec::new();
+        for name in names {
+            let option = named_option(name.get_ref(), equip).ok_or_else(|| {
+                invalid(
+                    entry,
+                    name,
+                    "options",
+                    &format!("unsupported option {:?}", name.get_ref()),
+                )
+            })?;
+            options.push(Spanned::new(name.span(), option.key().to_owned()));
+        }
+        let span = self.options.as_ref().map_or_else(|| entry.0.span(), Spanned::span);
+        if let Some(grants) = &self.grants_skill
+            && !options.iter().any(|name| name.get_ref() == OptionKind::Skill.key())
+        {
+            options.push(Spanned::new(grants.span(), OptionKind::Skill.key().to_owned()));
+        }
+        Ok((!options.is_empty()).then(|| Spanned::new(span, options)))
+    }
+}
+
+fn named_option(name: &str, equip: Option<EquipKind>) -> Option<OptionKind> {
+    match (name, equip) {
+        ("luck", _) => Some(OptionKind::Luck),
+        ("skill", _) => Some(OptionKind::Skill),
+        ("additional_damage", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Wings))
+        | ("additional_defense", Some(EquipKind::Shield)) => Some(OptionKind::Additional),
+        ("excellent_weapon", Some(EquipKind::OneHand | EquipKind::Bow))
+        | ("excellent_armor", Some(EquipKind::Shield)) => Some(OptionKind::Excellent),
+        ("second_wings", Some(EquipKind::Wings)) => Some(OptionKind::WingSpecial),
+        _ => None,
+    }
+}
+
+fn invalid<T>(
+    (key, source): (&Spanned<String>, &Source),
+    span: &Spanned<T>,
+    field: &str,
+    reason: &str,
+) -> ContentError {
+    source.wrong(span, format!("item {:?}: {field}: {reason}", key.get_ref()))
+}

@@ -1,0 +1,27 @@
+normal_bonus = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44]
+
+[profiles.standard]
+required_levels_per_upgrade = 4
+defense_per_upgrade = 3
+excellent_durability_bonus = 15
+
+[profiles.first_wings]
+required_levels_per_upgrade = 4
+defense_per_upgrade = 3
+excellent_durability_bonus = 0
+damage_increase_percent = 2
+damage_absorb_percent = 2
+
+[profiles.second_wings]
+required_levels_per_upgrade = 5
+defense_per_upgrade = 2
+excellent_durability_bonus = 0
+damage_increase_percent = 1
+damage_absorb_percent = 2
+
+[profiles.cape]
+required_levels_per_upgrade = 4
+defense_per_upgrade = 3
+excellent_durability_bonus = 0
+damage_increase_percent = 1
+damage_absorb_percent = 2

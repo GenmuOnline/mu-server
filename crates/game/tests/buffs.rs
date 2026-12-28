@@ -192,6 +192,7 @@ fn held((group, number): (u8, u8), grants: Option<&str>, skill: bool) -> Held {
         defense: None,
         blocking: 0,
         max_level: 15,
+        upgrade_profile: None,
         options: Default::default(),
         resistance: [0; 4],
         skill: grants.map(|key| ItemSkill::Grants(SkillKey(key.to_owned()))),

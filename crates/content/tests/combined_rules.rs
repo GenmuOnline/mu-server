@@ -13,7 +13,7 @@ use support::TestDirectory;
 
 const SEASON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../generations/season-1");
 const EXAMPLE: &str = include_str!("../../../config/muna.example.toml");
-const BOW: &str = "key = \"short_bow\"";
+const BOW: &str = "[items.short_bow]";
 
 fn world_with_muna() -> Result<ServerContent, Box<dyn Error>> {
     let root = TestDirectory::new()?;

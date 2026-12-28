@@ -78,6 +78,7 @@ fn scroll() -> ItemDefinition {
         defense: None,
         blocking: 0,
         max_level: 0,
+        upgrade_profile: None,
         options: BTreeSet::new(),
         resistance: [0; 4],
         skill: Some(ItemSkill::Teaches(id(FIRE_BALL))),

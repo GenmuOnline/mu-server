@@ -57,7 +57,7 @@ fn ordinary_weapons(scratch: &Scratch, settings: &str) -> Generation {
     let world = generation_copy(scratch);
     let file = "content/items.toml";
     let items = std::fs::read_to_string(scratch.0.join(file)).expect("season items");
-    scratch.write(file, &items.replacen(", \"excellent\"", "", 2));
+    scratch.write(file, &items.replacen(", \"excellent_weapon\"", "", 2));
     let generation = with_settings(world, scratch, settings)
         .load_generation()
         .expect("ordinary Kris");
@@ -127,7 +127,7 @@ fn a_compatible_reload_after_the_first_rule_fails_enables_the_second_weapon() {
     );
     let compatible = std::fs::read_to_string(full)
         .expect("catalog")
-        .replacen(", \"excellent\"", "", 1);
+        .replacen(", \"excellent_weapon\"", "", 1);
     scratch.write("compatible.toml", &compatible);
     generation
         .reload_items(&scratch.0.join("compatible.toml"))
@@ -174,7 +174,11 @@ fn a_compatible_reload_after_rejection_uses_the_original_policy() {
 
 fn enable_only_excellent_kris(generation: &mut Generation, scratch: &Scratch) {
     let original = std::fs::read_to_string(scratch.0.join("content/items.toml")).expect("ordinary catalog");
-    let compatible = original.replacen("\"additional\"]", "\"additional\", \"excellent\"]", 1);
+    let compatible = original.replacen(
+        "\"additional_damage\"]",
+        "\"additional_damage\", \"excellent_weapon\"]",
+        1,
+    );
     scratch.write("compatible.toml", &compatible);
     generation
         .reload_items(&scratch.0.join("compatible.toml"))

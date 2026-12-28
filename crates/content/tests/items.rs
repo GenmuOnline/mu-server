@@ -90,7 +90,7 @@ fn catalog_file(folder: &TestDirectory, source: &str) -> std::io::Result<PathBuf
     let path = folder.path().join("items.toml");
     let rules =
         "[durability]\nnormal_bonus = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38, 44]\nexcellent_bonus = 15";
-    let text = if source.contains("[durability]") {
+    let text = if source.contains("[durability]") || source.contains("[items.") {
         source.to_owned()
     } else {
         format!("{source}\n{rules}")
@@ -151,7 +151,7 @@ fn invalid_reload_preserves_the_active_catalog() {
     let mut generation = load_season(None);
     let error = generation.reload_items(&file).unwrap_err().to_string();
     assert!(
-        error.contains("items.toml:8:") && error.contains("size changed") && error.contains("migration"),
+        error.contains("items.toml:3:") && error.contains("size changed") && error.contains("migration"),
         "{error}"
     );
     assert_eq!(
@@ -195,7 +195,11 @@ fn a_catalog_reload_cannot_make_the_server_starter_kit_unwearable() {
     .unwrap();
     let mut generation = load_season(Some(&settings));
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
-    let file = catalog_file(&folder, &seed.replacen("strength = 56", "strength = 500", 1)).unwrap();
+    let file = catalog_file(
+        &folder,
+        &seed.replacen("strength_factor = 56", "strength_factor = 500", 1),
+    )
+    .unwrap();
 
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
@@ -221,7 +225,11 @@ fn a_server_override_does_not_hide_an_invalid_generation_kit_during_reload() {
     fs::write(&settings, "[[class]]\nkey = 'dark_knight'\nstarter_items = []\n").unwrap();
     let mut generation = load_season(Some(&settings));
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
-    let file = catalog_file(&folder, &seed.replacen("strength = 33", "strength = 500", 1)).unwrap();
+    let file = catalog_file(
+        &folder,
+        &seed.replacen("strength_factor = 33", "strength_factor = 500", 1),
+    )
+    .unwrap();
 
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
@@ -251,10 +259,11 @@ fn shared_vault_requires_both_worlds_to_understand_its_items() {
     let mut second = load_season(Some(&second));
 
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
-    let tagged = KRIS
-        .replace("'kris'", "'new_knife'")
+    let kris = seed.split("\n\n").next().unwrap();
+    let tagged = kris
+        .replace("items.kris", "items.new_knife")
         .replace("number = 0", "number = 16");
-    let file = catalog_file(&folder, &format!("{seed}{tagged}")).unwrap();
+    let file = catalog_file(&folder, &format!("{seed}\n{tagged}")).unwrap();
     first.reload_items(&file).unwrap();
     let existing = ItemInstance {
         definition: ItemKey("kris".into()),
@@ -294,13 +303,20 @@ fn shared_vault_requires_both_worlds_to_understand_its_items() {
 fn rejects_durability_that_would_overflow_the_client() {
     let folder = TestDirectory::new().unwrap();
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
-    let file = catalog_file(&folder, &seed.replacen("normal_bonus = [0,", "normal_bonus = [1,", 1)).unwrap();
+    change_upgrade_curve(&folder, |rules| {
+        rules.replacen("normal_bonus = [0,", "normal_bonus = [1,", 1)
+    })
+    .unwrap();
+    let file = catalog_file(&folder, &seed).unwrap();
     let mut generation = load_season(None);
 
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
     assert!(
-        error.contains("items.toml:49:") && error.contains("durability") && error.contains("255"),
+        error.contains("items.toml:123:")
+            && error.contains("apple")
+            && error.contains("durability")
+            && error.contains("255"),
         "{error}"
     );
     assert_eq!(generation.items().durability_rules().normal_bonus[0], 0);
@@ -337,9 +353,12 @@ fn generation_kris_uses_the_repack_durability_curve() {
 fn reload_applies_new_kris_requirements_and_a_higher_durability_bonus() {
     let folder = TestDirectory::new().unwrap();
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
-    let next = seed
-        .replacen("strength = 39, agility = 39", "strength = 40, agility = 40", 1)
-        .replacen("17, 21, 26, 32", "17, 21, 27, 32", 1);
+    let next = seed.replacen(
+        "strength_factor = 39, agility_factor = 39",
+        "strength_factor = 40, agility_factor = 40",
+        1,
+    );
+    change_upgrade_curve(&folder, |rules| rules.replacen("17, 21, 26, 32", "17, 21, 27, 32", 1)).unwrap();
     let file = catalog_file(&folder, &next).unwrap();
     let mut generation = load_season(None);
     generation.reload_items(&file).unwrap();
@@ -380,10 +399,17 @@ fn a_normal_kris_cannot_have_more_than_its_calculated_maximum_durability() {
 fn reload_cannot_lower_the_maximum_durability_at_a_published_upgrade() {
     let folder = TestDirectory::new().unwrap();
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
-    let next = seed
-        .replacen("0, 1, 2, 3, 4", "0, 1, 2, 2, 4", 1)
-        .replacen("17, 21, 26, 32", "17, 21, 26, 33", 1)
-        .replacen("strength = 39, agility = 39", "strength = 40, agility = 40", 1);
+    let next = seed.replacen(
+        "strength_factor = 39, agility_factor = 39",
+        "strength_factor = 40, agility_factor = 40",
+        1,
+    );
+    change_upgrade_curve(&folder, |rules| {
+        rules
+            .replacen("0, 1, 2, 3, 4", "0, 1, 2, 2, 4", 1)
+            .replacen("17, 21, 26, 32", "17, 21, 26, 33", 1)
+    })
+    .unwrap();
     let file = catalog_file(&folder, &next).unwrap();
     let mut generation = load_season(None);
     let previous_rules = generation.items().durability_rules().clone();
@@ -407,7 +433,7 @@ fn reload_cannot_lower_the_maximum_durability_at_a_published_upgrade() {
 fn arrow_quantity_can_exceed_the_base_durability() {
     let folder = TestDirectory::new().unwrap();
     let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
-    let next = seed.replace("durability = 255\nbase_level = 0", "durability = 1\nbase_level = 0");
+    let next = seed.replace("quantity = 255", "quantity = 1");
     let file = catalog_file(&folder, &next).unwrap();
     let mut generation = load_season(None);
     generation.reload_items(&file).unwrap();
@@ -428,11 +454,124 @@ fn arrow_quantity_can_exceed_the_base_durability() {
     );
 }
 
+fn change_upgrade_curve(folder: &TestDirectory, change: impl FnOnce(&str) -> String) -> std::io::Result<()> {
+    let rules = fs::read_to_string(season().join("content/upgrades.toml"))?;
+    fs::write(folder.path().join("upgrades.toml"), change(&rules))
+}
+
 fn plain_kris(level: u8, durability: u8) -> ItemInstance {
     ItemInstance {
         definition: ItemKey("kris".into()),
         level,
         durability,
         options: Default::default(),
+    }
+}
+
+#[test]
+fn published_items_match_the_baseline() {
+    let generation = load_season(None);
+    let mut baseline = generation.clone();
+    let folder = TestDirectory::new().unwrap();
+    let file = catalog_file(&folder, include_str!("fixtures/items-before-upgrade-profiles.toml")).unwrap();
+    baseline.reload_items(&file).unwrap();
+    let published = generation.items();
+    let previous = baseline.items();
+    assert_eq!(published.definitions().count(), 28);
+    assert_eq!(published.definitions().count(), previous.definitions().count());
+    assert_eq!(published.durability_rules(), previous.durability_rules());
+    for expected in previous.definitions() {
+        let actual = published.get(&expected.key.0).unwrap();
+        let mut original_fields = actual.clone();
+        original_fields.upgrade_profile = None;
+        assert_eq!(&original_fields, expected, "{}", expected.key.0);
+        for level in 0..=expected.max_level {
+            let item = ItemInstance {
+                definition: expected.key.clone(),
+                ..plain_kris(level, 1)
+            };
+            assert_eq!(
+                actual.attributes(&item, published.durability_rules()).unwrap(),
+                expected.attributes(&item, previous.durability_rules()).unwrap(),
+                "{} +{level}",
+                expected.key.0
+            );
+        }
+    }
+}
+
+#[test]
+fn wing_upgrade_profiles_keep_distinct_requirements_and_defense() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let file = folder.path().join("items.toml");
+    fs::write(
+        &file,
+        format!(
+            "{seed}
+[items.test_first_wings]
+client = {{ group = 12, number = 0 }}
+size = [3, 3]
+classes = 'all'
+base_level = 100
+requires = {{ level = 100 }}
+equip = 'wings'
+armor = {{ defense = 20 }}
+durability = 100
+upgrade = {{ profile = 'first_wings', max = 13 }}
+
+[items.test_cape]
+client = {{ group = 13, number = 30 }}
+size = [3, 3]
+classes = 'all'
+base_level = 100
+requires = {{ level = 100 }}
+equip = 'wings'
+armor = {{ defense = 20 }}
+durability = 100
+upgrade = {{ profile = 'cape', max = 13 }}
+"
+        ),
+    )
+    .unwrap();
+    let mut generation = load_season(None);
+    generation.reload_items(&file).unwrap();
+    let catalog = generation.items();
+    for (key, required_level, defense) in [
+        ("test_first_wings", 112, 29),
+        ("wings_of_dragon", 230, 36),
+        ("test_cape", 112, 29),
+    ] {
+        let instance = ItemInstance {
+            definition: ItemKey(key.into()),
+            ..plain_kris(3, 20)
+        };
+        let item = catalog.validate_instance(&instance).unwrap();
+        let attributes = item.attributes(&instance, catalog.durability_rules()).unwrap();
+        assert_eq!(attributes.requirements.level, required_level, "{key}");
+        assert_eq!(attributes.defense, Some(defense), "{key}");
+    }
+}
+
+#[test]
+fn published_catalog_errors_name_the_item_and_field() {
+    let folder = TestDirectory::new().unwrap();
+    let mut generation = load_season(None);
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let kris = seed.split("\n\n").next().unwrap();
+    for (text, field) in [
+        (seed.replacen("base_level = 6", "unexpected = 6", 1), "unexpected"),
+        (format!("{seed}\n{kris}"), "duplicate"),
+        (
+            seed.replacen("durability = 20", "shield = { blocking = 3 }\ndurability = 20", 1),
+            "shield",
+        ),
+    ] {
+        let file = catalog_file(&folder, &text).unwrap();
+        let error = generation.reload_items(&file).unwrap_err().to_string();
+        assert!(
+            error.contains("items.toml:") && error.contains("kris") && error.contains(field),
+            "{error}"
+        );
     }
 }

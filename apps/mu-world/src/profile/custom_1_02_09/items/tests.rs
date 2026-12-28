@@ -187,6 +187,7 @@ fn example_definition(group: u8, number: u8) -> ItemDefinition {
         defense: None,
         blocking: 0,
         max_level: 13,
+        upgrade_profile: None,
         options: [
             OptionKind::Skill,
             OptionKind::Luck,

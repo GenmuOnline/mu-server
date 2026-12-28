@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use game::items::ItemCatalog;
@@ -44,6 +44,7 @@ pub struct Generation {
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
     items: ItemCatalog,
+    items_file: PathBuf,
     skills: SkillCatalog,
     skill_places: u8,
     /// Validated stationary actors.
@@ -207,6 +208,7 @@ pub fn load_for_reload(
         walk_receive_interval,
         classes,
         items,
+        items_file,
         skills: skills.catalog,
         skill_places: skills.places,
         npcs,
@@ -406,7 +408,12 @@ impl Generation {
     /// Publish the replacement only if its potions, starter kits and newly available loot variants are valid.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
         let mut files = Reader::default();
-        let items = items::load(&mut files, file, (&self.classes, &self.skills), Some(&self.items))?;
+        let items = items::load(
+            &mut files,
+            file,
+            (&self.classes, &self.skills),
+            Some((&self.items, &self.items_file)),
+        )?;
         self.game_rules
             .check_potions(&items)
             .map_err(|reason| ContentError::unlocated(file, reason))?;

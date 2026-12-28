@@ -54,6 +54,7 @@ fn definition(key: &str, number: u8, options: &[OptionKind]) -> ItemDefinition {
         defense: None,
         blocking: 0,
         max_level: 11,
+        upgrade_profile: None,
         options: options.iter().copied().collect::<BTreeSet<_>>(),
         resistance: [0; 4],
         skill: None,

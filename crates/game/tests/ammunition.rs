@@ -22,6 +22,7 @@ fn definition(group: u8, number: u8) -> ItemDefinition {
         blocking: 0,
         resistance: [0; 4],
         max_level: 0,
+        upgrade_profile: None,
         options: BTreeSet::new(),
         skill: None,
     }

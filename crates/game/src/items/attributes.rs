@@ -75,13 +75,19 @@ impl ItemDefinition {
         if self.durability == 0 {
             return Ok(0);
         }
-        durability_with_bonus(
-            rules,
-            self.durability,
-            level,
-            excellent && self.equip != Some(EquipKind::Wings),
-        )
-        .ok_or_else(|| self.error(ItemProblem::InvalidLevel))
+        let bonus = self.upgrade_profile.map_or_else(
+            || {
+                if self.equip == Some(EquipKind::Wings) {
+                    0
+                } else {
+                    rules.excellent_bonus
+                }
+            },
+            |profile| profile.excellent_durability_bonus,
+        );
+        let excellent_bonus = if excellent { bonus } else { 0 };
+        durability_with_bonus(rules, self.durability, level, excellent_bonus)
+            .ok_or_else(|| self.error(ItemProblem::InvalidLevel))
     }
 
     pub(super) fn durability_limit(
@@ -110,7 +116,10 @@ impl ItemDefinition {
     fn requirements_at_level(&self, instance: &ItemInstance, excellent: bool) -> ItemRequirements {
         let base = &self.requirements;
         let upgrade = u32::from(instance.level);
-        let level_per_upgrade = if self.equip == Some(EquipKind::Wings) { 5 } else { 4 };
+        let level_per_upgrade = self.upgrade_profile.map_or_else(
+            || if self.equip == Some(EquipKind::Wings) { 5 } else { 4 },
+            |profile| u32::from(profile.required_levels_per_upgrade),
+        );
         let effective_level = u64::from(self.base_level) + 25 * u64::from(excellent);
         let physical_level = effective_level + u64::from(upgrade * 3);
         let level = if base.level == 0 {
@@ -136,9 +145,8 @@ impl ItemDefinition {
     }
 }
 
-pub(super) fn durability_with_bonus(rules: &DurabilityRules, base: u8, level: u8, excellent: bool) -> Option<u16> {
+pub(super) fn durability_with_bonus(rules: &DurabilityRules, base: u8, level: u8, excellent_bonus: u8) -> Option<u16> {
     let normal_bonus = *rules.normal_bonus.get(usize::from(level))?;
-    let excellent_bonus = if excellent { rules.excellent_bonus } else { 0 };
     Some(u16::from(base) + u16::from(normal_bonus) + u16::from(excellent_bonus))
 }
 
@@ -158,15 +166,20 @@ fn defense_at_level(base: u32, definition: &ItemDefinition, upgrade: u32, excell
         return 0;
     }
     let base_level = u32::from(definition.base_level);
-    let excellent_bonus = if excellent && base_level > 0 {
+    let excellent_bonus = if excellent && base_level > 0 && definition.equip != Some(EquipKind::Wings) {
         base * 12 / base_level + base_level / 5 + 4
     } else {
         0
     };
     match definition.equip {
         Some(EquipKind::Shield) => base + upgrade,
-        Some(EquipKind::Wings) => base + upgrade * 2 + high_level_bonus(upgrade),
-        _ => upgraded_stat(base, upgrade, excellent_bonus),
+        equip => {
+            let defense_per_upgrade = definition.upgrade_profile.map_or_else(
+                || if equip == Some(EquipKind::Wings) { 2 } else { 3 },
+                |profile| u32::from(profile.defense_per_upgrade),
+            );
+            base + upgrade * defense_per_upgrade + high_level_bonus(upgrade) + excellent_bonus
+        }
     }
 }
 

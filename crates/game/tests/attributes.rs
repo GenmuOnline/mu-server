@@ -121,6 +121,7 @@ fn piece(group: u8, number: u8, durability: u8) -> Piece {
         defense: None,
         blocking: 0,
         max_level: 15,
+        upgrade_profile: None,
         options: [
             OptionKind::Luck,
             OptionKind::Additional,

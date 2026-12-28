@@ -358,6 +358,7 @@ fn guarding_shield() -> (ItemDefinition, ItemInstance) {
         defense: None,
         blocking: 0,
         max_level: 15,
+        upgrade_profile: None,
         options: [OptionKind::Skill].into(),
         resistance: [0; 4],
         skill: Some(ItemSkill::Grants(SkillKey("support".to_owned()))),

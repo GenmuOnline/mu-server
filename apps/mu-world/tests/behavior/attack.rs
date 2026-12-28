@@ -500,9 +500,9 @@ async fn pvp_shield(pool: &PgPool, generation: &Generation) {
     .await
     .unwrap();
     let items = include_str!("../../../../generations/season-1/content/items.toml");
-    let (before, shield) = items.split_once("key = \"small_shield\"").unwrap();
+    let (before, shield) = items.split_once("[items.small_shield]").unwrap();
     let shield = shield.replacen("blocking = 3", "blocking = 0", 1);
-    generation.write("content/items.toml", &format!("{before}key = \"small_shield\"{shield}"));
+    generation.write("content/items.toml", &format!("{before}[items.small_shield]{shield}"));
     let wear = include_str!("../../../../generations/season-1/content/wear.toml");
     generation.write(
         "content/wear.toml",

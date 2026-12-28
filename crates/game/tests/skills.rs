@@ -73,6 +73,7 @@ fn bow_definition() -> ItemDefinition {
         defense: None,
         blocking: 0,
         max_level: 13,
+        upgrade_profile: None,
         options: BTreeSet::from([OptionKind::Skill]),
         resistance: [0; 4],
         skill: Some(ItemSkill::Grants(id(CYCLONE))),

@@ -76,12 +76,12 @@ async fn moves_committed(pool: &PgPool) -> i64 {
 
 #[sqlx::test]
 async fn a_raised_agility_requirement_applies_when_the_kris_is_equipped_again(pool: PgPool) {
-    keeps_kris_until_unequipped(&pool, "raise-kris-agility", "strength = 39, agility = 39").await;
+    keeps_kris_until_unequipped(&pool, "raise-kris-agility", "strength_factor = 39, agility_factor = 39").await;
 }
 
 #[sqlx::test]
 async fn a_raised_level_requirement_applies_when_the_kris_is_equipped_again(pool: PgPool) {
-    keeps_kris_until_unequipped(&pool, "raise-kris-level", "strength = 39, level = 2").await;
+    keeps_kris_until_unequipped(&pool, "raise-kris-level", "strength_factor = 39, level = 2").await;
 }
 
 async fn keeps_kris_until_unequipped(pool: &PgPool, label: &str, raised_requirements: &str) {
@@ -113,15 +113,15 @@ fn set_kris_requirements(generation: &Generation, requirements: &str) {
     generation.write(
         "content/items.toml",
         &items.replacen(
-            "requirements = { strength = 39, agility = 39 }",
-            &format!("requirements = {{ {requirements} }}"),
+            "requires = { strength_factor = 39, agility_factor = 39 }",
+            &format!("requires = {{ {requirements} }}"),
             1,
         ),
     );
 }
 
 async fn equip_kris_before_restart(pool: &PgPool, label: &str, generation: &Generation) {
-    set_kris_requirements(generation, "strength = 39");
+    set_kris_requirements(generation, "strength_factor = 39");
     let mut old_world = start(pool, &format!("{label}-before"), "", |config| generation.apply(config)).await;
     let mut player = Player::login(&old_world, "Player", false).await;
     expect_kris(&mut player, 12).await;

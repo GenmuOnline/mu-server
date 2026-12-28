@@ -435,6 +435,7 @@ fn piece(group: u8, classes: &[&str]) -> ItemDefinition {
         defense: Some(10),
         blocking: 0,
         max_level: 11,
+        upgrade_profile: None,
         options: Default::default(),
         resistance: [0; 4],
         skill: None,

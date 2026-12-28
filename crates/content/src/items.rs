@@ -1,4 +1,7 @@
-use std::collections::BTreeSet;
+mod published;
+mod upgrades;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use game::items::{
@@ -21,9 +24,10 @@ const CLIENT_LEVELS: u8 = 16;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemFile {
-    #[serde(default, rename = "item")]
-    items: Vec<Spanned<ItemRecord>>,
-    durability: DurabilityRecord,
+    #[serde(rename = "item")]
+    legacy: Option<Vec<Spanned<ItemRecord>>>,
+    durability: Option<DurabilityRecord>,
+    items: Option<BTreeMap<Spanned<String>, Spanned<published::PublishedItem>>>,
 }
 
 #[derive(Deserialize)]
@@ -110,17 +114,85 @@ pub(crate) fn load(
     files: &mut Reader,
     path: &Path,
     (classes, skills): (&[ClassData], &SkillCatalog),
-    previous: Option<&ItemCatalog>,
+    previous: Option<(&ItemCatalog, &Path)>,
 ) -> Result<ItemCatalog, ContentError> {
     let source = files.open(path.to_owned())?;
     let file: ItemFile = source.parse()?;
+    match (file.items, file.legacy, file.durability) {
+        (Some(items), None, None) => {
+            let fallback = previous.map_or(path, |(_, original)| original);
+            let sibling = path.with_file_name("upgrades.toml");
+            let upgrades = if sibling.try_exists().unwrap_or(true) {
+                sibling
+            } else {
+                fallback.with_file_name("upgrades.toml")
+            };
+            let profiles = files.open(upgrades)?.parse()?;
+            load_published(
+                &source,
+                items,
+                (classes, skills),
+                &profiles,
+                previous.map(|(catalog, _)| catalog),
+            )
+        }
+        (None, items, Some(rules)) => load_legacy(
+            &source,
+            items.unwrap_or_default(),
+            (classes, skills),
+            rules,
+            previous.map(|(catalog, _)| catalog),
+        ),
+        _ => Err(source.error_at(0, "expected [items] or legacy item and durability tables")),
+    }
+}
+
+fn load_published(
+    source: &Source,
+    items: BTreeMap<Spanned<String>, Spanned<published::PublishedItem>>,
+    catalogs: (&[ClassData], &SkillCatalog),
+    profiles: &upgrades::UpgradeFile,
+    previous: Option<&ItemCatalog>,
+) -> Result<ItemCatalog, ContentError> {
+    let mut catalog = ItemCatalog::new(profiles.durability());
+    for (key, entry) in &items {
+        let item = entry.get_ref().definition((key, source), catalogs, profiles)?;
+        catalog.insert(item).map_err(|error| {
+            let field = match error.problem {
+                ItemProblem::AmbiguousClient => "client",
+                ItemProblem::DurabilityOutOfRange(_) => "durability",
+                _ => "key",
+            };
+            source.wrong(key, format!("{error}; field {field}"))
+        })?;
+    }
+    if let Some(previous) = previous {
+        catalog.check_compatible_with(previous).map_err(|error| {
+            let reason = format!("{error}; item migration required");
+            items.iter().find(|(key, _)| key.get_ref() == &error.key.0).map_or_else(
+                || source.error_at(0, &reason),
+                |(_, entry)| entry.get_ref().replacement_error(source, entry, error.problem, &reason),
+            )
+        })?;
+    }
+    Ok(catalog)
+}
+
+fn load_legacy(
+    source: &Source,
+    items: Vec<Spanned<ItemRecord>>,
+    (classes, skills): (&[ClassData], &SkillCatalog),
+    rules: DurabilityRecord,
+    previous: Option<&ItemCatalog>,
+) -> Result<ItemCatalog, ContentError> {
     let mut catalog = ItemCatalog::new(DurabilityRules {
-        normal_bonus: file.durability.normal_bonus,
-        excellent_bonus: file.durability.excellent_bonus,
+        normal_bonus: rules.normal_bonus,
+        excellent_bonus: rules.excellent_bonus,
     });
-    for entry in &file.items {
+    for entry in &items {
         let record = entry.get_ref();
-        let item = record.definition(&source, (classes, skills))?;
+        let resolved = requirements::resolve(source, classes, &record.classes)?;
+        let item = record.definition(source, skills, resolved)?;
         catalog.insert(item).map_err(|error| match error.problem {
             ItemProblem::Duplicate | ItemProblem::InvalidKey => source.wrong(&record.key, error.to_string()),
             ItemProblem::AmbiguousClient => source.wrong(&record.client, error.to_string()),
@@ -129,20 +201,19 @@ pub(crate) fn load(
         })?;
     }
     if let Some(previous) = previous {
-        check_replacement(&source, &file, &catalog, previous)?;
+        check_replacement(source, &items, &catalog, previous)?;
     }
     Ok(catalog)
 }
 
 fn check_replacement(
     source: &Source,
-    file: &ItemFile,
+    items: &[Spanned<ItemRecord>],
     next: &ItemCatalog,
     previous: &ItemCatalog,
 ) -> Result<(), ContentError> {
     next.check_compatible_with(previous).map_err(|error| {
-        let record = file
-            .items
+        let record = items
             .iter()
             .map(Spanned::get_ref)
             .find(|item| item.key.get_ref() == &error.key.0);
@@ -160,7 +231,8 @@ impl ItemRecord {
     fn definition(
         &self,
         source: &Source,
-        (classes, skills): (&[ClassData], &SkillCatalog),
+        skills: &SkillCatalog,
+        classes: Vec<ClassRequirement>,
     ) -> Result<ItemDefinition, ContentError> {
         let name = self.key.get_ref();
         let size = *self.size.get_ref();
@@ -170,7 +242,6 @@ impl ItemRecord {
         let client = self.client(source)?;
         let equip = self.equip.map(EquipKind::from);
         let options = self.options(source, equip)?;
-        let classes = requirements::resolve(source, classes, &self.classes)?;
         let skill = match &self.teaches_skill {
             Some(taught) => Some(self.teaches(source, (skills, &classes), taught)?),
             None => self.grants(source, skills, &options)?,
@@ -188,6 +259,7 @@ impl ItemRecord {
             defense: self.defense,
             blocking: self.blocking,
             max_level: self.max_level,
+            upgrade_profile: None,
             options,
             resistance: self.resistance,
             skill,
@@ -327,6 +399,20 @@ impl From<EquipRecord> for EquipKind {
             EquipRecord::Wings => Self::Wings,
             EquipRecord::Raven => Self::Raven,
             EquipRecord::Ring => Self::Ring,
+        }
+    }
+}
+
+impl From<EquipKind> for EquipRecord {
+    fn from(value: EquipKind) -> Self {
+        match value {
+            EquipKind::OneHand => Self::OneHand,
+            EquipKind::Bow => Self::Bow,
+            EquipKind::Arrow => Self::Arrow,
+            EquipKind::Shield => Self::Shield,
+            EquipKind::Wings => Self::Wings,
+            EquipKind::Raven => Self::Raven,
+            EquipKind::Ring => Self::Ring,
         }
     }
 }
