@@ -108,6 +108,102 @@ async fn every_shot_spends_one_stored_arrow(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn catalog_bow_twenty_shoots_an_arrow(pool: PgPool) {
+    catalog_shot(&pool, "catalog-bow-twenty", (20, "bow", 1), (15, "arrow", 0)).await;
+}
+
+#[sqlx::test]
+async fn catalog_bow_twenty_one_shoots_an_arrow(pool: PgPool) {
+    catalog_shot(&pool, "catalog-bow-twenty-one", (21, "bow", 1), (15, "arrow", 0)).await;
+}
+
+#[sqlx::test]
+async fn catalog_crossbow_twenty_two_shoots_a_bolt(pool: PgPool) {
+    catalog_shot(
+        &pool,
+        "catalog-crossbow-twenty-two",
+        (22, "crossbow", 0),
+        (7, "bolt", 1),
+    )
+    .await;
+}
+
+#[sqlx::test]
+async fn catalog_crossbow_twenty_three_shoots_a_bolt(pool: PgPool) {
+    catalog_shot(
+        &pool,
+        "catalog-crossbow-twenty-three",
+        (23, "crossbow", 0),
+        (7, "bolt", 1),
+    )
+    .await;
+}
+
+async fn catalog_shot(
+    pool: &PgPool,
+    label: &str,
+    (weapon, grip, weapon_slot): (u8, &str, i16),
+    (projectile, stack, projectile_slot): (u8, &str, u8),
+) {
+    seed_archer(pool, None).await;
+    sqlx::query("DELETE FROM items WHERE definition = 'short_bow'")
+        .execute(pool)
+        .await
+        .unwrap();
+    let projectile_key = if projectile == 15 { "arrow" } else { "test_bolts" };
+    hold(pool, weapon_slot, "test_ranged_weapon", 20).await;
+    hold(pool, i16::from(projectile_slot), projectile_key, 2).await;
+    still_monster(pool).await;
+    let generation = Generation::copy(label);
+    let path = "content/items.toml";
+    let items = std::fs::read_to_string(generation.path(path)).unwrap();
+    let weapon_row = ranged_row(
+        "test_ranged_weapon",
+        weapon,
+        grip,
+        20,
+        "weapon = { damage = [3, 5], attack_speed = 30 }",
+    );
+    let ammunition_row = if projectile == 7 {
+        ranged_row(projectile_key, projectile, stack, 255, "")
+    } else {
+        String::new()
+    };
+    generation.write(path, &format!("{items}{weapon_row}{ammunition_row}"));
+    let running = start(pool, label, "", |config| generation.apply(config)).await;
+    let mut player = Player::login(&running, "Player", false).await;
+    enter_archer(&mut player).await;
+    let monster = appearance(&mut player).await;
+
+    attack(&mut player, monster).await;
+    assert_eq!(next_item(&mut player).await, [0xc1, 6, 0x2a, projectile_slot, 1, 0]);
+    assert_eq!(&next(&mut player.client, 0xd7).await.as_bytes()[3..5], &monster);
+    let stored: i32 = sqlx::query_scalar("SELECT durability FROM items WHERE definition = $1")
+        .bind(projectile_key)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(stored, 1);
+}
+
+fn ranged_row(key: &str, number: u8, equip: &str, durability: u8, weapon: &str) -> String {
+    format!(
+        r#"
+
+[[item]]
+key = "{key}"
+client = {{ group = 4, number = {number} }}
+size = [1, 1]
+durability = {durability}
+base_level = 0
+equip = "{equip}"
+classes = [{{ key = "fairy_elf" }}]
+{weapon}
+"#
+    )
+}
+
+#[sqlx::test]
 async fn a_shot_at_no_monster_spends_no_arrow(pool: PgPool) {
     seed_archer(&pool, Some(255)).await;
     let (_running, mut player, monster) = archer(&pool, "shoot-nobody").await;
