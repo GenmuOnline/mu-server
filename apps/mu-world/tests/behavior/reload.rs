@@ -517,9 +517,7 @@ async fn return_to_shop_with_kris(world: &World) -> Player {
     let mut customer = Player::login(&world.running, "Customer", false).await;
     customer.select("Buyer").await;
     let entry = EnterWorld::read(&customer.client.receive().await).unwrap().unwrap();
-    assert_eq!([entry.x, entry.y], SHOP_CELL);
-    assert_eq!(entry.map, 0);
-    assert_eq!(entry.zen, 760);
+    assert_eq!(([entry.x, entry.y], entry.map, entry.zen), (SHOP_CELL, 0, 760));
     assert_eq!(
         customer.client.receive().await.as_bytes(),
         [0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 20, 0, 0, 0, 0]
@@ -530,25 +528,31 @@ async fn return_to_shop_with_kris(world: &World) -> Player {
 }
 
 async fn assert_kris_purchase(customer: &mut Player, remaining_zen: u32, durability: u8) {
-    talk(customer, 1).await;
-    shop_window(customer).await;
-    assert_eq!(customer.client.receive().await.code(), 0x31);
+    let _stock = open_shop(customer).await;
     customer.client.send(BuyItem { slot: 0 }.write().unwrap()).await;
     assert_eq!(
         customer.client.receive().await,
         ZenBalance { zen: remaining_zen }.write().unwrap(),
     );
     let bought = BuyItemResult::read(&customer.client.receive().await).unwrap().unwrap();
-    assert_ne!(bought.result, u8::MAX);
-    assert_eq!(bought.item, [0, 0, durability, 0, 0, 0, 0]);
+    assert_eq!(
+        (bought.result != u8::MAX, bought.item),
+        (true, vec![0, 0, durability, 0, 0, 0, 0])
+    );
     customer.client.send(Packet::short(0x31, &[]).unwrap()).await;
 }
 
 async fn stock(customer: &mut Player) -> Packet {
+    let stock = open_shop(customer).await;
+    customer.client.send(Packet::short(0x31, &[]).unwrap()).await;
+    stock
+}
+
+async fn open_shop(customer: &mut Player) -> Packet {
     talk(customer, 1).await;
     shop_window(customer).await;
     let stock = customer.client.receive().await;
-    customer.client.send(Packet::short(0x31, &[]).unwrap()).await;
+    assert_eq!(stock.code(), 0x31);
     stock
 }
 
