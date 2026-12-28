@@ -2,12 +2,13 @@ use std::process::Command;
 use std::time::Duration;
 
 use protocol::Packet;
-use protocol::profiles::custom_1_02_09::game::{EnterWorld, Life, ObjectDied};
+use protocol::profiles::custom_1_02_09::game::{EnterWorld, Life, ObjectDied, Respawn};
 use sqlx::{PgPool, Postgres, Transaction};
 
 use super::{REGISTRY, cut_world, start};
 use crate::characters::Generation;
 use crate::program::Running;
+use crate::progress::{STRENGTH, spend};
 use crate::support::{WAIT, database_of, session_count};
 use crate::world::{OPEN_CELL, Player, seed};
 
@@ -43,6 +44,64 @@ async fn a_cut_after_the_charge_before_a_checkpoint_returns_the_character_to_tow
     assert_reentry(&pool, &generation, &settings(presence), ZEN_AFTER).await;
     assert_saved_alive(&pool).await;
     assert_paid_once(&pool).await;
+}
+
+#[sqlx::test]
+async fn a_cut_after_spending_a_point_keeps_the_respawn_cell_and_the_spent_point(pool: PgPool) {
+    prepare_knight_and_monster(&pool, 100_000).await;
+    sqlx::query("UPDATE characters SET unspent_stat_points = 2 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let presence = settings("save_interval_seconds = 3600");
+    let mut world = start(&pool, "death-spent-point", &presence, |config| config).await;
+    let mut knight = Player::login(&world, "Player", false).await;
+    knight.enter("Knight", OPEN_CELL).await;
+    let key = knight.key;
+    expect_own_death(&mut knight, key).await;
+    let respawn = read_respawn(&mut knight).await;
+    assert_eq!(i64::from(respawn.zen), ZEN_AFTER);
+    assert_eq!(spend(&mut knight, STRENGTH).await[4], 0x10);
+    wait_for_spent_point(&pool).await;
+
+    cut_world(&mut world);
+    drop(knight);
+    let replacement = start(&pool, "death-spent-point-restart", &presence, |config| config).await;
+    let mut returned = Player::login(&replacement, "Player", false).await;
+    let entry = arrival(&mut returned).await;
+    assert_eq!((entry.map, entry.x, entry.y), (respawn.map, respawn.x, respawn.y));
+    assert_eq!((entry.strength, entry.points_to_assign), (29, 1));
+    assert_paid_once(&pool).await;
+}
+
+async fn read_respawn(knight: &mut Player) -> Respawn {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(respawn) = Respawn::read(&knight.client.receive().await).unwrap() {
+                return respawn;
+            }
+        }
+    })
+    .await
+    .expect("the character respawns")
+}
+
+async fn wait_for_spent_point(pool: &PgPool) {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let points: (i32, i32) =
+                sqlx::query_as("SELECT strength, unspent_stat_points FROM characters WHERE name = 'Knight'")
+                    .fetch_one(pool)
+                    .await
+                    .unwrap();
+            if points == (29, 1) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the point was saved before the cut");
 }
 
 #[sqlx::test]
