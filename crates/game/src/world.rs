@@ -423,8 +423,18 @@ impl World {
 
     /// Advances due steps, brings back due monsters, lets those in view wander and reports what players see.
     pub fn advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
+        self.begin_advance(now, facts);
+        self.finish_advance(now, dice, facts);
+    }
+
+    /// Settles reflections so their kills can be read before players take another step.
+    pub fn begin_advance(&mut self, now: Duration, facts: &mut Vec<Fact>) {
         self.retire_orphans(facts);
         self.settle_monster_reflections(now, facts);
+    }
+
+    /// Advances movement, decisions and respawns after [`World::begin_advance`] in the same turn.
+    pub fn finish_advance(&mut self, now: Duration, dice: &mut dyn Dice, facts: &mut Vec<Fact>) {
         let pulses = self.due_pulses(now);
         if let Some(beat) = pulses.step {
             self.advance_players(beat.saturating_sub(Duration::from_nanos(1)), facts);

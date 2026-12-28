@@ -871,6 +871,57 @@ fn a_reflection_cannot_hit_a_monsters_next_life() {
 }
 
 #[test]
+fn an_old_reflection_neither_uses_nor_releases_the_reborn_monsters_slot() {
+    let mut kind = bull_fighter();
+    kind.life = NonZeroU32::MIN.saturating_add(1);
+    kind.respawn = millis(1);
+    let limits = MonsterLimits {
+        pending_messages: NonZeroU8::MIN,
+        ..monster_limits::monster_limits()
+    };
+    let mut arena = Arena::with_rules(MAP, &[], kind, 15, (limits, engagement_rules::engagement_rules()));
+    arena.world.set_lifecycle_rules(game::LifecycleRules {
+        state_pulse: millis(2),
+        respawn_grace: Duration::ZERO,
+        ..game::LifecycleRules::default()
+    });
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, key, _) = arena.monster(player);
+    let strike = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    arena.world.queue_monster_reflection(monster, strike, Duration::ZERO);
+    let target = arena.world.monster_at(player, key).expect("first life");
+    let lethal = Strike { damage: 2, ..strike };
+    assert_eq!(
+        arena
+            .world
+            .strike_monster(target, lethal, Duration::ZERO, &mut Vec::new()),
+        Ok(game::StrikeOutcome::Killed)
+    );
+
+    arena.world.advance(millis(2), &mut arena.dice, &mut Vec::new());
+    assert_ne!(arena.world.monster_at(player, key), Some(target));
+    arena.world.queue_monster_reflection(monster, strike, millis(2));
+    let mut facts = Vec::new();
+    arena.world.advance(millis(11), &mut arena.dice, &mut facts);
+    assert!(!facts.iter().any(|fact| matches!(fact, Fact::AttackResult { .. })));
+    // The previous life expired, but the new reflection still holds the only slot.
+    arena.world.queue_monster_reflection(monster, strike, millis(11));
+    arena.world.advance(millis(13), &mut arena.dice, &mut facts);
+    assert!(
+        facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::AttackResult { to, .. } if *to == player))
+    );
+    arena.world.advance(millis(22), &mut arena.dice, &mut facts);
+    assert!(arena.world.living_monster_in_view(player, key).is_some());
+}
+
+#[test]
 fn ten_pending_reflections_leave_room_for_a_monsters_reaction() {
     let mut arena = Arena::new(&[]);
     arena.world.set_monster_rules(MonsterRules {

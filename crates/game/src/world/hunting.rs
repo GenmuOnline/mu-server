@@ -119,10 +119,11 @@ impl Hunt {
         }
     }
 
-    /// A reborn monster forgets its quarry. Old reflections keep their queue slots until drained.
+    /// A reborn monster forgets its quarry and starts with an empty reflection budget.
     pub(super) fn forget(&mut self) {
         self.mind = Mind::with_rules(self.mind.rules);
         self.unanswered.clear();
+        self.reflections = 0;
         self.refuge = Refuge::default();
     }
 
@@ -242,6 +243,9 @@ impl World {
         let Some(monster) = self.monsters.get_mut(target.monster) else {
             return;
         };
+        if monster.life.generation() != target.generation {
+            return;
+        }
         monster.hunt.reflections -= 1;
         let index = monster.index;
         if !matches!(
