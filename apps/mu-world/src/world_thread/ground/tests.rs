@@ -136,7 +136,11 @@ impl Floor {
         found.try_recv().expect("reply").expect("a target")
     }
 
-    fn queue_move(&self, target: OnlineTarget, map: MapNumber) -> oneshot::Receiver<bool> {
+    fn queue_move(
+        &self,
+        target: OnlineTarget,
+        map: MapNumber,
+    ) -> oneshot::Receiver<crate::world_thread::RelocationOutcome> {
         let (reply, moved) = oneshot::channel();
         let commit = RelocationRequest::Commit {
             target,
@@ -260,7 +264,10 @@ async fn a_pickup_queued_behind_a_move_never_reserves_the_destination_pile_under
     let mut late = floor.ask(asked);
     floor.run_inbox();
 
-    assert_eq!(moved.try_recv().ok(), Some(true));
+    assert_eq!(
+        moved.try_recv().ok(),
+        Some(crate::world_thread::RelocationOutcome::Moved)
+    );
     assert_eq!(late.try_recv().ok().as_ref().and_then(zen), None);
     let mut next = floor.ask(asked);
     floor.run_inbox();

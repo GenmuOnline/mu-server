@@ -253,7 +253,10 @@ async fn a_skill_asked_before_a_move_to_another_map_is_not_cast_there() {
 
     ask_to_cast(&mut floor, asked);
     turn(&mut floor, 1_000);
-    assert_eq!(moved.try_recv().ok(), Some(true));
+    assert_eq!(
+        moved.try_recv().ok(),
+        Some(crate::world_thread::RelocationOutcome::Moved)
+    );
     assert_eq!(mana(&floor), Amount::from_units(20));
 
     // The one place for a waiting request is free again, and the new map casts as usual.
@@ -273,7 +276,10 @@ async fn a_skill_asked_before_a_move_within_the_map_is_still_cast() {
     ask_to_cast(&mut floor, asked);
     turn(&mut floor, 1_000);
 
-    assert_eq!(moved.try_recv().ok(), Some(true));
+    assert_eq!(
+        moved.try_recv().ok(),
+        Some(crate::world_thread::RelocationOutcome::Moved)
+    );
     assert_eq!(mana(&floor), Amount::from_units(15));
 }
 

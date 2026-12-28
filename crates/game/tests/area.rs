@@ -263,6 +263,7 @@ impl Dice for Min {
 fn monster_rules() -> MonsterRules {
     let millis = Duration::from_millis;
     MonsterRules {
+        hunt_game_masters: false,
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),
             roam_cells: NonZeroU8::MIN.saturating_add(14),

@@ -329,3 +329,49 @@ async fn a_lapsed_invitation_does_not_keep_either_player_from_trading() {
         assert_eq!(offered.try_recv(), Ok(true), "asked by {asks}");
     }
 }
+
+#[tokio::test]
+async fn a_party_invitation_can_neither_reach_nor_come_from_a_hidden_player() {
+    let mut stage = Stage::new().await;
+    let leader = stage.join("Anna", LEADER, Cell { x: 141, y: 74 }).await;
+    let guest = stage.join("Bruno", GUEST, Cell { x: 142, y: 74 }).await;
+    let sim = &mut stage.sim;
+    assert!(sim.world.set_hidden(guest.player, true, &mut Vec::new()));
+    let now = sim.party_epoch;
+    for (from, index, to) in [(&leader, LEADER, GUEST), (&guest, GUEST, LEADER)] {
+        sim.handle_party((from.player, index, &from.outbox), PartyAction::Invite(to), now);
+        assert!(!sim.party_pending(leader.player));
+        assert!(!sim.party_pending(guest.player));
+    }
+}
+
+#[tokio::test]
+async fn hiding_closes_a_pending_party_invitation() {
+    let mut stage = Stage::new().await;
+    let leader = stage.join("Anna", LEADER, Cell { x: 141, y: 74 }).await;
+    let guest = stage.join("Bruno", GUEST, Cell { x: 142, y: 74 }).await;
+    let sim = &mut stage.sim;
+    let now = sim.party_epoch;
+    sim.handle_party((leader.player, LEADER, &leader.outbox), PartyAction::Invite(GUEST), now);
+    assert!(sim.party_pending(guest.player));
+    let actor = crate::world_thread::ConnectionIdentity {
+        player: leader.player,
+        index: LEADER,
+    };
+    assert!(matches!(
+        sim.set_hidden(actor, true),
+        crate::world_thread::VisibilityOutcome::Applied
+    ));
+
+    assert!(!sim.party_pending(leader.player));
+    assert!(!sim.party_pending(guest.player));
+    sim.handle_party(
+        (guest.player, GUEST, &guest.outbox),
+        PartyAction::Answer {
+            inviter: LEADER,
+            accept: true,
+        },
+        now,
+    );
+    assert!(sim.party_slots(guest.player).is_none());
+}
