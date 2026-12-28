@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH changed AS (UPDATE items SET character_id = NULL, location = 'ground', slot = NULL, ground_world_id = $5, ground_run_id = $6, ground_map = ($7::smallint[])[1], ground_x = ($7::smallint[])[2], ground_y = ($7::smallint[])[3] WHERE id = $2 AND character_id = $3 AND location = $4 AND slot = $8 RETURNING id, definition, old.character_id AS from_character_id, old.location AS from_location, old.slot AS from_slot) INSERT INTO item_history_entries (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot, to_ground_world_id, to_ground_run_id, to_ground_map, to_ground_x, to_ground_y) SELECT $1, id, 'moved', definition, from_character_id, from_location, from_slot, $5, $6, ($7::smallint[])[1], ($7::smallint[])[2], ($7::smallint[])[3] FROM changed RETURNING item_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "item_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "item_history_entries",
+            "name": "item_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Int2",
+        "Uuid",
+        "Int2Array",
+        "Int2"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "22c69879579e5b4e98d4e58509f6bbc44468a3b6bda44880be371d92ed7b7a9c"
+}

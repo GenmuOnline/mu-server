@@ -479,6 +479,8 @@ Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máxi
 
 **Confirmación del cobro.** El plazo de reaparición es un mínimo. El mundo espera a que se resuelva el cobro de Zen y conserva el mismo recibo al reintentar. Mientras se deba Zen, el guardado periódico omite la condición del personaje. Si el rechazo es definitivo o vence el plazo de conciliación, se registra el incidente y se descarta ese guardado final.
 
+**Caída de ítems.** Se reserva en memoria el ID de la pieza sorteada durante el intento y sus reintentos. La salida definitiva puede terminar con el Zen liquidado aunque el intento de caída siga pendiente. Si el proceso se corta antes de que confirme la transferencia al piso, el ítem sigue en el inventario. Si se corta después, la salida queda registrada y la limpieza habitual retira el piso de la ejecución anterior. Se conservan los débitos de Zen y las pérdidas de XP ya confirmados.
+
 ### 13. Desgastar y reparar el equipo
 
 **Archivos.** `crates/game/src/durability.rs`. `protocols/custom-1.02.09/game/{repair-item.toml,repair-result.toml,item-durability.toml}`. `crates/storage/src/items/repair.rs` y `.sqlx/`.
@@ -974,7 +976,7 @@ Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra 
 - [ ] Con el dado guionado, tira un ítem con 0 sobre 16 el común, sobre 8 el advertido, sobre 4 el forajido y sobre 2 el asesino. Con el perfil del repack el común usa 32.
 - [ ] Desde advertido se sortea primero una pieza equipada, con hasta 24 intentos sobre las 12 casillas, y después la mochila.
 - [ ] Con la regla del repack no cae nada si quien mata es advertido o peor.
-- [ ] El ítem pasa al piso con la transferencia de la etapa 3. Un corte no lo duplica ni lo pierde.
+- [ ] El ítem pasa al piso con la transferencia de la etapa 3.
 
 ### 31. Defenderse sin quedar como asesino
 

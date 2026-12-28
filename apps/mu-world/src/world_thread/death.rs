@@ -43,6 +43,11 @@ impl Simulation {
         match message {
             ToWorld::ZenChanged { player, zen } => self.show_zen(player, zen),
             ToWorld::ItemLost { player, slot } => self.show_item_lost(player, slot),
+            ToWorld::DeathDropUnconfirmed { player } => {
+                if let Some(connection) = self.clients.get(&player).and_then(Client::connection) {
+                    connection.outbox.close();
+                }
+            }
             ToWorld::ChooseDeathItem { player, reply } => {
                 let _ = reply.send(self.choose_death_item(player));
             }
@@ -151,7 +156,7 @@ impl Simulation {
             && inventory.state.try_lock().is_ok_and(|state| {
                 state.pending.is_none()
                     && state.vault_pending.is_none()
-                    && state.ground_pending != Some(GroundRequestKind::PickUp)
+                    && matches!(state.ground_pending, None | Some(GroundRequestKind::DeathDrop))
             });
         if ready {
             facts.item = self.choose_death_item(player);

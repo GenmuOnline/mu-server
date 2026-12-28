@@ -17,11 +17,10 @@ use protocol::profiles::custom_1_02_09::game::{
 use protocol::{Packet, TextEncoding};
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{
-    Database, GuardedVaultPinCheck, GuardedVaultPinRequest, InventoryParticipant, Selection, StorageError,
-    StoredCharacter, StoredInventory, VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource,
-    VaultItemLocation, VaultOpen, VaultOperation, VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult,
-    VaultPinChange, VaultPinChangeResult, VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition,
-    VaultSelection,
+    Database, GuardedVaultPinCheck, GuardedVaultPinRequest, Selection, StorageError, StoredCharacter,
+    VaultBalanceChange, VaultChange, VaultContentsLoad, VaultFeeSource, VaultItemLocation, VaultOpen, VaultOperation,
+    VaultOperationOutcome, VaultOperationRecovery, VaultOperationResult, VaultPinChange, VaultPinChangeResult,
+    VaultPinCheck, VaultPinCheckResult, VaultPinRequest, VaultPosition, VaultSelection,
 };
 use tokio::sync::oneshot;
 use tokio::time::Instant;
@@ -200,8 +199,7 @@ impl PlayingService {
         };
         // Entering must not depend on a table the rest of the entry never reads.
         let vip = presence.read_vip().await;
-        let (stored, already_claimed) = self.inventory_for_entry(presence, &character).await?;
-        let (loaded, combat) = self.prepare_inventory(&character, vip, stored).await?;
+        let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
         let mut intro = self
             .intro
@@ -213,10 +211,7 @@ impl PlayingService {
             .await?
             .and_then(|settings| settings_packet(character.id, &settings));
         intro.extend(settings.iter().cloned());
-        let game_master = match already_claimed {
-            Some(game_master) => game_master,
-            None => self.claim_character(presence, &character).await?,
-        };
+        let game_master = self.claim_character(presence, &character).await?;
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
         let gear = Box::new(GearTracking {
@@ -288,41 +283,18 @@ impl PlayingService {
         Ok(presence.is_game_master().await)
     }
 
-    async fn inventory_for_entry(
-        &self,
-        presence: &PresenceSession,
-        character: &StoredCharacter,
-    ) -> Result<(StoredInventory, Option<bool>), Flow> {
-        let load = || async {
-            self.query(self.database.load_inventory(character.id))
-                .await?
-                .ok_or(Flow::Close(CloseReason::Refused))
-        };
-        let stored = load().await?;
-        if !stored.has_death_item_debt {
-            return Ok((stored, None));
-        }
-        let game_master = self.claim_character(presence, character).await?;
-        let owner = InventoryParticipant {
-            character: character.id,
-            token: presence.token(),
-            run: presence.run_id(),
-        };
-        if !self.query(self.database.recover_death_items(owner)).await? {
-            return Err(Flow::Close(CloseReason::Refused));
-        }
-        Ok((load().await?, Some(game_master)))
-    }
-
-    async fn prepare_inventory(
+    async fn load_inventory(
         &self,
         character: &StoredCharacter,
         vip: EntryVip,
-        stored: StoredInventory,
     ) -> Result<(LoadedInventory, PlayerCombat), Flow> {
         let class = self
             .intro
             .class_combat(&character.class)
+            .ok_or(Flow::Close(CloseReason::Refused))?;
+        let stored = self
+            .query(self.database.load_inventory(character.id))
+            .await?
             .ok_or(Flow::Close(CloseReason::Refused))?;
         let skills = self.load_skills(character).await?;
         let inventory = (|| {

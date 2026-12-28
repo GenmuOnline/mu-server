@@ -1,5 +1,5 @@
 use super::{InventoryChange, InventoryOperation, ItemPosition, vault_zen};
-use crate::{AccountId, CharacterId, ItemSlot, NewItem, SaveVersion, StorageError, StoredItemOption};
+use crate::{AccountId, CharacterId, ItemSlot, SaveVersion, StorageError, StoredItemOption};
 
 pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
     let mut owners = Vec::new();
@@ -16,7 +16,6 @@ pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
             InventoryChange::LearnSkill { at, .. } => owners.push(at.character.0),
             InventoryChange::SetZen(balance) => owners.push(balance.character.0),
             InventoryChange::SetVaultZen(change) => owners.push(change.character.0),
-            InventoryChange::OweDeathItem { character, .. } => owners.push(character.0),
         }
     }
     owners.sort_unstable();
@@ -57,7 +56,18 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             position(command, movement.from);
             position(command, movement.to);
         }
-        InventoryChange::Create { character, item } => encode_creation(command, *character, item)?,
+        InventoryChange::Create { character, item } => {
+            command.push(1);
+            position(
+                command,
+                ItemPosition {
+                    character: *character,
+                    slot: item.slot,
+                },
+            );
+            string(command, &item.definition)?;
+            attributes(command, item.level, item.durability, &item.options)?;
+        }
         InventoryChange::Destroy { id, at } => {
             command.push(2);
             command.extend(id.0.as_bytes());
@@ -78,12 +88,6 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             command.extend(balance.balance.to_be_bytes());
         }
         InventoryChange::SetVaultZen(change) => vault_zen::encode(command, change)?,
-        InventoryChange::OweDeathItem { character, item } => {
-            command.push(11);
-            command.extend(character.0.to_be_bytes());
-            command.extend(item.id.0.as_bytes());
-            command.extend(item.run.0.as_bytes());
-        }
         InventoryChange::LearnSkill { id, at, skill } => {
             command.push(9);
             command.extend(id.0.as_bytes());
@@ -93,19 +97,6 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
         }
     }
     Ok(())
-}
-
-fn encode_creation(command: &mut Vec<u8>, character: CharacterId, item: &NewItem) -> Result<(), StorageError> {
-    command.push(1);
-    position(
-        command,
-        ItemPosition {
-            character,
-            slot: item.slot,
-        },
-    );
-    string(command, &item.definition)?;
-    attributes(command, item.level, item.durability, &item.options)
 }
 
 fn version(command: &mut Vec<u8>, tag: u8, character: CharacterId, account: AccountId, expected: SaveVersion) {

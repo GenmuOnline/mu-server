@@ -132,7 +132,7 @@ impl super::Presence {
             };
             if played.character.name == name {
                 played.inventory.state.lock().unwrap().ground_pending =
-                    pending.then_some(crate::character_inventory::GroundRequestKind::Drop);
+                    pending.then_some(crate::character_inventory::GroundRequestKind::DeathDrop);
                 return true;
             }
         }
@@ -147,6 +147,26 @@ impl super::Presence {
         )
     }
 
+    pub(crate) async fn reserve_aimed_shot_from_death_test(&self) -> Option<bool> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            return None;
+        };
+        self.reserve_aimed_shot_for_test(played).await
+    }
+
+    pub(crate) async fn death_drop_reports_locked_items_for_test(
+        &self,
+        map: game::MapNumber,
+        cell: game::Cell,
+    ) -> bool {
+        matches!(
+            self.death_drop_for_test(map, cell).await,
+            super::ground::DeathDrop::Abandoned("storage rejected the death drop because items are locked")
+        )
+    }
+
     pub(crate) async fn death_drop_rejects_a_replaced_slot_for_test(
         &self,
         map: game::MapNumber,
@@ -157,9 +177,7 @@ impl super::Presence {
             Some(super::Playing::Active(played)) => played.clone(),
             _ => panic!("expected an active character"),
         };
-        let account = self.0.accounts.live().pop().expect("one account");
-        let token = account.owner.lock().await.as_ref().expect("an owner").token;
-        self.death_drop_with_replaced_slot_for_test(&played, token, (12, map, cell))
+        self.death_drop_with_replaced_slot_for_test(&played, (12, map, cell))
             .await
             == Some(true)
     }

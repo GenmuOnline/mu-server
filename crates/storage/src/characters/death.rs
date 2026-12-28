@@ -1,9 +1,9 @@
 use crate::error::classify;
-use crate::operations::{Replay, participants};
+use crate::operations::Replay;
 use crate::sessions::lock_session_account_for_run;
 use crate::{
-    CharacterId, Database, InventoryChange, InventoryOperation, InventoryParticipant, InventoryResult, ItemId,
-    OperationId, RunId, SessionToken, StorageError, VaultPosition, VaultZenChange, ZenChange,
+    CharacterId, Database, InventoryChange, InventoryOperation, InventoryParticipant, InventoryResult, OperationId,
+    RunId, SessionToken, StorageError, VaultPosition, VaultZenChange, ZenChange,
 };
 
 #[cfg(test)]
@@ -49,14 +49,7 @@ pub struct DeathVaults {
     pub balances: Vec<(VaultPosition, u64)>,
 }
 
-/// What a death owes the floor, tied to the run that must leave it there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DeathItem {
-    pub id: ItemId,
-    pub run: RunId,
-}
-
-/// What one death takes. Keep the value, ID included, until its outcome is known.
+/// The Zen one death takes. Keep the value, ID included, until its outcome is known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeathPenalty {
     /// Identifies this attempt: while its receipt is retained, sending it again never charges twice.
@@ -67,8 +60,6 @@ pub struct DeathPenalty {
     pub carried: ZenLoss,
     /// Absent when the death takes nothing from any vault and none was read.
     pub vaults: Option<DeathVaultLosses>,
-    /// An item that must be lost even if the world stops before its drop.
-    pub item: Option<DeathItem>,
 }
 
 impl DeathPenalty {
@@ -86,13 +77,9 @@ impl DeathPenalty {
                 vaults,
             })
         });
-        let item = self.item.map(|item| InventoryChange::OweDeathItem {
-            character: self.character,
-            item,
-        });
         InventoryOperation {
             id: self.id,
-            changes: std::iter::once(carried).chain(vaults).chain(item).collect(),
+            changes: std::iter::once(carried).chain(vaults).collect(),
         }
     }
 }
@@ -152,61 +139,9 @@ impl Database {
         penalty: &DeathPenalty,
         participant: InventoryParticipant,
     ) -> Result<InventoryResult, StorageError> {
-        if penalty.item.is_some_and(|item| item.run != participant.run) {
-            return Ok(InventoryResult::NotPlaying);
-        }
         let operation = penalty.operation();
         self.apply_inventory_command(&operation, &[participant], Replay::CurrentSession, |_| true)
             .await
-    }
-
-    /// Releases only a known item loss whose transfer was given up on in this run.
-    pub async fn release_death_item(&self, character: CharacterId, item: DeathItem) -> Result<(), StorageError> {
-        sqlx::query!(
-            "UPDATE items SET death_owed_run = NULL WHERE id = $1 AND character_id = $2 AND death_owed_run = $3",
-            item.id.0,
-            character.0,
-            item.run.0,
-        )
-        .execute(&self.pool)
-        .await
-        .map_err(|error| classify("release_death_item", &error))?;
-        Ok(())
-    }
-
-    /// Finishes a paid death on fresh entry, when there is no live inventory worker left to make the drop.
-    pub async fn recover_death_items(&self, owner: InventoryParticipant) -> Result<bool, StorageError> {
-        let Some(selection) = participants::Selections::for_owners(&[owner], &[owner.character.0]) else {
-            return Ok(false);
-        };
-        let mut transaction = self.lock_transaction("recover_death_items").await?;
-        if !participants::lock(&mut transaction, selection).await? {
-            return Ok(false);
-        }
-        sqlx::query!(
-            r#"WITH removed AS (
-                   DELETE FROM items WHERE character_id = $1 AND death_owed_run IS NOT NULL RETURNING *
-               ), operation AS (
-                   INSERT INTO applied_operations (kind, character_ids, command, outcome)
-                   SELECT 'ground_cleanup', '{}'::bigint[], $2, 'applied'
-                   WHERE EXISTS (SELECT 1 FROM removed) RETURNING id
-               )
-               INSERT INTO item_history_entries
-                   (operation_id, item_id, kind, definition, from_character_id, from_location, from_slot)
-               SELECT operation.id, removed.id, 'destroyed', removed.definition,
-                      removed.character_id, removed.location, removed.slot
-               FROM removed CROSS JOIN operation"#,
-            owner.character.0,
-            b"recover_death_items".as_slice(),
-        )
-        .execute(&mut *transaction)
-        .await
-        .map_err(|error| classify("recover_death_items", &error))?;
-        transaction
-            .commit()
-            .await
-            .map_err(|error| classify("recover_death_items", &error))?;
-        Ok(true)
     }
 }
 

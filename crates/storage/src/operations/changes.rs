@@ -50,7 +50,6 @@ impl InventoryChange {
             Self::Move(movement) => Some(movement.id),
             Self::Destroy { id, .. } | Self::LearnSkill { id, .. } => Some(*id),
             Self::Modify(modification) => Some(modification.id),
-            Self::OweDeathItem { item, .. } => Some(item.id),
             Self::Create { .. }
             | Self::SetZen(_)
             | Self::SetVaultZen(_)
@@ -100,9 +99,6 @@ fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) ->
         InventoryChange::SetVaultZen(change) => {
             inventory(inventories, change.character)?;
             vault_zen::validate(change)?;
-        }
-        InventoryChange::OweDeathItem { character, .. } => {
-            inventory(inventories, *character)?;
         }
     }
     Ok(())
@@ -220,10 +216,7 @@ pub(super) async fn write(
 ) -> Result<Vec<ItemId>, StorageError> {
     let mut created = Vec::new();
     for change in &operation.changes {
-        match change {
-            InventoryChange::OweDeathItem { character, item } => owe_death_item(connection, *character, *item).await?,
-            _ => created.extend(write_change(connection, operation.id, change).await?),
-        }
+        created.extend(write_change(connection, operation.id, change).await?);
     }
     Ok(created)
 }
@@ -234,8 +227,7 @@ async fn write_change(
     change: &InventoryChange,
 ) -> Result<Option<ItemId>, StorageError> {
     match change {
-        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) | InventoryChange::OweDeathItem { .. } => {
-        }
+        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
         InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await?,
         InventoryChange::Move(movement) => move_item(connection, operation, *movement).await?,
         InventoryChange::Create { character, item } => {
@@ -251,24 +243,6 @@ async fn write_change(
         }
     }
     Ok(None)
-}
-
-async fn owe_death_item(
-    connection: &mut PgConnection,
-    character: CharacterId,
-    item: crate::DeathItem,
-) -> Result<(), StorageError> {
-    sqlx::query!(
-        "UPDATE items SET death_owed_run = $3
-         WHERE id = $1 AND character_id = $2 AND location IN ('equipment', 'inventory')",
-        item.id.0,
-        character.0,
-        item.run.0,
-    )
-    .execute(connection)
-    .await
-    .map_err(|error| classify("owe_death_item", &error))?;
-    Ok(())
 }
 
 // The version was checked under the owner lock in this transaction.

@@ -134,6 +134,7 @@ pub(crate) struct CharacterInventory {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GroundRequestKind {
     Drop,
+    DeathDrop,
     PickUp,
 }
 

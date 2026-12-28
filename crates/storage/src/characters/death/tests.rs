@@ -78,7 +78,6 @@ impl Victim {
             character: self.player.character,
             carried: ZenLoss::new(expected, balance).unwrap(),
             vaults: None,
-            item: None,
         }
     }
 

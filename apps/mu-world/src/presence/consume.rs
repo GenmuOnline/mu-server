@@ -422,6 +422,9 @@ pub(super) fn spend_operation(
     item: &CharacterItem,
     unit: &Unit,
 ) -> Option<InventoryOperation> {
+    if played.owes_death_item(item.id) {
+        return None;
+    }
     let at = item_position(played, unit.slot)?;
     if unit.remaining == 0 {
         return Some(InventoryOperation::spend_last_unit(id, item.id, at));

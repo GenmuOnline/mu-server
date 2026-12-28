@@ -99,7 +99,6 @@ fn bow_in_hand(character: &StoredCharacter) -> StoredInventory {
         character: character.id,
         zen: 0,
         has_items_locked: false,
-        has_death_item_debt: false,
         items: vec![bow],
     }
 }
@@ -228,6 +227,21 @@ async fn a_death_waits_to_choose_while_a_trade_still_holds_the_inventory(pool: P
             reply,
         });
     assert_eq!(choice.try_recv().unwrap(), Some(remaining));
+}
+
+#[sqlx::test]
+async fn a_death_waits_to_choose_while_a_manual_drop_is_pending(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    inventory.state.lock().unwrap().ground_pending = Some(crate::character_inventory::GroundRequestKind::Drop);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+
+    let death = hero.handle.inbox.pop().unwrap();
+    assert_eq!(death.item, None);
+    assert!(hero.handle.inbox.item_choice_is_pending(death.serial));
 }
 
 #[sqlx::test]
