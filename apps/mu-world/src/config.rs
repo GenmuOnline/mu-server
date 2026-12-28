@@ -260,7 +260,7 @@ impl ClientConfig {
             ConfigProblem::InvalidClientNamePart { line, position, reason }
         };
         let NameParts::Array(values) = parts.get_mut() else {
-            return Err(problem(span.start, 0, "must be an array of text".to_owned()));
+            return Err(problem(span.start, None, "must be an array of text".to_owned()));
         };
         for (position, part) in values.iter_mut().enumerate() {
             let reason = match part {
@@ -274,7 +274,7 @@ impl ClientConfig {
                     .and_then(|input| Vec::<Spanned<toml::Value>>::deserialize(input).ok())
                     .and_then(|items| items.get(position).map(|item| item.span().start))
                     .unwrap_or_default();
-                return Err(problem(span.start + offset, position, reason));
+                return Err(problem(span.start + offset, Some(position), reason));
             }
             if let Some(part) = part {
                 part.make_ascii_lowercase();
@@ -463,10 +463,12 @@ pub enum ConfigProblem {
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
-    #[error("client.refused_name_parts[{position}]: {reason}")]
+    #[error("client.refused_name_parts{index}: {reason}",
+        index = .position.map(|position| format!("[{position}]")).unwrap_or_default()
+    )]
     InvalidClientNamePart {
         line: usize,
-        position: usize,
+        position: Option<usize>,
         reason: String,
     },
     #[error("{field} must contain exactly one {placeholder} placeholder")]

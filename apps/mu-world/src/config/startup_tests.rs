@@ -123,9 +123,10 @@ fn world_name_parts_override_the_validated_protocol_default() {
 
 #[test]
 fn built_in_name_parts_obey_the_world_setting_rules() {
-    for part in super::DEFAULT_REFUSED_NAME_PARTS {
-        assert_eq!(super::invalid_name_part(part), None);
-    }
+    assert_eq!(
+        super::checked_protocol_name_parts(super::NAME, super::DEFAULT_REFUSED_NAME_PARTS),
+        Ok(vec!["webzen".to_owned()])
+    );
     assert_eq!(
         super::checked_protocol_name_parts(super::NAME, &["valid", ""]).unwrap_err(),
         "protocol custom-1.02.09 refused_name_parts[1]: must not be empty"
@@ -176,18 +177,15 @@ fn rejects_wrong_name_part_types_with_their_positions() {
         .expect("client table")
         + 1;
     let file = content::diagnostic_path(&path);
-    for (value, offset, position, reason) in [
-        ("'ok'", 1, 0, "must be an array of text"),
-        ("[\n  'ok',\n  7,\n]", 3, 1, "must be text"),
+    for (value, offset, field, reason) in [
+        ("'ok'", 1, "client.refused_name_parts", "must be an array of text"),
+        ("[\n  'ok',\n  7,\n]", 3, "client.refused_name_parts[1]", "must be text"),
     ] {
         let text = example.replace("[client]", &format!("[client]\nrefused_name_parts = {value}"));
         scratch.write("world.toml", &text);
         assert_eq!(
             load(&path).expect_err("invalid name parts").to_string(),
-            format!(
-                "{file}:{}: client.refused_name_parts[{position}]: {reason}",
-                client_line + offset
-            )
+            format!("{file}:{}: {field}: {reason}", client_line + offset)
         );
     }
 }
