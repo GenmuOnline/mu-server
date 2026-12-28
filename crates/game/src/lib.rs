@@ -34,7 +34,7 @@ mod world;
 
 pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
-pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
+pub use attributes::{AmmunitionDamage, ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
 pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{

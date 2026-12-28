@@ -4,7 +4,9 @@ use std::time::Instant;
 
 use game::recovery::Vitals;
 use game::skills::SkillKey;
-use game::{AreaBlow, AreaCast, AreaHits, AreaList, AreaOutcome, Cell, Fact, PlayerId, Target, World};
+use game::{
+    AreaBlow, AreaCast, AreaHits, AreaList, AreaOutcome, Cell, CombatAttributes, Fact, PlayerId, Target, World,
+};
 
 use super::arming::{Arming, unless_held};
 use super::attack::{Struck, attacker, report, wearing_blow};
@@ -182,6 +184,7 @@ impl Simulation {
     }
 
     fn land_area_hits(&mut self, player: PlayerId, mut hits: AreaHits, moved: &mut Moved) {
+        let paid = self.combat_of(player).map(|combat| self.attacks.loaded(player, combat));
         loop {
             let mut facts = Vec::new();
             let fighters = Fighters::new(&self.clients, self.parties.as_ref());
@@ -195,19 +198,20 @@ impl Simulation {
             let before = self.combat_of(player).map(PlayerCombat::revision);
             self.wear_weapons(player, struck(&blow));
             if self.combat_of(player).map(PlayerCombat::revision) != before {
-                self.refit_paid_area(player, &mut hits);
+                self.refit_paid_area(player, &mut hits, paid.as_ref());
             }
         }
     }
 
-    fn refit_paid_area(&mut self, player: PlayerId, hits: &mut AreaHits) {
+    fn refit_paid_area(&mut self, player: PlayerId, hits: &mut AreaHits, paid: Option<&CombatAttributes>) {
         let Some(combat) = self.clients.get(&player).and_then(|client| client.combat.as_ref()) else {
             return;
         };
         let Some(rules) = self.attacks.rules.as_ref() else {
             return;
         };
-        let attributes = self.attacks.loaded(player, combat);
+        let gear = combat.gear();
+        let attributes = combat.under_aid(paid.map_or(gear, |paid| gear.with_paid_ammunition(paid)));
         let attacker = attacker(combat.life(), &attributes, rules.reach);
         let caster = caster((combat, combat.vitals()), &attacker, rules, Ok(None));
         self.world.refit_area(hits, &caster);

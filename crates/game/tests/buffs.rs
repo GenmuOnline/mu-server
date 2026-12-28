@@ -318,6 +318,7 @@ fn bare() -> CombatAttributes {
         damage_reflect: 0,
         zen_bonus_percent: 0,
         damage_bonus: 0,
+        ammunition_damage: None,
         resistances: [0; 4],
         substitutions: Substitutions::default(),
         max_health: 1000.0,

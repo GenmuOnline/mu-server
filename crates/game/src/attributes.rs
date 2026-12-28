@@ -78,6 +78,27 @@ pub enum CountedHands {
     Both,
 }
 
+/// The hand's range before applying the grade of its loaded projectiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AmmunitionDamage {
+    unloaded: [u32; 2],
+    grade: u8,
+}
+
+impl AmmunitionDamage {
+    fn loaded(self) -> [u32; 2] {
+        // The original f32 rates lie just below 3% and just above 5% before truncation.
+        self.unloaded.map(|end| {
+            let bonus = if self.grade == 1 {
+                (end * 3).saturating_sub(1) / 100
+            } else {
+                end * 5 / 100
+            };
+            end + bonus + 1
+        })
+    }
+}
+
 /// Values used by combat and shown to the client.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CombatAttributes {
@@ -89,6 +110,8 @@ pub struct CombatAttributes {
     pub right_hand: [u32; 2],
     /// Minimum and maximum physical damage of equipment slot 1.
     pub left_hand: [u32; 2],
+    /// The projectile bonus already included in the bow or crossbow hand.
+    pub ammunition_damage: Option<AmmunitionDamage>,
     /// Which of the two hands a physical hit uses, from the item types alone.
     pub counted_hands: CountedHands,
     /// The kind of weapon that fixes the reach of a basic attack, from the item types alone.
@@ -146,7 +169,7 @@ impl CombatAttributes {
         let mut magic = magic_damage(stats, &gear);
         let speed = Speed::of(&class.rules, stats, &gear);
         let excellent = weapon_excellence(stats.level, &gear, &mut hands, &mut magic);
-        add_ammunition_bonus(&gear, &mut hands);
+        let ammunition_damage = add_ammunition_bonus(&gear, &mut hands);
         split_between_weapons(&class.rules, &gear, &mut hands);
         let armor = ArmorExcellence::of(class, stats, &gear);
         let (defense, dodge) = defense_and_dodge(&class.rules, stats, &gear, armor.blocking_bonuses);
@@ -159,6 +182,7 @@ impl CombatAttributes {
             energy: stats.energy,
             right_hand,
             left_hand,
+            ammunition_damage,
             reach: weapon_reach(&gear),
             counted_hands: counted_hands(&class.rules, &gear),
             magic_damage: magic,
@@ -196,6 +220,23 @@ impl CombatAttributes {
 }
 
 impl CombatAttributes {
+    /// Reapplies the projectile of a paid skill to newly calculated, unaided gear.
+    pub fn with_paid_ammunition(mut self, paid: &Self) -> Self {
+        let Some(bonus) = paid.ammunition_damage.filter(|_| paid.reach == self.reach) else {
+            return self;
+        };
+        let damage = match self.reach {
+            WeaponReach::Bow => &mut self.left_hand,
+            WeaponReach::Crossbow => &mut self.right_hand,
+            _ => return self,
+        };
+        let unloaded = self.ammunition_damage.map_or(*damage, |current| current.unloaded);
+        let ammunition = AmmunitionDamage { unloaded, ..bonus };
+        *damage = ammunition.loaded();
+        self.ammunition_damage = Some(ammunition);
+        self
+    }
+
     /// What a magic skill builds its damage on.
     pub fn wizardry(&self) -> Wizardry {
         let [min, max] = self.magic_damage;
@@ -565,27 +606,25 @@ fn weapon_excellence(level: u16, gear: &Gear, hands: &mut [[u32; 2]; 2], magic: 
 }
 
 /// Level 1 and 2 ammunition add 3% or 5%, plus one, to the hand holding the bow.
-fn add_ammunition_bonus(gear: &Gear, hands: &mut [[u32; 2]; 2]) {
+fn add_ammunition_bonus(gear: &Gear, hands: &mut [[u32; 2]; 2]) -> Option<AmmunitionDamage> {
     let [right, left] = hands;
     let (damage, ammunition, number) = if gear.holds_left_bow() {
         (left, RIGHT, 15)
     } else if gear.is(RIGHT, 4, |number| matches!(number, 8..=14 | 16..)) {
         (right, LEFT, 7)
     } else {
-        return;
+        return None;
     };
-    let Some(ammunition) = gear
+    let ammunition = gear
         .at(ammunition)
         .filter(|piece| (piece.group, piece.number) == (4, number))
-    else {
-        return;
+        .filter(|piece| matches!(piece.level, 1 | 2))?;
+    let bonus = AmmunitionDamage {
+        unloaded: *damage,
+        grade: ammunition.level,
     };
-    // The original f32 rates lie just below 3% and just above 5% before truncation.
-    match ammunition.level {
-        1 => *damage = damage.map(|end| end + (end * 3).saturating_sub(1) / 100 + 1),
-        2 => *damage = damage.map(|end| end + end * 5 / 100 + 1),
-        _ => {}
-    }
+    *damage = bonus.loaded();
+    Some(bonus)
 }
 
 fn split_between_weapons(rules: &CombatRules, gear: &Gear, hands: &mut [[u32; 2]; 2]) {
