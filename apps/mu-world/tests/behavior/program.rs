@@ -533,6 +533,13 @@ fn profile_without_death(name: &str) -> Generation {
     generation
 }
 
+fn monster_free_profile_without_death(name: &str) -> Generation {
+    let generation = profile_without_death(name);
+    let manifest = fs::read_to_string(generation.path("generation.toml")).expect("read the manifest");
+    generation.write("generation.toml", &manifest.replace("season-1", "no-monsters"));
+    generation
+}
+
 #[sqlx::test]
 async fn a_profile_with_monsters_requires_death_rules(pool: PgPool) {
     let generation = profile_without_death("missing-death-with-monsters");
@@ -554,9 +561,7 @@ async fn a_profile_with_monsters_requires_death_rules(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_world_without_monsters_can_omit_death_rules(pool: PgPool) {
-    let generation = profile_without_death("missing-death-no-monsters");
-    let manifest = fs::read_to_string(generation.path("generation.toml")).expect("read the manifest");
-    generation.write("generation.toml", &manifest.replace("season-1", "no-monsters"));
+    let generation = monster_free_profile_without_death("missing-death-no-monsters");
     let mut running = crate::login::start(&pool, "missing-death-no-monsters", "", |config| {
         generation.apply(config)
     })
@@ -564,6 +569,21 @@ async fn a_world_without_monsters_can_omit_death_rules(pool: PgPool) {
 
     type_into(&mut running, "quit\n");
     assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn a_pvp_world_without_monsters_requires_death_rules(pool: PgPool) {
+    let generation = monster_free_profile_without_death("missing-death-pvp");
+    let mut running = spawn("missing-death-pvp", Some(&url_of(&pool)), |address| {
+        generation.apply(config_text(address).replace("pvp = false", "pvp = true"))
+    });
+    type_into(&mut running, "quit\n");
+
+    let status = wait_for_exit(&mut running);
+    let error = read_stderr(&mut running);
+
+    assert!(!status.success(), "the PvP world started without death rules");
+    assert!(error.contains("[death]") && error.contains("PvP"), "{error}");
 }
 
 #[sqlx::test]
