@@ -10,7 +10,8 @@ use super::viewport::Subject;
 use super::wandering::{Routine, Turn};
 use super::{Map, MonsterId, MonsterSighting, MonsterTarget, PlayerId, Strike, World};
 use crate::engagement::{
-    Action, Blow, Candidate, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision, distance, heel,
+    Action, Blow, Candidate, EngagementRules, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision,
+    distance, heel,
 };
 use crate::monster::behavior::{Draw, Idle, wander};
 use crate::path::SafeGround;
@@ -18,9 +19,6 @@ use crate::{
     Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, PlayerCombatTarget, path,
     resolve_monster_hit,
 };
-
-/// Messages a monster can hold while their delay runs, as many as the original's object queue.
-const PENDING_MESSAGES: usize = 10;
 
 /// What a player opposes to a monster's blow, read at the instant it lands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,7 +49,7 @@ pub(super) struct Hunt {
 /// What a hit leaves for the monster to handle later.
 #[derive(Clone, Copy)]
 pub(super) enum Message {
-    Reaction(Quarry),
+    Reaction { attacker: Quarry, summoned: bool },
     Interruption,
 }
 
@@ -111,10 +109,10 @@ impl Hunt {
         &self.kind
     }
 
-    pub(super) fn new(kind: Arc<MonsterKind>) -> Self {
+    pub(super) fn new(kind: Arc<MonsterKind>, rules: EngagementRules) -> Self {
         Self {
             kind,
-            mind: Mind::default(),
+            mind: Mind::with_rules(rules),
             unanswered: Vec::new(),
             reflections: 0,
             refuge: Refuge::default(),
@@ -123,18 +121,18 @@ impl Hunt {
 
     /// A reborn monster forgets its quarry. Old reflections keep their queue slots until drained.
     pub(super) fn forget(&mut self) {
-        self.mind = Mind::default();
+        self.mind = Mind::with_rules(self.mind.rules);
         self.unanswered.clear();
         self.refuge = Refuge::default();
     }
 
-    fn has_message_room(&self) -> bool {
-        self.unanswered.len() + self.reflections < PENDING_MESSAGES
+    fn has_message_room(&self, capacity: NonZeroU8) -> bool {
+        self.unanswered.len() + self.reflections < usize::from(capacity.get())
     }
 
     /// Holds a message until its delay has passed; a full queue loses the new one.
-    pub(super) fn queue(&mut self, message: Message, due: Duration) {
-        if self.has_message_room() {
+    pub(super) fn queue(&mut self, message: Message, due: Duration, capacity: NonZeroU8) {
+        if self.has_message_room(capacity) {
             self.unanswered.push(Unanswered { message, due });
         }
     }
@@ -156,20 +154,24 @@ impl World {
         }
     }
 
-    /// Sets whether a player is a game master, whom no monster notices; hunters let a new one go.
+    /// Sets the staff mark and releases hunters when the rules protect the new game master.
     pub fn set_game_master(&mut self, player: PlayerId, game_master: bool) {
         let Some(record) = self.player_mut(player) else {
             return;
         };
         let promoted = game_master && !record.game_master;
         record.game_master = game_master;
-        if promoted {
+        if promoted
+            && !self
+                .wandering
+                .as_ref()
+                .is_some_and(super::wandering::Wandering::hunts_game_masters)
+        {
             self.release_hunters(player);
         }
     }
 
-    /// Only drops the current quarry: a hit from the game master is still answered, as in 1.02i.
-    fn release_hunters(&mut self, player: PlayerId) {
+    pub(super) fn release_hunters(&mut self, player: PlayerId) {
         let hunters = self.monsters.values_mut().map(|monster| &mut monster.hunt.mind);
         for mind in hunters.filter(|mind| mind.target() == Some(Quarry::Player(player))) {
             mind.lose_target();
@@ -197,8 +199,10 @@ impl World {
         self.summoner(monster).is_none().then_some(())?;
         let monster = self.monsters.get(monster).filter(|monster| !monster.life.is_dead())?;
         let map = self.maps.get(&monster.map)?;
-        map.players.get(player).filter(|player| !player.fallen)?;
-        let hit = resolve_monster_hit(&monster.hunt.kind, victim, dice)?;
+        map.players
+            .get(player)
+            .filter(|player| !player.fallen && !player.is_hidden())?;
+        let hit = resolve_monster_hit(&monster.hunt.kind, victim, self.hits, dice)?;
         facts.push(Fact::PlayerDamaged { to: player, hit });
         Some(hit)
     }
@@ -208,7 +212,10 @@ impl World {
         let Some((record, rules)) = self.monsters.get_mut(monster).zip(self.wandering.as_ref()) else {
             return;
         };
-        if !record.hunt.has_message_room() {
+        let Some(limits) = self.monster_limits else {
+            return;
+        };
+        if !record.hunt.has_message_room(limits.pending_messages) {
             return;
         }
         record.hunt.reflections += 1;
@@ -300,6 +307,14 @@ impl Map {
             seen.extend(target.and_then(|quarry| self.candidate(quarry)));
         }
         seen.retain(|candidate| !monster.hunt.refuge.shelters(candidate.quarry));
+        if rules.hunt_game_masters {
+            for candidate in seen
+                .iter_mut()
+                .filter(|candidate| candidate.standing == Standing::GameMaster)
+            {
+                candidate.standing = Standing::Alive;
+            }
+        }
         let around = Surroundings {
             terrain: &self.rules.terrain,
             in_view: &seen,
@@ -503,13 +518,21 @@ impl Map {
             .collect();
         for pending in due {
             match pending.message {
-                Message::Reaction(attacker) => self.react_to(key, monster, attacker, turn.dice),
+                Message::Reaction { attacker, summoned } => {
+                    self.react_to(key, monster, (attacker, summoned), turn.dice)
+                }
                 Message::Interruption => monster.hunt.mind.interrupt(),
             }
         }
     }
 
-    fn react_to(&self, key: u16, monster: &mut Monster, attacker: Quarry, dice: &mut dyn crate::Dice) {
+    fn react_to(
+        &self,
+        key: u16,
+        monster: &mut Monster,
+        (attacker, summoned): (Quarry, bool),
+        dice: &mut dyn crate::Dice,
+    ) {
         let mut seen = self.seen_by(key);
         // The original only asks that the attacker be alive, listed among the viewers or not.
         if seen.iter().all(|candidate| candidate.quarry != attacker) {
@@ -522,6 +545,7 @@ impl Map {
         let hunter = hunter(&monster.hunt.kind, &self.monsters[&key], &monster.routine);
         let blow = Blow {
             attacker,
+            summoned,
             life: monster.life.left(),
             max_life: monster.life.max(),
         };
@@ -532,7 +556,7 @@ impl Map {
     pub(super) fn held_views(&self) -> impl Iterator<Item = u16> + '_ {
         self.players
             .values()
-            .filter(|player| !player.connected)
+            .filter(|player| !player.connected && !player.is_hidden())
             .flat_map(|player| player.view.entries())
             .filter_map(|subject| match subject {
                 Subject::Monster(key) => Some(key),
@@ -600,6 +624,8 @@ impl Map {
         let player = self.players.get(id)?;
         let standing = if player.fallen {
             Standing::Dead
+        } else if player.is_hidden() {
+            Standing::Hidden
         } else if player.game_master {
             Standing::GameMaster
         } else {

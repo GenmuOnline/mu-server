@@ -9,10 +9,10 @@ use std::time::Duration;
 use protocol::Packet;
 use sqlx::PgPool;
 
-use crate::characters::Generation;
+use crate::characters::{Generation, create_character, creation_result, signed_in};
 use crate::login::{log_text, start};
-use crate::program::{Running, type_into, wait_for_exit};
-use crate::support::{Client, PASSWORD, WAIT, account};
+use crate::program::{Running, read_stderr, spawn, type_into, wait_for_exit};
+use crate::support::{Client, PASSWORD, WAIT, account, config_text, url_of};
 use crate::world::{OPEN_CELL, Player, seed};
 
 const WELCOME: &str = include_str!("../../../../generations/season-1/scripts/welcome.luau");
@@ -168,6 +168,38 @@ async fn new_rates_apply_without_cutting_or_telling_the_players(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn enabling_pvp_without_death_rules_refuses_the_new_experience_rate(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-pvp-without-death", "").await;
+    let profile = "profiles/repack-1.02i.toml";
+    let original = fs::read_to_string(world.generation.path(profile)).expect("read the profile");
+    let (before, after) = original.split_once("[death]").expect("the bundled death rules");
+    let (_, progression) = after.split_once("[progression.").expect("the progression rules");
+    world
+        .generation
+        .write(profile, &format!("{before}[progression.{progression}"));
+    world.edit_config("pvp = false", "pvp = true");
+    world.set_experience("5.0");
+
+    let refused = world.reload();
+    let config = world.running.scratch.join("mu-world.toml");
+    assert!(refused.starts_with("reload refused: "), "{refused}");
+    assert!(
+        refused.contains(&format!("{}:11: world.game_profile", config.display())),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(world.generation.path(profile).to_str().unwrap()),
+        "{refused}"
+    );
+    assert!(refused.contains("[death]") && refused.contains("PvP"), "{refused}");
+
+    world.generation.write(profile, &original);
+    world.edit_config("pvp = true", "pvp = false");
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates applied", &values);
+}
+
+#[sqlx::test]
 async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
     let mut world = World::start(&pool, "reload-equal", "").await;
     assert_eq!(world.reload(), UNCHANGED);
@@ -177,6 +209,22 @@ async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
     let (unread, log) = world.quit_and_read_log();
     assert_eq!(log.matches(UNCHANGED).count(), 2, "{log}");
     assert_eq!(unread, Vec::<String>::new());
+}
+
+#[sqlx::test]
+async fn reloading_name_parts_reports_that_the_client_settings_need_a_restart(pool: PgPool) {
+    account(&pool, "Player").await;
+    let mut world = World::start(&pool, "reload-client-name-parts", "").await;
+    world.edit_config("[client]", "[client]\nrefused_name_parts = []");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: client");
+    let mut client = signed_in(&world.running).await;
+    create_character(&mut client, b"webzen1", 0).await;
+    creation_result(&mut client, 0).await;
+    drop(client);
+    let (_, log) = world.quit_and_read_log();
+    assert_eq!(log.matches(r#""restart_to_apply":"client""#).count(), 1, "{log}");
 }
 
 #[sqlx::test]
@@ -405,6 +453,108 @@ async fn slow_world(pool: &PgPool, label: &str) -> World {
     world
 }
 
+#[sqlx::test]
+async fn the_module_limit_for_the_next_start_governs_a_restart_only_reload(pool: PgPool) {
+    let startup = MUNA.replace("modules = 8", "modules = 1");
+    let mut world = World::start(&pool, "reload-module-limit-restart", &startup).await;
+    let profiles = world.generation.path("profiles");
+    fs::copy(profiles.join("repack-1.02i.toml"), profiles.join("other.toml")).expect("a second profile");
+    world.generation.add_module("festival", WELCOME);
+    world.edit_config("game_profile = \"repack-1.02i\"", "game_profile = \"other\"");
+    world.edit(
+        "world.toml",
+        "modules = []",
+        "modules = [\n  'welcome',\n  'festival',\n]",
+    );
+    world.edit("world.toml", "modules = 1", "modules = 2");
+    world.set_experience("5.0");
+
+    assert_eq!(world.reload(), UNCHANGED);
+    assert_eq!(world.answer(), "restart to apply: world.game_profile, generation");
+
+    world.edit("world.toml", "modules = 2", "modules = 1");
+    let expected = rejected_module_limit(&world.settings);
+    assert_eq!(world.reload(), format!("reload refused: {expected}"));
+
+    fs::write(&world.settings, startup).expect("restore the module settings");
+    world.edit_config("game_profile = \"other\"", "game_profile = \"repack-1.02i\"");
+    world.set_experience("5.0");
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates applied", &values);
+}
+
+#[sqlx::test]
+async fn a_lower_module_limit_on_disk_is_enforced_in_live_reload_and_at_startup(pool: PgPool) {
+    let name = "reload-module-limit-on-disk";
+    let startup = MUNA.replace("modules = 8", "modules = 2");
+    let mut world = World::start(&pool, name, &startup).await;
+    world.generation.add_module("festival", WELCOME);
+    world.edit(
+        "world.toml",
+        "modules = []",
+        "modules = [\n  'welcome',\n  'festival',\n]",
+    );
+    world.edit("world.toml", "modules = 2", "modules = 1");
+
+    let expected = rejected_module_limit(&world.settings);
+    assert_eq!(world.reload(), format!("reload refused: {expected}"));
+
+    let mut invalid = spawn(name, Some(&url_of(&pool)), |address| {
+        world.generation.apply(config_text(address)).replace(
+            "[world]\n",
+            &format!("[world]\ncontent_settings = '{}'\n", world.settings.display()),
+        )
+    });
+    type_into(&mut invalid, "quit\n");
+    assert!(!wait_for_exit(&mut invalid).success());
+    assert_eq!(read_stderr(&mut invalid).trim_end(), expected);
+}
+
+fn rejected_module_limit(path: &std::path::Path) -> String {
+    let settings = fs::read_to_string(path).expect("the settings");
+    let line = settings.lines().position(|line| line.contains("'festival'")).unwrap() + 1;
+    format!(
+        "{}:{line}: muna.modules has more than muna.limits.modules (1)",
+        path.display()
+    )
+}
+
+#[sqlx::test]
+async fn exceeding_the_running_module_limit_points_at_the_first_excess_declaration(pool: PgPool) {
+    let startup = MUNA.replace("modules = 8", "modules = 1");
+    let mut world = World::start(&pool, "reload-module-count", &startup).await;
+    world.generation.add_module("festival", WELCOME);
+    world.generation.add_module("market", WELCOME);
+    let candidate = startup
+        .replace("modules = []", "modules = [\n  'welcome',\n  'festival',\n]")
+        .replace("modules = 1", "modules = 2");
+    let line = candidate
+        .lines()
+        .position(|line| line.contains("'festival'"))
+        .expect("excess module")
+        + 1;
+    fs::write(&world.settings, candidate).expect("add a second module and raise the limit on disk");
+    world.set_experience("5.0");
+
+    let expected = format!(
+        "reload refused: {}:{line}: muna.modules has more than muna.limits.modules (1)",
+        world.settings.display(),
+    );
+    assert_eq!(world.reload(), expected);
+
+    world.edit("world.toml", "  'festival',\n]", "  'festival',\n  'market',\n]");
+    assert_eq!(world.reload(), expected);
+
+    world.edit(
+        "world.toml",
+        "modules = [\n  'welcome',\n  'festival',\n  'market',\n]",
+        "modules = []",
+    );
+    world.edit("world.toml", "modules = 2", "modules = 1");
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates applied", &values);
+}
+
 async fn create_dark_lord(running: &Running, account: &str) {
     let mut client = Client::connect(running.address, false).await;
     client.receive().await;
@@ -487,6 +637,51 @@ async fn a_new_alias_list_only_asks_for_a_restart(pool: PgPool) {
 
     assert_eq!(world.reload(), UNCHANGED);
     assert_eq!(world.answer(), "restart to apply: commands");
+}
+
+fn disabled_movement() -> String {
+    TRAVEL.replace("enabled=true", "enabled=false") + "[commands.move.staff]\nenabled=false\n"
+}
+
+#[sqlx::test]
+async fn adding_disabled_movement_keeps_the_whole_reload_for_restart(pool: PgPool) {
+    let world = World::start(&pool, "reload-add-disabled-movement", "").await;
+    let path = world.running.scratch.join("mu-world.toml");
+    let before = fs::read_to_string(&path).expect("startup configuration");
+    let after = before.clone() + &world.generation.apply(disabled_movement());
+
+    expect_movement_restart(world, &path, &before, &after);
+}
+
+#[sqlx::test]
+async fn removing_disabled_movement_keeps_the_whole_reload_for_restart(pool: PgPool) {
+    let world = World::amended(&pool, "reload-remove-disabled-movement", "", |config| {
+        config + &disabled_movement()
+    })
+    .await;
+    let path = world.running.scratch.join("mu-world.toml");
+    let before = fs::read_to_string(&path).expect("startup configuration");
+    let after = before.replacen(&world.generation.apply(disabled_movement()), "", 1);
+    assert_ne!(before, after, "remove the actual movement section");
+
+    expect_movement_restart(world, &path, &before, &after);
+}
+
+fn expect_movement_restart(mut world: World, path: &std::path::Path, before: &str, after: &str) {
+    world.set_experience("5.0");
+    fs::write(path, after).expect("change whether movement was declared");
+    for _ in 0..2 {
+        assert_eq!(world.reload(), UNCHANGED);
+        assert_eq!(world.answer(), "restart to apply: commands");
+    }
+
+    fs::write(path, before).expect("restore the startup movement declaration");
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates applied", &values);
+
+    let (remaining, log) = world.quit_and_read_log();
+    assert!(remaining.is_empty(), "{remaining:?}");
+    assert_eq!(log.matches(r#""restart_to_apply":"commands""#).count(), 2, "{log}");
 }
 
 const CLOSED: &str = "MUna.on_command('move', function(_, command) return command:deny('Closed.') end)";

@@ -11,6 +11,8 @@ const NEVER_ACTS: Attribute = Attribute(0);
 /// The pulses and limits a world's monsters wander with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonsterRules {
+    /// Whether a visible game master is eligible as ordinary prey.
+    pub hunt_game_masters: bool,
     /// Time between two chances to decide.
     pub decision: Duration,
     /// Time between two checks of the walks in progress.
@@ -93,11 +95,17 @@ pub(crate) enum Idle {
     Head(Cell),
 }
 
-pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, attempts: NonZeroU8, dice: &mut dyn Dice) -> Idle {
+pub(crate) fn idle(
+    roaming: &Roaming,
+    at: Cell,
+    terrain: &Terrain,
+    (attempts, rest_one_in): (NonZeroU8, NonZeroU32),
+    dice: &mut dyn Dice,
+) -> Idle {
     if roaming.attribute == NEVER_ACTS {
         return Idle::Immobile;
     }
-    let rest = dice.roll(NonZeroU32::MIN.saturating_add(1)) == 0;
+    let rest = dice.roll(rest_one_in) == 0;
     // The original sends a summon only after its owner, and a monster of the map has none.
     if roaming.attribute == SUMMON {
         return Idle::Immobile;

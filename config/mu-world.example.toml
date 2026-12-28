@@ -9,6 +9,7 @@ ground_item_lifetime_seconds = 120 # ordinary dropped player items
 pvp = false
 
 generation = "../generations/season-1" # relative to this file
+staff_role_check_seconds = 10    # refresh active character staff roles every 1 to 60 seconds
 game_profile = "repack-1.02i"    # selects the game rules in the generation's profiles/<name>.toml
 # content_settings = "season-1-settings.toml" # optional overrides, also relative to this file
 
@@ -23,8 +24,10 @@ obfuscation = true              # requires a build with the obfuscation feature
 version = "10209"
 serial = "MULORDSVERSAO102"
 text_encoding = "windows-1252"   # "ascii", "windows-1252" or "utf-8"
+# refused_name_parts = ["webzen"] # custom-1.02.09 default, set [] to disable
 
 [limits]
+saved_skill_diagnostic_rows = 20 # maximum rows shown when an incompatible saved skill prevents startup
 listen_backlog = 1024            # pending TCP connections before accept; the OS may cap this
 connections = 10000              # simultaneous network connections
 connections_per_address = 30
@@ -59,6 +62,8 @@ concurrent_password_checks = 4
 database_notice = "The database cannot check your account right now"
 
 [presence]
+receipt_retention_floor_seconds = 86400 # conservative retention floor used for retries, at most one day
+# receipt_resend_seconds = 43195 # omit with the default floor to use 43200 minus the database timeout (5 seconds here)
 ping_wait_seconds = 3         # two probes before replacing an unresponsive connection
 world_stale_seconds = 120     # observe missing heartbeats with the local database connection healthy
 reconnect_seconds = 60        # keep a disconnected character visible and stationary

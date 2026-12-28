@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use storage::{CharacterPosition, PaidTravel, SessionToken, StorageError, TravelRecovery};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
+use tracing::warn;
 
 use super::{Checkpoint, Sample};
 use crate::presence::death::{Settlement, Untrusted};
@@ -109,7 +110,8 @@ impl Presence {
         if !self.settle_trip(played, token, checkpoint).await? {
             return Ok(None);
         }
-        if !played.progress.stale.is_completed() {
+        self.wait_for_trade_exit(played).await;
+        if !played.progress.stale.is_completed() && !played.progress.inventory_expired.is_completed() {
             self.flush_wear_locked(played, token, checkpoint).await?;
         }
         let writes = match self.settle_deaths(played, token).await {
@@ -122,6 +124,20 @@ impl Presence {
             return Ok(None);
         }
         Ok(checkpoint.exit.frozen)
+    }
+
+    async fn wait_for_trade_exit(&self, played: &Played) {
+        let trade = &played.inventory.trade;
+        let wait = self.0.limits.database_timeout;
+        while trade.is_reserved() && !played.progress.stale.is_completed() {
+            let release = timeout(wait, trade.wait_for_release());
+            let Some(Err(_)) = self.0.jobs.shutdown.run_until_cancelled(release).await else {
+                return;
+            };
+            if trade.is_reserved() && !played.progress.stale.is_completed() {
+                warn!(character = %played.character.name, "still waiting for trade settlement before saving the exit");
+            }
+        }
     }
 
     /// `false` leaves the trip, and the deaths behind it, to the token that replaced this one.
@@ -170,7 +186,7 @@ impl Presence {
             // The write will be refused; the debt stays for whichever token now plays this stay.
             return Ok(true);
         }
-        if !checkpoint.exit.overdue(crate::presence::death::RESEND_WINDOW) {
+        if !checkpoint.exit.overdue(self.0.limits.receipt_resend) {
             return Err(StorageError::Unavailable("a death charge is not confirmed".into()));
         }
         // Writing now would keep the lost experience while the Zen is still owed.
@@ -195,6 +211,30 @@ impl Presence {
         };
         self.hand_to_exit(played, &mut checkpoint, Unshown::Unknown(travel))
             .await;
+    }
+}
+
+#[cfg(all(test, feature = "obfuscation"))]
+impl Presence {
+    pub(crate) async fn wait_for_trade_exit_for_test(&self, name: &str) {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(crate::presence::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            let Some(crate::presence::Playing::Active(played)) = playing.as_ref() else {
+                continue;
+            };
+            if played.character.name == name {
+                let played = played.clone();
+                drop(playing);
+                drop(owner);
+                self.wait_for_trade_exit(&played).await;
+                return;
+            }
+        }
+        panic!("expected an active character to wait for its trade");
     }
 }
 

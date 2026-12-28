@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use game::{CharacterSlot, MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
+use game::{MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
 use storage::{
     DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery, InventoryRejection,
     InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
@@ -17,21 +17,12 @@ use tracing::warn;
 use super::ground::DeathDrop;
 use super::saves::current_player;
 use super::{Account, Played, Presence, ToWorld, database_deadline};
-use crate::character_inventory::{CharacterInventory, awaits, claim};
+use crate::character_inventory::{CharacterInventory, GroundRequestKind, awaits, claim};
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::death_zen::{DeathAccount, DeathCharge, DeathZen, ReadVaults};
-use crate::dice::SystemDice;
 
 #[cfg(test)]
 mod tests;
-
-const FIRST_BACKPACK_SLOT: u8 = 12;
-
-// The shortest time the login server can be configured to keep a receipt: one day.
-const MINIMUM_RECEIPT_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
-
-// Half of it, so that neither a slow write nor a clock step lets a resend outlive the receipt.
-pub(super) const RESEND_WINDOW: Duration = Duration::from_secs(12 * 60 * 60);
 
 /// The charging state of one character, shared by its background task and its exit.
 pub(crate) struct DeathSession {
@@ -78,35 +69,28 @@ struct Charge<Command = DeathPenalty> {
 
 /// The dropped item of one death is rolled once and handed to the floor once.
 enum ItemStage {
-    Unrolled,
+    Choosing,
     Chosen(OwedItem),
     /// A transfer was sent and its receipt is still being read.
     InDoubt(OwedItem, oneshot::Receiver<DeathDrop>),
     Done,
 }
 
+impl ItemStage {
+    fn chosen(item: Option<ItemId>) -> Self {
+        item.map_or(Self::Done, |id| Self::Chosen(OwedItem { id, started: None }))
+    }
+}
+
 /// Named by its identity, so that a retry can never leave a different item.
 #[derive(Clone, Copy)]
 struct OwedItem {
     id: ItemId,
-    failing_since: Option<Instant>,
-}
-
-impl OwedItem {
-    /// The stage after a failed drop. There is always one retry, however short the window.
-    fn failed(self, window: Duration) -> ItemStage {
-        match self.failing_since {
-            Some(since) if since.elapsed() >= window => ItemStage::Done,
-            since => ItemStage::Chosen(Self {
-                failing_since: since.or_else(|| Some(Instant::now())),
-                ..self
-            }),
-        }
-    }
+    started: Option<Instant>,
 }
 
 impl<Command: Clone + PartialEq> Charge<Command> {
-    fn new(facts: DeathFacts) -> Self {
+    fn new(facts: DeathFacts, needs_item_choice: bool) -> Self {
         Self {
             facts,
             price: None,
@@ -116,7 +100,11 @@ impl<Command: Clone + PartialEq> Charge<Command> {
             first_sent: None,
             closed: false,
             reload: None,
-            item: ItemStage::Unrolled,
+            item: if needs_item_choice {
+                ItemStage::Choosing
+            } else {
+                ItemStage::chosen(facts.item)
+            },
         }
     }
 
@@ -229,10 +217,10 @@ trait Wallet {
     async fn recover(&self, command: &Self::Command) -> Option<bool>;
     /// Releases the hold of `id` and brings the local balance up to date; `false` to be asked again.
     async fn reload(&self, id: OperationId) -> bool;
-    /// Rolls the item this death leaves; `None` while the inventory is busy.
-    fn roll_item(&self) -> Option<Option<ItemId>>;
+    /// The roll from the live inventory once the writers of the lethal turn have finished.
+    async fn choose_item(&self, serial: u64) -> Option<Option<ItemId>>;
     /// Leaves the item on the floor where the character died.
-    async fn drop_item(&self, item: ItemId, facts: DeathFacts) -> DeathDrop;
+    async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop;
 }
 
 /// What a death still owes after one attempt.
@@ -249,7 +237,15 @@ async fn attempt<W: Wallet>(
     wallet: &W,
     item_turn: bool,
 ) -> Owed {
-    // Held from before anything is read until every outcome of this attempt is recorded.
+    if wallet.withdrawn() {
+        return Owed::Zen;
+    }
+    if matches!(charge.item, ItemStage::Choosing)
+        && let Some(item) = wallet.choose_item(charge.facts.serial).await
+    {
+        charge.facts.item = item;
+        charge.item = ItemStage::chosen(item);
+    }
     let _hold = wallet.hold().await;
     if wallet.withdrawn() {
         return Owed::Zen;
@@ -262,6 +258,7 @@ async fn attempt<W: Wallet>(
     // Released before the item: waiting for the floor never keeps the character down.
     session.handle.inbox.zen_settled(charge.facts.serial);
     if item_turn && leave_item(charge, wallet).await {
+        session.handle.inbox.item_settled(charge.facts.serial);
         return Owed::Nothing;
     }
     Owed::Item
@@ -269,54 +266,52 @@ async fn attempt<W: Wallet>(
 
 /// `true` once nothing more will be tried for the item. It stays in the inventory unless it was left.
 async fn leave_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> bool {
-    if let ItemStage::Unrolled = charge.item {
-        let Some(rolled) = wallet.roll_item() else {
-            return false;
-        };
-        charge.item = rolled.map_or(ItemStage::Done, |id| {
-            ItemStage::Chosen(OwedItem {
-                id,
-                failing_since: None,
-            })
-        });
-    }
     let (owed, outcome) = match &mut charge.item {
         ItemStage::Chosen(owed) => {
-            let owed = *owed;
-            (owed, wallet.drop_item(owed.id, charge.facts).await)
+            let started = *owed.started.get_or_insert_with(Instant::now);
+            let remaining = wallet.retry_window().saturating_sub(started.elapsed());
+            let outcome = if remaining.is_zero() {
+                DeathDrop::Abandoned("the retry deadline expired before another attempt")
+            } else {
+                wallet.drop_item(owed.id, charge.facts, remaining).await
+            };
+            (*owed, outcome)
         }
         ItemStage::InDoubt(owed, answer) => match answer.try_recv() {
             Ok(outcome) => (*owed, outcome),
             Err(TryRecvError::Empty) => return false,
-            Err(TryRecvError::Closed) => (*owed, DeathDrop::Abandoned("its transfer was never confirmed")),
+            Err(TryRecvError::Closed) => (*owed, DeathDrop::Unconfirmed("its transfer was never confirmed")),
         },
-        ItemStage::Unrolled | ItemStage::Done => return true,
+        ItemStage::Choosing => return false,
+        ItemStage::Done => return true,
     };
-    charge.item = next_stage(owed, outcome, (charge.facts.serial, wallet.retry_window()));
+    charge.item = next_stage(owed, outcome, charge.facts.serial);
     matches!(charge.item, ItemStage::Done)
 }
 
-fn next_stage(owed: OwedItem, outcome: DeathDrop, (serial, window): (u64, Duration)) -> ItemStage {
+fn next_stage(owed: OwedItem, outcome: DeathDrop, serial: u64) -> ItemStage {
     match outcome {
         DeathDrop::Left => ItemStage::Done,
         DeathDrop::Busy => ItemStage::Chosen(owed),
         DeathDrop::InDoubt(answer) => ItemStage::InDoubt(owed, answer),
         DeathDrop::Retry(reason) => {
-            let next = owed.failed(window);
-            report_drop(serial, reason, matches!(next, ItemStage::Chosen(_)));
-            next
+            report_drop(serial, owed.id, reason, true);
+            ItemStage::Chosen(owed)
         }
-        DeathDrop::Abandoned(reason) => {
-            report_drop(serial, reason, false);
+        DeathDrop::Abandoned(reason) | DeathDrop::Unconfirmed(reason) => {
+            report_drop(serial, owed.id, reason, false);
             ItemStage::Done
         }
     }
 }
 
-fn report_drop(serial: u64, reason: &str, retrying: bool) {
+fn report_drop(serial: u64, item: ItemId, reason: &str, retrying: bool) {
     warn!(
         serial,
-        reason, retrying, "the item of a death was not left on the floor"
+        ?item,
+        reason,
+        retrying,
+        "the item of a death was not left on the floor"
     );
 }
 
@@ -490,7 +485,8 @@ fn take_deaths<Command: Clone + PartialEq>(session: &DeathSession, ledger: &mut 
     while let Some(facts) = session.handle.inbox.pop() {
         // Only monsters take Zen.
         if facts.cause == DeathCause::Monster {
-            ledger.push_back(Charge::new(facts));
+            let deferred = session.handle.inbox.item_choice_is_pending(facts.serial);
+            ledger.push_back(Charge::new(facts, deferred));
         }
     }
 }
@@ -520,6 +516,7 @@ async fn forfeit<W: Wallet>(
             session.handle.inbox.abandon_zen();
         }
         owed.push(death);
+        session.handle.inbox.item_settled(charge.facts.serial);
         ledger.pop_front();
     }
     owed
@@ -553,7 +550,7 @@ async fn round<W: Wallet>(session: &DeathSession, ledger: &mut VecDeque<Charge<W
     ledger.is_empty()
 }
 
-/// Tries until nothing is owed or `patience` has passed, pausing in between. `true` when none is left.
+/// Tries until the Zen is settled or `patience` has passed. Pending items do not hold an exit.
 async fn settle_within<W: Wallet>(
     session: &DeathSession,
     ledger: &mut VecDeque<Charge<W::Command>>,
@@ -562,7 +559,7 @@ async fn settle_within<W: Wallet>(
 ) -> bool {
     let started = Instant::now();
     loop {
-        if round(session, ledger, wallet).await {
+        if round(session, ledger, wallet).await || !session.handle.inbox.owes_zen() {
             return true;
         }
         let remaining = patience.saturating_sub(started.elapsed());
@@ -574,8 +571,8 @@ async fn settle_within<W: Wallet>(
 }
 
 /// A retained character can return during the grace period, never past the shortest receipt.
-fn retry_window_of(reconnect_grace: Duration, database_timeout: Duration) -> Duration {
-    reconnect_grace.min(MINIMUM_RECEIPT_RETENTION.saturating_sub(database_timeout))
+fn retry_window_of(reconnect_grace: Duration, receipt_floor: Duration, database_timeout: Duration) -> Duration {
+    reconnect_grace.min(receipt_floor.saturating_sub(database_timeout))
 }
 
 /// What the receipt says to a session that may no longer write.
@@ -586,26 +583,6 @@ fn recorded_reply(found: InventoryRecovery) -> PenaltyReply {
         InventoryRecovery::Resolved(outcome) => reply_of(Ok(InventoryResult::Resolved(outcome))),
         InventoryRecovery::IdConflict => PenaltyReply::Refused,
     }
-}
-
-/// Equipment indices and backpack indices of the items a death may leave.
-fn droppable(state: &CharacterInventory) -> (Vec<u8>, Vec<u8>) {
-    let (mut equipped, mut backpack) = (Vec::new(), Vec::new());
-    for (&slot, item) in &state.slots {
-        let Ok(definition) = state.catalog.validate_instance(&item.instance) else {
-            continue;
-        };
-        // The same item the client may not drop by hand.
-        if definition.client.group == 14 && definition.client.number == 11 {
-            continue;
-        }
-        match CharacterSlot::from_index(slot) {
-            Some(CharacterSlot::Equipment(index)) => equipped.push(index),
-            Some(CharacterSlot::Backpack(index)) => backpack.push(index),
-            None => {}
-        }
-    }
-    (equipped, backpack)
 }
 
 struct SessionWallet<'a> {
@@ -620,7 +597,7 @@ impl SessionWallet<'_> {
     /// Whether nothing but the command `own` holds the inventory.
     fn free(&self, state: &CharacterInventory, own: Option<OperationId>) -> bool {
         state.pending.as_ref().is_none_or(|pending| Some(pending.id) == own)
-            && state.ground_pending.is_none()
+            && state.ground_pending != Some(GroundRequestKind::PickUp)
             && state.vault_pending.is_none()
             && !self.played.inventory.trade.is_reserved()
             && !self.played.progress.stale.is_completed()
@@ -679,12 +656,11 @@ impl Wallet for SessionWallet<'_> {
     }
 
     fn retry_window(&self) -> Duration {
-        let limits = &self.presence.0.limits;
-        retry_window_of(limits.reconnect_grace, limits.database_timeout)
+        self.presence.death_drop_window()
     }
 
     fn resend_window(&self) -> Duration {
-        RESEND_WINDOW
+        self.presence.0.limits.receipt_resend
     }
 
     async fn settle_earlier_write(&self, own: Option<OperationId>) {
@@ -814,7 +790,8 @@ impl Wallet for SessionWallet<'_> {
     async fn reload(&self, id: OperationId) -> bool {
         // Only our own hold is resolved; whoever holds it otherwise reloads for itself.
         if self.held_by(id) != Some(false)
-            && (self.presence.reconcile_inventory(self.played).await.is_none() || self.held_by(id) != Some(false))
+            && (self.presence.reconcile_death_charge(self.played, id).await.is_none()
+                || self.held_by(id) != Some(false))
         {
             warn!(character = ?self.played.character.id, "cannot reload the balance after a death charge");
             return false;
@@ -823,33 +800,23 @@ impl Wallet for SessionWallet<'_> {
         true
     }
 
-    fn roll_item(&self) -> Option<Option<ItemId>> {
-        let state = self.played.inventory.state.lock().ok()?;
-        if state.pending.is_some() || state.ground_pending.is_some() || self.played.inventory.trade.is_reserved() {
-            return None;
-        }
-        let (equipped, backpack) = droppable(&state);
-        let rules = &self.session.handle.rules;
-        let reputation = rules.rank_on_load(reputation_of(&self.played.character.reputation));
-        let mut dice = match SystemDice::from_system() {
-            Ok(dice) => dice,
-            Err(error) => {
-                warn!(%error, "cannot roll the item of a death");
-                return Some(None);
-            }
-        };
-        let penalty = rules.penalty(reputation);
-        let slot = penalty.roll_dropped_item(&equipped, &backpack, &mut dice);
-        let slot = slot.map(|slot| match slot {
-            CharacterSlot::Equipment(index) => index,
-            CharacterSlot::Backpack(index) => index + FIRST_BACKPACK_SLOT,
-        });
-        Some(slot.and_then(|slot| state.slots.get(&slot)).map(|item| item.id))
+    async fn choose_item(&self, serial: u64) -> Option<Option<ItemId>> {
+        let (reply, received) = oneshot::channel();
+        self.presence
+            .0
+            .world
+            .send(ToWorld::ChooseDeathItem {
+                player: self.played.player,
+                serial,
+                reply,
+            })
+            .ok()?;
+        received.await.ok().flatten()
     }
 
-    async fn drop_item(&self, item: ItemId, facts: DeathFacts) -> DeathDrop {
+    async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop {
         self.presence
-            .drop_on_death(self.played, self.token, (item, facts.map, facts.cell))
+            .drop_on_death(self.played, self.token, (item, facts.map, facts.cell), remaining)
             .await
     }
 }
@@ -881,6 +848,12 @@ fn reputation_of(stored: &str) -> Reputation {
 }
 
 impl Played {
+    pub(super) fn owes_death_item(&self, item: ItemId) -> bool {
+        self.death
+            .as_ref()
+            .is_some_and(|death| death.handle.inbox.owes_item(item))
+    }
+
     /// Whether this is still the stay in the world that `session` charges.
     fn charges_into(&self, session: &Arc<DeathSession>) -> bool {
         self.death.as_ref().is_some_and(|current| Arc::ptr_eq(current, session))
@@ -909,6 +882,15 @@ impl Played {
 }
 
 impl Presence {
+    pub(super) fn death_drop_window(&self) -> Duration {
+        let limits = &self.0.limits;
+        retry_window_of(
+            limits.reconnect_grace,
+            limits.receipt_retention_floor,
+            limits.database_timeout,
+        )
+    }
+
     /// Charges the deaths of `player` as they arrive, for as long as it stays in the world.
     pub(super) async fn death_charges(
         &self,

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::config::{Config, WorldConfig};
+use crate::config::Config;
 use crate::preparation::Snapshot;
 
 pub(super) struct Restart {
@@ -110,7 +110,7 @@ fn commands_changed(start: &Snapshot, read: &Snapshot) -> bool {
 fn changes_modality(start: &Snapshot, read: &Snapshot) -> bool {
     let moves = |config: &Config| {
         let movement = config.commands.movement.as_ref();
-        movement.map_or((false, false), |moves| (moves.travel.enabled, moves.staff.enabled))
+        movement.map(|moves| (moves.travel.enabled, moves.staff.enabled))
     };
     let fee = |config: &Config| {
         (
@@ -136,17 +136,11 @@ fn files_changed(start: &Snapshot, read: &Snapshot) -> bool {
 fn replaced_files(start: &Config, read: &Config) -> Vec<PathBuf> {
     let (start, read) = (&start.world, &read.world);
     let mut replaced = Vec::new();
-    let profile = |world: &WorldConfig| {
-        world
-            .generation
-            .join("profiles")
-            .join(format!("{}.toml", world.game_profile))
-    };
     if start.generation != read.generation {
         replaced.extend([start.generation.clone(), read.generation.clone()]);
     }
     if start.game_profile != read.game_profile {
-        replaced.extend([profile(start), profile(read)]);
+        replaced.extend([start.game_profile_path(), read.game_profile_path()]);
     }
     if start.content_settings != read.content_settings {
         replaced.extend(
@@ -157,4 +151,25 @@ fn replaced_files(start: &Config, read: &Config) -> Vec<PathBuf> {
         );
     }
     replaced
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::example::EXAMPLE;
+
+    #[test]
+    fn adding_or_removing_disabled_movement_changes_modality() {
+        let mut declared: Config = toml::from_str(EXAMPLE).expect("the example configuration");
+        let movement = declared.commands.movement.as_mut().expect("a movement section");
+        movement.travel.enabled = false;
+        movement.staff.enabled = false;
+        let mut absent = declared.clone();
+        absent.commands.movement = None;
+
+        let declared = Snapshot::of(declared, Default::default(), false, None).expect("disabled movement");
+        let absent = Snapshot::of(absent, Default::default(), false, None).expect("no movement section");
+        assert!(changes_modality(&absent, &declared));
+        assert!(changes_modality(&declared, &absent));
+    }
 }

@@ -48,6 +48,13 @@ struct BoundConnection {
     attachment: Arc<Mutex<()>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RelocationOutcome {
+    Moved,
+    Unavailable,
+    TargetUnavailable,
+}
+
 pub enum RelocationRequest {
     Lookup {
         actor: ConnectionIdentity,
@@ -59,7 +66,7 @@ pub enum RelocationRequest {
         map: MapNumber,
         cell: Cell,
         zen: Option<u32>,
-        reply: oneshot::Sender<bool>,
+        reply: oneshot::Sender<RelocationOutcome>,
     },
 }
 
@@ -71,6 +78,7 @@ pub(super) struct RelocationGate {
 
 impl WorldHandle {
     #[cfg(test)]
+    #[cfg(feature = "obfuscation")]
     pub(crate) fn pause_next_relocation(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         let (reached, waiting) = oneshot::channel();
         let (resume, released) = oneshot::channel();
@@ -105,6 +113,18 @@ impl WorldHandle {
         cell: Cell,
         zen: Option<u32>,
     ) -> Result<bool, WorldGone> {
+        self.relocate_with_status(target, map, cell, zen)
+            .await
+            .map(|result| result == RelocationOutcome::Moved)
+    }
+
+    pub(crate) async fn relocate_with_status(
+        &self,
+        target: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+    ) -> Result<RelocationOutcome, WorldGone> {
         #[cfg(test)]
         {
             let gate = self.test_hooks.relocation_gate.lock().unwrap().take();
@@ -126,7 +146,7 @@ impl WorldHandle {
 }
 
 impl Client {
-    fn online_connection(&self) -> Option<&Connection> {
+    pub(super) fn online_connection(&self) -> Option<&Connection> {
         match &self.attachment {
             Attachment::Online(connection) if !connection.outbox.is_closed() => Some(connection),
             _ => None,
@@ -150,13 +170,13 @@ impl Simulation {
                 reply,
             } => {
                 if !reply.is_closed() {
-                    let _ = reply.send(self.relocate(target, map, cell, zen).is_some());
+                    let _ = reply.send(self.commit_relocation(target, map, cell, zen));
                 }
             }
         }
     }
 
-    fn active_connection(&self, identity: ConnectionIdentity) -> Option<&Connection> {
+    pub(super) fn active_connection(&self, identity: ConnectionIdentity) -> Option<&Connection> {
         let connection = self.clients.get(&identity.player)?.online_connection()?;
         (connection.index == identity.index).then_some(connection)
     }
@@ -173,7 +193,7 @@ impl Simulation {
                 })?
             }
         };
-        if self.trades.participants(player).is_some() {
+        if self.hidden_from(actor.player, player) || self.trades.participants(player).is_some() {
             return None;
         }
         let target = client.online_connection()?;
@@ -188,14 +208,44 @@ impl Simulation {
         })
     }
 
+    fn commit_relocation(
+        &mut self,
+        target: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+    ) -> RelocationOutcome {
+        let actor = target.actor.identity.player;
+        let subject = target.target.identity.player;
+        if self.hidden_from(actor, subject) {
+            return RelocationOutcome::TargetUnavailable;
+        }
+        self.relocate(target, map, cell, zen)
+            .unwrap_or(RelocationOutcome::Unavailable)
+    }
+
+    fn hidden_from(&self, actor: PlayerId, target: PlayerId) -> bool {
+        actor != target && self.world.is_hidden(target)
+    }
+
     fn bound_connection(&self, bound: &BoundConnection) -> Option<&Connection> {
         let connection = self.active_connection(bound.identity)?;
         Arc::ptr_eq(&bound.attachment, &connection.relocation).then_some(connection)
     }
 
-    fn relocate(&mut self, snapshot: OnlineTarget, map: MapNumber, cell: Cell, zen: Option<u32>) -> Option<()> {
+    fn relocate(
+        &mut self,
+        snapshot: OnlineTarget,
+        map: MapNumber,
+        cell: Cell,
+        zen: Option<u32>,
+    ) -> Option<RelocationOutcome> {
         self.bound_connection(&snapshot.actor)?;
-        let connection = self.bound_connection(&snapshot.target)?;
+        let another = snapshot.actor.identity.player != snapshot.target.identity.player;
+        let unavailable = another.then_some(RelocationOutcome::TargetUnavailable);
+        let Some(connection) = self.bound_connection(&snapshot.target) else {
+            return unavailable;
+        };
         self.world.validate_arrival(map, cell).ok()?;
         let player = snapshot.target.identity.player;
         if self.ground_holds.contains_key(&player) || self.trades.participants(player).is_some() || self.is_dead(player)
@@ -217,7 +267,11 @@ impl Simulation {
         }
         // A refused transition leaves the traveler at their original position.
         let outbox = connection.outbox.clone();
-        outbox.push_all(packets).ok()?;
+        #[cfg(test)]
+        Self::pause_at(&self.test_hooks.relocation_send_gate);
+        if outbox.push_all(packets).is_err() {
+            return unavailable;
+        }
         let mut facts = Vec::new();
         self.world
             .relocate(player, destination, &mut facts)
@@ -235,7 +289,7 @@ impl Simulation {
         }
         self.clear_npc_interaction(player);
         self.send_facts(facts, None);
-        Some(())
+        Some(RelocationOutcome::Moved)
     }
 
     fn date_map_change(&mut self, player: PlayerId) {

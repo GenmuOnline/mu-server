@@ -112,6 +112,25 @@ pub enum GroundDropCompletion {
     Published(Instant),
 }
 
+struct DeathDropReply<'a> {
+    world: &'a WorldHandle,
+    received: oneshot::Receiver<GroundDropReservation>,
+}
+
+impl Drop for DeathDropReply<'_> {
+    fn drop(&mut self) {
+        self.received.close();
+        if let Ok(reservation) = self.received.try_recv() {
+            let (reply, _) = oneshot::channel();
+            let _ = self.world.send(ToWorld::Ground(GroundCommand::FinishDrop {
+                reservation,
+                item: None,
+                reply,
+            }));
+        }
+    }
+}
+
 pub enum GroundCommand {
     ReserveExpiration {
         dropped: GroundDropReservation,
@@ -200,7 +219,8 @@ impl WorldHandle {
         let (reply, received) = oneshot::channel();
         self.send(ToWorld::Ground(GroundCommand::DeathDrop { map, item, cell, reply }))
             .ok()?;
-        received.await.ok()
+        let mut response = DeathDropReply { world: self, received };
+        (&mut response.received).await.ok()
     }
 
     /// Places a drop from outside a turn, `None` once stopped; only tests do.

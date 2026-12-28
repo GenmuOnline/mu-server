@@ -426,7 +426,7 @@ impl World {
         }
         let percent = percent(summon.life.left(), summon.life.max());
         facts.push(Fact::SummonLife { to: owner, percent });
-        let provoked = provokes(hit, dice);
+        let provoked = provokes(hit, self.engagement, dice);
         self.queue_reaction((victim, Quarry::Monster(striker)), provoked, now);
     }
 
@@ -442,7 +442,7 @@ impl World {
             defense: victim.defender.defense,
             reduction: 0,
         };
-        let hit = resolve_monster_hit(striker.hunt.kind(), defense, dice)?;
+        let hit = resolve_monster_hit(striker.hunt.kind(), defense, self.hits, dice)?;
         match hit {
             Hit::Damaged { amount, .. } => Some((hit, amount)),
             Hit::Missed => None,
@@ -482,7 +482,7 @@ impl World {
             defense: defense.defender.defense,
             reduction: defense.reduction,
         };
-        let mut hit = resolve_monster_hit(kind, victim, dice)?;
+        let mut hit = resolve_monster_hit(kind, victim, self.hits, dice)?;
         if let (Hit::Damaged { amount, .. }, Some(buffs)) = (&mut hit, self.buffs(target.player)) {
             *amount = buffs.guard(*amount);
         }
@@ -532,7 +532,7 @@ impl World {
                 .ok()?;
         }
         if self.living(blow.target).is_some() {
-            let provoked = provokes(hit, dice);
+            let provoked = provokes(hit, self.engagement, dice);
             self.queue_reaction((victim, Quarry::Monster(blow.summon)), provoked, blow.now);
         }
         Some(hit)

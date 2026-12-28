@@ -138,7 +138,7 @@ impl Fixture {
             "[rewards.experience]\nmonster_multiplier = 1.0\n\
              [rewards.loot.monsters]\ncommon_chance_multiplier = 1.0\nzen_amount_multiplier = 1.0\n\
              [loot]\naccess = 'group'\npriority_seconds = 0\nlifetime_seconds = 60\n[loot.zen]\npriority_seconds = 0\nlifetime_seconds = 30\n\
-             [monsters]\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14\npath_retreats = 9\nrest_milliseconds = 500\nstuck_milliseconds = 1000\ndestination_attempts = 10\ndiagonal_percent = 130\nstate_pulse_milliseconds = 1000\nrespawn_grace_milliseconds = 1000\ncontribution_lapse_milliseconds = 20000\ncontribution_slots = 40\ncontribution_reach_cells = 20\nchase_milliseconds = 400\nblocked_milliseconds = 400\nflee_milliseconds = 800\nreaction_milliseconds = 100\nsummon_leash_cells = 14\nsummon_roam_cells = 15\nsummon_step_milliseconds = 200\nsummon_follow_milliseconds = 1000",
+             [monsters]\nhunt_game_masters = false\nbirth_attempts = 100\npending_messages = 10\ndecision_milliseconds = 500\npath_step_milliseconds = 300\npath_nodes = 14\npath_retreats = 9\nrest_milliseconds = 500\nstuck_milliseconds = 1000\ndestination_attempts = 10\ndiagonal_percent = 130\nstate_pulse_milliseconds = 1000\nrespawn_grace_milliseconds = 1000\ncontribution_lapse_milliseconds = 20000\ncontribution_slots = 40\ncontribution_reach_cells = 20\nchase_milliseconds = 400\nblocked_milliseconds = 400\nflee_milliseconds = 800\nreaction_milliseconds = 100\nsummon_leash_cells = 14\nsummon_roam_cells = 15\nsummon_step_milliseconds = 200\nsummon_follow_milliseconds = 1000\n[monsters.engagement]\nnoticed_turns = 30\nhit_turns = 10\nblocked_turns = 10\nflee_turns = 2\ninterrupted_turns = 1\nrest_one_in = 2\nsummon_neighbor_one_in = 3\ninterrupt_min_damage = 5\ninterrupt_one_in = 26\n[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20",
         )?;
         fixture.write("generation.toml", "name = 'fixture'\nprotocol = 'example'\n")?;
         fixture.write(
@@ -1098,5 +1098,91 @@ fn mistyped_keys_in_array_tables_name_the_field() -> io::Result<()> {
             "{error}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_missing_game_master_hunt_rule_names_the_profile_and_key() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let profile = "profiles/fixture.toml";
+    let path = fixture.path().join(profile);
+    let settings = fs::read_to_string(&path)?.replace("hunt_game_masters = false\n", "");
+    fixture.write(profile, &settings)?;
+
+    let error = load_fixture(fixture.path()).expect_err("missing monster hunt rule");
+
+    assert_eq!(
+        error.to_string(),
+        format!(
+            "{}: no value configured for monsters.hunt_game_masters",
+            content::diagnostic_path(&path)
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn a_generation_manifest_rejects_a_protocol_name_filter() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write(
+        "generation.toml",
+        "name = 'fixture'\nprotocol = 'example'\nrefused_name_parts = ['webzen']\n",
+    )?;
+    let error = load_fixture(fixture.path())
+        .expect_err("a name filter belongs to the client")
+        .to_string();
+    assert!(
+        error.contains("generation.toml:3") && error.contains("unknown field `refused_name_parts`"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_character_file_rejects_a_protocol_name_filter() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write(
+        "content/characters.toml",
+        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nrefused_name_parts = ['webzen']\n",
+    )?;
+
+    let Err(error) = load_fixture(fixture.path()) else {
+        panic!("the shared character rules must reject a client name filter");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("characters.toml:3") && error.contains("unknown field `refused_name_parts`"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_character_file_rejects_an_unknown_name_filter_key() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.write(
+        "content/characters.toml",
+        "per_account = 5\nname_pattern = '^[A-Za-z0-9]{3,10}$'\nrefused_name_part = ['webzen']\n",
+    )?;
+
+    let error = load_fixture(fixture.path())
+        .expect_err("typo in the name filter")
+        .to_string();
+    assert!(error.contains("unknown field `refused_name_part`"), "{error}");
+    Ok(())
+}
+
+#[test]
+fn another_protocol_loads_the_shared_character_name_pattern() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let pattern = "^[A-Za-z0-9]{3,10}$";
+    fixture.write(
+        "content/characters.toml",
+        &format!("per_account = 5\nname_pattern = '{pattern}'\n"),
+    )?;
+
+    let generation = load_fixture(fixture.path()).expect("shared character names load for another protocol");
+    assert_eq!(generation.protocol, "example");
+    assert_eq!(generation.characters.name_pattern, pattern);
     Ok(())
 }

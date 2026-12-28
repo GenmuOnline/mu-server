@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,7 +15,6 @@ use crate::{Ailments, Cell, Defender, Dice, MonsterKind, Resistances, Spawn, Ter
 
 /// Object numbers from 4800 on belong to players.
 pub(super) const LAST_OBJECT: u16 = 4799;
-const AREA_ATTEMPTS: usize = 100;
 
 new_key_type! {
     /// Identifies an installed monster.
@@ -124,8 +123,10 @@ impl World {
         kinds: &[MonsterKind],
         spawns: &[Spawn],
         dice: &mut dyn Dice,
+        limits: crate::MonsterLimits,
     ) -> Result<Vec<OmittedBirth>, SpawnError> {
         let rows = self.checked_rows(kinds, spawns)?;
+        self.monster_limits = Some(limits);
         self.monsters.clear();
         self.respawns.clear();
         self.reflections.clear();
@@ -153,7 +154,7 @@ impl World {
                     index,
                     facing,
                 };
-                let born = self.give_birth(birth, dice);
+                let born = self.give_birth(birth, dice, limits.birth_attempts);
                 omitted.extend((!born).then_some(OmittedBirth { row, ordinal }));
             }
         }
@@ -218,11 +219,11 @@ impl World {
         Ok((spawn, kind))
     }
 
-    fn give_birth(&mut self, birth: Birth<'_>, dice: &mut dyn Dice) -> bool {
+    fn give_birth(&mut self, birth: Birth<'_>, dice: &mut dyn Dice, attempts: NonZeroU16) -> bool {
         let Some(map) = self.maps.get(&birth.spawn.map) else {
             return false;
         };
-        let Some(cell) = birth_cell(birth.spawn, &map.rules.terrain, dice) else {
+        let Some(cell) = birth_cell(birth.spawn, &map.rules.terrain, attempts, dice) else {
             return false;
         };
         self.install(birth, cell);
@@ -245,7 +246,7 @@ impl World {
             routine: Routine::new(birth.spawn, birth.kind, cell),
             facing: birth.facing,
             contributions: Contributions::default(),
-            hunt: Hunt::new(Arc::clone(birth.kind)),
+            hunt: Hunt::new(Arc::clone(birth.kind), self.engagement),
         });
         if let Some(map) = self.maps.get_mut(&birth.spawn.map) {
             map.place_monster(MonsterSighting {
@@ -281,7 +282,7 @@ fn defender(kind: &MonsterKind) -> Defender {
 }
 
 /// A point is tried once without rolling. An area rolls both axes for every attempt.
-pub(super) fn birth_cell(spawn: &Spawn, terrain: &Terrain, dice: &mut dyn Dice) -> Option<Cell> {
+pub(super) fn birth_cell(spawn: &Spawn, terrain: &Terrain, attempts: NonZeroU16, dice: &mut dyn Dice) -> Option<Cell> {
     if spawn.start == spawn.end {
         return Some(spawn.start).filter(|&cell| terrain.can_spawn(cell));
     }
@@ -289,7 +290,7 @@ pub(super) fn birth_cell(spawn: &Spawn, terrain: &Terrain, dice: &mut dyn Dice) 
         x: roll_axis(spawn.start.x, spawn.end.x, dice),
         y: roll_axis(spawn.start.y, spawn.end.y, dice),
     })
-    .take(AREA_ATTEMPTS)
+    .take(usize::from(attempts.get()))
     .find(|&cell| terrain.can_spawn(cell))
 }
 

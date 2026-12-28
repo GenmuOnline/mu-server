@@ -191,6 +191,9 @@ pub struct World {
     respawns: BTreeSet<(Duration, MonsterId)>,
     states: wandering::Pulse,
     lifecycle: crate::LifecycleRules,
+    monster_limits: Option<crate::monster::MonsterLimits>,
+    hits: crate::HitRules,
+    engagement: crate::engagement::EngagementRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
     /// Numbers the loot, so its identity never repeats until restart.
@@ -202,12 +205,21 @@ pub struct World {
 
 impl World {
     /// Creates a world that updates visibility simultaneously for steps with equal deadlines.
-    pub fn new(maps: BTreeMap<MapNumber, MapRules>) -> Self {
-        Self::with_visibility(maps, VisibilityUpdate::Simultaneous)
+    pub fn new(
+        maps: BTreeMap<MapNumber, MapRules>,
+        hits: crate::HitRules,
+        engagement: crate::engagement::EngagementRules,
+    ) -> Self {
+        Self::with_visibility(maps, VisibilityUpdate::Simultaneous, hits, engagement)
     }
 
     /// Creates a world with empty maps and the selected visibility update mode.
-    pub fn with_visibility(maps: BTreeMap<MapNumber, MapRules>, visibility_update: VisibilityUpdate) -> Self {
+    pub fn with_visibility(
+        maps: BTreeMap<MapNumber, MapRules>,
+        visibility_update: VisibilityUpdate,
+        hits: crate::HitRules,
+        engagement: crate::engagement::EngagementRules,
+    ) -> Self {
         let lifecycle = crate::LifecycleRules::default();
         Self {
             maps: maps
@@ -223,6 +235,9 @@ impl World {
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
             lifecycle,
+            monster_limits: None,
+            hits,
+            engagement,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,
@@ -265,6 +280,11 @@ impl World {
     pub fn set_lifecycle_rules(&mut self, rules: crate::LifecycleRules) {
         self.states = wandering::Pulse::new(rules.state_pulse);
         self.lifecycle = rules;
+    }
+
+    /// Installs the percentages used when resolving or validating hits.
+    pub fn set_hit_rules(&mut self, rules: crate::HitRules) {
+        self.hits = rules;
     }
 
     /// Looks up a stationary NPC by its wire index.
@@ -329,6 +349,7 @@ impl World {
                 life: 0,
                 departures: 0,
                 game_master: false,
+                visibility: Visibility::Visible,
                 last_swing: None,
                 area: None,
                 held: None,
@@ -663,6 +684,7 @@ struct Player {
     /// Times the player stopped being there to aim at: a death, a lost connection or another map.
     departures: u32,
     game_master: bool,
+    visibility: Visibility,
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,
     /// A skill accepted and waiting for its ammunition.
@@ -671,6 +693,22 @@ struct Player {
     buffs: Buffs,
     progress: Option<crate::experience::Progress>,
     stats: Option<Stats>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Visible,
+    Hidden,
+}
+
+impl Player {
+    fn watches_monsters(&self) -> bool {
+        self.connected && !self.is_hidden()
+    }
+
+    fn is_hidden(&self) -> bool {
+        self.visibility == Visibility::Hidden
+    }
 }
 
 struct Map {
@@ -723,10 +761,13 @@ impl Map {
 
     fn enter(&mut self, id: PlayerId, player: Player, facts: &mut Vec<Fact>) {
         let cell = player.cell;
+        let visible = !player.is_hidden();
         self.players.insert(id, player);
         self.grid.insert(cell, id);
-        for observer in self.nearby_players(id, cell) {
-            self.admit_player(observer, id, facts);
+        if visible {
+            for observer in self.nearby_players(id, cell) {
+                self.admit_player(observer, id, facts);
+            }
         }
         self.refresh_view(id, None, facts);
     }
@@ -737,7 +778,8 @@ impl Map {
             self.due.remove(&(due, id));
         }
         self.grid.remove(player.cell, id);
-        self.release_view(id, std::mem::take(&mut player.view), player.connected);
+        let watched_monsters = player.watches_monsters();
+        self.release_view(id, std::mem::take(&mut player.view), watched_monsters);
         for observer in self.nearby_players(id, player.cell) {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;

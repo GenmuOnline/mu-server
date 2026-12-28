@@ -166,6 +166,7 @@ impl KitPlacement {
                 | EquipmentError::CompanionWithoutLife(slot)
                 | EquipmentError::WrongClass(slot) => *slot,
                 EquipmentError::IncompatibleHands => 1,
+                EquipmentError::IncompatibleCrossbowHands => 0,
                 EquipmentError::InvalidItem(cause) => self
                     .items
                     .iter()
@@ -174,8 +175,10 @@ impl KitPlacement {
             };
             let (file, line) = self.origins.get(&slot).unwrap_or(first);
             let mut message = format!("{} starter equipment: {error}", class.key.0);
-            if matches!(error, EquipmentError::IncompatibleHands)
-                && let Some((other, row)) = self.origins.get(&0)
+            if matches!(
+                error,
+                EquipmentError::IncompatibleHands | EquipmentError::IncompatibleCrossbowHands
+            ) && let Some((other, row)) = self.origins.get(&(slot ^ 1))
             {
                 message.push_str(&format!(" (other hand at {}:{row})", diagnostic_path(other)));
             }
