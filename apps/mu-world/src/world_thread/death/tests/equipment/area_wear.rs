@@ -1,0 +1,247 @@
+use crate::world_thread::{AreaOrder, AreaRequest, Arming, LooseRequest, ToWorld};
+use game::ammunition::{NoAmmunition, Shot};
+use game::skills::{AreaLimits, ClientSkill, SkillAction, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
+use game::{Cell, Spawn, SpawnFacing};
+
+use super::*;
+
+const BOW_SKILL: &str = "fixture_bow_skill";
+
+#[sqlx::test]
+async fn the_paid_last_arrow_keeps_its_bonus_after_the_bow_wears_in_a_list(pool: PgPool) {
+    let mut arena = monster_arena(6, 2).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    release_bow_area(&mut arena, hero.player, Some(&inventory));
+    let targets = monster_indices(&arena, hero.player);
+    assert_eq!(targets.len(), 2);
+
+    // F19 and F40: the bow hand reaches 30, then 29. The +2 arrow adds 2 to each.
+    arena.sim.dice.script([
+        (180, 3),
+        (12, 0),
+        (15, 14),
+        (26, 1),
+        (180, 3),
+        (12, 0),
+        (14, 13),
+        (26, 1),
+    ]);
+    queue_bow_area(
+        &mut arena,
+        hero.player,
+        AreaOrder::Hits {
+            skill: Some(bow_skill()),
+            targets: targets.clone(),
+        },
+        Arming {
+            shot: Err(NoAmmunition),
+            held: None,
+        },
+    );
+    arena.sim.turn(Duration::from_millis(30));
+
+    assert_monster_damage(&mut hero, targets[0], 26).await;
+    assert_monster_damage(&mut hero, targets[1], 25).await;
+    hero.expects(&[0xc1, 6, 0x2a, 1, 9, 0]).await;
+}
+
+async fn monster_arena(defense: u32, count: u16) -> Arena {
+    let mut arena = Arena::new().await;
+    let cell = Cell { x: AT.x + 1, y: AT.y };
+    let mut kind = crate::test_monsters::bull_fighter();
+    kind.defense = defense;
+    let spawn = Spawn {
+        id: None,
+        monster: "bull_fighter".into(),
+        map: MapNumber(0),
+        start: cell,
+        end: cell,
+        distance: 0,
+        facing: SpawnFacing::from(0),
+        count: NonZeroU16::new(count).unwrap(),
+        life: None,
+        respawn: None,
+    };
+    let sim = &mut arena.sim;
+    assert_eq!(
+        sim.world
+            .set_monsters(&[kind], &[spawn], &mut sim.dice, crate::test_monsters::monster_limits()),
+        Ok(Vec::new())
+    );
+    sim.world.set_monster_rules(super::super::strikes::rules());
+    arena
+}
+
+fn monster_indices(arena: &Arena, player: PlayerId) -> Vec<u16> {
+    let mut targets: Vec<_> = arena
+        .sim
+        .world
+        .monster_sightings(player)
+        .iter()
+        .map(|seen| seen.index)
+        .collect();
+    targets.sort_unstable();
+    targets
+}
+
+fn bow_skill() -> SkillKey {
+    SkillKey(BOW_SKILL.into())
+}
+
+fn bow_skill_rules(arena: &mut Arena, target: SkillTarget) -> (Arc<SkillCatalog>, SkillBook) {
+    let key = bow_skill();
+    let mut skills = SkillCatalog::default();
+    skills
+        .insert(SkillKind {
+            key: key.clone(),
+            client: ClientSkill { number: 24 },
+            classes: vec![game::items::ClassRequirement {
+                key: ClassKey("fairy_elf".into()),
+                promoted: false,
+            }],
+            requires: Default::default(),
+            mana: 0,
+            ag: 0,
+            range: 6,
+            target,
+            action: SkillAction::Damage(SkillDamage::Bow {
+                percent: 100,
+                element: None,
+            }),
+        })
+        .unwrap();
+    let skills = Arc::new(skills);
+    let mut rules = super::super::summons::rules();
+    rules.skills = Arc::clone(&skills);
+    rules.area_skills = AreaLimits {
+        window: Duration::from_secs(8),
+        lists_per_cast: 5,
+        targets_per_list: 5,
+    };
+    arena.sim.attacks.rules = Some(rules);
+    let mut book = SkillBook::new(20, [key.clone()].into());
+    assert!(book.learn(&key, 0).is_some());
+    (skills, book)
+}
+
+async fn bow_user(arena: &mut Arena, pool: &PgPool, durability: u16, target: SkillTarget) -> (Hero, SharedInventory) {
+    let character = stored_elf(pool).await;
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .unwrap()
+        .generation;
+    let class = generation
+        .classes
+        .iter()
+        .find(|entry| entry.key.0 == "fairy_elf")
+        .unwrap()
+        .class_combat()
+        .unwrap();
+    let mut stored = bow_in_hand(&character);
+    stored.items[0].durability = durability;
+    stored.items[0].options.clear();
+    stored.items.push(StoredItem {
+        id: ItemId::from_u128(2),
+        slot: ItemSlot::Equipment(0),
+        definition: "arrow".into(),
+        level: 2,
+        durability: 1,
+        options: Vec::new(),
+    });
+    let definitions = generation.items();
+    let mut catalog = game::items::ItemCatalog::new(definitions.durability_rules().clone());
+    catalog.insert(definitions.get("short_bow").unwrap().clone()).unwrap();
+    let mut arrow = definitions.get("arrow").unwrap().clone();
+    arrow.max_level = 2;
+    arrow.durability = 20;
+    catalog.insert(arrow).unwrap();
+    let state = CharacterInventory::load(Arc::new(catalog), stored).unwrap();
+    let attributes = state.combat_attributes(&class, &character).unwrap();
+    let (skills, book) = bow_skill_rules(arena, target);
+    let hero = arena
+        .join_with(
+            PlayerCombat::entering(attributes, 80.0, 30.0)
+                .of_class("fairy_elf")
+                .with_skills(book, skills),
+        )
+        .await;
+    let mut wear = generation.wear.clone().unwrap();
+    wear.wear.bow_limit = 0;
+    let inventory = SharedInventory {
+        character: character.id,
+        state: Arc::new(Mutex::new(state)),
+        trade: Arc::default(),
+        class: Arc::new(class),
+        takes_command: false,
+        rules: Some(Arc::new(wear)),
+        economy: Arc::default(),
+        live: Arc::new(LiveCharacter::new(&character, Vec::new())),
+    };
+    arena.sim.track_gear(
+        hero.player,
+        GearTracking {
+            inventory: inventory.clone(),
+            character: Arc::new(character),
+        },
+    );
+    (hero, inventory)
+}
+
+fn release_bow_area(arena: &mut Arena, player: PlayerId, inventory: Option<&SharedInventory>) {
+    let (held, mut admitted) = oneshot::channel();
+    queue_bow_area(
+        arena,
+        player,
+        AreaOrder::Announce {
+            skill: Some(bow_skill()),
+            cell: AT,
+            heading: 0,
+        },
+        Arming {
+            shot: Ok(Some(Shot { slot: 0, remaining: 0 })),
+            held: Some(held),
+        },
+    );
+    arena.sim.turn(Duration::from_millis(10));
+    assert_eq!(admitted.try_recv(), Ok(()));
+    let emptied = inventory.map(|inventory| {
+        inventory
+            .state
+            .lock()
+            .unwrap()
+            .slots
+            .remove(&0)
+            .expect("last arrow spent");
+        let attributes = arena.sim.gear_attributes(player).unwrap();
+        EquipmentChange {
+            equipment: crate::profile::EMPTY_APPEARANCE,
+            changes: Vec::new(),
+            attributes,
+            skills: Vec::new(),
+        }
+    });
+    arena.sim.handle(ToWorld::Loose(LooseRequest {
+        player,
+        player_index: 1,
+        emptied,
+        announced: true,
+    }));
+    arena.sim.turn(Duration::from_millis(20));
+}
+
+fn queue_bow_area(arena: &mut Arena, player: PlayerId, order: AreaOrder, arming: Arming) {
+    arena.sim.handle(ToWorld::Area(AreaRequest {
+        player,
+        player_index: 1,
+        order,
+        arming,
+        received: std::time::Instant::now(),
+    }));
+}
+
+async fn assert_monster_damage(hero: &mut Hero, target: u16, damage: u16) {
+    let [target_high, target_low] = target.to_be_bytes();
+    let [damage_high, damage_low] = damage.to_be_bytes();
+    hero.expects(&[0xc1, 8, 0xd7, target_high, target_low, damage_high, damage_low, 0])
+        .await;
+}

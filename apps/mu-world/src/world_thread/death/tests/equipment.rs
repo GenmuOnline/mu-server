@@ -1,5 +1,7 @@
 //! A change of gear that was calculated before a level and applied after it.
 
+mod area_wear;
+
 use std::num::{NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
