@@ -95,6 +95,108 @@ fn rejects_a_text_encoding_it_does_not_know() {
 }
 
 #[test]
+fn accepts_client_name_parts() {
+    let example = without_obfuscation().replace("[client]", "[client]\nrefused_name_parts = ['mask']");
+    parse(&example).expect("the client profile accepts a replacement list");
+}
+
+#[test]
+fn world_name_parts_override_the_validated_protocol_default() {
+    let example = without_obfuscation();
+    for (setting, expected, other) in [
+        ("", &["webzen"][..], &[][..]),
+        ("refused_name_parts = []", &[][..], &[][..]),
+        (
+            "refused_name_parts = ['B Ad', '1234567890', 'B Ad', 'B A']",
+            &["b ad", "1234567890", "b ad", "b a"][..],
+            &["b ad", "1234567890", "b ad", "b a"][..],
+        ),
+    ] {
+        let config = parse(&example.replace("[client]", &format!("[client]\n{setting}"))).unwrap();
+        assert_eq!(
+            config.client.effective_refused_name_parts(super::NAME).unwrap(),
+            expected
+        );
+        assert_eq!(config.client.effective_refused_name_parts("other").unwrap(), other);
+    }
+}
+
+#[test]
+fn built_in_name_parts_obey_the_world_setting_rules() {
+    assert_eq!(
+        super::checked_protocol_name_parts(super::NAME, super::DEFAULT_REFUSED_NAME_PARTS),
+        Ok(vec!["webzen".to_owned()])
+    );
+    assert_eq!(
+        super::checked_protocol_name_parts(super::NAME, &["valid", ""]).unwrap_err(),
+        "protocol custom-1.02.09 refused_name_parts[1]: must not be empty"
+    );
+}
+
+#[test]
+fn rejects_invalid_client_name_parts_at_their_file_positions() {
+    let scratch = Scratch::new("refused-name-parts");
+    let path = scratch.0.join("world.toml");
+    let file = content::diagnostic_path(&path);
+    let example = without_obfuscation();
+    let client_line = example
+        .lines()
+        .position(|line| line == "[client]")
+        .expect("client table")
+        + 1;
+
+    for (part, reason) in [
+        ("''", "must not be empty"),
+        ("'   '", "must not consist only of spaces"),
+        ("'café'", "must contain only ASCII"),
+        ("'abcdefghijk'", "must be at most 10 bytes"),
+        (r#""a\u001fb""#, "must not contain ASCII control bytes"),
+        (r#""\u007f""#, "must not contain ASCII control bytes"),
+    ] {
+        let text = example.replace(
+            "[client]",
+            &format!("[client]\nrefused_name_parts = [\n  'ok',\n  {part},\n]"),
+        );
+        scratch.write("world.toml", &text);
+        let error = load(&path).expect_err("invalid name part").to_string();
+        assert_eq!(
+            error,
+            format!("{file}:{}: client.refused_name_parts[1]: {reason}", client_line + 3)
+        );
+    }
+}
+
+#[test]
+fn rejects_wrong_name_part_types_with_their_positions() {
+    let scratch = Scratch::new("name-part-types");
+    let path = scratch.0.join("world.toml");
+    let example = without_obfuscation();
+    let client_line = example
+        .lines()
+        .position(|line| line == "[client]")
+        .expect("client table")
+        + 1;
+    let file = content::diagnostic_path(&path);
+    for (value, offset, field, reason) in [
+        ("'ok'", 1, "client.refused_name_parts", "must be an array of text"),
+        ("[\n  'ok',\n  7,\n]", 3, "client.refused_name_parts[1]", "must be text"),
+    ] {
+        let text = example.replace("[client]", &format!("[client]\nrefused_name_parts = {value}"));
+        scratch.write("world.toml", &text);
+        assert_eq!(
+            load(&path).expect_err("invalid name parts").to_string(),
+            format!("{file}:{}: {field}: {reason}", client_line + offset)
+        );
+    }
+}
+
+#[test]
+fn rejects_an_unknown_client_name_filter_key() {
+    let error = rejected_change("[client]", "[client]\nrefused_name_part = ['webzen']");
+    assert!(error.contains("unknown field `refused_name_part`"), "{error}");
+}
+
+#[test]
 fn rejects_a_notice_its_text_encoding_cannot_write() {
     let example = without_obfuscation()
         .replace("windows-1252", "ascii")
