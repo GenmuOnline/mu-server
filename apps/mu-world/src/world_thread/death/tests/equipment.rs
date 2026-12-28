@@ -99,6 +99,7 @@ fn bow_in_hand(character: &StoredCharacter) -> StoredInventory {
         character: character.id,
         zen: 0,
         has_items_locked: false,
+        has_death_item_debt: false,
         items: vec![bow],
     }
 }

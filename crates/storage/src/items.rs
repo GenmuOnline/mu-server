@@ -95,6 +95,7 @@ pub struct StoredInventory {
     pub character: CharacterId,
     pub zen: u64,
     pub has_items_locked: bool,
+    pub has_death_item_debt: bool,
     pub items: Vec<StoredItem>,
 }
 
@@ -124,6 +125,7 @@ pub(crate) async fn read_inventories(
         r#"SELECT characters.id AS character_id, characters.zen,
                   characters.has_items_locked OR accounts.has_items_locked AS "has_items_locked!",
                   items.id AS "item_id?", items.location AS "location?", items.slot AS "slot?",
+                  (items.death_owed_run IS NOT NULL) AS "death_item_owed!",
                   items.definition AS "definition?", items.level AS "level?", items.durability AS "durability?",
                   item_options.definition AS "option_definition?", item_options.rank AS "option_rank?"
            FROM characters
@@ -146,6 +148,7 @@ pub(crate) async fn read_inventories(
             inventories.push(row.inventory()?);
         }
         if let Some(inventory) = inventories.last_mut() {
+            inventory.has_death_item_debt |= row.death_item_owed;
             row.add_item(&mut inventory.items)?;
         }
     }
@@ -156,6 +159,7 @@ struct InventoryRow {
     character_id: i64,
     zen: i64,
     has_items_locked: bool,
+    death_item_owed: bool,
     item_id: Option<Uuid>,
     location: Option<String>,
     slot: Option<i16>,
@@ -172,6 +176,7 @@ impl InventoryRow {
             character: CharacterId(self.character_id),
             zen: read_integer("characters.zen", self.zen)?,
             has_items_locked: self.has_items_locked,
+            has_death_item_debt: self.death_item_owed,
             items: Vec::new(),
         })
     }
