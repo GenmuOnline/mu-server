@@ -38,9 +38,12 @@ pub enum EquipmentError {
     /// A companion has too little life to be equipped.
     #[error("companion in equipment slot {0} has no life")]
     CompanionWithoutLife(u8),
-    /// The item in the other hand conflicts with a ranged weapon.
-    #[error("a ranged weapon can only share hands with its ammunition")]
+    /// The item in the other hand prevents equipping a bow.
+    #[error("a bow can only share hands with arrows")]
     IncompatibleHands,
+    /// The item in the other hand prevents equipping a crossbow.
+    #[error("a crossbow can only share hands with bolts")]
+    IncompatibleCrossbowHands,
     /// The item is invalid in its catalog.
     #[error(transparent)]
     InvalidItem(#[from] CatalogError),
@@ -123,13 +126,15 @@ pub(super) fn validate_hands(
     right: Option<EquipmentItem<'_>>,
     left: Option<EquipmentItem<'_>>,
 ) -> Result<(), EquipmentError> {
-    let right = right.map(|held| held.definition.equip);
-    let left = left.map(|held| held.definition.equip);
-    let bow_conflict = left == Some(Some(EquipKind::Bow)) && right.is_some_and(|kind| kind != Some(EquipKind::Arrow));
-    let crossbow_conflict =
-        right == Some(Some(EquipKind::Crossbow)) && left.is_some_and(|kind| kind != Some(EquipKind::Bolt));
-    if bow_conflict || crossbow_conflict {
+    if left.is_some_and(|held| held.definition.equip == Some(EquipKind::Bow))
+        && right.is_some_and(|held| held.definition.equip != Some(EquipKind::Arrow))
+    {
         return Err(EquipmentError::IncompatibleHands);
+    }
+    if right.is_some_and(|held| held.definition.equip == Some(EquipKind::Crossbow))
+        && left.is_some_and(|held| held.definition.equip != Some(EquipKind::Bolt))
+    {
+        return Err(EquipmentError::IncompatibleCrossbowHands);
     }
     Ok(())
 }
