@@ -491,6 +491,22 @@ fn nothing_is_a_tenth_of_a_maximum_of_zero() {
 }
 
 #[test]
+fn only_monster_levels_that_fit_in_a_byte_grant_kill_recovery() {
+    let rules = rules();
+    let gear = EquipmentRecovery {
+        life_per_kill: 1,
+        mana_per_kill: 1,
+        ..EquipmentRecovery::default()
+    };
+    for (level, expected) in [(255, Vitals::new(420, 14, 10)), (256, Vitals::new(40, 4, 10))] {
+        let mut recovery = hurt(40, 4, 10);
+        recovery.queue_monster_kill(Duration::ZERO, level, &rules);
+        recovery.recover_monster_kills(Duration::from_millis(2001), maxima(1000, 80, 20), gear, &rules);
+        assert_eq!(recovery.vitals(), expected, "monster level {level}");
+    }
+}
+
+#[test]
 fn a_kill_recovery_is_capped_at_both_resource_maxima() {
     let mut recovery = hurt(95, 78, 10);
     let rules = rules();
