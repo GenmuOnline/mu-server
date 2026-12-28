@@ -16,7 +16,7 @@ use tokio::sync::mpsc::{self, error::TrySendError};
 use tracing::{debug, warn};
 
 use super::loot::{SettledZen, ZenDraw};
-use super::{Client, MonsterLoot, Simulation};
+use super::{Attachment, Client, MonsterLoot, Simulation};
 use crate::config::MonsterExperienceLimits;
 use crate::monster_experience::{
     EvaluationError, ExperienceRequest, Job, MonsterExperienceRule, Participant, Reply, RequestError, Ticket,
@@ -412,6 +412,7 @@ impl Simulation {
                 && let Some(combat) = self
                     .clients
                     .get_mut(&kill.finisher.player)
+                    .filter(|client| !matches!(client.attachment, Attachment::Leaving(_)))
                     .and_then(super::Client::combat_mut)
             {
                 combat.queue_kill_recovery(self.now, kill.monster_level);
