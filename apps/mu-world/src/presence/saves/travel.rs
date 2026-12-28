@@ -157,6 +157,13 @@ impl TravelSession {
         if played.progress.stale.is_completed() {
             return Err(TravelError::NotPlaying);
         }
+        self.presence
+            .reconcile_death_checkpoint(checkpoint)
+            .await
+            .map_err(|problem| {
+                tracing::warn!(%problem, "cannot resolve a death receipt before travel");
+                TravelError::Unavailable
+            })?;
         let Some(attempt) = checkpoint.uncertain else {
             return Ok(());
         };

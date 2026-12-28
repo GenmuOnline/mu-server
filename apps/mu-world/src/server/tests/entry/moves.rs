@@ -67,6 +67,28 @@ async fn luau_travel_charges_the_selected_character_and_saves_its_destination(po
 }
 
 #[sqlx::test]
+async fn paid_travel_keeps_the_session_after_a_death_receipt_was_left_pending(pool: PgPool) -> TestResult<()> {
+    let mut config = example()?;
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    let (server, simulation, address) = start_moves_with_config(&pool, open_registry(), config).await?;
+    let (mut traveler, _) = enter(address).await?;
+    return_to_selection(&mut traveler).await?;
+    qualify_for_travel(&pool, 5000).await?;
+    select_knight(&mut traveler).await?;
+    expect_lumen(&mut traveler).await;
+
+    server.presence.leave_committed_death_receipt_for_test(5000, 4900).await;
+    command(&mut traveler, KNIGHT_SENDER, "/move noria").await?;
+    assert_eq!(receive(&mut traveler).await.as_bytes(), NORIA_MOVE);
+    assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 2900));
+
+    drop(traveler);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
 async fn unusable_chat_keeps_a_playing_session_with_move_commands_enabled(pool: PgPool) -> TestResult<()> {
     let (server, simulation, address) = start_moves(&pool).await?;
     let (mut traveler, _) = enter(address).await?;

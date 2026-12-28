@@ -601,6 +601,36 @@ impl super::Presence {
     pub(crate) async fn active_death_for_test(&self) -> Arc<DeathSession> {
         self.active_played_for_test().await.death.clone().unwrap()
     }
+
+    /// Leaves the checkpoint waiting for a committed charge whose balance was already reloaded.
+    pub(crate) async fn leave_committed_death_receipt_for_test(&self, expected: u64, remaining: u64) {
+        let played = self.active_played_for_test().await;
+        let accounts = self.0.accounts.live();
+        let [account] = accounts.as_slice() else {
+            panic!("expected one active account");
+        };
+        let token = account.owner.lock().await.as_ref().unwrap().token;
+        let character = played.character_now();
+        let points = crate::live_character::stat_points_of(&character);
+        let save = fall_with_points(&character, points).save.unwrap();
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        let penalty = storage::DeathPenalty {
+            id: self.0.database.new_operation_id().await.unwrap(),
+            character: character.id,
+            carried: storage::ZenLoss::new(expected, remaining).unwrap(),
+            vaults: None,
+            save: Some(checkpoint.death_write(played.account, save)),
+        };
+        let owner = storage::InventoryParticipant {
+            character: character.id,
+            run: self.0.run,
+            token,
+        };
+        assert_eq!(self.write_death(&penalty, owner).await, PenaltyReply::Committed);
+        checkpoint.pending_death = Some(penalty);
+        drop(checkpoint);
+        self.set_live_zen_for_test(remaining).await;
+    }
 }
 
 #[cfg(feature = "obfuscation")]
