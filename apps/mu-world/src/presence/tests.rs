@@ -145,6 +145,22 @@ impl super::Presence {
         )
     }
 
+    pub(crate) async fn death_drop_rejects_a_replaced_slot_for_test(
+        &self,
+        map: game::MapNumber,
+        cell: game::Cell,
+    ) -> bool {
+        let link = self.only_online_link().await;
+        let played = match link.playing.lock().await.as_ref() {
+            Some(super::Playing::Active(played)) => played.clone(),
+            _ => panic!("expected an active character"),
+        };
+        let account = self.0.accounts.live().pop().expect("one account");
+        let token = account.owner.lock().await.as_ref().expect("an owner").token;
+        self.death_drop_with_replaced_slot_for_test(&played, token, (12, map, cell))
+            .await
+    }
+
     /// Whether the item left, when a drop had to wait for its receipt.
     pub(crate) async fn doubtful_death_drop_for_test(&self, map: game::MapNumber, cell: game::Cell) -> Option<bool> {
         match self.death_drop_for_test(map, cell).await {

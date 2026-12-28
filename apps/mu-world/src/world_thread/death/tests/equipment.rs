@@ -239,17 +239,42 @@ async fn an_item_acquired_after_the_second_death_stays_in_the_backpack(pool: PgP
     arena.sim.dice = SystemDice::from_system().unwrap();
     arena.sim.stand_up(hero.player, None);
 
-    let mut bow = inventory.state.lock().unwrap().slots.remove(&1).unwrap();
-    arena.sim.dice.script([(32, 0)]);
+    let held_at_second_death = ItemId::from_u128(2);
+    {
+        let mut state = inventory.state.lock().unwrap();
+        let mut bow = state.slots.remove(&1).unwrap();
+        bow.id = held_at_second_death;
+        let size = state.catalog.validate_instance(&bow.instance).unwrap().size;
+        state
+            .backpack
+            .place(
+                bow.id,
+                game::inventory::Grid::backpack().position(0).unwrap(),
+                game::Size {
+                    width: size[0],
+                    height: size[1],
+                },
+            )
+            .unwrap();
+        state.slots.insert(12, bow);
+    }
+    arena.sim.dice.script([(32, 0), (64, 0)]);
     assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
     arena.sim.dice = SystemDice::from_system().unwrap();
     arena.sim.stand_up(hero.player, None);
 
-    bow.id = ItemId::from_u128(2);
-    inventory.state.lock().unwrap().slots.insert(12, bow);
+    let acquired_after_death = ItemId::from_u128(3);
+    let mut state = inventory.state.lock().unwrap();
+    let (position, size) = state.backpack.remove(held_at_second_death).unwrap();
+    state.backpack.place(acquired_after_death, position, size).unwrap();
+    state.slots.get_mut(&12).unwrap().id = acquired_after_death;
     let first = hero.handle.inbox.pop().unwrap();
     let second = hero.handle.inbox.pop().unwrap();
-    assert_eq!((first.item, second.item), (Some(ItemId::from_u128(1)), None));
+    assert_eq!(
+        (first.item, second.item),
+        (Some(ItemId::from_u128(1)), Some(held_at_second_death))
+    );
+    assert_eq!(state.slots[&12].id, acquired_after_death);
 }
 
 fn times(seen: &[u8], packet: &[u8]) -> usize {

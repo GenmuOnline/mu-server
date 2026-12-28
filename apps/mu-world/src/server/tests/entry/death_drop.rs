@@ -164,6 +164,24 @@ async fn the_item_lands_on_the_map_of_the_death_after_the_player_has_left_it(poo
 }
 
 #[sqlx::test]
+async fn the_death_drop_refuses_a_replacement_in_the_same_slot_while_it_gets_an_operation_id(
+    pool: PgPool,
+) -> TestResult {
+    let world = TestWorld::start(&pool).await?;
+    assert!(
+        world
+            .server
+            .presence
+            .death_drop_rejects_a_replaced_slot_for_test(LORENCIA, DEATH)
+            .await
+    );
+    assert_eq!(floor(&pool).await?, (None, None, None));
+    assert_eq!(moves(&pool).await?, 0);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_death_being_settled_leaves_its_item_after_admissions_close(pool: PgPool) -> TestResult {
     let world = TestWorld::start(&pool).await?;
     world
