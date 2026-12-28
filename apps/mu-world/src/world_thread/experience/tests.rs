@@ -320,6 +320,7 @@ impl Arena {
             facing: Direction::East,
             received: Instant::now(),
             aimed: None,
+            weapon: game::WeaponReach::Hand,
             hold: None,
             emptied: None,
         };

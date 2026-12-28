@@ -36,6 +36,10 @@ pub enum EquipKind {
     Bow,
     /// Ammunition for a bow.
     Arrow,
+    /// Crossbow with a bolt slot in the opposite hand.
+    Crossbow,
+    /// Ammunition for a crossbow.
+    Bolt,
     /// Off-hand shield.
     Shield,
     /// Second-generation wings.

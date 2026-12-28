@@ -84,6 +84,8 @@ enum EquipRecord {
     OneHand,
     Bow,
     Arrow,
+    Crossbow,
+    Bolt,
     Shield,
     Wings,
     Raven,
@@ -283,11 +285,11 @@ impl ItemRecord {
 }
 
 fn option_supported(option: OptionKind, equip: Option<EquipKind>) -> bool {
-    use EquipKind::{Bow, OneHand, Shield, Wings};
+    use EquipKind::{Bow, Crossbow, OneHand, Shield, Wings};
     match option {
-        OptionKind::Skill => matches!(equip, Some(OneHand | Bow | Shield)),
-        OptionKind::Luck | OptionKind::Additional => matches!(equip, Some(OneHand | Bow | Shield | Wings)),
-        OptionKind::Excellent => matches!(equip, Some(OneHand | Bow | Shield)),
+        OptionKind::Skill => matches!(equip, Some(OneHand | Bow | Crossbow | Shield)),
+        OptionKind::Luck | OptionKind::Additional => matches!(equip, Some(OneHand | Bow | Crossbow | Shield | Wings)),
+        OptionKind::Excellent => matches!(equip, Some(OneHand | Bow | Crossbow | Shield)),
         OptionKind::WingSpecial => equip == Some(Wings),
     }
 }
@@ -319,6 +321,8 @@ impl From<EquipRecord> for EquipKind {
             EquipRecord::OneHand => Self::OneHand,
             EquipRecord::Bow => Self::Bow,
             EquipRecord::Arrow => Self::Arrow,
+            EquipRecord::Crossbow => Self::Crossbow,
+            EquipRecord::Bolt => Self::Bolt,
             EquipRecord::Shield => Self::Shield,
             EquipRecord::Wings => Self::Wings,
             EquipRecord::Raven => Self::Raven,

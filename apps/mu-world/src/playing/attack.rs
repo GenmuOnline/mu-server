@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use game::skills::SkillKey;
-use game::{Cell, PlayerId};
+use game::{Cell, PlayerId, WeaponReach};
 use protocol::profiles::custom_1_02_09::game::{AreaSkill, AreaSkillHits, Attack, SkillAttack};
 use runtime::{CloseReason, Flow};
 
@@ -45,12 +45,14 @@ impl PlayingService {
             facing,
             received,
             aimed: None,
+            weapon: WeaponReach::Hand,
             hold: None,
             emptied: None,
         };
-        let swing = move |aimed, emptied, hold| {
+        let swing = move |aimed, weapon, emptied, hold| {
             world.send(ToWorld::Attack(AttackRequest {
                 aimed,
+                weapon,
                 emptied,
                 hold,
                 ..attack
