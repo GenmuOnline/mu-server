@@ -30,11 +30,6 @@ pub struct GearTracking {
     pub(crate) character: Arc<StoredCharacter>,
 }
 
-// No durability moves while an operation or a settlement is reading the same rows.
-fn is_frozen(state: &CharacterInventory) -> bool {
-    state.wear.is_held() || state.pending.is_some() || state.economic_operation_is_pending()
-}
-
 fn lose(state: &mut CharacterInventory, slot: u8, points: u32, limit: u32) -> Option<(u8, u8)> {
     let item = state.slots.get_mut(&slot)?;
     let durability = &mut item.instance.durability;
@@ -149,6 +144,21 @@ impl Simulation {
     }
 
     pub(super) fn wear_due_gear(&mut self) {
+        for player in std::mem::take(&mut self.banked_wear) {
+            if self
+                .clients
+                .get(&player)
+                .is_some_and(|client| !matches!(client.attachment, Attachment::Leaving(_)))
+            {
+                self.change_gear(
+                    player,
+                    Self::refit_player,
+                    |_: &WearSettings, state: &mut CharacterInventory, _: &mut dyn Dice, _| {
+                        Ok(state.settle_banked_wear())
+                    },
+                );
+            }
+        }
         if self.now < self.wear_due {
             return;
         }
@@ -335,7 +345,13 @@ impl Simulation {
         let Some(gear) = self.gear.get(&player) else {
             return;
         };
-        let Some((lost, attributes)) = changed(gear, &mut self.dice, change) else {
+        let Some(update) = changed(gear, &mut self.dice, change) else {
+            return;
+        };
+        if update.banked {
+            self.banked_wear.insert(player);
+        }
+        let Some((lost, attributes)) = update.worn else {
             return;
         };
         // A player cut off mid fight keeps wearing and sees it on return.
@@ -365,15 +381,21 @@ impl<Change> GearChange for Change where
 
 type Worn = (Vec<(u8, u8)>, Result<GearValues, CatalogError>);
 
+struct WearUpdate {
+    banked: bool,
+    worn: Option<Worn>,
+}
+
 // The lost units and the values that follow from them, read under the same lock.
-fn changed(gear: &GearTracking, dice: &mut dyn Dice, change: impl GearChange) -> Option<Worn> {
+fn changed(gear: &GearTracking, dice: &mut dyn Dice, change: impl GearChange) -> Option<WearUpdate> {
     let rules = gear.inventory.rules.as_ref()?;
     let mut state = gear.inventory.state.lock().ok()?;
-    let frozen = is_frozen(&state);
+    let frozen = state.wear_is_frozen();
     let lost = change(rules, &mut state, dice, frozen)
         .inspect_err(|error| warn!(%error, "cannot wear equipment"))
-        .ok()
-        .filter(|lost| !lost.is_empty())?;
-    let attributes = gear_values(gear, &state);
-    Some((lost, attributes))
+        .ok()?;
+    Some(WearUpdate {
+        banked: state.wear.has_banked(),
+        worn: (!lost.is_empty()).then(|| (lost, gear_values(gear, &state))),
+    })
 }

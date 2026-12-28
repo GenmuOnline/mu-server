@@ -194,6 +194,29 @@ impl CharacterInventory {
         self.ground_pending.is_some() || self.vault_pending.is_some() || self.repair_unsettled
     }
 
+    pub(crate) fn wear_is_frozen(&self) -> bool {
+        self.wear.is_held() || self.pending.is_some() || self.economic_operation_is_pending()
+    }
+
+    /// Applies the units earned during a write to whichever slots now hold those items.
+    pub(crate) fn settle_banked_wear(&mut self) -> Vec<(u8, u8)> {
+        if self.wear_is_frozen() || !self.wear.has_banked() {
+            return Vec::new();
+        }
+        let worn = self
+            .slots
+            .iter_mut()
+            .filter_map(|(&slot, item)| {
+                let durability = &mut item.instance.durability;
+                self.wear
+                    .release_banked(item.id, durability)
+                    .then_some((slot, *durability))
+            })
+            .collect();
+        self.wear.forget_banked();
+        worn
+    }
+
     /// Keeps the meters and any unsaved wear of the items that survive a reload.
     pub(crate) fn adopt_wear(&mut self, previous: &Self) {
         let rows = self

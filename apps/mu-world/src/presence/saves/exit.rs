@@ -112,7 +112,7 @@ impl Presence {
         }
         self.wait_for_trade_exit(played).await;
         if !played.progress.stale.is_completed() && !played.progress.inventory_expired.is_completed() {
-            self.flush_wear_locked(played, token, checkpoint).await?;
+            self.save_exit_wear(played, token, checkpoint).await?;
         }
         // The death may change fields used to recover the last checkpoint.
         if played.owes_zen() && self.settle_position(played, token, checkpoint).await?.is_some() {
@@ -128,6 +128,38 @@ impl Presence {
             return Ok(None);
         }
         Ok(checkpoint.exit.frozen)
+    }
+
+    async fn save_exit_wear(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<(), StorageError> {
+        if self
+            .flush_wear_locked(played, token, checkpoint)
+            .await?
+            .refusal()
+            .is_some()
+        {
+            return Ok(());
+        }
+        let poisoned = |_| StorageError::Failed("save exit wear: inventory lock poisoned".into());
+        if !played.inventory.state.lock().map_err(poisoned)?.wear.has_banked() {
+            return Ok(());
+        }
+        let busy = || StorageError::Unavailable("save exit wear: inventory write in progress".into());
+        // Writers can need the checkpoint, so a busy inventory is retried without this checkpoint lock.
+        let _hold = played.inventory.try_hold().ok_or_else(busy)?;
+        {
+            let mut state = played.inventory.state.lock().map_err(poisoned)?;
+            if state.wear_is_frozen() {
+                return Err(busy());
+            }
+            state.settle_banked_wear();
+        }
+        self.flush_wear_locked(played, token, checkpoint).await?;
+        Ok(())
     }
 
     async fn wait_for_trade_exit(&self, played: &Played) {

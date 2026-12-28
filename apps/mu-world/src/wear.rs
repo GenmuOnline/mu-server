@@ -24,6 +24,7 @@ pub(crate) type WeaponItems = [Option<(ItemId, ClientItem)>; 2];
 struct Tracked {
     live: LiveDurability,
     meter: WearMeter,
+    banked_units: u8,
 }
 
 impl Tracked {
@@ -31,6 +32,7 @@ impl Tracked {
         Self {
             live: LiveDurability::new(durability),
             meter: WearMeter::default(),
+            banked_units: 0,
         }
     }
 }
@@ -73,18 +75,48 @@ impl<K: Ord + Copy> Ledger<K> {
 
     /// Adds wear to an item and reports whether it lost a unit of `durability`.
     pub(crate) fn take_unit(&mut self, key: K, durability: &mut u8, points: u32, limit: u32) -> bool {
+        let released = self.release_banked(key, durability);
         let tracked = self.items.entry(key).or_insert_with(|| Tracked::new(*durability));
         let lost = tracked.meter.add(points, limit, tracked.live.current_mut());
         if lost {
             *durability = tracked.live.current();
         }
-        lost
+        released || lost
     }
 
     /// Keeps wear that arrives while the durability must not move.
     pub(crate) fn bank(&mut self, key: K, durability: u8, points: u32, limit: u32) {
         let tracked = self.items.entry(key).or_insert_with(|| Tracked::new(durability));
-        tracked.meter.bank(points, limit);
+        let before = tracked.live.current();
+        let mut after = before.saturating_sub(tracked.banked_units);
+        tracked.meter.add(points, limit, &mut after);
+        tracked.banked_units = before - after;
+    }
+
+    pub(crate) fn has_banked(&self) -> bool {
+        self.items.values().any(|tracked| tracked.banked_units != 0)
+    }
+
+    pub(crate) fn release_banked(&mut self, key: K, durability: &mut u8) -> bool {
+        let Some(tracked) = self.items.get_mut(&key) else {
+            return false;
+        };
+        let units = std::mem::take(&mut tracked.banked_units);
+        let before = tracked.live.current();
+        let after = before.saturating_sub(units);
+        if before == after {
+            return false;
+        }
+        *tracked.live.current_mut() = after;
+        *durability = after;
+        true
+    }
+
+    /// Leaves no deferred units for items that left this inventory during the write.
+    pub(crate) fn forget_banked(&mut self) {
+        for tracked in self.items.values_mut() {
+            tracked.banked_units = 0;
+        }
     }
 
     /// What has to be written, by item.

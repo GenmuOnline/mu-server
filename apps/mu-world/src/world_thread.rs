@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -895,6 +895,7 @@ fn simulation(
         next_death: 0,
         pending: BTreeMap::new(),
         gear: BTreeMap::new(),
+        banked_wear: BTreeSet::new(),
         wear_due: Duration::ZERO,
         now: Duration::ZERO,
         stopping: Arc::clone(&handle.stopping),
@@ -1240,6 +1241,7 @@ struct Simulation {
     next_death: u64,
     pending: BTreeMap<PlayerId, VecDeque<Movement>>,
     gear: BTreeMap<PlayerId, wear::GearTracking>,
+    banked_wear: BTreeSet<PlayerId>,
     wear_due: Duration,
     now: Duration,
     stopping: Arc<AtomicBool>,
