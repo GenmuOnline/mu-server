@@ -1,5 +1,6 @@
 //! Wears the equipment of connected players as time passes.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,6 +24,12 @@ use crate::live_character::stat_points_of;
 use crate::wear::{WeaponItems, item_durability};
 
 const SECOND: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+pub(super) struct Schedule {
+    banked: BTreeSet<PlayerId>,
+    periodic_due: Duration,
+}
 
 /// What the world needs to wear one player's equipment.
 pub struct GearTracking {
@@ -144,29 +151,32 @@ impl Simulation {
     }
 
     pub(super) fn wear_due_gear(&mut self) {
-        for player in std::mem::take(&mut self.banked_wear) {
-            if self
-                .clients
-                .get(&player)
-                .is_some_and(|client| !matches!(client.attachment, Attachment::Leaving(_)))
-            {
-                self.change_gear(
-                    player,
-                    Self::refit_player,
-                    |_: &WearSettings, state: &mut CharacterInventory, _: &mut dyn Dice, _| {
-                        Ok(state.settle_banked_wear())
-                    },
-                );
-            }
+        for player in std::mem::take(&mut self.wear_schedule.banked) {
+            self.apply_banked_wear(player);
         }
-        if self.now < self.wear_due {
+        if self.now < self.wear_schedule.periodic_due {
             return;
         }
-        self.wear_due = self.now.saturating_add(SECOND);
+        self.wear_schedule.periodic_due = self.now.saturating_add(SECOND);
         let players: Vec<_> = self.gear.keys().copied().collect();
         for player in players {
             self.wear_with_time(player);
         }
+    }
+
+    fn apply_banked_wear(&mut self, player: PlayerId) {
+        if self
+            .clients
+            .get(&player)
+            .is_none_or(|client| matches!(client.attachment, Attachment::Leaving(_)))
+        {
+            return;
+        }
+        self.change_gear(
+            player,
+            Self::refit_player,
+            |_: &WearSettings, state: &mut CharacterInventory, _: &mut dyn Dice, _| Ok(state.settle_banked_wear()),
+        );
     }
 
     /// Recalculates wear before the victim's armor reads the attacker and the blow is announced.
@@ -349,7 +359,7 @@ impl Simulation {
             return;
         };
         if update.banked {
-            self.banked_wear.insert(player);
+            self.wear_schedule.banked.insert(player);
         }
         let Some((lost, attributes)) = update.worn else {
             return;
