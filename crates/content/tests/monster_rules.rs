@@ -337,6 +337,29 @@ fn a_world_overrides_the_monster_reflection_delay() -> io::Result<()> {
 }
 
 #[test]
+fn missing_monster_reflection_delay_is_reported_by_name() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    for file in ["generation.toml", "profiles/repack-1.02i.toml"] {
+        let path = directory.path().join(file);
+        let original = fs::read_to_string(&path)?;
+        let declaration = original
+            .lines()
+            .find(|line| line.starts_with("reflect_delay_milliseconds = "))
+            .expect("the shipped reflection delay");
+        fs::write(path, original.replacen(declaration, "", 1))?;
+    }
+    let Err(error) = load_for_world(directory.path(), "repack-1.02i", None, None) else {
+        panic!("loaded a monster table without monsters.reflect_delay_milliseconds");
+    };
+    assert!(
+        error.to_string().contains("monsters.reflect_delay_milliseconds"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_monster_pulse_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
     for field in ["decision_milliseconds", "path_step_milliseconds"] {
         let error = rejection(&format!("[monsters]\n{field} = 0\n"))?;

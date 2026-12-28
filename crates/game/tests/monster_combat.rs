@@ -17,6 +17,7 @@ use game::{
 };
 
 const MAP: MapNumber = MapNumber(0);
+const OTHER_MAP: MapNumber = MapNumber(1);
 const SAFE: u8 = 0x01;
 const WALL: u8 = 0x04;
 const DEN: Cell = Cell { x: 101, y: 100 };
@@ -167,7 +168,8 @@ impl Arena {
             life: None,
             respawn: None,
         };
-        let mut world = World::new(BTreeMap::from([(number, map)]), hit_rules::REPACK, engagement);
+        let maps = BTreeMap::from([(OTHER_MAP, map.clone()), (number, map)]);
+        let mut world = World::new(maps, hit_rules::REPACK, engagement);
         assert_eq!(
             world.set_monsters(&[kind], &[spawn], &mut Quiet::default(), limits),
             Ok(Vec::new())
@@ -866,6 +868,103 @@ fn a_reflection_cannot_hit_a_monsters_next_life() {
             .iter()
             .any(|fact| matches!(fact, Fact::AttackResult { .. } | Fact::MonsterKilled(_)))
     );
+}
+
+#[test]
+fn ten_pending_reflections_leave_room_for_a_monsters_reaction() {
+    let mut arena = Arena::new(&[]);
+    arena.world.set_monster_rules(MonsterRules {
+        reflect_delay: millis(1_000),
+        ..rules()
+    });
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.pulse();
+    let (monster, ..) = arena.monster(player);
+    let reflected = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    for _ in 0..10 {
+        arena.world.queue_monster_reflection(monster, reflected, millis(500));
+    }
+
+    arena.swing(player, 550, (20, 0));
+
+    let reaction = arena.pulse();
+    assert!(
+        reaction
+            .iter()
+            .any(|fact| { matches!(fact, Fact::MonsterWalking { target, .. } if *target == Cell { x: 107, y: 100 }) })
+    );
+    let mut facts = Vec::new();
+    arena.world.advance(millis(1_501), &mut arena.dice, &mut facts);
+    assert_eq!(
+        facts
+            .iter()
+            .filter(|fact| matches!(fact, Fact::AttackResult { to, .. } if *to == player))
+            .count(),
+        10
+    );
+}
+
+#[test]
+fn moving_to_another_map_cancels_a_pending_reflection() {
+    let mut kind = bull_fighter();
+    kind.life = NonZeroU32::MIN;
+    let mut arena = Arena::with_kind(&[], kind);
+    let player = arena.enter("Alice", BESIDE);
+    let observer = arena.enter("Bobby", BESIDE);
+    let (monster, index, _) = arena.monster(player);
+    let aim = arena.world.monster_at(observer, index);
+    let reflected = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    arena.world.queue_monster_reflection(monster, reflected, Duration::ZERO);
+    let destination = Location {
+        map: OTHER_MAP,
+        cell: BESIDE,
+        facing: Direction::North,
+    };
+    arena.world.relocate(player, destination, &mut Vec::new()).unwrap();
+
+    let mut facts = Vec::new();
+    arena.world.advance(millis(11), &mut arena.dice, &mut facts);
+
+    assert!(aim.is_some());
+    assert_eq!(arena.world.monster_at(observer, index), aim);
+    assert!(
+        !facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::AttackResult { .. } | Fact::MonsterKilled(_)))
+    );
+}
+
+#[test]
+fn excellent_reduction_cannot_push_a_monster_blow_below_its_level_floor() {
+    let mut kind = bull_fighter();
+    kind.level = 60;
+    kind.min_damage = 10;
+    kind.max_damage = 10;
+    let mut arena = Arena::with_kind(&[], kind);
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, ..) = arena.monster(player);
+    // Nine after defense becomes five after reduction. The level-sixty floor raises it to six.
+    let shield = Victim {
+        evasion: 6,
+        defense: 1,
+        reduction: 50,
+    };
+    let mut dice = Quiet::script([(30, 3), (1, 0)]);
+    let hit = arena
+        .world
+        .monster_strike((monster, player), shield, &mut dice, &mut Vec::new());
+
+    assert!(matches!(hit, Some(Hit::Damaged { amount: 6, .. })));
 }
 
 #[test]

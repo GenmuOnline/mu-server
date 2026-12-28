@@ -14,6 +14,47 @@ fn paid_after(change: impl FnOnce(&mut Band)) -> Vec<u64> {
 const EACH: [u64; 3] = [12, 12, 12];
 
 #[test]
+fn a_member_in_range_when_a_reflected_kill_is_confirmed_shares_the_experience() {
+    let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT]);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let rules = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .expect("Season 1 content")
+        .generation
+        .game_rules()
+        .monsters;
+    let hero = band.members[0];
+    let member = band.members[1];
+    let outside = Cell { x: 111, y: 100 };
+    band.place(1, MAP, outside.x, outside.y);
+    let world = &mut band.arena.sim.world;
+    world.set_monster_rules(rules);
+    let monster = world.monster_sightings(hero)[0].monster;
+    let strike = Strike {
+        attacker: hero,
+        level: 10,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    world.queue_monster_reflection(monster, strike, Duration::ZERO);
+    let path = game::Path {
+        from: outside,
+        steps: vec![Direction::West],
+        facing: Direction::West,
+    };
+    world.walk(member, path, Duration::ZERO, &mut Vec::new());
+    assert_eq!(world.where_is(member), Some((MAP, outside)));
+
+    band.arena.turn(11);
+    assert_eq!(
+        band.arena.sim.world.where_is(member),
+        Some((MAP, Cell { x: 110, y: 100 }))
+    );
+    band.answer(50);
+
+    assert_eq!(band.paid(), [14, 14]);
+}
+
+#[test]
 fn a_member_who_loses_the_connection_keeps_the_experience() {
     let paid = paid_after(|band| {
         let player = band.members[2];
