@@ -24,7 +24,6 @@ use crate::death_zen::{DeathAccount, DeathCharge, DeathZen, ReadVaults};
 #[cfg(test)]
 mod tests;
 
-
 /// The charging state of one character, shared by its background task and its exit.
 pub(crate) struct DeathSession {
     pub(crate) handle: DeathHandle,

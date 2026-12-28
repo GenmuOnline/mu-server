@@ -144,13 +144,13 @@ impl super::Presence {
         )
     }
 
-    /// `true` when the drop answered before knowing, and confirmed later that the item left.
-    pub(crate) async fn doubtful_death_drop_for_test(&self, map: game::MapNumber, cell: game::Cell) -> bool {
+    /// Whether the item left, when a drop had to wait for its receipt.
+    pub(crate) async fn doubtful_death_drop_for_test(&self, map: game::MapNumber, cell: game::Cell) -> Option<bool> {
         match self.death_drop_for_test(map, cell).await {
             super::ground::DeathDrop::InDoubt(answer) => {
-                matches!(answer.await, Ok(super::ground::DeathDrop::Left))
+                Some(matches!(answer.await, Ok(super::ground::DeathDrop::Left)))
             }
-            _ => false,
+            _ => None,
         }
     }
 

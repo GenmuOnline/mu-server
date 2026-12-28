@@ -78,11 +78,30 @@ async fn a_drop_whose_receipt_is_late_does_not_hold_the_exit_and_is_confirmed_on
     slow_commit(&pool).await?;
 
     let drop = world.server.presence.doubtful_death_drop_for_test(LORENCIA, DEATH);
-    assert!(timeout(SLOW, drop).await?);
+    assert_eq!(timeout(SLOW, drop).await?, Some(true));
 
     assert_eq!(floor(&pool).await?, (Some(0), Some(147), Some(145)));
     assert_eq!(moves(&pool).await?, 1);
     world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_death_drop_stops_awaiting_its_receipt_when_the_retry_window_ends(pool: PgPool) -> TestResult {
+    let mut config = impatient()?;
+    config.presence.reconnect_seconds = std::num::NonZeroU64::MIN;
+    let world = TestWorld::start_with(&pool, config).await?;
+    slow_commit(&pool).await?;
+
+    let drop = world.server.presence.doubtful_death_drop_for_test(LORENCIA, DEATH);
+    let outcome = timeout(SLOW, drop).await?;
+
+    world.stop().await;
+    assert_eq!(
+        outcome,
+        Some(false),
+        "the receipt stayed in doubt past the retry window"
+    );
     Ok(())
 }
 

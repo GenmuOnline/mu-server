@@ -86,6 +86,40 @@ async fn a_scripted_death_charges_the_backpack_the_main_and_the_selected_vault(p
 }
 
 #[sqlx::test]
+async fn a_second_death_can_charge_and_respawn_while_the_first_drop_awaits_its_receipt(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("drop-in-doubt", TAKES_FROM_THE_VAULTS)?;
+    let mut world = TestWorld::start(&pool, &rule).await?;
+    world.kill_knight().await?;
+    assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
+    assert!(world.server.presence.set_ground_pending_for_test("Knight", true).await);
+    assert_eq!(world.respawn().await?, (EXPERIENCE_AFTER, 95_000));
+
+    world.kill_knight().await?;
+    let returned = async {
+        wait_for_carried(&pool, 90_250).await?;
+        second_respawn_while_drop_is_pending(&mut world).await
+    }
+    .await;
+    assert!(world.server.presence.set_ground_pending_for_test("Knight", false).await);
+    world.stop().await;
+
+    assert_eq!(returned?, 90_250);
+    assert_eq!(stored_carried(&pool).await?, 90_250);
+    Ok(())
+}
+
+async fn second_respawn_while_drop_is_pending(world: &mut TestWorld) -> TestResult<u32> {
+    assert_eq!(zen_told(&mut world.traveler).await?, 90_250);
+    world
+        .simulation
+        .handle
+        .send(ToWorld::Time(Duration::from_secs(200)))
+        .map_err(|_| "the world stopped")?;
+    let packet = receive_matching(&mut world.traveler, 0xf3, 0x04).await?;
+    Ok(u32::from_le_bytes(packet.as_bytes()[20..24].try_into()?))
+}
+
+#[sqlx::test]
 async fn a_rule_that_fails_in_play_leaves_the_whole_charge_to_the_profile(pool: PgPool) -> TestResult {
     let rule = RuleFile::write("fails", FAILS_AT_THE_REAL_LEVEL)?;
     let mut world = TestWorld::start(&pool, &rule).await?;
