@@ -561,6 +561,40 @@ async fn a_profile_with_monsters_requires_death_rules(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn death_zen_module_without_death_rules_names_the_selected_profile(pool: PgPool) {
+    let name = "missing-death-with-zen-module";
+    let generation = profile_without_death(name);
+    let module = generation.path("scripts/death_zen_loss.luau");
+    generation.add_module(
+        "death_zen_loss",
+        include_str!("../../../../generations/season-1/scripts/death_zen_loss.luau"),
+    );
+    let mut running = spawn(name, Some(&url_of(&pool)), |address| {
+        format!(
+            "{}\n[death_zen_module]\npath = '{}'\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
+             concurrent_evaluations = 1\nwaiting_evaluations = 1\n",
+            generation.apply(config_text(address)),
+            module.display()
+        )
+    });
+    type_into(&mut running, "quit\n");
+
+    assert!(!wait_for_exit(&mut running).success());
+    let error = read_stderr(&mut running);
+    let declaration = running.scratch.join("mu-world.toml");
+    assert_eq!(
+        error.trim_end(),
+        format!(
+            "{}:9: world.game_profile: {}: the [death] table is required by the death Zen module ({}:19: death_zen_module.path: {})",
+            declaration.display(),
+            generation.path(DEATH_PROFILE).display(),
+            declaration.display(),
+            module.display(),
+        )
+    );
+}
+
+#[sqlx::test]
 async fn a_world_without_monsters_can_omit_death_rules(pool: PgPool) {
     let generation = monster_free_profile_without_death("missing-death-no-monsters");
     let mut running = crate::login::start(&pool, "missing-death-no-monsters", "", |config| {
