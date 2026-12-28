@@ -1,3 +1,4 @@
+mod death;
 mod loot;
 mod rates;
 mod reload;
