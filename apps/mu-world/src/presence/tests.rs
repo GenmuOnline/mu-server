@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::sync::Arc;
 use std::time::Duration;
 
 use storage::{CharacterRole, StorageError};
@@ -255,6 +256,20 @@ impl super::Presence {
             panic!("expected an active character");
         };
         played.inventory.clone()
+    }
+
+    pub(crate) async fn report_death_for_test(
+        &self,
+        facts: crate::death::DeathFacts,
+    ) -> Arc<super::death::DeathSession> {
+        let link = self.only_online_link().await;
+        let playing = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = playing.as_ref() else {
+            panic!("expected an active character");
+        };
+        let death = played.death.as_ref().expect("the profile has death rules");
+        death.handle.inbox.push(facts);
+        Arc::clone(death)
     }
 
     /// The balance a respawn would send now.

@@ -13,6 +13,7 @@ use super::super::Config;
 use super::reentry::select_knight;
 use super::wire::Wire;
 use super::{Server, Simulation, WAIT, example, login, receive, send, start_with_admission};
+use crate::death::{DeathCause, DeathFacts};
 use crate::registry::Presence;
 use crate::world_thread::ConnectionIdentity;
 
@@ -68,6 +69,69 @@ async fn a_drop_whose_write_fails_keeps_the_item_until_a_retry_succeeds(pool: Pg
     sqlx::query("DROP TRIGGER refuse_floor ON items").execute(&pool).await?;
     assert!(world.server.presence.drop_death_item_for_test(LORENCIA, DEATH).await);
     assert_eq!(floor(&pool).await?, (Some(0), Some(147), Some(145)));
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_item_owed_to_a_full_floor_cannot_be_dropped_by_hand_before_its_retry(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.limits.ground_items_per_map = 1;
+    let mut world = TestWorld::start_with(&pool, config).await?;
+    let floor_space = world
+        .simulation
+        .handle
+        .reserve_death_drop(LORENCIA, 9, DEATH)
+        .await
+        .ok_or("the only place on the floor")?;
+    let inventory = world.server.presence.active_inventory_for_test().await;
+    let item = inventory.state.lock().unwrap().slots[&12].id;
+    let death = world
+        .server
+        .presence
+        .report_death_for_test(DeathFacts {
+            serial: 1,
+            cause: DeathCause::Monster,
+            map: LORENCIA,
+            cell: DEATH,
+            level: 1,
+            item: Some(item),
+        })
+        .await;
+    timeout(WAIT, death.handle.inbox.settled()).await?;
+    assert!(death.item_waiting_for_floor_for_test(item).await);
+    death.handle.inbox.revived();
+    assert_eq!(floor(&pool).await?, (None, None, None));
+
+    assert!(
+        world
+            .simulation
+            .handle
+            .finish_ground_drop(floor_space, None)
+            .await
+            .is_some()
+    );
+    send(&mut world.traveler, Packet::encrypted_short(0x23, &[148, 145, 12])?).await;
+    let reply = timeout(WAIT, async {
+        loop {
+            let packet = receive(&mut world.traveler).await;
+            if packet.code() == 0x23 {
+                break packet;
+            }
+        }
+    })
+    .await?;
+    assert_eq!(reply.as_bytes(), [0xc1, 5, 0x23, 0, 12]);
+    assert_eq!(floor(&pool).await?, (None, None, None));
+
+    timeout(WAIT * 2, async {
+        while floor(&pool).await? != (Some(0), Some(147), Some(145)) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    assert_eq!(moves(&pool).await?, 1);
     world.stop().await;
     Ok(())
 }

@@ -755,6 +755,14 @@ async fn a_forfeit_tells_apart_a_charged_death_with_only_its_item_left() {
 
 const NO_ROOM: DeathDrop = DeathDrop::Retry("no room");
 
+impl DeathSession {
+    pub(crate) async fn item_waiting_for_floor_for_test(&self, item: ItemId) -> bool {
+        self.ledger.lock().await.iter().any(|charge| {
+            matches!(&charge.item, super::ItemStage::Chosen(owed) if owed.id == item && owed.failing_since.is_some())
+        })
+    }
+}
+
 #[tokio::test]
 async fn a_failed_drop_retries_the_same_item_without_charging_again() {
     let (session, mut ledger) = dead_with_item(Some(item(14)));
