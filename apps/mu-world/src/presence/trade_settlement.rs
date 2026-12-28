@@ -433,7 +433,11 @@ fn same_offers(plan: &TradePlan<PlayerId, u128, TradeItemSnapshot>, sides: &[Sid
                 .state
                 .slots
                 .get(&offered.state.source_slot)
-                .is_some_and(|item| item.id.as_u128() == offered.id && item.instance == offered.state.instance)
+                .is_some_and(|item| {
+                    item.id.as_u128() == offered.id
+                        && item.instance == offered.state.instance
+                        && !sides[side].played.owes_death_item(item.id)
+                })
         })
     })
 }

@@ -51,6 +51,8 @@ pub(super) struct Progress {
     pub(super) checkpoint: Mutex<Checkpoint>,
     pub(super) stopped: CancellationToken,
     pub(super) stale: Once,
+    /// The inventory must be loaded again, even if this token can still save position.
+    pub(super) inventory_expired: Once,
     /// A milestone writer already waits for the checkpoint.
     pub(super) milestone_queued: AtomicBool,
     /// A write found the selection lost: nothing more is spent until ownership is confirmed.
@@ -63,7 +65,10 @@ pub(super) struct Progress {
 
 impl Progress {
     pub(super) fn may_spend(&self) -> bool {
-        !self.stopped.is_cancelled() && !self.stale.is_completed() && !self.selection_in_question()
+        !self.stopped.is_cancelled()
+            && !self.stale.is_completed()
+            && !self.inventory_expired.is_completed()
+            && !self.selection_in_question()
     }
 
     fn selection_in_question(&self) -> bool {
@@ -229,6 +234,7 @@ impl PresenceSession {
             }),
             stopped: stopped.clone(),
             stale: Once::new(),
+            inventory_expired: Once::new(),
             milestone_queued: AtomicBool::new(false),
             disowned: AtomicBool::new(false),
             skills_unsynced: AtomicBool::new(false),

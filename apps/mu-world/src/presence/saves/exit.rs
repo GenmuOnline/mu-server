@@ -111,7 +111,7 @@ impl Presence {
             return Ok(None);
         }
         self.wait_for_trade_exit(played).await;
-        if !played.progress.stale.is_completed() {
+        if !played.progress.stale.is_completed() && !played.progress.inventory_expired.is_completed() {
             self.flush_wear_locked(played, token, checkpoint).await?;
         }
         let writes = match self.settle_deaths(played, token).await {

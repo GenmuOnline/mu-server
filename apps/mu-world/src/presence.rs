@@ -938,6 +938,9 @@ impl crate::world_thread::TradePeers {
             return None;
         }
         let item = state.slots.get(&source_slot)?;
+        if played.owes_death_item(item.id) {
+            return None;
+        }
         state.backpack.get(item.id)?;
         let definition = state.catalog.validate_instance(&item.instance).ok()?;
         let bytes = crate::profile::items::inventory_bytes(crate::profile::items::Item {
@@ -998,15 +1001,16 @@ impl crate::world_thread::TradePeers {
         };
         let low = tokio::time::timeout(wait, low.playing.lock()).await.ok()?;
         let high = tokio::time::timeout(wait, high.playing.lock()).await.ok()?;
-        let (low_gate, low_character, low_person) = reservable_selection(&low, low_player)?;
-        let (high_gate, high_character, high_person) = reservable_selection(&high, high_player)?;
+        let (low_inventory, low_character, low_person) = reservable_selection(&low, low_player)?;
+        let (high_inventory, high_character, high_person) = reservable_selection(&high, high_player)?;
         if !low_link.owns_selection(low_character, wait).await || !high_link.owns_selection(high_character, wait).await
         {
             return None;
         }
-        if !first.is_online() || !second.is_online() || !reserve_gates(self.id, &low_gate, &high_gate) {
+        if !first.is_online() || !second.is_online() {
             return None;
         }
+        let gates = reserve_gates(self.id, low_inventory, high_inventory)?;
         let people = order_trade_people(self.players[0] == low_player, low_person, high_person);
         Some(TradeReservation {
             people,
@@ -1015,7 +1019,7 @@ impl crate::world_thread::TradePeers {
             links: self.links,
             restore: [None, None],
             lease: Arc::new(TradeLease::default()),
-            gates: [low_gate, high_gate],
+            gates,
         })
     }
 }
@@ -1026,23 +1030,29 @@ fn order_trade_people(low_first: bool, low: TradePerson, high: TradePerson) -> [
 
 fn reserve_gates(
     id: game::trade::TradeId,
-    low: &crate::character_inventory::TradeGate,
-    high: &crate::character_inventory::TradeGate,
-) -> bool {
-    if !low.reserve(id) {
-        return false;
+    low: &crate::character_inventory::SharedInventory,
+    high: &crate::character_inventory::SharedInventory,
+) -> Option<[Arc<crate::character_inventory::TradeGate>; 2]> {
+    let low_state = low.state.try_lock().ok()?;
+    let high_state = high.state.try_lock().ok()?;
+    if [&*low_state, &*high_state]
+        .iter()
+        .any(|state| state.pending.is_some() || state.economic_operation_is_pending())
+        || !low.trade.reserve(id)
+    {
+        return None;
     }
-    if high.reserve(id) {
-        return true;
+    if high.trade.reserve(id) {
+        return Some([low.trade.clone(), high.trade.clone()]);
     }
-    low.release(id);
-    false
+    low.trade.release(id);
+    None
 }
 
 fn reservable_selection(
     state: &Option<Playing>,
     player: PlayerId,
-) -> Option<(Arc<crate::character_inventory::TradeGate>, CharacterId, TradePerson)> {
+) -> Option<(&crate::character_inventory::SharedInventory, CharacterId, TradePerson)> {
     let Some(Playing::Active(played)) = state else {
         return None;
     };
@@ -1054,7 +1064,7 @@ fn reservable_selection(
         return None;
     }
     Some((
-        played.inventory.trade.clone(),
+        &played.inventory,
         played.character.id,
         TradePerson {
             name: played.character.name.clone(),
