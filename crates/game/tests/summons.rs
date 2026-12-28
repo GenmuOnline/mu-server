@@ -95,6 +95,7 @@ fn rules() -> MonsterRules {
         blocked: millis(400),
         flee: millis(800),
         reaction: millis(100),
+        reflect_delay: millis(10),
     }
 }
 
@@ -720,6 +721,37 @@ fn a_summon_follows_its_elf_to_another_map() {
     assert_eq!((followed.index, followed.cell), (index, cell(101, 100)));
     arena.place_elf(MAP, cell(105, 105));
     assert_eq!(arena.seen(summon).expect("and back").cell, cell(106, 105));
+}
+
+#[test]
+fn moving_a_summon_preserves_its_pending_reflection_until_dispatch() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    let index = arena.seen(summon).expect("in view").index;
+    let target = arena.world.monster_at(arena.elf, index).expect("summon target");
+    let strike = game::Strike {
+        attacker: arena.elf,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+
+    for map in [ELSEWHERE, MAP] {
+        arena.world.queue_monster_reflection(summon, strike, millis(arena.now));
+        arena.place_elf(map, HOME);
+        assert_eq!(arena.world.monster_at(arena.elf, index), Some(target));
+        arena.facts.clear();
+
+        arena.run(100);
+
+        assert_eq!(arena.world.monster_at(arena.elf, index), Some(target));
+        assert!(
+            !arena
+                .facts
+                .iter()
+                .any(|fact| matches!(fact, Fact::AttackResult { .. } | Fact::MonsterKilled(_)))
+        );
+    }
 }
 
 #[test]

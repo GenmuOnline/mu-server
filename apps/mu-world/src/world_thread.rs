@@ -2235,8 +2235,9 @@ impl Simulation {
             .release_unavailable_summon_targets(&versus::Fighters::new(&self.clients, self.parties.as_ref()));
         let mut facts = Vec::new();
         let mut lost_npcs = Vec::new();
-        self.world.advance(self.now, &mut self.dice, &mut facts);
+        let mut deaths = self.advance_world(&mut facts);
         collect_npc_losses(&facts, &mut lost_npcs);
+        let mut expired: Vec<_> = experience::expired_in(&facts).collect();
         let summon_blows = summons::blows_in(&facts);
         let summon_player_blows = summons::player_blows_in(&facts);
         self.land_monster_blows(facts);
@@ -2253,8 +2254,10 @@ impl Simulation {
         for (player, jump) in moved.jumps {
             self.teleport(player, jump);
         }
-        self.count_expired_experience(&moved.expired);
-        self.offer_experience(moved.deaths);
+        expired.extend(moved.expired);
+        self.count_expired_experience(&expired);
+        deaths.extend(moved.deaths);
+        self.offer_experience(deaths);
         self.drop_zen();
         self.release_exits();
         self.show_party_life();
@@ -2263,6 +2266,15 @@ impl Simulation {
         self.completion.send_replace((finished, Some(finished - started)));
         self.publish_experience();
         self.turns.fetch_add(1, Ordering::Release);
+    }
+
+    fn advance_world(&mut self, facts: &mut Vec<Fact>) -> Vec<experience::ConfirmedDeath> {
+        self.world.begin_advance(self.now, facts);
+        let before_steps = facts.len();
+        let mut deaths = self.confirm_deaths(experience::kills_in(facts));
+        self.world.finish_advance(self.now, &mut self.dice, facts);
+        deaths.extend(self.confirm_deaths(experience::kills_in(&facts[before_steps..])));
+        deaths
     }
 
     /// Each player's share of the turn; a jump ends it, so that what follows sees the new cell.

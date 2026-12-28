@@ -8,7 +8,7 @@ use super::combat::UNTARGETABLE;
 use super::monsters::Monster;
 use super::viewport::Subject;
 use super::wandering::{Routine, Turn};
-use super::{Map, MonsterId, MonsterSighting, PlayerId, World};
+use super::{Map, MonsterId, MonsterSighting, MonsterTarget, PlayerId, Strike, StrikeOutcome, World};
 use crate::engagement::{
     Action, Blow, Candidate, EngagementRules, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision,
     distance, heel,
@@ -27,6 +27,14 @@ pub struct Victim {
     pub evasion: u32,
     /// Physical defense.
     pub defense: u32,
+    /// Percentage removed after defense and before the damage floor.
+    pub reduction: u32,
+}
+
+/// Damage to return to the same life that delivered a monster's blow.
+pub(super) struct Reflection {
+    target: MonsterTarget,
+    strike: Strike,
 }
 
 /// What a monster carries to fight with.
@@ -34,6 +42,7 @@ pub(super) struct Hunt {
     kind: Arc<MonsterKind>,
     mind: Mind,
     unanswered: Vec<Unanswered>,
+    reflections: usize,
     refuge: Refuge,
 }
 
@@ -105,15 +114,22 @@ impl Hunt {
             kind,
             mind: Mind::with_rules(rules),
             unanswered: Vec::new(),
+            reflections: 0,
             refuge: Refuge::default(),
         }
     }
 
-    /// A reborn monster remembers nothing of its earlier life.
+    /// Clears the pursuit while keeping the reflection slots of the current life.
     pub(super) fn forget(&mut self) {
         self.mind = Mind::with_rules(self.mind.rules);
         self.unanswered.clear();
         self.refuge = Refuge::default();
+    }
+
+    /// The new life starts with an empty reflection budget.
+    pub(super) fn reborn(&mut self) {
+        self.forget();
+        self.reflections = 0;
     }
 
     /// Holds a message until its delay has passed; a full queue loses the new one.
@@ -191,6 +207,68 @@ impl World {
         let hit = resolve_monster_hit(&monster.hunt.kind, victim, self.hits, dice)?;
         facts.push(Fact::PlayerDamaged { to: player, hit });
         Some(hit)
+    }
+
+    /// Schedules fixed damage back to the monster that just dealt a blow, in its own queue.
+    pub fn queue_monster_reflection(&mut self, monster: MonsterId, strike: Strike, now: Duration) {
+        let Some((record, rules)) = self.monsters.get_mut(monster).zip(self.wandering.as_ref()) else {
+            return;
+        };
+        let Some(limits) = self.monster_limits else {
+            return;
+        };
+        if record.hunt.reflections >= usize::from(limits.pending_messages.get()) {
+            return;
+        }
+        record.hunt.reflections += 1;
+        let target = MonsterTarget {
+            monster,
+            generation: record.life.generation(),
+        };
+        let due = now.saturating_add(rules.reflect_delay());
+        self.reflections
+            .entry(due)
+            .or_default()
+            .push(Reflection { target, strike });
+    }
+
+    pub(super) fn settle_monster_reflections(&mut self, now: Duration, facts: &mut Vec<Fact>) {
+        while self.reflections.first_key_value().is_some_and(|(&due, _)| due < now) {
+            let Some((_, reflections)) = self.reflections.pop_first() else {
+                break;
+            };
+            for reflection in reflections {
+                self.apply_monster_reflection(reflection, now, facts);
+            }
+        }
+    }
+
+    fn apply_monster_reflection(&mut self, reflection: Reflection, now: Duration, facts: &mut Vec<Fact>) {
+        let Reflection { target, strike } = reflection;
+        let Some(monster) = self.monsters.get_mut(target.monster) else {
+            return;
+        };
+        if monster.life.generation() != target.generation {
+            return;
+        }
+        monster.hunt.reflections -= 1;
+        let index = monster.index;
+        if !matches!(
+            self.strike_monster(target, strike, now, facts),
+            Ok(StrikeOutcome::Survived)
+        ) {
+            return;
+        }
+        facts.push(Fact::AttackResult {
+            to: strike.attacker,
+            target: index,
+            hit: Hit::Damaged {
+                amount: strike.damage,
+                critical: false,
+                excellent: false,
+                ignored_defense: false,
+            },
+        });
     }
 }
 

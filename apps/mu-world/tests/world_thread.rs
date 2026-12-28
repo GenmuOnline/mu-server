@@ -1344,6 +1344,7 @@ fn wandering_monster_rules() -> MonsterRules {
         blocked: Duration::from_millis(400),
         flee: Duration::from_millis(800),
         reaction: Duration::from_millis(100),
+        reflect_delay: Duration::from_millis(10),
     }
 }
 
