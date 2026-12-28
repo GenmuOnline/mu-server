@@ -6,10 +6,13 @@ use content::Generation;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ItemInstance, OptionKind, Requirements};
 use game::{CombatAttributes, PlayerId, ShareMode, Strike};
+use tokio::net::TcpStream;
+use tokio::sync::oneshot;
 
 use super::strikes::{with_bull_fighter, with_bull_fighters};
 use super::{Arena, knight};
 use crate::combat::PlayerCombat;
+use crate::world_thread::Connection;
 use crate::world_thread::experience::kills_in;
 
 fn generation() -> Generation {
@@ -63,7 +66,7 @@ fn equip_for_recovery(
 ) {
     let rules = Arc::new(generation.game_rules().recovery.clone().expect("recovery rules"));
     let mut combat = PlayerCombat::entering(attributes, resources.0, resources.1).recovering(rules, &knight(), true);
-    combat.start_clock(Duration::ZERO);
+    combat.start_clock(arena.sim.now);
     arena.sim.clients.get_mut(&player).expect("joined").combat = Some(combat);
 }
 
@@ -143,4 +146,74 @@ async fn a_worn_wings_recovery_option_applies_on_the_seventh_standing_pulse() {
     assert_eq!(arena.sim.combat_of(hero.player).unwrap().life(), 40.0);
     arena.sim.turn(Duration::from_secs(7));
     assert!((arena.sim.combat_of(hero.player).unwrap().life() - 43.3).abs() < 0.01);
+}
+
+#[tokio::test]
+async fn an_ending_session_cancels_kill_recovery_before_the_final_save() {
+    let mut arena = with_bull_fighter().await;
+    let hero = arena.hero("Alice", 2).await;
+    equip_for_recovery(&mut arena, hero.player, knight(), (40.0, 4.0), &generation());
+    kill_bull_fighter(&mut arena, hero.player, 1);
+
+    arena.sim.turn(Duration::from_secs(1));
+    arena
+        .sim
+        .stop_for_exit(hero.player)
+        .expect("the character starts leaving");
+    arena.sim.turn(Duration::from_millis(2001));
+    let saved = arena.sim.save_snapshot(hero.player, true).unwrap().condition.unwrap();
+    assert_eq!((saved.health, saved.mana), (40.0, 4.0));
+}
+
+#[tokio::test]
+async fn entering_again_before_the_old_kill_deadline_gives_no_recovery() {
+    let mut arena = with_bull_fighter().await;
+    let hero = arena.hero("Alice", 2).await;
+    let generation = generation();
+    equip_for_recovery(&mut arena, hero.player, knight(), (40.0, 4.0), &generation);
+    kill_bull_fighter(&mut arena, hero.player, 1);
+
+    arena.sim.turn(Duration::from_secs(1));
+    let saved = arena.sim.save_snapshot(hero.player, true).unwrap().condition.unwrap();
+    arena.sim.leave(hero.player);
+    arena.sim.turn(Duration::from_millis(1500));
+    let returned = arena.hero("Alice", 2).await;
+    equip_for_recovery(
+        &mut arena,
+        returned.player,
+        knight(),
+        (saved.health, saved.mana),
+        &generation,
+    );
+
+    arena.sim.turn(Duration::from_millis(2001));
+    let combat = arena.sim.combat_of(returned.player).unwrap();
+    assert_eq!((combat.life(), combat.mana()), (40.0, 4.0));
+}
+
+#[tokio::test]
+async fn reconnecting_during_grace_keeps_the_pending_kill_recovery() {
+    let mut arena = with_bull_fighter().await;
+    let mut hero = arena.hero("Alice", 2).await;
+    equip_for_recovery(&mut arena, hero.player, knight(), (40.0, 4.0), &generation());
+    kill_bull_fighter(&mut arena, hero.player, 1);
+
+    arena.sim.turn(Duration::from_secs(1));
+    arena.sim.detach(hero.player).expect("detached");
+    arena.sim.turn(Duration::from_millis(1500));
+    hero.socket = TcpStream::connect(arena.address).await.expect("reconnect");
+    let outbox = arena.outboxes.recv().await.expect("outbox");
+    let (attached, mut position) = oneshot::channel();
+    assert!(
+        arena
+            .sim
+            .reattach(hero.player, Connection::new(2, outbox), Box::new(|_, _| true), attached)
+    );
+    position.try_recv().expect("reattached");
+
+    arena.sim.turn(Duration::from_secs(2));
+    assert_eq!(arena.sim.combat_of(hero.player).unwrap().life(), 40.0);
+    arena.sim.turn(Duration::from_millis(2001));
+    assert_eq!(arena.sim.combat_of(hero.player).unwrap().life(), 46.0);
+    hero.expects(&[0xc1, 7, 0x26, 0xff, 0, 46, 0]).await;
 }
