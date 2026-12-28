@@ -17,7 +17,7 @@ use tracing::warn;
 use super::ground::DeathDrop;
 use super::saves::current_player;
 use super::{Account, Played, Presence, ToWorld, database_deadline};
-use crate::character_inventory::{CharacterInventory, awaits, claim};
+use crate::character_inventory::{CharacterInventory, GroundRequestKind, awaits, claim};
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::death_zen::{DeathAccount, DeathCharge, DeathZen, ReadVaults};
 
@@ -225,7 +225,7 @@ trait Wallet {
     /// Releases the hold of `id` and brings the local balance up to date; `false` to be asked again.
     async fn reload(&self, id: OperationId) -> bool;
     /// Leaves the item on the floor where the character died.
-    async fn drop_item(&self, item: ItemId, facts: DeathFacts) -> DeathDrop;
+    async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop;
 }
 
 /// What a death still owes after one attempt.
@@ -265,7 +265,9 @@ async fn leave_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> b
     let (owed, outcome) = match &mut charge.item {
         ItemStage::Chosen(owed) => {
             let owed = *owed;
-            (owed, wallet.drop_item(owed.id, charge.facts).await)
+            let spent = owed.failing_since.map_or(Duration::ZERO, |since| since.elapsed());
+            let remaining = wallet.retry_window().saturating_sub(spent);
+            (owed, wallet.drop_item(owed.id, charge.facts, remaining).await)
         }
         ItemStage::InDoubt(owed, answer) => match answer.try_recv() {
             Ok(outcome) => (*owed, outcome),
@@ -288,7 +290,13 @@ fn next_stage(owed: OwedItem, outcome: DeathDrop, (serial, window): (u64, Durati
             }
             next
         }
-        DeathDrop::InDoubt(answer) => ItemStage::InDoubt(owed, answer),
+        DeathDrop::InDoubt(answer) => ItemStage::InDoubt(
+            OwedItem {
+                failing_since: owed.failing_since.or_else(|| Some(Instant::now())),
+                ..owed
+            },
+            answer,
+        ),
         DeathDrop::Retry(reason) => {
             let next = owed.failed(window);
             report_drop(serial, reason, matches!(next, ItemStage::Chosen(_)));
@@ -588,7 +596,7 @@ impl SessionWallet<'_> {
     /// Whether nothing but the command `own` holds the inventory.
     fn free(&self, state: &CharacterInventory, own: Option<OperationId>) -> bool {
         state.pending.as_ref().is_none_or(|pending| Some(pending.id) == own)
-            && state.ground_pending.is_none()
+            && state.ground_pending != Some(GroundRequestKind::PickUp)
             && state.vault_pending.is_none()
             && !self.played.inventory.trade.is_reserved()
             && !self.played.progress.stale.is_completed()
@@ -647,12 +655,7 @@ impl Wallet for SessionWallet<'_> {
     }
 
     fn retry_window(&self) -> Duration {
-        let limits = &self.presence.0.limits;
-        retry_window_of(
-            limits.reconnect_grace,
-            limits.receipt_retention_floor,
-            limits.database_timeout,
-        )
+        self.presence.death_drop_window()
     }
 
     fn resend_window(&self) -> Duration {
@@ -786,7 +789,8 @@ impl Wallet for SessionWallet<'_> {
     async fn reload(&self, id: OperationId) -> bool {
         // Only our own hold is resolved; whoever holds it otherwise reloads for itself.
         if self.held_by(id) != Some(false)
-            && (self.presence.reconcile_inventory(self.played).await.is_none() || self.held_by(id) != Some(false))
+            && (self.presence.reconcile_death_charge(self.played, id).await.is_none()
+                || self.held_by(id) != Some(false))
         {
             warn!(character = ?self.played.character.id, "cannot reload the balance after a death charge");
             return false;
@@ -795,9 +799,9 @@ impl Wallet for SessionWallet<'_> {
         true
     }
 
-    async fn drop_item(&self, item: ItemId, facts: DeathFacts) -> DeathDrop {
+    async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop {
         self.presence
-            .drop_on_death(self.played, self.token, (item, facts.map, facts.cell))
+            .drop_on_death(self.played, self.token, (item, facts.map, facts.cell), remaining)
             .await
     }
 }
@@ -857,6 +861,15 @@ impl Played {
 }
 
 impl Presence {
+    pub(super) fn death_drop_window(&self) -> Duration {
+        let limits = &self.0.limits;
+        retry_window_of(
+            limits.reconnect_grace,
+            limits.receipt_retention_floor,
+            limits.database_timeout,
+        )
+    }
+
     /// Charges the deaths of `player` as they arrive, for as long as it stays in the world.
     pub(super) async fn death_charges(
         &self,

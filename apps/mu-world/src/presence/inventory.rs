@@ -6,7 +6,7 @@ use protocol::profiles::custom_1_02_09::game::{MoveItem, MoveItemResult};
 use runtime::{CloseReason, Flow};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, SessionToken, StoredCharacter,
+    InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, OperationId, SessionToken, StoredCharacter,
     StoredInventory,
 };
 use tracing::warn;
@@ -228,6 +228,15 @@ impl Presence {
             (false, None, Some(operation)) => self.reconcile_inventory_operation(played, &operation).await,
             (false, None, None) => Some(Resolution::Unchanged),
         }
+    }
+
+    /// A pending drop changes only the items, so it need not finish before the balance is installed.
+    pub(super) async fn reconcile_death_charge(&self, played: &Played, id: OperationId) -> Option<Resolution> {
+        let operation = {
+            let state = played.inventory.state.lock().ok()?;
+            state.pending.as_ref().filter(|operation| operation.id == id)?.clone()
+        };
+        self.reconcile_inventory_operation(played, &operation).await
     }
 
     async fn reconcile_inventory_operation(

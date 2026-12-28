@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use game::inventory::{CharacterSlot, Grid, Size};
 use game::items::ItemInstance;
@@ -10,6 +11,7 @@ use storage::{
     InventoryParticipant, ItemId, ItemPosition, ItemSlot, OperationId, StoredItem,
 };
 use tokio::sync::{MutexGuard, oneshot};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
@@ -91,7 +93,7 @@ struct DeathTransfer {
 
 enum DeathAttempt {
     Over(DeathDrop),
-    InDoubt(Box<DeathTransfer>),
+    InDoubt(Box<DeathTransfer>, Instant),
 }
 
 enum GroundStart {
@@ -629,6 +631,11 @@ impl Presence {
         latest.restored_equipment(&played.character).ok()?;
         self.refresh_equipment(played, &state, &latest)?;
         latest.ground_pending = state.ground_pending;
+        if state.ground_pending == Some(GroundRequestKind::Drop) {
+            // A death charge can have updated Zen after this item receipt read the inventory.
+            latest.zen = state.zen;
+            latest.pending = state.pending.take();
+        }
         *state = latest;
         Some(unchanged)
     }
@@ -678,6 +685,7 @@ impl Presence {
         played: &Played,
         token: SessionToken,
         (item, map, cell): (ItemId, MapNumber, Cell),
+        remaining: Duration,
     ) -> DeathDrop {
         if played.progress.stale.is_completed() {
             return DeathDrop::Abandoned("the local inventory was discarded");
@@ -692,12 +700,12 @@ impl Presence {
             clear_pending(played);
             return DeathDrop::Busy;
         };
-        match self.run_death_drop(played, token, (item, map, cell)).await {
+        match self.run_death_drop(played, token, (item, map, cell), remaining).await {
             DeathAttempt::Over(outcome) => {
                 clear_pending(played);
                 outcome
             }
-            DeathAttempt::InDoubt(transfer) => self.reconcile_later(played, *transfer),
+            DeathAttempt::InDoubt(transfer, deadline) => self.reconcile_later(played, *transfer, deadline),
         }
     }
 
@@ -707,26 +715,39 @@ impl Presence {
         played: &Played,
         token: SessionToken,
         owed: (ItemId, MapNumber, Cell),
+        remaining: Duration,
     ) -> DeathAttempt {
         let transfer = match self.start_death_drop(played, token, owed).await {
             Ok(transfer) => transfer,
             Err(outcome) => return DeathAttempt::Over(outcome),
         };
-        match self.ground_receipt(&transfer.pending.operation).await {
-            Some(receipt) => DeathAttempt::Over(self.finish_death_drop(played, transfer, receipt).await),
-            None => DeathAttempt::InDoubt(Box::new(transfer)),
+        let deadline = Instant::now() + remaining;
+        let receipt = self.ground_receipt(&transfer.pending.operation);
+        match tokio::time::timeout_at(deadline, receipt).await {
+            Ok(Some(receipt)) => DeathAttempt::Over(self.finish_death_drop(played, transfer, receipt).await),
+            _ => DeathAttempt::InDoubt(Box::new(transfer), deadline),
         }
     }
 
     // The inventory stays marked and the floor reserved until the same operation is accounted for.
-    fn reconcile_later(&self, played: &Played, transfer: DeathTransfer) -> DeathDrop {
+    fn reconcile_later(&self, played: &Played, transfer: DeathTransfer, deadline: Instant) -> DeathDrop {
         let (answer, doubt) = oneshot::channel();
         let presence = self.clone();
         let owner = played.clone();
         let task = self.0.jobs.spawn(async move {
-            let outcome = match presence.wait_ground_receipt(&transfer.pending.operation).await {
-                Some(receipt) => presence.finish_death_drop(&owner, transfer, receipt).await,
-                None => DeathDrop::Abandoned(UNCONFIRMED),
+            let receipt = presence.wait_ground_receipt(&transfer.pending.operation);
+            let outcome = match tokio::time::timeout_at(deadline, receipt).await {
+                Ok(Some(receipt)) => presence.finish_death_drop(&owner, transfer, receipt).await,
+                Ok(None) => presence.retire_unconfirmed_drop(&owner, transfer, UNCONFIRMED).await,
+                Err(_) => {
+                    presence
+                        .retire_unconfirmed_drop(
+                            &owner,
+                            transfer,
+                            "the transfer was still uncertain at the retry deadline",
+                        )
+                        .await
+                }
             };
             clear_pending(&owner);
             let _ = answer.send(outcome);
@@ -736,6 +757,23 @@ impl Presence {
             return DeathDrop::Abandoned(UNCONFIRMED);
         }
         DeathDrop::InDoubt(doubt)
+    }
+
+    async fn retire_unconfirmed_drop(
+        &self,
+        played: &Played,
+        transfer: DeathTransfer,
+        reason: &'static str,
+    ) -> DeathDrop {
+        invalidate_inventory(played);
+        let pending = transfer.pending;
+        let status = GroundSettlement {
+            applied: false,
+            here: false,
+            operation: None,
+        };
+        let _ = self.settle_ground(pending.lease, &pending.plan, status).await;
+        DeathDrop::Abandoned(reason)
     }
 
     async fn start_death_drop(

@@ -187,7 +187,8 @@ impl super::Presence {
             .get(&12)
             .expect("an item")
             .id;
-        self.drop_on_death(&played, token, (item, map, cell)).await
+        self.drop_on_death(&played, token, (item, map, cell), self.death_drop_window())
+            .await
     }
 
     pub(crate) async fn set_inventory_pending_for_test(&self, pending: bool) {
