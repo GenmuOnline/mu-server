@@ -1,3 +1,4 @@
+mod death;
 mod vault;
 
 use crate::login::{log_text, start};
@@ -144,13 +145,13 @@ async fn wait_shop_listener(running: &Running) {
     .expect("replacement listener started");
 }
 
-fn kill_shop(running: &mut Running) {
+fn cut_world(running: &mut Running) {
     running.child.kill().expect("kill the fixture world");
     assert!(!wait_for_exit(running).success());
 }
 
 async fn restart_shop(pool: &PgPool, running: &mut Running, protected: bool) -> (Running, Player) {
-    kill_shop(running);
+    cut_world(running);
     let next = start_test_shop(pool, "shop-restart", protected).await;
     tokio::time::timeout(WAIT, async {
         while session_count(pool).await != 0 {
@@ -200,7 +201,7 @@ async fn block_shop_purchase<'a>(pool: &'a PgPool, player: &mut Player) -> sqlx:
 async fn before_shop_commit(pool: PgPool, protected: bool) {
     let (mut running, mut player) = shop_player(&pool, "shop-before", protected).await;
     let lock = block_shop_purchase(&pool, &mut player).await;
-    kill_shop(&mut running);
+    cut_world(&mut running);
     lock.commit().await.unwrap();
     assert_shop_unchanged(&pool).await;
     let next = start_test_shop(&pool, "shop-before-restart", protected).await;
@@ -422,7 +423,7 @@ async fn assert_ground_run(pool: &PgPool, id: &str, run: &str) {
 }
 
 async fn ground_restart(pool: &PgPool, running: &mut Running, protected: bool, name: &str) -> (Running, Player) {
-    kill_shop(running);
+    cut_world(running);
     restart_after_ground_kill(pool, protected, name).await
 }
 
@@ -449,7 +450,7 @@ async fn block_ground_transfer<'a>(
 }
 
 async fn kill_and_release(world: &mut Running, lock: sqlx::Transaction<'_, sqlx::Postgres>) {
-    kill_shop(world);
+    cut_world(world);
     lock.commit().await.unwrap();
 }
 
@@ -732,7 +733,7 @@ async fn block_after_shop_writes<'a>(pool: &'a PgPool, player: &mut Player) -> s
 async fn shop_cut_after_writes_before_commit(pool: PgPool, protected: bool) {
     let (mut running, mut player) = shop_player(&pool, "shop-after-writes", protected).await;
     let lock = block_after_shop_writes(&pool, &mut player).await;
-    kill_shop(&mut running);
+    cut_world(&mut running);
     lock.commit().await.unwrap();
     assert_shop_unchanged(&pool).await;
     let next = start_test_shop(&pool, "shop-after-writes-restart", protected).await;

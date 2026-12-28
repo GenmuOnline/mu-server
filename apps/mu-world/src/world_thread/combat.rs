@@ -135,13 +135,43 @@ impl Simulation {
                 continue;
             }
             self.refresh_aid(player);
-            // The end of the effect is told after the values it leaves.
-            let skills = self.skills();
-            Deliveries::new(&self.clients, &self.ground_items, self.limits.text_encoding, skills).aid_ended(
-                &self.world,
-                player,
-                &ended,
-            );
+            self.tell_aid_ended(player, ended);
+        }
+    }
+
+    // The end of the effect is told after the values it leaves.
+    fn tell_aid_ended(&mut self, player: PlayerId, ended: Vec<SkillKey>) {
+        let Some(client) = self.clients.get_mut(&player) else {
+            return;
+        };
+        let mut concealed = Vec::new();
+        let mut ordinary = ended;
+        ordinary.retain(|skill| {
+            let Some(cast) = client.concealed_aid.remove(skill) else {
+                return true;
+            };
+            concealed.push((skill.clone(), cast));
+            false
+        });
+        let mut deliveries = Deliveries::new(
+            &self.clients,
+            &self.ground_items,
+            self.limits.text_encoding,
+            self.skills(),
+        );
+        if !ordinary.is_empty() {
+            deliveries.aid_ended(&self.world, player, &ordinary);
+        }
+        for (skill, (caster, outbox)) in concealed {
+            if self.sees(caster, player)
+                && self
+                    .clients
+                    .get(&caster)
+                    .and_then(super::Client::connection)
+                    .is_some_and(|active| active.outbox.same_connection(&outbox))
+            {
+                deliveries.aid_ended_to(player, caster, &[skill]);
+            }
         }
     }
 

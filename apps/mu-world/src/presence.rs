@@ -23,6 +23,8 @@ pub(crate) use trade_settlement::TradeSubmission;
 pub(crate) use vault::{VaultActionGuard, VaultPlayerUnavailable};
 mod schedule;
 pub(crate) mod shop;
+mod staff_roles;
+pub(crate) use staff_roles::StaffRoleGuard;
 mod stats;
 
 #[cfg(test)]
@@ -66,11 +68,14 @@ use self::probe::Answer;
 
 #[derive(Clone, Copy)]
 pub(crate) struct PresenceLimits {
+    pub(crate) staff_role_check: Duration,
     pub(crate) ground_lifetime: Duration,
     pub(crate) ping_wait: Duration,
     pub(crate) save_interval: Duration,
     pub(crate) world_stale_after: Duration,
     pub(crate) reconnect_grace: Duration,
+    pub(crate) receipt_retention_floor: Duration,
+    pub(crate) receipt_resend: Duration,
     pub(crate) safe_zone_grace: Duration,
     pub(crate) database_connections: NonZeroU32,
     pub(crate) database_timeout: Duration,
@@ -157,7 +162,7 @@ impl Presence {
         let connections = usize::try_from(limits.database_connections.get())
             .unwrap_or(Semaphore::MAX_PERMITS)
             .min(Semaphore::MAX_PERMITS);
-        Self(Arc::new(WorldPresence {
+        let presence = Self(Arc::new(WorldPresence {
             heartbeats: Heartbeats::watch(database.clone(), limits, &jobs),
             database,
             world_id,
@@ -173,7 +178,9 @@ impl Presence {
             expiry_writes: Semaphore::new(1),
             world_taken: Once::new(),
             simulation_lost: CancellationToken::new(),
-        }))
+        }));
+        presence.watch_staff_roles();
+        presence
     }
 
     pub(crate) fn economy_open(&self) -> bool {
@@ -831,7 +838,16 @@ pub(crate) struct TradePerson {
 }
 
 #[derive(Default)]
-pub(crate) struct TradeLease(std::sync::atomic::AtomicU8);
+pub(crate) struct TradeLease(std::sync::atomic::AtomicU8, #[cfg(test)] pub(crate) TradeRecoveryGate);
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TradeRecoveryGate {
+    pub(crate) uncertain: std::sync::atomic::AtomicBool,
+    pub(crate) attempts: std::sync::atomic::AtomicUsize,
+    pub(crate) first_retry: tokio::sync::Notify,
+    pub(crate) release: tokio::sync::Notify,
+}
 
 impl TradeLease {
     pub(crate) fn cancel(&self) -> bool {
@@ -922,6 +938,9 @@ impl crate::world_thread::TradePeers {
             return None;
         }
         let item = state.slots.get(&source_slot)?;
+        if played.owes_death_item(item.id) {
+            return None;
+        }
         state.backpack.get(item.id)?;
         let definition = state.catalog.validate_instance(&item.instance).ok()?;
         let bytes = crate::profile::items::inventory_bytes(crate::profile::items::Item {
@@ -982,15 +1001,16 @@ impl crate::world_thread::TradePeers {
         };
         let low = tokio::time::timeout(wait, low.playing.lock()).await.ok()?;
         let high = tokio::time::timeout(wait, high.playing.lock()).await.ok()?;
-        let (low_gate, low_character, low_person) = reservable_selection(&low, low_player)?;
-        let (high_gate, high_character, high_person) = reservable_selection(&high, high_player)?;
+        let (low_inventory, low_character, low_person) = reservable_selection(&low, low_player)?;
+        let (high_inventory, high_character, high_person) = reservable_selection(&high, high_player)?;
         if !low_link.owns_selection(low_character, wait).await || !high_link.owns_selection(high_character, wait).await
         {
             return None;
         }
-        if !first.is_online() || !second.is_online() || !reserve_gates(self.id, &low_gate, &high_gate) {
+        if !first.is_online() || !second.is_online() {
             return None;
         }
+        let gates = reserve_gates(self.id, low_inventory, high_inventory)?;
         let people = order_trade_people(self.players[0] == low_player, low_person, high_person);
         Some(TradeReservation {
             people,
@@ -999,7 +1019,7 @@ impl crate::world_thread::TradePeers {
             links: self.links,
             restore: [None, None],
             lease: Arc::new(TradeLease::default()),
-            gates: [low_gate, high_gate],
+            gates,
         })
     }
 }
@@ -1010,23 +1030,29 @@ fn order_trade_people(low_first: bool, low: TradePerson, high: TradePerson) -> [
 
 fn reserve_gates(
     id: game::trade::TradeId,
-    low: &crate::character_inventory::TradeGate,
-    high: &crate::character_inventory::TradeGate,
-) -> bool {
-    if !low.reserve(id) {
-        return false;
+    low: &crate::character_inventory::SharedInventory,
+    high: &crate::character_inventory::SharedInventory,
+) -> Option<[Arc<crate::character_inventory::TradeGate>; 2]> {
+    let low_state = low.state.try_lock().ok()?;
+    let high_state = high.state.try_lock().ok()?;
+    if [&*low_state, &*high_state]
+        .iter()
+        .any(|state| state.pending.is_some() || state.economic_operation_is_pending())
+        || !low.trade.reserve(id)
+    {
+        return None;
     }
-    if high.reserve(id) {
-        return true;
+    if high.trade.reserve(id) {
+        return Some([low.trade.clone(), high.trade.clone()]);
     }
-    low.release(id);
-    false
+    low.trade.release(id);
+    None
 }
 
 fn reservable_selection(
     state: &Option<Playing>,
     player: PlayerId,
-) -> Option<(Arc<crate::character_inventory::TradeGate>, CharacterId, TradePerson)> {
+) -> Option<(&crate::character_inventory::SharedInventory, CharacterId, TradePerson)> {
     let Some(Playing::Active(played)) = state else {
         return None;
     };
@@ -1038,7 +1064,7 @@ fn reservable_selection(
         return None;
     }
     Some((
-        played.inventory.trade.clone(),
+        &played.inventory,
         played.character.id,
         TradePerson {
             name: played.character.name.clone(),
@@ -1115,6 +1141,10 @@ impl PresenceSession {
         self.account.id
     }
 
+    pub(crate) fn world_id(&self) -> i16 {
+        self.presence.0.world_id.number()
+    }
+
     pub(crate) fn token(&self) -> SessionToken {
         self.token
     }
@@ -1123,7 +1153,19 @@ impl PresenceSession {
         self.presence.0.run
     }
 
+    pub(crate) fn allow_move_syntax_audit(&self) -> bool {
+        self.link
+            .allow_move_syntax_audit(self.presence.0.limits.database_timeout)
+    }
+
     pub(crate) async fn staff_role(&self) -> Result<Option<CharacterRole>, StorageError> {
+        #[cfg(test)]
+        {
+            self.link.staff_role_reads.fetch_add(1, Ordering::Relaxed);
+            if self.link.fail_staff_role_reads.load(Ordering::Relaxed) {
+                return Err(StorageError::Unavailable("injected staff role read failure".into()));
+            }
+        }
         let world = &self.presence.0;
         database_deadline(
             world.limits.database_timeout,
@@ -1136,7 +1178,31 @@ impl PresenceSession {
         .map(Option::flatten)
     }
 
-    /// Whether monsters must ignore the selected character. Read on entry and on return, never in a tick.
+    pub(crate) async fn active_character_name(&self, player: PlayerId) -> Option<String> {
+        let playing = self.link.playing.lock().await;
+        match playing.as_ref() {
+            Some(Playing::Active(played)) if played.player == player => Some(played.character.name.clone()),
+            _ => None,
+        }
+    }
+
+    pub(crate) async fn lock_staff_role(&self) -> Result<Option<storage::LockedSessionRole>, StorageError> {
+        let world = &self.presence.0;
+        database_deadline(
+            world.limits.database_timeout,
+            "lock character staff role",
+            world
+                .database
+                .lock_active_session_role(self.account_id(), world.world_id, world.run, self.token),
+        )
+        .await
+    }
+
+    pub(crate) fn staff_role_deadline(&self) -> tokio::time::Instant {
+        tokio::time::Instant::now() + self.presence.0.limits.database_timeout
+    }
+
+    /// Whether the selected character has a game master or administrator role.
     pub(crate) async fn is_game_master(&self) -> bool {
         game_master(self.staff_role().await)
     }
@@ -1185,7 +1251,7 @@ impl PresenceSession {
     pub(crate) async fn resume(
         &self,
         name: &str,
-        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64), &PlayerCombat) -> Option<Vec<Packet>>
+        intro: impl FnOnce(&StoredCharacter, PlayerPosition, (Packet, u64), &PlayerCombat, bool) -> Option<Vec<Packet>>
         + Send
         + 'static,
     ) -> Resume {
@@ -1205,7 +1271,7 @@ impl PresenceSession {
         if !detached.in_grace() {
             return Resume::Missing;
         }
-        let cut = detached.cut;
+        let (cut, game_master) = (detached.cut, session.game_master);
         let played = detached.played.clone();
         let resumed = Resume::Resumed(played.player, played.inventory.clone());
         let cuts = self.presence.0.cuts.clone();
@@ -1225,7 +1291,8 @@ impl PresenceSession {
                     let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), combat) else {
                         return false;
                     };
-                    let Some(mut packets) = intro(&played.character_now(), position, packet, &combat) else {
+                    let Some(mut packets) = intro(&played.character_now(), position, packet, &combat, game_master)
+                    else {
                         return false;
                     };
                     packets.extend(played.settings.packet());
@@ -1280,6 +1347,7 @@ impl PresenceSession {
         (!self.link.gone.is_cancelled()).then(|| ReturningSession {
             trade_link: self.trade_link(),
             game_master,
+            identity: (self.world_id(), self.account_id()),
         })
     }
 
@@ -1498,12 +1566,11 @@ async fn exit_result(task: tokio::task::JoinHandle<Result<bool, StorageError>>) 
     }
 }
 
-/// Only characters with the `GameMaster` role are ignored by monsters.
 fn game_master(role: Result<Option<CharacterRole>, StorageError>) -> bool {
     match role {
-        Ok(role) => role == Some(CharacterRole::GameMaster),
+        Ok(role) => matches!(role, Some(CharacterRole::GameMaster | CharacterRole::Administrator)),
         Err(problem) => {
-            warn!(%problem, "cannot read character staff role; the player enters as an ordinary one");
+            warn!(%problem, "cannot read character staff role");
             false
         }
     }

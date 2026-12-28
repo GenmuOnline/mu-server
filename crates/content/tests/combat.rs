@@ -119,6 +119,94 @@ fn copy_tree(from: &Path, to: &Path) {
     }
 }
 
+fn rejection_after_profile_edit(edit: impl FnOnce(String) -> String, override_text: &str) -> String {
+    let folder = ok(TestDirectory::new());
+    let season = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    copy_tree(&season, folder.path());
+    let profile = folder.path().join("profiles/repack-1.02i.toml");
+    ok(std::fs::write(&profile, edit(ok(std::fs::read_to_string(&profile)))));
+    let world = folder.path().join("world.toml");
+    ok(std::fs::write(&world, override_text));
+    match load_for_world(folder.path(), "repack-1.02i", Some(&world), None) {
+        Ok(_) => panic!("the invalid profile loaded"),
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn missing_combat_settings_name_the_generation_and_table() {
+    for key in ["lucky_hit_percent", "lucky_damage_percent", "excellent_extra_percent"] {
+        let folder = ok(TestDirectory::new());
+        let season = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+        copy_tree(&season, folder.path());
+        let manifest = folder.path().join("generation.toml");
+        let text = ok(std::fs::read_to_string(&manifest));
+        let table_line = found(
+            text.lines().position(|line| line.starts_with("[combat]")),
+            "combat table",
+        ) + 1;
+        let line = found(text.lines().find(|line| line.starts_with(key)), key);
+        ok(std::fs::write(&manifest, text.replacen(line, "", 1)));
+        let Err(error) = load_for_world(folder.path(), "repack-1.02i", None, None) else {
+            panic!("loaded a generation without combat.{key}");
+        };
+        let expected = format!("generation.toml:{table_line}: missing rule combat.{key}");
+        assert!(error.to_string().contains(&expected), "{error}");
+    }
+}
+
+#[test]
+fn an_undeclared_combat_table_names_the_generation() {
+    let folder = ok(TestDirectory::new());
+    let season = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    copy_tree(&season, folder.path());
+    let manifest = folder.path().join("generation.toml");
+    let text = ok(std::fs::read_to_string(&manifest));
+    let (before, combat) = found(text.split_once("\n[combat]"), "combat table");
+    let (_, after) = found(combat.split_once("\n["), "a table after combat");
+    ok(std::fs::write(&manifest, format!("{before}\n[{after}")));
+
+    let Err(error) = load_for_world(folder.path(), "repack-1.02i", None, None) else {
+        panic!("loaded a generation without a combat table");
+    };
+    assert!(
+        error
+            .to_string()
+            .contains("generation.toml:1: missing rule combat.lucky_hit_percent"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_declared_drop_table_requires_an_excellent_mask() {
+    let error = rejection_after_profile_edit(
+        |profile| {
+            let line = found(
+                profile.lines().find(|line| line.starts_with("excellent_mask_below")),
+                "excellent mask",
+            );
+            profile.replacen(line, "", 1)
+        },
+        "",
+    );
+    assert!(
+        error.contains("repack-1.02i.toml:18:") && error.contains("loot.monsters.excellent_mask_below"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_override_cannot_hide_an_invalid_excellent_mask_in_the_profile() {
+    let error = rejection_after_profile_edit(
+        |profile| profile.replace("[100, 32, 32, 0, 0, 0]", "[99, 32, 32, 0, 0, 0]"),
+        "[loot.monsters]\nexcellent_mask_below = [100, 40, 30, 0, 0, 0]\n",
+    );
+    assert!(
+        error.contains("repack-1.02i.toml:21:") && error.contains("loot.monsters.excellent_mask_below"),
+        "{error}"
+    );
+}
+
 /// Loads season 1 with one line of the Dark Knight's combat table replaced.
 fn load_with(old: &str, new: &str) -> Result<(), String> {
     let folder = ok(TestDirectory::new());

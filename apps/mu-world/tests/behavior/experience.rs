@@ -760,7 +760,7 @@ async fn a_character_enters_without_the_bonus_when_the_grants_cannot_be_read(poo
 }
 
 /// Enters beside several monsters and returns their object numbers.
-async fn enter_among(running: &Running, count: usize) -> (Player, Vec<[u8; 2]>) {
+pub(super) async fn enter_among(running: &Running, count: usize) -> (Player, Vec<[u8; 2]>) {
     let mut knight = Player::login(running, "Player", false).await;
     knight.select("Knight").await;
     EnterWorld::read(&knight.client.receive().await).unwrap().unwrap();

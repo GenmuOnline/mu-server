@@ -1,6 +1,8 @@
 mod attack_reach;
 mod attack_speed;
+mod combat;
 mod death;
+mod engagement;
 mod loot;
 mod monster_drops;
 mod party;
@@ -13,13 +15,14 @@ use std::fmt;
 use std::io;
 use std::marker::PhantomData;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use game::engagement::EngagementRules;
 use game::items::ItemCatalog;
 use game::recovery::RecoveryRules;
 use game::{DeathRules, ProgressionRules};
-use game::{LifecycleRules, MonsterRules, SummonRules};
+use game::{LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use serde::{Deserialize, Deserializer, de};
 use toml::Spanned;
 
@@ -30,8 +33,11 @@ use attack_reach::AttackReachDraft;
 pub(super) use attack_reach::AttackReachLayer;
 use attack_speed::AttackSpeedDraft;
 pub(super) use attack_speed::AttackSpeedLayer;
+use combat::CombatDraft;
+pub(super) use combat::CombatLayer;
 use death::DeathDraft;
 pub(super) use death::DeathLayer;
+use engagement::{EngagementDraft, EngagementLayer};
 use loot::LootDraft;
 pub(super) use loot::LootLayer;
 pub use loot::{LootAccess, LootRule, LootRules};
@@ -59,8 +65,14 @@ pub struct GameRules {
     pub loot: LootRules,
     /// How often monsters think and walk, and how far a route reaches.
     pub monsters: MonsterRules,
+    /// Bounds on births and delayed messages.
+    pub monster_limits: MonsterLimits,
+    /// Turn counters and chances for rest and reactions.
+    pub monster_engagement: EngagementRules,
     /// When dead monsters return and which attackers still count.
     pub monster_lifecycle: LifecycleRules,
+    /// How lucky hits and Excellent damage are resolved.
+    pub combat: game::HitRules,
     /// Attack pace control; absent when no layer declares it.
     pub attack_speed: Option<game::AttackSpeedRules>,
     /// How far each kind of weapon reaches; absent when no layer declares it.
@@ -130,7 +142,8 @@ struct Profile {
     loot: Option<Table<LootLayer>>,
     death: Option<Table<DeathLayer>>,
     recovery: Option<Table<RecoveryLayer>>,
-    monsters: Option<Table<MonsterLayer>>,
+    monsters: Option<Spanned<Table<MonsterLayer>>>,
+    combat: Option<Spanned<Table<CombatLayer>>>,
     attack_speed: Option<Table<AttackSpeedLayer>>,
     attack_reach: Option<Table<AttackReachLayer>>,
     skills: Option<Table<SkillsLayer>>,
@@ -142,6 +155,10 @@ struct Profile {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MonsterLayer {
+    birth_attempts: Option<NonZeroU16>,
+    pending_messages: Option<NonZeroU8>,
+    engagement: Option<Spanned<Table<EngagementLayer>>>,
+    hunt_game_masters: Option<bool>,
     decision_milliseconds: Option<NonZeroU32>,
     chase_milliseconds: Option<NonZeroU32>,
     blocked_milliseconds: Option<NonZeroU32>,
@@ -234,6 +251,8 @@ pub(super) struct GameRuleLayers {
     death: DeathDraft,
     recovery: RecoveryDraft,
     monsters: MonsterDraft,
+    combat: CombatDraft,
+    monster_engagement: EngagementDraft,
     attack_speed: AttackSpeedDraft,
     attack_reach: AttackReachDraft,
     area_skills: AreaDraft,
@@ -244,6 +263,10 @@ pub(super) struct GameRuleLayers {
 
 #[derive(Default)]
 struct MonsterDraft {
+    declaration: Option<(PathBuf, usize)>,
+    birth_attempts: Option<NonZeroU16>,
+    pending_messages: Option<NonZeroU8>,
+    hunt_game_masters: Option<bool>,
     decision: Option<NonZeroU32>,
     chase: Option<NonZeroU32>,
     blocked: Option<NonZeroU32>,
@@ -268,7 +291,19 @@ struct MonsterDraft {
 }
 
 impl MonsterDraft {
-    fn resolve(self, profile: &Source) -> Result<(MonsterRules, LifecycleRules), ContentError> {
+    fn limits(&self, profile: &Source) -> Result<MonsterLimits, ContentError> {
+        let (path, line) = self
+            .declaration
+            .as_ref()
+            .map_or((profile.path.as_path(), 1), |(path, line)| (path.as_path(), *line));
+        let missing = |key| ContentError::new(path, line, format!("missing rule monsters.{key}"));
+        Ok(MonsterLimits {
+            birth_attempts: self.birth_attempts.ok_or_else(|| missing("birth_attempts"))?,
+            pending_messages: self.pending_messages.ok_or_else(|| missing("pending_messages"))?,
+        })
+    }
+
+    fn resolve(&self, profile: &Source) -> Result<(MonsterRules, LifecycleRules), ContentError> {
         let absent = |field| missing(profile, field);
         let period = |value: Option<NonZeroU32>, field| {
             let milliseconds = value.ok_or_else(|| missing(profile, field))?;
@@ -280,6 +315,9 @@ impl MonsterDraft {
             blocked: period(self.blocked, "monsters.blocked_milliseconds")?,
             flee: period(self.flee, "monsters.flee_milliseconds")?,
             reaction: period(self.reaction, "monsters.reaction_milliseconds")?,
+            hunt_game_masters: self
+                .hunt_game_masters
+                .ok_or_else(|| absent("monsters.hunt_game_masters"))?,
             path_step: period(self.path_step, "monsters.path_step_milliseconds")?,
             path_nodes: self.path_nodes.ok_or_else(|| absent("monsters.path_nodes"))?,
             path_retreats: self.path_retreats.ok_or_else(|| absent("monsters.path_retreats"))?,
@@ -328,10 +366,19 @@ impl GameRuleLayers {
         self.apply_skills(profile.skills);
         self.apply_party(source, profile.party)?;
         self.apply_versus(source, profile.versus)?;
+        self.apply_combat(source, profile.combat)?;
         self.apply_monsters(source, profile.monsters)?;
         self.apply(source, profile.rewards, profile.loot, catalog)?;
         self.apply_recovery(source, profile.recovery, catalog)?;
         self.apply_death(source, profile.death)
+    }
+
+    pub(super) fn apply_combat(
+        &mut self,
+        source: &Source,
+        layer: Option<Spanned<Table<CombatLayer>>>,
+    ) -> Result<(), ContentError> {
+        layer.map_or(Ok(()), |layer| self.combat.apply(source, layer))
     }
 
     pub(super) fn apply_progression(
@@ -358,12 +405,25 @@ impl GameRuleLayers {
     pub(super) fn apply_monsters(
         &mut self,
         source: &Source,
-        layer: Option<Table<MonsterLayer>>,
+        layer: Option<Spanned<Table<MonsterLayer>>>,
     ) -> Result<(), ContentError> {
-        let Some(Table(layer)) = layer else {
+        let Some(layer) = layer else {
             return Ok(());
         };
         let draft = &mut self.monsters;
+        draft.declaration.get_or_insert_with(|| {
+            (
+                source.path.clone(),
+                crate::line_at(source.text.as_bytes(), layer.span().start),
+            )
+        });
+        let Table(layer) = layer.into_inner();
+        if let Some(engagement) = layer.engagement {
+            self.monster_engagement.apply(source, engagement);
+        }
+        draft.birth_attempts = layer.birth_attempts.or(draft.birth_attempts);
+        draft.pending_messages = layer.pending_messages.or(draft.pending_messages);
+        draft.hunt_game_masters = layer.hunt_game_masters.or(draft.hunt_game_masters);
         draft.decision = layer.decision_milliseconds.or(draft.decision);
         draft.chase = layer.chase_milliseconds.or(draft.chase);
         draft.blocked = layer.blocked_milliseconds.or(draft.blocked);
@@ -476,7 +536,7 @@ impl GameRuleLayers {
 
     pub(super) fn resolve(
         self,
-        profile: &Source,
+        (generation, profile): (&Source, &Source),
         catalog: &ItemCatalog,
         classes: &[ClassData],
     ) -> Result<GameRules, ContentError> {
@@ -488,11 +548,15 @@ impl GameRuleLayers {
         };
         let loot = self.loot.resolve(profile, catalog)?;
         let (monsters, monster_lifecycle) = self.monsters.resolve(profile)?;
+        let monster_limits = self.monsters.limits(profile)?;
         Ok(GameRules {
             rewards,
             loot,
             monsters,
+            monster_limits,
+            monster_engagement: self.monster_engagement.resolve(profile)?,
             monster_lifecycle,
+            combat: self.combat.resolve(generation)?,
             attack_speed: self.attack_speed.resolve(profile)?,
             attack_reach: self.attack_reach.resolve(profile)?,
             area_skills: self.area_skills.resolve(profile)?,
@@ -555,4 +619,26 @@ fn missing(profile: &Source, field: &'static str) -> ContentError {
         profile: profile.path.clone(),
         field,
     })
+}
+
+/// The source location of the last layer to declare a rule table.
+struct RuleLocation {
+    path: PathBuf,
+    line: usize,
+}
+
+impl RuleLocation {
+    fn of<T>(source: &Source, value: &Spanned<T>) -> Self {
+        Self {
+            path: source.path.clone(),
+            line: crate::line_at(source.text.as_bytes(), value.span().start),
+        }
+    }
+
+    fn missing(location: Option<&Self>, fallback: &Source, key: &str) -> ContentError {
+        let (path, line) = location.map_or((fallback.path.as_path(), 1), |location| {
+            (location.path.as_path(), location.line)
+        });
+        ContentError::new(path, line, format!("missing rule {key}"))
+    }
 }

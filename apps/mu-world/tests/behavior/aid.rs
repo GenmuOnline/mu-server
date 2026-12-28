@@ -263,3 +263,33 @@ async fn greater_defense_on_another_player_costs_its_mana_and_is_shown(pool: PgP
     let [shown] = first_of_each(&mut scene.receiver.client, [0x19]).await;
     assert_eq!(shown.as_bytes(), echo);
 }
+
+#[sqlx::test]
+async fn a_hidden_caster_heals_without_naming_itself_to_the_receiver(pool: PgPool) {
+    seed_pair(&pool, OPEN_CELL, RECEIVER_CELL, &ELF).await;
+    execute(
+        &pool,
+        &["UPDATE characters SET staff_role = 'game_master' WHERE name = 'Caster'"],
+    )
+    .await;
+    let mut scene = scene(&pool, "hidden-heal-neighbor").await;
+    scene
+        .caster
+        .client
+        .send(Packet::short(0, b"Caster\0\0\0\0/hide\0").unwrap())
+        .await;
+    let [_] = first_of_each(&mut scene.caster.client, [0x0d]).await;
+    let [_] = first_of_each(&mut scene.receiver.client, [0x14]).await;
+
+    cast(&mut scene.caster, HEAL, scene.receiver.key).await;
+
+    let life = scene.receiver.client.receive().await;
+    assert_eq!(life.as_bytes(), life_now(85));
+    scene
+        .receiver
+        .client
+        .expect_no_opcode(0x19, std::time::Duration::from_millis(200))
+        .await;
+    let [mana] = first_of_each(&mut scene.caster.client, [0x27]).await;
+    assert_eq!(mana_of(&mana), 80);
+}

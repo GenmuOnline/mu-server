@@ -10,7 +10,7 @@ use super::{
 use super::{PlayerId, SwingPace, Target, World};
 use crate::recovery::{Amount, Vitals};
 use crate::skills::SkillKey;
-use crate::{Attacker, Cell, Dice, Fact, Pace};
+use crate::{Attacker, Cell, Dice, Fact, Pace, WeaponReach};
 use crate::{Combatants, PlayerCombatTarget, PlayerDefense};
 
 const TENTHS_PER_CELL: u8 = 10;
@@ -33,6 +33,7 @@ pub(super) struct HeldSwing {
     order: AttackOrder,
     attacker: Attacker,
     pace: Pace,
+    weapon: WeaponReach,
 }
 
 /// An accepted skill, with the values that admitted it.
@@ -62,7 +63,7 @@ impl World {
     pub fn hold_swing(
         &mut self,
         order: AttackOrder,
-        attacker: &Attacker,
+        (attacker, weapon): (&Attacker, WeaponReach),
         mut judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<(), AttackRefusal> {
@@ -76,6 +77,7 @@ impl World {
             order,
             attacker: attacker.clone(),
             pace,
+            weapon,
         });
         Ok(())
     }
@@ -183,15 +185,17 @@ impl World {
         Ok(None)
     }
 
-    /// Applies a held shot only if it still reaches and the caster can still pay.
+    /// Applies a held shot only if the weapon still agrees and the target still reaches.
     pub fn release(
         &mut self,
         player: PlayerId,
-        (vitals, now): (Vitals, Duration),
+        (vitals, now, weapon): (Vitals, Duration, WeaponReach),
         (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Option<Released>, CastRefusal> {
-        let Some((mut released, hits)) = self.begin_release(player, (vitals, now), (dice, combatants), facts)? else {
+        let Some((mut released, hits)) =
+            self.begin_release(player, (vitals, now, weapon), (dice, combatants), facts)?
+        else {
             return Ok(None);
         };
         released
@@ -204,7 +208,7 @@ impl World {
     pub fn begin_release(
         &mut self,
         player: PlayerId,
-        (vitals, now): (Vitals, Duration),
+        (vitals, now, weapon): (Vitals, Duration, WeaponReach),
         (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Option<(Released, Option<AreaHits>)>, CastRefusal> {
@@ -212,6 +216,9 @@ impl World {
             return Ok(None);
         }
         if let Some(held) = self.player_mut(player).and_then(|player| player.held_swing.take()) {
+            if held.weapon != weapon {
+                return Ok(None);
+            }
             return self
                 .release_swing(held, (vitals, now), (dice, combatants), facts)
                 .map(|released| Some((released, None)))
@@ -220,6 +227,9 @@ impl World {
         let Some(mut held) = self.player_mut(player).and_then(|player| player.held.take()) else {
             return Ok(None);
         };
+        if weapon.ammunition().is_none() {
+            return Ok(None);
+        }
         let paid = vitals.pay(held.cost.0, held.cost.1)?;
         held.attacker.life = paid.life.to_single();
         let (blows, hits) = match held.order {

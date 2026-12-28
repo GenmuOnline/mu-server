@@ -39,8 +39,8 @@ pub use cell::{Cell, Direction};
 pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
     Accuracy, Ailment, Ailments, AttackOutcome, Attacker, AutomaticAreaTargets, Boost, DamageError, DamageRange,
-    DamageSource, Defender, Hit, Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions, VersusRules,
-    Wizardry, resolve_hit, roll_accuracy,
+    DamageSource, Defender, Hit, HitRules, Pace, PhysicalDamage, Resistances, Spell, Spellcasting, Substitutions,
+    VersusRules, Wizardry, resolve_hit, roll_accuracy,
 };
 pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
@@ -54,8 +54,8 @@ pub use experience_proposal::{ExperienceProposal, ExperienceShare};
 pub use ground::{GroundClaim, GroundIdentity, GroundIndex, LootPriority};
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
-    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterRules, Spawn, SpawnFacing, SummonRules,
-    accepts_destination, path,
+    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterLimits, MonsterRules, Spawn, SpawnFacing,
+    SummonRules, accepts_destination, path,
 };
 pub use npc::{Npc, NpcKind};
 pub use progression::{LevelPoints, PointTier, ProgressionRules};

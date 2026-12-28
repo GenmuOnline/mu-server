@@ -71,7 +71,7 @@ async fn create_and_select(address: SocketAddr) -> Result<(Wire, Vec<Packet>), B
     Ok((client, packets))
 }
 
-pub(super) async fn select_knight(client: &mut Wire) -> Result<Vec<Packet>, protocol::PacketError> {
+pub(crate) async fn select_knight(client: &mut Wire) -> Result<Vec<Packet>, protocol::PacketError> {
     send(client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
     let packets = vec![receive(client).await, receive(client).await];
     assert_eq!(&packets[0].as_bytes()[2..4], &[0xf3, 3]);
@@ -95,7 +95,7 @@ pub(super) async fn reservation(server: &Server, account: AccountId) -> (game::P
     .unwrap_or_else(|_| panic!("a disconnected player must retain the last place"))
 }
 
-async fn returning_session(
+pub(super) async fn returning_session(
     server: &Server,
     address: SocketAddr,
     account: AccountId,
@@ -124,7 +124,7 @@ async fn a_stalled_return_cannot_keep_the_database_drain_waiting_for_the_entry_p
     let (mut client, session) = returning_session(&server, address, account).await.unwrap();
     let (started, ready) = oneshot::channel();
     let (release, paused) = std::sync::mpsc::channel();
-    let mut request = Box::pin(session.resume("Knight", move |_, _, _, _| {
+    let mut request = Box::pin(session.resume("Knight", move |_, _, _, _, _| {
         started.send(()).ok()?;
         paused.recv_timeout(WAIT * 2).ok()?;
         None
@@ -216,7 +216,7 @@ async fn interrupt_return(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (started, ready) = oneshot::channel();
     let (release, paused) = std::sync::mpsc::channel();
-    let mut request = Box::pin(session.resume("Knight", move |_, _, _, _| {
+    let mut request = Box::pin(session.resume("Knight", move |_, _, _, _, _| {
         started.send(()).ok()?;
         paused.recv_timeout(WAIT).ok()?;
         Some(packets)

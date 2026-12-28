@@ -6,7 +6,7 @@ use game::recovery::Vitals;
 use game::skills::SkillKey;
 use game::{AreaBlow, AreaCast, AreaHits, AreaList, AreaOutcome, Cell, Fact, PlayerId, Target, World};
 
-use super::arming::{Arming, unless_held, wears_a_bow};
+use super::arming::{Arming, unless_held};
 use super::attack::{Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
 use super::{Moved, PlayerCombat, Simulation, experience, versus::Fighters};
@@ -152,15 +152,19 @@ impl Simulation {
 
     /// The ammunition has been spent. Settle any targets of that paid cast in order.
     pub(super) fn settle_release(&mut self, player: PlayerId, announced: bool, moved: &mut Moved) {
-        let Some(combat) = self.combat_of(player).filter(|combat| wears_a_bow(combat)) else {
+        let Some(combat) = self.combat_of(player) else {
             return;
         };
         let before = combat.vitals();
+        let weapon = combat.attributes().reach;
         let mut facts = Vec::new();
         let fighters = Fighters::new(&self.clients, self.parties.as_ref());
-        let result = self
-            .world
-            .begin_release(player, (before, self.now), (&mut self.dice, &fighters), &mut facts);
+        let result = self.world.begin_release(
+            player,
+            (before, self.now, weapon),
+            (&mut self.dice, &fighters),
+            &mut facts,
+        );
         let Some((release, hits)) = result.inspect_err(report_cast).ok().flatten() else {
             self.finish_area_step(facts, (player, None, announced), moved);
             return;

@@ -14,7 +14,7 @@ use crate::worlds::RunId;
 
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
 
-pub use death::{DeathPenalty, DeathVaultLosses, DeathVaults, ZenLoss};
+pub use death::{DeathPenalty, DeathSave, DeathVaultLosses, DeathVaults, DeathWrite, ZenLoss};
 pub use skills::StoredSkill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

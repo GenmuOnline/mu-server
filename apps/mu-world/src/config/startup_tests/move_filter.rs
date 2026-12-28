@@ -67,7 +67,9 @@ fn the_startup_sample_is_a_new_character_going_to_the_first_arrival_by_key() {
         "assert(player.level == 1 and player.zen == 0 and player.class.key == 'dark_wizard')
         assert(command.destination.map == 'lorencia')
         assert(command.destination.x == 130 and command.destination.y == 116)
-        if command.target then assert(player.gm_active and player:has_permission('player.move')) end
+        local staff_sample = command.target ~= nil
+        assert(player.gm_active == staff_sample)
+        assert(player:has_permission('player.move') == staff_sample)
         return command:allow()",
     );
     let (_scratch, mut config) = world_with_filter("move-sample", &source, true, true);
@@ -88,8 +90,8 @@ fn a_filter_that_never_ends_names_the_time_limit() {
 }
 
 #[test]
-fn the_vault_commands_cannot_be_move_aliases_in_the_module() {
-    for alias in ["vault", "VaUlT", "wh", "WH"] {
+fn the_builtin_commands_cannot_be_move_aliases_in_the_module() {
+    for alias in ["vault", "VaUlT", "wh", "WH", "hide", "HIDE", "unhide", "UNHIDE"] {
         let source =
             format!("MUna.on_command('move', {{aliases = {{'{alias}'}}}}, function(_, c) return c:allow() end)");
         let (_scratch, config) = world_with_filter(&format!("move-alias-{alias}-module"), &source, true, false);
@@ -100,9 +102,9 @@ fn the_vault_commands_cannot_be_move_aliases_in_the_module() {
 }
 
 #[test]
-fn the_vault_commands_cannot_be_move_aliases_in_the_world_file() {
+fn the_builtin_commands_cannot_be_move_aliases_in_the_world_file() {
     let source = filter("return command:allow()");
-    for alias in ["vault", "VaUlT", "wh", "WH"] {
+    for alias in ["vault", "VaUlT", "wh", "WH", "hide", "HIDE", "unhide", "UNHIDE"] {
         let (_scratch, mut config) = world_with_filter(&format!("move-alias-{alias}-toml"), &source, true, false);
         config.commands.movement.as_mut().unwrap().aliases = Some(vec![alias.to_owned()]);
         let error = startup_error(&config).expect(alias);

@@ -46,6 +46,10 @@ fn with_maximum_life(max_health: f32) -> CombatAttributes {
 impl Member {
     /// The life packets this member has been sent since the last call.
     async fn life_packets(&mut self) -> Vec<Vec<u8>> {
+        self.packets_of(PARTY_LIFE).await
+    }
+
+    async fn packets_of(&mut self, code: u8) -> Vec<Vec<u8>> {
         let marker = Packet::short(MARKER[2], &MARKER[3..]).expect("marker");
         self.outbox.push(marker).expect("queued");
         let mut unread = Vec::new();
@@ -57,7 +61,7 @@ impl Member {
             }
             life.push(packet);
         }
-        life.retain(|packet| packet.get(2) == Some(&PARTY_LIFE));
+        life.retain(|packet| packet.get(2) == Some(&code));
         life
     }
 
@@ -317,4 +321,43 @@ async fn a_disbanded_party_hears_no_more_of_anyone() {
 
     assert!(anna.life_packets().await.is_empty());
     assert!(bruno.life_packets().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_hidden_members_life_changes_only_on_its_own_screen() {
+    let (mut stage, mut anna, mut bruno) = pair().await;
+    assert!(stage.sim.world.set_hidden(bruno.player, true, &mut Vec::new()));
+    let slots = stage.sim.party_slots(bruno.player).expect("party");
+    for (life, tenths) in [(55.0, 5), (22.0, 2)] {
+        set_life(&mut stage.sim, &bruno, life, 110.0);
+        stage.sim.party_life(slots);
+        assert_eq!(anna.life_packets().await, [life_of(&[0x0a, 0x10])]);
+        assert_eq!(bruno.life_packets().await, [life_of(&[0x0a, 0x10 | tenths])]);
+    }
+}
+
+#[tokio::test]
+async fn the_party_roster_updates_when_a_member_hides_and_returns() {
+    let (mut stage, mut anna, bruno) = pair().await;
+    let initial = anna.packets_of(0x42).await;
+    let initial = initial.last().expect("roster on joining");
+    let actor = crate::world_thread::ConnectionIdentity {
+        player: bruno.player,
+        index: GUEST,
+    };
+
+    assert!(matches!(
+        stage.sim.set_hidden(actor, true),
+        crate::world_thread::VisibilityOutcome::Applied
+    ));
+    let hidden = anna.packets_of(0x42).await;
+    assert_eq!(hidden.len(), 1, "the hidden roster is sent immediately");
+    assert_eq!(&hidden[0][29..39], b"Bruno\0\0\0\0\0");
+    assert_eq!(&hidden[0][40..53], &[0; 13]);
+
+    assert!(matches!(
+        stage.sim.set_hidden(actor, false),
+        crate::world_thread::VisibilityOutcome::Applied
+    ));
+    assert_eq!(anna.packets_of(0x42).await, std::slice::from_ref(initial));
 }

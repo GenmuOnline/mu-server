@@ -9,7 +9,10 @@ use super::{
 use crate::characters::skills;
 use crate::error::classify;
 use crate::items::{insert_item, insert_options};
-use crate::{CharacterId, ItemId, OperationId, StorageError, StoredInventory, StoredItem, StoredItemOption};
+use crate::{
+    CharacterId, DeathSave, DeathWrite, ItemId, OperationId, StorageError, StoredInventory, StoredItem,
+    StoredItemOption, StoredSkill,
+};
 
 pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
     let mut items = BTreeSet::new();
@@ -28,8 +31,9 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
         {
             return Err(InventoryRejection::InvalidChange);
         }
-        if let InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } =
-            change
+        if let InventoryChange::CheckVersion { character, .. }
+        | InventoryChange::AdvanceVersion { character, .. }
+        | InventoryChange::SaveDeath { character, .. } = change
             && !versions.insert(character.0)
         {
             return Err(InventoryRejection::InvalidChange);
@@ -53,6 +57,7 @@ impl InventoryChange {
             Self::Create { .. }
             | Self::SetZen(_)
             | Self::SetVaultZen(_)
+            | Self::SaveDeath { .. }
             | Self::CheckVersion { .. }
             | Self::AdvanceVersion { .. }
             | Self::CheckItem(_) => None,
@@ -62,7 +67,9 @@ impl InventoryChange {
 
 fn validate_change(change: &InventoryChange, inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
     match change {
-        InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } => {
+        InventoryChange::CheckVersion { character, .. }
+        | InventoryChange::AdvanceVersion { character, .. }
+        | InventoryChange::SaveDeath { character, .. } => {
             inventory(inventories, *character)?;
         }
         InventoryChange::CheckItem(expected) => {
@@ -189,6 +196,10 @@ pub(super) async fn versions_current(
             character,
             account,
             expected,
+        }
+        | InventoryChange::SaveDeath {
+            character,
+            save: DeathWrite { account, expected, .. },
         }) = change
         else {
             continue;
@@ -226,23 +237,70 @@ async fn write_change(
     operation: OperationId,
     change: &InventoryChange,
 ) -> Result<Option<ItemId>, StorageError> {
-    match change {
-        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
-        InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await?,
-        InventoryChange::Move(movement) => move_item(connection, operation, *movement).await?,
+    let written = match change {
+        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => Ok(()),
+        InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await,
+        InventoryChange::Move(movement) => move_item(connection, operation, *movement).await,
         InventoryChange::Create { character, item } => {
             return insert_item(connection, operation, *character, item).await.map(Some);
         }
-        InventoryChange::Destroy { id, .. } => destroy_item(connection, operation, *id).await?,
-        InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await?,
-        InventoryChange::SetZen(balance) => set_zen(connection, *balance).await?,
-        InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
-        InventoryChange::LearnSkill { id, at, skill } => {
-            destroy_item(connection, operation, *id).await?;
-            skills::insert_skill(connection, at.character, skill).await?;
-        }
-    }
-    Ok(None)
+        InventoryChange::Destroy { id, .. } => destroy_item(connection, operation, *id).await,
+        InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await,
+        InventoryChange::SetZen(balance) => set_zen(connection, *balance).await,
+        InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await,
+        InventoryChange::SaveDeath { character, save } => write_death_save(connection, *character, save.save).await,
+        InventoryChange::LearnSkill { id, at, skill } => learn_skill(connection, operation, *id, *at, skill).await,
+    };
+    written.map(|()| None)
+}
+
+async fn learn_skill(
+    connection: &mut PgConnection,
+    operation: OperationId,
+    item: ItemId,
+    at: ItemPosition,
+    skill: &StoredSkill,
+) -> Result<(), StorageError> {
+    destroy_item(connection, operation, item).await?;
+    skills::insert_skill(connection, at.character, skill).await
+}
+
+async fn write_death_save(
+    connection: &mut PgConnection,
+    character: CharacterId,
+    save: DeathSave,
+) -> Result<(), StorageError> {
+    let position = save.position;
+    let location = [position.map_number, position.x, position.y, position.facing_direction].map(i16::from);
+    let points = save.stat_points.map(crate::StatPoints::columns);
+    let condition = save.condition;
+    let experience = condition
+        .experience
+        .map(i64::try_from)
+        .transpose()
+        .map_err(|_| StorageError::Failed("write_death_save: experience out of range".into()))?;
+    sqlx::query_scalar!(
+        "UPDATE characters
+         SET map_number = ($2::smallint[])[1], position_x = ($2::smallint[])[2],
+             position_y = ($2::smallint[])[3], facing_direction = ($2::smallint[])[4],
+             experience = COALESCE($3, experience), current_health = $4, current_mana = $5, level = $6,
+             strength = COALESCE(($7::integer[])[2], strength), agility = COALESCE(($7::integer[])[3], agility),
+             vitality = COALESCE(($7::integer[])[4], vitality), energy = COALESCE(($7::integer[])[5], energy),
+             command = COALESCE(($7::integer[])[6], command),
+             unspent_stat_points = COALESCE(($7::integer[])[7], unspent_stat_points)
+         WHERE id = $1 RETURNING id",
+        character.0,
+        &location,
+        experience,
+        condition.health,
+        condition.mana,
+        i32::from(save.level),
+        points.as_ref().map(<[i32; 7]>::as_slice),
+    )
+    .fetch_one(&mut *connection)
+    .await
+    .map_err(|error| classify("write_death_save", &error))?;
+    advance_version(connection, character).await
 }
 
 // The version was checked under the owner lock in this transaction.

@@ -36,6 +36,7 @@ pub(super) fn numbers() -> MonsterDropNumbers {
             skill_below: 100,
             luck_below: 1,
         },
+        excellent_mask_below: [100, 32, 32, 0, 0, 0],
         additional: [(4, 3), (8, 2), (12, 1)].map(|(below, grade)| AdditionalTier { below, grade }),
     }
 }

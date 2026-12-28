@@ -9,7 +9,7 @@ use protocol::TextEncoding;
 use protocol::profiles::custom_1_02_09::game::Notice;
 
 use super::MoveService;
-use super::execute::{FilterCall, MoveGrant};
+use super::execute::FilterCall;
 
 const TRAVELLER: &str = "Sample";
 const TARGET: &str = "Target";
@@ -58,10 +58,7 @@ impl MoveService {
             command,
             world: self.world_id,
             character: self.new_character(class),
-            grant: MoveGrant {
-                active: is_staff,
-                permitted: is_staff,
-            },
+            can_move_players: is_staff,
             map: map.to_owned(),
             cell,
             target: target.map(str::to_owned),

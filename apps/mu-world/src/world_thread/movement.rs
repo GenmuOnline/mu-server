@@ -209,6 +209,7 @@ mod tests {
             facing: Direction::West,
             received: Instant::now(),
             aimed: None,
+            weapon: game::WeaponReach::Hand,
             hold: None,
             emptied: Some(EquipmentChange {
                 equipment: [0; 17],

@@ -2,11 +2,14 @@ use std::time::Duration;
 
 use protocol::Packet;
 use protocol::profiles::custom_1_02_09::game::EnterWorld;
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
+use tokio::sync::OwnedMutexGuard;
 use tokio::time::timeout;
 
 use super::reentry::{enter, expect_lumen, reservation, select_knight};
 use super::{WAIT, example, login, receive, send, start, start_with_config};
+use crate::character_inventory::SharedInventory;
+use crate::server::tests::entry::wire::Wire;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -69,6 +72,117 @@ async fn returning_retries_a_death_charge_before_the_grace_runs_out(pool: PgPool
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
     assert_eq!(stored_zen(&pool).await?, 9_900);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_token_rotated_during_checkpoint_recovery_keeps_the_charge_and_newer_point(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    config.presence.reconnect_seconds = 10.try_into()?;
+    let (server, simulation, address, account) = start_with_config(pool.clone(), 65_536, config).await?;
+    let mut first = login(address, "Player", 1).await;
+    send(&mut first, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut first).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    sqlx::query("UPDATE characters SET zen = 10000, unspent_stat_points = 2 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+    select_knight(&mut first).await?;
+    let inventory = server.presence.active_inventory_for_test().await;
+    let death = server.presence.active_death_for_test().await;
+    let held = inventory.hold().await;
+    server.presence.death_with_an_unanswered_checkpoint_for_test().await?;
+    death.wait_until_charging_for_test().await;
+    drop(first);
+    reservation(&server, account).await;
+
+    let (mut returned, charge) = return_during_checkpoint_read(&pool, address, &inventory, held).await?;
+    select_knight(&mut returned).await?;
+    if wait_for_zen(&pool, 9_900).await.is_err() {
+        panic!(
+            "the retained charge was not paid: stored Zen {}",
+            stored_zen(&pool).await?
+        );
+    }
+    let receipts: Vec<sqlx::types::Uuid> =
+        sqlx::query_scalar("SELECT id FROM applied_operations WHERE kind = 'inventory' AND outcome = 'applied'")
+            .fetch_all(&pool)
+            .await?;
+    assert_eq!(
+        receipts.iter().map(sqlx::types::Uuid::as_u128).collect::<Vec<_>>(),
+        [charge.as_u128()]
+    );
+    let points: (i32, i32) =
+        sqlx::query_as("SELECT strength, unspent_stat_points FROM characters WHERE name = 'Knight'")
+            .fetch_one(&pool)
+            .await?;
+    assert_eq!(points, (29, 1));
+
+    drop(returned);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn return_during_checkpoint_read(
+    pool: &PgPool,
+    address: std::net::SocketAddr,
+    inventory: &SharedInventory,
+    held: OwnedMutexGuard<()>,
+) -> Result<(Wire, storage::OperationId), Box<dyn std::error::Error>> {
+    let blocker = hold_token_rotation(pool).await?;
+    let returning = login(address, "Player", 1);
+    tokio::pin!(returning);
+    tokio::select! {
+        _ = &mut returning => panic!("the token rotation was not held"),
+        result = wait_for_blocked_query(pool, "%token = gen_random_uuid()%") => result?,
+    }
+    drop(held);
+    wait_for_blocked_query(pool, "%SELECT account_id FROM account_sessions%").await?;
+    let charge = inventory
+        .state
+        .lock()
+        .map_err(|_| "inventory lock was poisoned")?
+        .pending
+        .as_ref()
+        .ok_or("no waiting death charge")?
+        .id;
+    blocker.commit().await?;
+    Ok((returning.await, charge))
+}
+
+async fn hold_token_rotation(pool: &PgPool) -> Result<Transaction<'_, Postgres>, sqlx::Error> {
+    sqlx::raw_sql(
+        "CREATE FUNCTION hold_token_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN PERFORM pg_advisory_xact_lock(23402); RETURN NEW; END $$;
+         CREATE TRIGGER hold_token_rotation AFTER UPDATE OF token ON account_sessions
+         FOR EACH ROW EXECUTE FUNCTION hold_token_rotation()",
+    )
+    .execute(pool)
+    .await?;
+    let mut blocker = pool.begin().await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(23402)")
+        .execute(&mut *blocker)
+        .await?;
+    Ok(blocker)
+}
+
+async fn wait_for_blocked_query(pool: &PgPool, query: &str) -> TestResult {
+    timeout(WAIT, async {
+        while !sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                            WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1)",
+        )
+        .bind(query)
+        .fetch_one(pool)
+        .await?
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await
+    .map_err(|_| format!("no blocked query matched {query}"))??;
     Ok(())
 }
 

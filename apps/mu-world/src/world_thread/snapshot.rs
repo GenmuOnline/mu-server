@@ -10,6 +10,7 @@ use super::{PlayerPosition, Simulation, ToWorld, WorldHandle};
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SaveSnapshot {
     pub position: PlayerPosition,
+    pub(crate) fallen: bool,
     /// Absent for a player who entered without a character session.
     pub condition: Option<CharacterCondition>,
     /// Level and points not yet stored, of the same turn as the condition they are written with.
@@ -54,14 +55,22 @@ impl Simulation {
         } else {
             self.position(player)
         }?;
+        let growth = self.gear.get(&player).and_then(|gear| gear.inventory.live.unsaved());
+        if let Some((position, condition)) = self.fallen_snapshot(player) {
+            return Some(SaveSnapshot {
+                position,
+                fallen: true,
+                condition: Some(condition),
+                growth,
+            });
+        }
         let condition = self
             .clients
             .get(&player)
             .and_then(|client| client.combat.as_ref().map(super::PlayerCombat::condition));
-        let gear = self.gear.get(&player);
-        let growth = gear.and_then(|gear| gear.inventory.live.unsaved());
         Some(SaveSnapshot {
             position,
+            fallen: false,
             condition,
             growth,
         })
