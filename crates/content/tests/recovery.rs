@@ -176,3 +176,20 @@ fn missing_kill_setting(key: &str, value: &str) -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn a_zero_kill_bonus_divisor_names_the_file_and_key_line() -> Result<(), Box<dyn Error>> {
+    let directory = support::TestDirectory::new()?;
+    let settings = directory.path().join("server.toml");
+    fs::write(&settings, "[recovery]\nkill_bonus_divisor = 0\n")?;
+    let Err(error) = season_one(Some(&settings)) else {
+        return Err("accepted a zero kill bonus divisor".into());
+    };
+    assert!(
+        error
+            .to_string()
+            .ends_with("server.toml:2: recovery.kill_bonus_divisor must be positive"),
+        "{error}"
+    );
+    Ok(())
+}
