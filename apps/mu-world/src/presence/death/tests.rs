@@ -601,6 +601,74 @@ impl super::Presence {
 
 #[cfg(feature = "obfuscation")]
 impl super::Presence {
+    /// Records a fall and then confirms a newer point before the charge can run.
+    pub(crate) async fn death_with_an_unanswered_checkpoint_for_test(&self) -> Result<(), Box<dyn std::error::Error>> {
+        use storage::{AfterSave, CharacterSave, PositionSave, SaveResult, StatPoints};
+
+        let played = self.active_played_for_test().await;
+        let character = played.character_now();
+        let points = crate::live_character::stat_points_of(&character);
+        let accounts = self.0.accounts.live();
+        let token = accounts
+            .first()
+            .ok_or("no account")?
+            .owner
+            .lock()
+            .await
+            .as_ref()
+            .ok_or("no owner")?
+            .token;
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        let session = played.death.as_ref().ok_or("no death session")?;
+        session.handle.inbox.push(DeathFacts {
+            save: Some(storage::DeathSave {
+                position: storage::CharacterPosition {
+                    map_number: 0,
+                    x: 130,
+                    y: 116,
+                    facing_direction: 0,
+                },
+                condition: storage::CharacterCondition {
+                    experience: Some(character.experience),
+                    health: character.current_health,
+                    mana: character.current_mana,
+                },
+                level: points.level,
+                stat_points: Some(points),
+            }),
+            ..death_record(1, DeathCause::Monster)
+        });
+
+        let latest = StatPoints {
+            strength: 29,
+            unspent_stat_points: 1,
+            ..points
+        };
+        played.inventory.live.spend(latest);
+        let mut save = CharacterSave {
+            position: PositionSave {
+                character: character.id,
+                expected: checkpoint.version,
+                position: checkpoint.position(),
+            },
+            condition: None,
+            stat_points: Some(latest),
+        };
+        let SaveResult::Saved(version) = self
+            .0
+            .database
+            .save_character(self.0.run, token, save, AfterSave::KeepPlaying)
+            .await?
+        else {
+            return Err("the newer point was not stored".into());
+        };
+        checkpoint.confirm(version, save);
+        save.position.expected = version;
+        save.stat_points = None;
+        checkpoint.uncertain = Some(save);
+        Ok(())
+    }
+
     /// Rotates the token as a takeover does, leaves under the old one and then under the new one.
     pub(crate) async fn leave_across_token_rotation_for_test(
         &self,
