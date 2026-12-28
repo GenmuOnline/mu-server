@@ -115,17 +115,9 @@ impl Presence {
             && !played.progress.inventory_expired.is_completed()
             && let Err(wear) = self.save_exit_wear(played, token, checkpoint).await
         {
-            // Keep the write in order while the inventory is in doubt, but start the death's wait.
-            if played.owes_zen() && checkpoint.exit.overdue(self.0.limits.receipt_resend) {
-                if !self.holds_session(played, token).await? {
-                    return Ok(None);
-                }
-                if self.try_forfeit_deaths(played, token, Untrusted::GaveUp).await == Some(true) {
-                    checkpoint.exit.debt = Debt::GivenUp;
-                    return Ok(None);
-                }
-            }
-            return Err(wear);
+            return self
+                .wait_for_blocked_wear(played, token, &mut checkpoint.exit, wear)
+                .await;
         }
         // The death may change fields used to recover the last checkpoint.
         if played.owes_zen() && self.settle_position(played, token, checkpoint).await?.is_some() {
@@ -141,6 +133,27 @@ impl Presence {
             return Ok(None);
         }
         Ok(checkpoint.exit.frozen)
+    }
+
+    /// Keeps the write in order while the inventory is in doubt, but starts the death's wait.
+    async fn wait_for_blocked_wear(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        exit: &mut ExitState,
+        wear: StorageError,
+    ) -> Result<Option<Sample>, StorageError> {
+        if !played.owes_zen() || !exit.overdue(self.0.limits.receipt_resend) {
+            return Err(wear);
+        }
+        if !self.holds_session(played, token).await? {
+            return Ok(None);
+        }
+        if self.try_forfeit_deaths(played, token, Untrusted::GaveUp).await != Some(true) {
+            return Err(wear);
+        }
+        exit.debt = Debt::GivenUp;
+        Ok(None)
     }
 
     async fn save_exit_wear(
@@ -267,8 +280,9 @@ impl Presence {
     /// Runs one final settlement, optionally after the configured wait for an existing debt.
     pub(crate) async fn settle_wear_exit_for_test(&self, expire_wait: bool) -> Result<bool, StorageError> {
         let accounts = self.0.accounts.live();
-        let account = accounts.first().expect("active account");
-        let token = account.owner.lock().await.as_ref().expect("owner").token;
+        let missing = || StorageError::Failed("exit wear test needs an active owner".into());
+        let account = accounts.first().ok_or_else(missing)?;
+        let token = account.owner.lock().await.as_ref().ok_or_else(missing)?.token;
         let played = self.active_played_for_test().await;
         let mut checkpoint = played.progress.checkpoint.lock().await;
         if expire_wait && let Debt::Since(since) = &mut checkpoint.exit.debt {

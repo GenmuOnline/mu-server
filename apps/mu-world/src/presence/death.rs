@@ -1104,7 +1104,7 @@ impl Presence {
             return false;
         };
         let mut ledger = session.ledger.lock().await;
-        self.forfeit_with_ledger(played, session, token, reason, &mut ledger)
+        self.forfeit_with_ledger(played, (session, &mut ledger), token, reason)
             .await
     }
 
@@ -1118,7 +1118,7 @@ impl Presence {
         let session = played.death.as_ref()?;
         let mut ledger = session.ledger.try_lock().ok()?;
         Some(
-            self.forfeit_with_ledger(played, session, token, reason, &mut ledger)
+            self.forfeit_with_ledger(played, (session, &mut ledger), token, reason)
                 .await,
         )
     }
@@ -1126,10 +1126,9 @@ impl Presence {
     async fn forfeit_with_ledger(
         &self,
         played: &Played,
-        session: &DeathSession,
+        (session, ledger): (&DeathSession, &mut VecDeque<Charge>),
         token: SessionToken,
         reason: Untrusted,
-        ledger: &mut VecDeque<Charge>,
     ) -> bool {
         let wallet = SessionWallet {
             presence: self,
