@@ -191,7 +191,24 @@ impl PublishedItem {
         source.wrong(&self.client, format!("{error}; field client"))
     }
 
-    pub(super) fn profile_name(&self) -> ProfileName {
+    pub(super) fn overflow_error(
+        &self,
+        (key, source): (&Spanned<String>, &Source),
+        (profiles, profile_source): (&UpgradeFile, &Source),
+        (maximum, excellent_bonus): (u16, u8),
+        error: &CatalogError,
+    ) -> ContentError {
+        let condition = self.conditions().next();
+        let base = condition.map_or(1, |(_, value)| *value.get_ref());
+        let normal_bonus = maximum - u16::from(base) - u16::from(excellent_bonus);
+        let bonuses = profiles.durability_terms(profile_source, self.profile_name(), normal_bonus, excellent_bonus);
+        match condition {
+            Some((field, value)) => source.wrong(value, format!("{field} = {base}: {error}; {bonuses}")),
+            None => source.wrong(key, format!("implicit condition = {base}: {error}; {bonuses}")),
+        }
+    }
+
+    fn profile_name(&self) -> ProfileName {
         self.upgrade
             .as_ref()
             .map_or(ProfileName::Standard, |upgrade| upgrade.get_ref().profile)
@@ -278,14 +295,7 @@ impl PublishedItem {
         entry: (&Spanned<String>, &Source),
         equip: Option<EquipKind>,
     ) -> Result<Spanned<u8>, ContentError> {
-        let conditions = [
-            ("durability", self.durability.as_ref()),
-            ("quantity", self.quantity.as_ref()),
-            ("life", self.life.as_ref()),
-        ];
-        let mut present = conditions
-            .into_iter()
-            .filter_map(|(field, value)| Some((field, value?)));
+        let mut present = self.conditions();
         let Some((field, value)) = present.next() else {
             return Ok(Spanned::new(self.client.span(), 1));
         };
@@ -302,13 +312,26 @@ impl PublishedItem {
         }
         let compatible = match field {
             "quantity" => matches!(equip, None | Some(EquipKind::Arrow)),
-            "durability" => !matches!(equip, Some(EquipKind::Arrow | EquipKind::Raven)),
+            "durability" => matches!(
+                equip,
+                Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield | EquipKind::Wings | EquipKind::Ring)
+            ),
             _ => equip == Some(EquipKind::Raven),
         };
         if !compatible {
             return Err(invalid(entry, value, field, "incompatible with this equipment type"));
         }
         Ok(value.clone())
+    }
+
+    fn conditions(&self) -> impl Iterator<Item = (&'static str, &Spanned<u8>)> {
+        [
+            ("durability", self.durability.as_ref()),
+            ("quantity", self.quantity.as_ref()),
+            ("life", self.life.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(field, value)| Some((field, value?)))
     }
 
     fn upgrade(

@@ -1,13 +1,13 @@
-use game::items::{CatalogError, DurabilityRules, EquipKind, UpgradeProfile};
+use game::items::{DurabilityRules, EquipKind, UpgradeProfile};
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::{ContentError, Source};
+use crate::{Source, diagnostic_path, line_at};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct UpgradeFile {
-    normal_bonus: Spanned<[u8; 16]>,
+    normal_bonus: Spanned<[Spanned<u8>; 16]>,
     profiles: Profiles,
 }
 
@@ -42,7 +42,7 @@ pub(super) enum ProfileName {
 impl UpgradeFile {
     pub(super) fn durability(&self) -> DurabilityRules {
         DurabilityRules {
-            normal_bonus: *self.normal_bonus.get_ref(),
+            normal_bonus: self.normal_bonus.get_ref().each_ref().map(|value| *value.get_ref()),
             excellent_bonus: *self.profiles.standard.excellent_durability_bonus.get_ref(),
         }
     }
@@ -58,22 +58,40 @@ impl UpgradeFile {
         }
     }
 
-    pub(super) fn overflow_error(
+    pub(super) fn durability_terms(
         &self,
         source: &Source,
         name: ProfileName,
-        maximum_without_excellent: u16,
-        error: &CatalogError,
-    ) -> ContentError {
-        if maximum_without_excellent > u16::from(u8::MAX) {
-            source.wrong(&self.normal_bonus, format!("normal_bonus: {error}"))
-        } else {
-            let profile = self.record(name);
-            source.wrong(
-                &profile.excellent_durability_bonus,
-                format!("excellent_durability_bonus with normal_bonus: {error}"),
-            )
+        normal_bonus: u16,
+        excellent_bonus: u8,
+    ) -> String {
+        let path = diagnostic_path(&source.path);
+        let line = |offset| line_at(source.text.as_bytes(), offset);
+        // Insertion stops at the first level whose bonus produces the reported maximum.
+        let entry = self
+            .normal_bonus
+            .get_ref()
+            .iter()
+            .enumerate()
+            .find(|(_, value)| u16::from(*value.get_ref()) == normal_bonus);
+        let normal = match entry {
+            Some((level, value)) => format!(
+                "{path}:{}: normal_bonus[{level}] = {normal_bonus}",
+                line(value.span().start)
+            ),
+            None => format!(
+                "{path}:{}: normal_bonus = {normal_bonus}",
+                line(self.normal_bonus.span().start)
+            ),
+        };
+        if excellent_bonus == 0 {
+            return normal;
         }
+        let excellent = &self.record(name).excellent_durability_bonus;
+        format!(
+            "{normal}; {path}:{}: excellent_durability_bonus = {excellent_bonus}",
+            line(excellent.span().start)
+        )
     }
 
     fn record(&self, name: ProfileName) -> &Profile {

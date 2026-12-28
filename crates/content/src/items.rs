@@ -173,10 +173,10 @@ fn load_published(
         };
         catalog.insert(item).map_err(|error| match error.problem {
             ItemProblem::AmbiguousClient => entry.get_ref().client_error(source, &error),
-            ItemProblem::DurabilityOutOfRange(maximum) => profiles.overflow_error(
-                profiles_source,
-                entry.get_ref().profile_name(),
-                maximum - u16::from(excellent_bonus),
+            ItemProblem::DurabilityOutOfRange(maximum) => entry.get_ref().overflow_error(
+                (key, source),
+                (profiles, profiles_source),
+                (maximum, excellent_bonus),
                 &error,
             ),
             _ => source.wrong(key, format!("{error}; field key")),

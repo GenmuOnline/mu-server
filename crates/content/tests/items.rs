@@ -313,13 +313,113 @@ fn rejects_durability_that_would_overflow_the_client() {
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
     assert!(
-        error.contains("upgrades.toml:1:")
+        error.starts_with(&format!("{}:126:", file.display()))
             && error.contains("apple")
-            && error.contains("normal_bonus")
-            && error.contains("255"),
+            && error.contains("quantity = 255")
+            && error.contains("upgrades.toml:1:")
+            && error.contains("normal_bonus[0] = 1"),
         "{error}"
     );
     assert_eq!(generation.items().durability_rules().normal_bonus[0], 0);
+}
+
+#[test]
+fn a_consumable_condition_change_keeps_the_active_catalog_and_profiles() {
+    let active = TestDirectory::new().unwrap();
+    let rejected = TestDirectory::new().unwrap();
+    let next = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let mut generation = load_season(None);
+    change_upgrade_curve(&active, |rules| rules.replacen("17, 21, 26, 32", "17, 21, 27, 32", 1)).unwrap();
+    let live = seed.replacen("durability = 18", "durability = 19", 1);
+    generation.reload_items(&catalog_file(&active, &live).unwrap()).unwrap();
+    change_upgrade_curve(&rejected, |rules| rules.replacen("17, 21, 26, 32", "17, 21, 28, 32", 1)).unwrap();
+    let candidate = live.replacen("quantity = 255\nbase_level = 5", "durability = 255\nbase_level = 5", 1);
+    let file = catalog_file(&rejected, &candidate).unwrap();
+    let error = generation.reload_items(&file).unwrap_err().to_string();
+    assert!(
+        error.starts_with(&format!("{}:126:", file.display()))
+            && error.contains("apple")
+            && error.contains("durability"),
+        "{error}"
+    );
+    assert_eq!(generation.items().get("small_axe").unwrap().durability, 19);
+    assert_eq!(generation.items().durability_rules().normal_bonus[12], 27);
+
+    generation.reload_items(&catalog_file(&next, &live).unwrap()).unwrap();
+    assert_eq!(generation.items().durability_rules().normal_bonus[12], 27);
+}
+
+#[test]
+fn durability_overflow_locates_the_changed_item_and_the_curve() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let candidate = seed.replacen("durability = 18", "durability = 250", 1);
+    let file = catalog_file(&folder, &candidate).unwrap();
+    let error = load_season(None).reload_items(&file).unwrap_err().to_string();
+    assert!(
+        error.starts_with(&format!("{}:44:", file.display()))
+            && error.contains("small_axe")
+            && error.contains("durability = 250"),
+        "{error}"
+    );
+    assert!(
+        error.contains("normal_bonus[0] = 0")
+            && error.contains("upgrades.toml:1:")
+            && error.contains("excellent_durability_bonus = 15"),
+        "{error}"
+    );
+}
+
+#[test]
+fn excellent_overflow_locates_both_inherited_profile_contributions() {
+    let active = TestDirectory::new().unwrap();
+    let candidate = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let mut generation = load_season(None);
+    let (before_shield, shield) = seed.split_once("[items.small_shield]").unwrap();
+    let shield = format!(
+        "{before_shield}[items.small_shield]{}",
+        shield.replacen("durability = 22", "durability = 208", 1)
+    );
+    assert_ne!(shield, seed);
+    generation
+        .reload_items(&catalog_file(&active, &shield).unwrap())
+        .unwrap();
+    change_upgrade_curve(&active, |rules| rules.replacen("26, 32, 38", "26, 33, 38", 1)).unwrap();
+    let direct_file = catalog_file(&active, &shield).unwrap();
+    let direct_error = generation.reload_items(&direct_file).unwrap_err().to_string();
+    assert!(
+        direct_error.contains("normal_bonus[13] = 33") && direct_error.contains("excellent_durability_bonus = 15"),
+        "{direct_error}"
+    );
+    assert_eq!(generation.items().durability_rules().normal_bonus[13], 32);
+
+    let active_items = catalog_file(&active, &seed).unwrap();
+    // Load the new curve with the original shield, then exercise it without a sidecar.
+    let mut generation = load_season(None);
+    generation.reload_items(&active_items).unwrap();
+    let inherited = active.path().join("upgrades.toml");
+    drop(active);
+
+    let file = catalog_file(&candidate, &shield).unwrap();
+    let error = generation.reload_items(&file).unwrap_err().to_string();
+    assert!(
+        error.starts_with(&format!("{}:89:", file.display()))
+            && error.contains("small_shield")
+            && error.contains("durability = 208"),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!("{}:1: normal_bonus[13] = 33", inherited.display())),
+        "{error}"
+    );
+    assert!(
+        error.contains(&format!("{}:6: excellent_durability_bonus = 15", inherited.display())),
+        "{error}"
+    );
+    assert!(error.contains("maximum durability 256"), "{error}");
+    assert_eq!(generation.items().get("small_shield").unwrap().durability, 22);
 }
 
 #[test]
