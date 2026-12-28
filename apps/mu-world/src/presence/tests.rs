@@ -121,6 +121,18 @@ impl super::Presence {
     }
 
     pub(crate) async fn set_ground_pending_for_test(&self, name: &str, pending: bool) -> bool {
+        self.set_ground_mark_for_test(
+            name,
+            pending.then_some(crate::character_inventory::GroundRequestKind::DeathDrop),
+        )
+        .await
+    }
+
+    pub(crate) async fn set_ground_mark_for_test(
+        &self,
+        name: &str,
+        pending: Option<crate::character_inventory::GroundRequestKind>,
+    ) -> bool {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;
             let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
@@ -131,8 +143,7 @@ impl super::Presence {
                 continue;
             };
             if played.character.name == name {
-                played.inventory.state.lock().unwrap().ground_pending =
-                    pending.then_some(crate::character_inventory::GroundRequestKind::DeathDrop);
+                played.inventory.state.lock().unwrap().ground_pending = pending;
                 return true;
             }
         }
@@ -154,6 +165,15 @@ impl super::Presence {
             return None;
         };
         self.reserve_aimed_shot_for_test(played).await
+    }
+
+    pub(crate) async fn expire_death_drop_projection_for_test(&self) {
+        let link = self.only_online_link().await;
+        let played = link.playing.lock().await;
+        let Some(super::Playing::Active(played)) = played.as_ref() else {
+            panic!("expected an active character");
+        };
+        self.expire_death_inventory(played);
     }
 
     pub(crate) async fn death_drop_reports_locked_items_for_test(

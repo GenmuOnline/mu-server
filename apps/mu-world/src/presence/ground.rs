@@ -8,7 +8,8 @@ use protocol::profiles::custom_1_02_09::game::{DropItem, DropItemResult, PickUpI
 use runtime::{CloseReason, Flow, Outbox};
 use storage::{
     GroundItem, GroundLocation, GroundOperation, GroundReconciliation, GroundTransfer, InventoryOutcome,
-    InventoryParticipant, InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, OperationId, StoredItem,
+    InventoryParticipant, InventoryRejection, InventoryResult, ItemId, ItemPosition, ItemSlot, OperationId,
+    StoredInventory, StoredItem,
 };
 use tokio::sync::{MutexGuard, oneshot};
 use tokio::time::Instant;
@@ -243,6 +244,7 @@ fn mark_pending(played: &Played, open: bool, kind: GroundRequestKind) -> GroundS
     }
     if !open
         || played.progress.stale.is_completed()
+        || played.progress.inventory_expired.is_completed()
         || played.inventory.trade.is_reserved()
         || state.pending.is_some()
         || state.economic_operation_is_pending()
@@ -384,7 +386,7 @@ impl Presence {
         pending: PendingGround,
         attempt: GroundAttempt,
     ) -> Flow {
-        let admission = (&attempt.cancel, attempt.token, false);
+        let admission = (&attempt.cancel, attempt.token, None);
         let _ = self
             .attempt_ground(played, &pending.plan, &pending.operation, admission)
             .await;
@@ -402,7 +404,7 @@ impl Presence {
         plan: &ItemPlan,
         operation: &GroundOperation,
         // A death being settled is owed even after the world stops admitting new operations.
-        (cancel, token, settling): (&CancellationToken, SessionToken, bool),
+        (cancel, token, snapshot): (&CancellationToken, SessionToken, Option<&mut Option<StoredInventory>>),
     ) -> Option<InventoryResult> {
         let participant = InventoryParticipant {
             character: played.character.id,
@@ -413,14 +415,19 @@ impl Presence {
             .0
             .database
             .apply_ground_operation(operation, participant, |inventory, ground| {
-                (settling || self.economy_open())
+                let current = (snapshot.is_some() || self.economy_open())
                     && !played.progress.stale.is_completed()
+                    && !played.progress.inventory_expired.is_completed()
                     && played
                         .inventory
                         .state
                         .lock()
                         .is_ok_and(|state| state.matches(inventory))
-                    && ground_matches(operation, &plan.instance, ground)
+                    && ground_matches(operation, &plan.instance, ground);
+                if current && let Some(snapshot) = snapshot {
+                    *snapshot = Some(inventory.clone());
+                }
+                current
             });
         let attempted = cancellable_attempt(
             cancel,
@@ -711,7 +718,9 @@ impl Presence {
         };
         match self.run_death_drop(played, token, (item, map, cell), deadline).await {
             DeathAttempt::Over(outcome) => {
-                clear_pending(played);
+                if !played.progress.inventory_expired.is_completed() {
+                    clear_pending(played);
+                }
                 outcome
             }
             DeathAttempt::InDoubt(transfer, deadline) => self.reconcile_later(played, *transfer, deadline),
@@ -734,17 +743,59 @@ impl Presence {
         };
         let pending = &transfer.pending;
         let cancel = CancellationToken::new();
-        let write = self.attempt_ground(played, &pending.plan, &pending.operation, (&cancel, token, true));
-        if let Ok(Some(InventoryResult::Resolved(InventoryOutcome::Rejected(reason)))) =
-            tokio::time::timeout_at(deadline, write).await
-        {
-            return DeathAttempt::Over(self.refused_death_drop(played, transfer, reason).await);
+        let mut snapshot = None;
+        let write = self.attempt_ground(
+            played,
+            &pending.plan,
+            &pending.operation,
+            (&cancel, token, Some(&mut snapshot)),
+        );
+        match tokio::time::timeout_at(deadline, write).await {
+            Ok(Some(InventoryResult::Resolved(InventoryOutcome::Rejected(reason)))) => {
+                return DeathAttempt::Over(self.refused_death_drop(played, transfer, reason).await);
+            }
+            Ok(Some(InventoryResult::Resolved(outcome @ InventoryOutcome::Applied { .. }))) => {
+                return DeathAttempt::Over(self.committed_death_drop(played, transfer, outcome, snapshot).await);
+            }
+            _ => {}
         }
         let receipt = self.ground_receipt(&transfer.pending.operation);
         match tokio::time::timeout_at(deadline, receipt).await {
             Ok(Some(receipt)) => DeathAttempt::Over(self.finish_death_drop(played, transfer, receipt).await),
             _ => DeathAttempt::InDoubt(Box::new(transfer), deadline),
         }
+    }
+
+    async fn committed_death_drop(
+        &self,
+        played: &Played,
+        transfer: DeathTransfer,
+        outcome: InventoryOutcome,
+        snapshot: Option<StoredInventory>,
+    ) -> DeathDrop {
+        let operation = transfer.pending.operation;
+        if let Some(confirmed) = snapshot.and_then(|snapshot| committed_drop(operation, outcome, snapshot)) {
+            return self.finish_death_drop(played, transfer, confirmed).await;
+        }
+        // A replay can confirm the drop without supplying a snapshot of its source.
+        let pending = transfer.pending;
+        let status = GroundSettlement {
+            applied: true,
+            here: true,
+            operation: Some(operation),
+        };
+        let _ = self.settle_ground(pending.lease, &pending.plan, status).await;
+        self.expire_death_inventory(played);
+        DeathDrop::Left
+    }
+
+    pub(super) fn expire_death_inventory(&self, played: &Played) {
+        played.progress.inventory_expired.call_once(|| {
+            let _ = self
+                .0
+                .world
+                .send(ToWorld::DeathDropUnconfirmed { player: played.player });
+        });
     }
 
     async fn refused_death_drop(
@@ -779,7 +830,9 @@ impl Presence {
                         .await
                 }
             };
-            clear_pending(&owner);
+            if !owner.progress.inventory_expired.is_completed() {
+                clear_pending(&owner);
+            }
             let _ = answer.send(outcome);
         });
         if task.is_none() {
@@ -796,7 +849,6 @@ impl Presence {
         reason: &'static str,
     ) -> DeathDrop {
         warn!(item = ?transfer.item, operation = ?transfer.pending.operation.id, reason, "retiring a death drop in doubt");
-        invalidate_inventory(played);
         let pending = transfer.pending;
         let status = GroundSettlement {
             applied: false,
@@ -804,10 +856,7 @@ impl Presence {
             operation: None,
         };
         let _ = self.settle_ground(pending.lease, &pending.plan, status).await;
-        let _ = self
-            .0
-            .world
-            .send(ToWorld::DeathDropUnconfirmed { player: played.player });
+        self.expire_death_inventory(played);
         DeathDrop::Unconfirmed(reason)
     }
 
@@ -906,6 +955,33 @@ impl Presence {
         let _ = self.0.world.send(lost);
         DeathDrop::Left
     }
+}
+
+fn committed_drop(
+    operation: GroundOperation,
+    outcome: InventoryOutcome,
+    mut inventory: StoredInventory,
+) -> Option<GroundReconciliation> {
+    let GroundTransfer::Drop(position) = operation.transfer else {
+        return None;
+    };
+    let index = inventory
+        .items
+        .iter()
+        .position(|held| held.id == operation.item && held.slot == position.slot)?;
+    let stored = inventory.items.remove(index);
+    Some(GroundReconciliation::Resolved {
+        outcome,
+        inventories: vec![inventory],
+        item: Some(GroundItem {
+            id: stored.id,
+            location: operation.ground,
+            definition: stored.definition,
+            level: stored.level,
+            durability: stored.durability,
+            options: stored.options,
+        }),
+    })
 }
 
 fn death_drop_rejection(reason: InventoryRejection) -> &'static str {

@@ -67,6 +67,24 @@ end)
 "#;
 
 #[sqlx::test]
+async fn an_expired_drop_projection_does_not_discard_paid_experience_on_exit(pool: PgPool) -> TestResult {
+    let rule = RuleFile::write("exit-with-expired-drop", TAKES_FROM_THE_VAULTS)?;
+    let mut config = config_with(&rule)?;
+    config.presence.save_interval_seconds = 3600.try_into()?;
+    let mut world = TestWorld::start_with(&pool, config).await?;
+
+    world.kill_knight().await?;
+    assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
+    assert_eq!(stored_experience(&pool).await?, EXPERIENCE);
+    world.server.presence.expire_death_drop_projection_for_test().await;
+    world.stop().await;
+
+    assert_eq!(stored_carried(&pool).await?, 95_000);
+    assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_scripted_death_charges_the_backpack_the_main_and_the_selected_vault(pool: PgPool) -> TestResult {
     let rule = RuleFile::write("vaults", TAKES_FROM_THE_VAULTS)?;
     let mut world = TestWorld::start(&pool, &rule).await?;
@@ -82,6 +100,29 @@ async fn a_scripted_death_charges_the_backpack_the_main_and_the_selected_vault(p
     assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
     assert_eq!(stored_carried(&pool).await?, 95_000);
     assert_eq!(stored_vaults(&pool).await?, VAULTS_AFTER);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_manual_drop_awaiting_its_receipt_does_not_hold_the_death_charge(pool: PgPool) -> TestResult {
+    use crate::character_inventory::GroundRequestKind;
+
+    let rule = RuleFile::write("manual-drop-pending", TAKES_FROM_THE_VAULTS)?;
+    let mut world = TestWorld::start(&pool, &rule).await?;
+    let presence = world.server.presence.clone();
+    assert!(
+        presence
+            .set_ground_mark_for_test("Knight", Some(GroundRequestKind::Drop))
+            .await
+    );
+
+    world.kill_knight().await?;
+    assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
+    assert_eq!(world.respawn().await?, (EXPERIENCE_AFTER, 95_000));
+    assert!(presence.set_ground_mark_for_test("Knight", None).await);
+    world.stop().await;
+
+    assert_eq!(stored_carried(&pool).await?, 95_000);
     Ok(())
 }
 

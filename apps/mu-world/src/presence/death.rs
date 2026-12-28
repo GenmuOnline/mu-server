@@ -218,7 +218,7 @@ trait Wallet {
     /// Releases the hold of `id` and brings the local balance up to date; `false` to be asked again.
     async fn reload(&self, id: OperationId) -> bool;
     /// The roll from the live inventory once the writers of the lethal turn have finished.
-    async fn choose_item(&self) -> Option<Option<ItemId>>;
+    async fn choose_item(&self, serial: u64) -> Option<Option<ItemId>>;
     /// Leaves the item on the floor where the character died.
     async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop;
 }
@@ -244,10 +244,9 @@ async fn attempt<W: Wallet>(
     }
     let own = charge.command.as_ref().map(W::id).or(charge.reload);
     wallet.settle_earlier_write(own).await;
-    if matches!(charge.item, ItemStage::Choosing) {
-        let Some(item) = wallet.choose_item().await else {
-            return Owed::Zen;
-        };
+    if matches!(charge.item, ItemStage::Choosing)
+        && let Some(item) = wallet.choose_item(charge.facts.serial).await
+    {
         session.handle.inbox.item_chosen(charge.facts.serial, item);
         charge.facts.item = item;
         charge.item = ItemStage::chosen(item);
@@ -800,7 +799,7 @@ impl Wallet for SessionWallet<'_> {
         true
     }
 
-    async fn choose_item(&self) -> Option<Option<ItemId>> {
+    async fn choose_item(&self, serial: u64) -> Option<Option<ItemId>> {
         self.balance()?;
         if self.played.inventory.state.lock().ok()?.ground_pending == Some(GroundRequestKind::Drop) {
             return None;
@@ -811,6 +810,7 @@ impl Wallet for SessionWallet<'_> {
             .world
             .send(ToWorld::ChooseDeathItem {
                 player: self.played.player,
+                serial,
                 reply,
             })
             .ok()?;

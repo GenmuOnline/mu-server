@@ -55,6 +55,7 @@ struct Scripted {
     reload_fails: Shared<bool>,
     hangs: Shared<bool>,
     floor_busy: Shared<bool>,
+    choice_waits: Shared<bool>,
     /// What the floor answers next; it takes the item once these run out.
     floor: RefCell<VecDeque<DeathDrop>>,
     dropped: RefCell<Vec<ItemId>>,
@@ -176,8 +177,8 @@ impl Wallet for Scripted {
         true
     }
 
-    async fn choose_item(&self) -> Option<Option<ItemId>> {
-        Some(None)
+    async fn choose_item(&self, _serial: u64) -> Option<Option<ItemId>> {
+        (!self.choice_waits.get()).then_some(Some(item(12)))
     }
 
     async fn drop_item(&self, item: ItemId, _facts: DeathFacts, _remaining: Duration) -> DeathDrop {
@@ -797,6 +798,26 @@ async fn an_expired_drop_window_does_not_start_a_transfer() {
     wallet.window.set(Duration::ZERO);
     assert!(round(&session, &mut ledger, &wallet).await);
     assert!(wallet.dropped.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn a_deferred_item_choice_does_not_delay_the_zen() {
+    let session = session();
+    session.handle.inbox.defer_item_choice(1);
+    die(&session, 1, DeathCause::Monster);
+    let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
+    wallet.choice_waits.set(true);
+    let mut ledger = Ledger::new();
+
+    assert!(!round(&session, &mut ledger, &wallet).await);
+    assert_eq!(wallet.sent.borrow().len(), 1);
+    assert!(!session.handle.inbox.owes_zen());
+    assert!(session.handle.inbox.item_choice_is_pending(1));
+
+    wallet.choice_waits.set(false);
+    assert!(round(&session, &mut ledger, &wallet).await);
+    assert_eq!(*wallet.dropped.borrow(), [item(12)]);
+    assert_eq!(wallet.sent.borrow().len(), 1);
 }
 
 #[tokio::test]

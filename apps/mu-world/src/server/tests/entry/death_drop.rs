@@ -344,6 +344,59 @@ async fn an_item_is_released_when_the_floor_stays_full_past_the_retry_window(poo
 }
 
 #[sqlx::test]
+async fn a_committed_death_drop_is_visible_while_its_receipt_is_blocked(pool: PgPool) -> TestResult {
+    let mut config = impatient()?;
+    config.database.acquire_seconds = 15.try_into()?;
+    let mut world = TestWorld::start_with(&pool, config).await?;
+    slow_commit(&pool).await?;
+    let (death, _) = world.report_item_death().await?;
+    timeout(WAIT, death.handle.inbox.settled()).await?;
+    wait_for_floor_commit_to_sleep(&pool).await?;
+
+    let mut blocked = pool.begin().await?;
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR NO KEY UPDATE")
+        .execute(&mut *blocked)
+        .await?;
+    assert_eq!(moves(&pool).await?, 1);
+    let shown = timeout(Duration::from_secs(4), async {
+        loop {
+            let packet = receive(&mut world.traveler).await;
+            if packet.code() == 0x20 {
+                break packet;
+            }
+        }
+    })
+    .await;
+    blocked.rollback().await?;
+    assert!(
+        shown.is_ok(),
+        "the committed item must be visible without a second receipt read"
+    );
+    assert_eq!(moves(&pool).await?, 1);
+    world.stop().await;
+    Ok(())
+}
+
+async fn wait_for_floor_commit_to_sleep(pool: &PgPool) -> TestResult {
+    timeout(WAIT, async {
+        loop {
+            let sleeping: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event = 'PgSleep')",
+            )
+            .fetch_one(pool)
+            .await?;
+            if sleeping {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+#[sqlx::test]
 async fn a_drop_whose_receipt_is_late_does_not_hold_the_exit_and_is_confirmed_once(pool: PgPool) -> TestResult {
     let world = TestWorld::start_with(&pool, impatient()?).await?;
     slow_commit(&pool).await?;

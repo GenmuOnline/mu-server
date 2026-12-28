@@ -155,7 +155,9 @@ impl Detached {
     }
 
     pub(super) fn in_grace(&self) -> bool {
-        !self.played.progress.stale.is_completed() && grace_is_open(self.expires)
+        !self.played.progress.stale.is_completed()
+            && !self.played.progress.inventory_expired.is_completed()
+            && grace_is_open(self.expires)
     }
 }
 

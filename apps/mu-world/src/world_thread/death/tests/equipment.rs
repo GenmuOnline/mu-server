@@ -224,9 +224,30 @@ async fn a_death_waits_to_choose_while_a_trade_still_holds_the_inventory(pool: P
         .sim
         .handle_death_message(crate::world_thread::ToWorld::ChooseDeathItem {
             player: hero.player,
+            serial: death.serial,
             reply,
         });
     assert_eq!(choice.try_recv().unwrap(), Some(remaining));
+}
+
+#[sqlx::test]
+async fn capturing_the_item_reserves_its_id_before_enqueuing_the_death(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, _) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    let mut facts = hero.handle.inbox.pop().unwrap();
+    hero.handle.inbox.item_settled(facts.serial);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    arena
+        .sim
+        .capture_death_item(hero.player, &mut facts, &hero.handle.inbox);
+
+    let captured = facts.item.expect("the held bow");
+    assert!(hero.handle.inbox.owes_item(captured));
+    assert!(hero.handle.inbox.pop().is_none());
 }
 
 #[sqlx::test]

@@ -166,6 +166,23 @@ impl Floor {
     }
 }
 
+#[tokio::test]
+async fn cancelling_a_delivered_death_reservation_frees_the_only_floor_slot() {
+    let mut floor = Floor::new(1).await;
+    let handle = floor.handle.clone();
+    let mut received = Box::pin(handle.reserve_death_drop(MAP, 9, HERO));
+    std::future::poll_fn(|context| {
+        assert!(received.as_mut().poll(context).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    floor.run_inbox();
+    drop(received);
+    floor.run_inbox();
+
+    assert!(floor.sim.world.reserve_ground_drop_on(MAP, 10, HERO).is_some());
+}
+
 fn open_map() -> MapRules {
     MapRules {
         terrain: Terrain::new(Box::new([0; 65_536])),

@@ -48,8 +48,13 @@ impl Simulation {
                     connection.outbox.close();
                 }
             }
-            ToWorld::ChooseDeathItem { player, reply } => {
-                let _ = reply.send(self.choose_death_item(player));
+            ToWorld::ChooseDeathItem { player, serial, reply } => {
+                let pending = self
+                    .clients
+                    .get(&player)
+                    .and_then(|client| client.death.as_ref())
+                    .is_some_and(|death| death.inbox.item_choice_is_pending(serial));
+                let _ = reply.send(pending.then(|| self.choose_death_item(player)).flatten());
             }
             ToWorld::Damage {
                 player,
@@ -160,6 +165,7 @@ impl Simulation {
             });
         if ready {
             facts.item = self.choose_death_item(player);
+            inbox.item_chosen(facts.serial, facts.item);
         } else {
             inbox.defer_item_choice(facts.serial);
         }
@@ -167,7 +173,6 @@ impl Simulation {
 
     fn choose_death_item(&mut self, player: PlayerId) -> Option<storage::ItemId> {
         let client = self.clients.get(&player)?;
-        client.fallen?;
         let death = client.death.as_ref()?;
         let gear = self.gear.get(&player)?;
         death.item_at_death(DeathCause::Monster, &gear.inventory, &mut self.dice)
