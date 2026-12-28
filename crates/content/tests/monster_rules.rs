@@ -1,14 +1,17 @@
 //! The pulses and route limit a world's monsters wander with.
 
+#[path = "support/copy.rs"]
+mod copy;
 mod support;
 
-use std::num::{NonZeroU8, NonZeroU16};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
 use content::{ContentError, Generation, load_for_world};
-use game::{LifecycleRules, MonsterRules, SummonRules};
+use game::engagement::EngagementRules;
+use game::{HitRules, LifecycleRules, MonsterLimits, MonsterRules, SummonRules};
 use support::TestDirectory;
 
 fn season_one() -> PathBuf {
@@ -27,6 +30,169 @@ fn rejection(settings: &str) -> io::Result<String> {
         panic!("the settings should be rejected: {settings}");
     };
     Ok(error.to_string())
+}
+
+#[test]
+fn a_world_can_limit_birth_attempts_and_pending_monster_messages() -> io::Result<()> {
+    let defaults = MonsterLimits {
+        birth_attempts: NonZeroU16::MIN.saturating_add(99),
+        pending_messages: NonZeroU8::MIN.saturating_add(9),
+    };
+    assert_eq!(load_with("")?.expect("defaults").game_rules().monster_limits, defaults);
+
+    let changed = load_with("[monsters]\nbirth_attempts = 2\npending_messages = 3\n")?
+        .expect("a world may choose its birth and monster message limits");
+    assert_eq!(
+        changed.game_rules().monster_limits,
+        MonsterLimits {
+            birth_attempts: NonZeroU16::MIN.saturating_add(1),
+            pending_messages: NonZeroU8::MIN.saturating_add(2),
+        }
+    );
+    for key in ["birth_attempts", "pending_messages"] {
+        let error = rejection(&format!("[monsters]\n{key} = 0\n"))?;
+        assert!(error.contains("world.toml:2: ") && error.contains(key), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_world_accepts_combat_overrides_for_lucky_hits_and_excellent_damage() -> Result<(), Box<dyn std::error::Error>> {
+    let expect = |lucky_hit_percent, lucky_damage_percent, excellent_extra_percent| HitRules {
+        lucky_hit_percent,
+        lucky_damage_percent,
+        excellent_extra_percent,
+    };
+    let bundled = load_for_world(&season_one(), "repack-1.02i", None, None)?.generation;
+    let bundled = bundled.game_rules().combat;
+    assert_eq!(bundled, expect(3, 20, 20));
+    let same =
+        load_with("[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20\n")??;
+    assert_eq!(same.game_rules().combat, bundled);
+    let different =
+        load_with("[combat]\nlucky_hit_percent = 17\nlucky_damage_percent = 35\nexcellent_extra_percent = 40\n")??;
+    assert_eq!(different.game_rules().combat, expect(17, 35, 40));
+    assert_ne!(different.game_rules().combat, bundled);
+
+    let changed = load_with("[combat]\nlucky_hit_percent = 0\nexcellent_extra_percent = 40\n")?
+        .expect("a world may override individual settings");
+    assert_eq!(changed.game_rules().combat, expect(0, 20, 40));
+
+    for field in ["lucky_hit_percent", "lucky_damage_percent", "excellent_extra_percent"] {
+        let error = rejection(&format!("[combat]\n{field} = 101\n"))?;
+        let expected = format!("world.toml:2: combat.{field} must be between 0 and 100, got 101");
+        assert!(error.contains(&expected), "{error}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_world_accepts_replacement_odds_for_the_excellent_mask() -> Result<(), Box<dyn std::error::Error>> {
+    let bundled = load_for_world(&season_one(), "repack-1.02i", None, None)?.generation;
+    let bundled = bundled.game_rules().loot.for_monsters();
+    assert!(bundled.is_some());
+    let same = load_with("[loot.monsters]\nexcellent_mask_below = [100, 32, 32, 0, 0, 0]\n")??;
+    assert_eq!(same.game_rules().loot.for_monsters(), bundled);
+    let different = load_with("[loot.monsters]\nexcellent_mask_below = [100, 50, 25, 0, 0, 0]\n")??;
+    assert!(different.game_rules().loot.for_monsters().is_some());
+    assert_ne!(different.game_rules().loot.for_monsters(), bundled);
+    for invalid in [
+        "[100, 0]",
+        "[100, 50, 25, 0, 0, 0, 0]",
+        "[99, 50, 25, 0, 0, 0]",
+        "[100, 101, 0, 0, 0, 0]",
+        "[100, 0, 50, 0, 0, 0]",
+    ] {
+        let error = rejection(&format!("[loot.monsters]\nexcellent_mask_below = {invalid}\n"))?;
+        assert!(
+            error.contains("world.toml:2: loot.monsters.excellent_mask_below"),
+            "{error}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_world_can_override_monster_engagement_turns_and_odds() -> io::Result<()> {
+    let defaults = EngagementRules {
+        noticed_turns: NonZeroU8::MIN.saturating_add(29),
+        hit_turns: NonZeroU8::MIN.saturating_add(9),
+        blocked_turns: NonZeroU8::MIN.saturating_add(9),
+        flee_turns: NonZeroU8::MIN.saturating_add(1),
+        interrupted_turns: NonZeroU8::MIN,
+        rest_one_in: NonZeroU32::MIN.saturating_add(1),
+        summon_neighbor_one_in: NonZeroU32::MIN.saturating_add(2),
+        interrupt_min_damage: NonZeroU32::MIN.saturating_add(4),
+        interrupt_one_in: NonZeroU32::MIN.saturating_add(25),
+    };
+    assert_eq!(
+        load_with("")?
+            .expect("bundled settings")
+            .game_rules()
+            .monster_engagement,
+        defaults
+    );
+    let generation = load_with("[monsters.engagement]\nnoticed_turns = 4\nhit_turns = 5\ninterrupt_one_in = 7\n")?
+        .expect("a world may tune engagement and interruption rules");
+    assert_eq!(
+        generation.game_rules().monster_engagement,
+        EngagementRules {
+            noticed_turns: NonZeroU8::MIN.saturating_add(3),
+            hit_turns: NonZeroU8::MIN.saturating_add(4),
+            interrupt_one_in: NonZeroU32::MIN.saturating_add(6),
+            ..defaults
+        }
+    );
+
+    for key in [
+        "noticed_turns",
+        "rest_one_in",
+        "interrupt_min_damage",
+        "interrupt_one_in",
+    ] {
+        let error = rejection(&format!("[monsters.engagement]\n{key} = 0\n"))?;
+        assert!(error.contains("world.toml:2: ") && error.contains(key), "{error}");
+    }
+    Ok(())
+}
+
+type EngagementValue = fn(&EngagementRules) -> u32;
+
+#[test]
+fn engagement_counters_and_odds_respect_their_nonzero_integer_ranges() -> io::Result<()> {
+    let counters: [(&str, EngagementValue); 5] = [
+        ("noticed_turns", |rules| rules.noticed_turns.get().into()),
+        ("hit_turns", |rules| rules.hit_turns.get().into()),
+        ("blocked_turns", |rules| rules.blocked_turns.get().into()),
+        ("flee_turns", |rules| rules.flee_turns.get().into()),
+        ("interrupted_turns", |rules| rules.interrupted_turns.get().into()),
+    ];
+    let odds_and_damage: [(&str, EngagementValue); 4] = [
+        ("rest_one_in", |rules| rules.rest_one_in.get()),
+        ("summon_neighbor_one_in", |rules| rules.summon_neighbor_one_in.get()),
+        ("interrupt_min_damage", |rules| rules.interrupt_min_damage.get()),
+        ("interrupt_one_in", |rules| rules.interrupt_one_in.get()),
+    ];
+    for ((key, read), max) in counters
+        .into_iter()
+        .map(|field| (field, u32::from(u8::MAX)))
+        .chain(odds_and_damage.into_iter().map(|field| (field, u32::MAX)))
+    {
+        for value in [0, 1, 256, u32::MAX] {
+            let settings = format!("[monsters.engagement]\n{key} = {value}\n");
+            if (1..=max).contains(&value) {
+                let generation = load_with(&settings)?.unwrap_or_else(|error| panic!("{key} = {value}: {error}"));
+                assert_eq!(read(&generation.game_rules().monster_engagement), value, "{key}");
+            } else {
+                let error = rejection(&settings)?;
+                assert!(
+                    error.contains("world.toml:2: ") && error.contains(key),
+                    "{key} = {value}: {error}"
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -219,5 +385,103 @@ fn a_monster_limit_of_zero_is_rejected_where_it_is_written() -> io::Result<()> {
 
         assert!(error.contains("world.toml:2: "), "{error}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_declared_monsters_table_names_each_missing_limit_at_its_source() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let path = ["generation.toml", "profiles/repack-1.02i.toml"]
+        .into_iter()
+        .map(|file| directory.path().join(file))
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("birth_attempts = ")))
+        .expect("the shipped content declares the limits");
+    let original = fs::read_to_string(&path)?;
+    let line = original
+        .lines()
+        .position(|line| line == "[monsters]")
+        .expect("monsters table")
+        + 1;
+    let file = path.file_name().expect("file name").to_string_lossy();
+    let mut failures = Vec::new();
+    for key in ["birth_attempts", "pending_messages"] {
+        let declaration = original.lines().find(|line| line.starts_with(key)).expect("limit");
+        fs::write(&path, original.replacen(declaration, "", 1))?;
+        let result = load_for_world(directory.path(), "repack-1.02i", None, None);
+        let expected = format!("{file}:{line}: missing rule monsters.{key}");
+        match result {
+            Ok(_) => failures.push(format!("loaded a generation without monsters.{key}")),
+            Err(error) if !error.to_string().contains(&expected) => failures.push(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}
+
+#[test]
+fn a_declared_engagement_table_requires_every_key_across_the_layers() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let declaration = ["generation.toml", "profiles/repack-1.02i.toml"]
+        .into_iter()
+        .map(|file| directory.path().join(file))
+        .find(|path| fs::read_to_string(path).is_ok_and(|text| text.contains("[monsters.engagement]")))
+        .expect("the generation declares the engagement rules");
+    let original = fs::read_to_string(&declaration)?;
+    let table_line = original
+        .lines()
+        .position(|line| line == "[monsters.engagement]")
+        .expect("rule table")
+        + 1;
+    let file = declaration.file_name().expect("file name").to_string_lossy();
+    let mut failures = Vec::new();
+    for key in [
+        "noticed_turns",
+        "hit_turns",
+        "blocked_turns",
+        "flee_turns",
+        "interrupted_turns",
+        "rest_one_in",
+        "summon_neighbor_one_in",
+        "interrupt_min_damage",
+        "interrupt_one_in",
+    ] {
+        let line = original
+            .lines()
+            .find(|line| line.starts_with(key))
+            .expect("required key");
+        fs::write(&declaration, original.replacen(line, "", 1))?;
+        let expected = format!("{file}:{table_line}: missing rule monsters.engagement.{key}");
+        match load_for_world(directory.path(), "repack-1.02i", None, None) {
+            Ok(_) => failures.push(format!("loaded a generation without monsters.engagement.{key}")),
+            Err(error) if !error.to_string().contains(&expected) => failures.push(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(())
+}
+
+#[test]
+fn a_missing_engagement_key_is_reported_at_the_latest_table_declaration() -> io::Result<()> {
+    let directory = TestDirectory::new()?;
+    copy::generation(&season_one(), directory.path())?;
+    let declaration = directory.path().join("generation.toml");
+    let original = fs::read_to_string(&declaration)?;
+    let key_line = original
+        .lines()
+        .find(|line| line.starts_with("blocked_turns ="))
+        .expect("blocked turns in the generation");
+    fs::write(&declaration, original.replacen(key_line, "", 1))?;
+    let world = directory.path().join("world.toml");
+    fs::write(&world, "# Local settings\n\n[monsters.engagement]\nrest_one_in = 7\n")?;
+
+    let Err(error) = load_for_world(directory.path(), "repack-1.02i", Some(&world), None) else {
+        panic!("a world overlay cannot replace a missing rule with an unrelated one");
+    };
+    let expected = "world.toml:3: missing rule monsters.engagement.blocked_turns";
+    assert!(error.to_string().ends_with(expected), "{error}");
     Ok(())
 }

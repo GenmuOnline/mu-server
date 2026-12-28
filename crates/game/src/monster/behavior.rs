@@ -91,11 +91,17 @@ pub(crate) enum Idle {
     Head(Cell),
 }
 
-pub(crate) fn idle(roaming: &Roaming, at: Cell, terrain: &Terrain, attempts: NonZeroU8, dice: &mut dyn Dice) -> Idle {
+pub(crate) fn idle(
+    roaming: &Roaming,
+    at: Cell,
+    terrain: &Terrain,
+    (attempts, rest_one_in): (NonZeroU8, NonZeroU32),
+    dice: &mut dyn Dice,
+) -> Idle {
     if roaming.attribute == NEVER_ACTS {
         return Idle::Immobile;
     }
-    let rest = dice.roll(NonZeroU32::MIN.saturating_add(1)) == 0;
+    let rest = dice.roll(rest_one_in) == 0;
     // The original sends a summon only after its owner, and a monster of the map has none.
     if roaming.attribute == SUMMON {
         return Idle::Immobile;

@@ -413,7 +413,7 @@ fn refuses_a_generation_for_a_different_protocol() {
     config.world.generation = scratch.0.clone();
     scratch.write(
         "generation.toml",
-        &format!("name = \"season-1\"\nprotocol = \"different-profile\"\n{PROGRESSION}"),
+        &format!("name = \"season-1\"\nprotocol = \"different-profile\"\n{ENGAGEMENT}{PROGRESSION}[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20\n"),
     );
     let error = config
         .load_generation()
@@ -432,7 +432,7 @@ fn accepts_the_deployed_webzen_profile_as_a_generation_alias() {
     config.world.generation = scratch.0.clone();
     scratch.write(
         "generation.toml",
-        &format!("name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n{PROGRESSION}"),
+        &format!("name = \"season-1\"\nprotocol = \"webzen-1.02i\"\n{ENGAGEMENT}{PROGRESSION}[combat]\nlucky_hit_percent = 3\nlucky_damage_percent = 20\nexcellent_extra_percent = 20\n"),
     );
 
     let generation = config
@@ -611,8 +611,10 @@ fn example_config() -> Config {
     config
 }
 
+const ENGAGEMENT: &str = "[monsters.engagement]\nnoticed_turns = 30\nhit_turns = 10\nblocked_turns = 10\nflee_turns = 2\ninterrupted_turns = 1\nrest_one_in = 2\nsummon_neighbor_one_in = 3\ninterrupt_min_damage = 5\ninterrupt_one_in = 26\n";
+
 // What the copied profile does not declare of the leveling rules.
-const PROGRESSION: &str = "[progression]\nmaximum_level = 400\nmaximum_stat_value = 64000\n\
+const PROGRESSION: &str = "[monsters]\nbirth_attempts = 100\npending_messages = 10\n[progression]\nmaximum_level = 400\nmaximum_stat_value = 64000\n\
 [progression.stat_points.magic_gladiator]\nby_level = [{ from_level = 2, points = 7 }]\n";
 
 const ATTACK_TABLES: &str = "attack_speed = { mode = 'observe', credits = 2, base_interval_milliseconds = 800, \

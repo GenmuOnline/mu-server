@@ -1,4 +1,4 @@
-use std::num::{NonZeroU32, NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, de};
@@ -24,6 +24,7 @@ pub struct LimitsConfig {
     pub trade_balance_max: u32,
     #[serde(deserialize_with = "ground_capacity")]
     pub ground_items_per_map: u16,
+    pub saved_skill_diagnostic_rows: NonZeroU16,
     pub monster_experience: MonsterExperienceLimits,
 }
 
@@ -100,6 +101,7 @@ impl Default for LimitsConfig {
             trade_offer_zen_max: 100_000_000,
             trade_balance_max: game::MAX_CARRIED_ZEN,
             ground_items_per_map: 300,
+            saved_skill_diagnostic_rows: NonZeroU16::MIN.saturating_add(19),
             monster_experience: MonsterExperienceLimits::default(),
         }
     }
