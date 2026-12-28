@@ -86,6 +86,7 @@ async fn a_manual_drop_compares_items_while_a_paid_death_balance_is_being_instal
             cause: DeathCause::Monster,
             map: LORENCIA,
             cell: DEATH,
+            save: None,
             level: 1,
             item: None,
         })
@@ -682,6 +683,7 @@ impl TestWorld {
                 cause: DeathCause::Monster,
                 map: LORENCIA,
                 cell: DEATH,
+                save: None,
                 level: 1,
                 item: Some(item),
             })

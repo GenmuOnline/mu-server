@@ -418,6 +418,17 @@ pub struct PlayerPosition {
     pub facing: Direction,
 }
 
+impl PlayerPosition {
+    pub(crate) fn stored(self) -> storage::CharacterPosition {
+        storage::CharacterPosition {
+            map_number: self.map.0,
+            x: self.cell.x,
+            y: self.cell.y,
+            facing_direction: crate::profile::direction_byte(self.facing),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct WorldLimits {
     pub pending_messages_per_player: NonZeroUsize,
@@ -830,12 +841,11 @@ pub(crate) fn spawn_world_with(
 fn simulation(
     world: World,
     limits: WorldLimits,
-    dice: SystemDice,
+    mut dice: SystemDice,
     features: Features,
 ) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
     let (inbox, receiver) = mpsc::unbounded_channel();
-    let (active_names, names) = watch::channel(Vec::new());
-    let (active_count, count) = watch::channel(0);
+    let ((active_names, names), (active_count, count)) = (watch::channel(Vec::new()), watch::channel(0));
     let movements = Arc::new(MovementSlots::default());
     let (completion, completed) = watch::channel((Instant::now(), None));
     let (handling, last_message) = watch::channel("startup");
@@ -860,6 +870,7 @@ fn simulation(
         handling,
         completion,
         world,
+        respawn_dice: dice.fork(),
         dice,
         limits,
         shops: features.shops,
@@ -1203,6 +1214,8 @@ struct Simulation {
     handling: watch::Sender<&'static str>,
     world: World,
     dice: SystemDice,
+    /// Choosing a save destination must not consume a combat or loot roll.
+    respawn_dice: SystemDice,
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,

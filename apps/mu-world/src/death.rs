@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use game::{Cell, CharacterSlot, DeathRules, Dice, ExperienceBand, MapNumber, PlayerId, Reputation};
-use storage::ItemId;
+use storage::{DeathSave, ItemId};
 use tokio::sync::Notify;
 
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, SharedInventory, wire_slot};
@@ -18,12 +18,13 @@ pub enum DeathCause {
 }
 
 /// One death, numbered so that the session charges it once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeathFacts {
     pub serial: u64,
     pub cause: DeathCause,
     pub map: MapNumber,
     pub cell: Cell,
+    pub save: Option<DeathSave>,
     /// The level held when it fell, which decides the losses even if it grows before the charge.
     pub level: u16,
     /// Identity held when the character fell, even if the transfer has to wait.
@@ -301,6 +302,7 @@ mod tests {
             cause: DeathCause::Monster,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
+            save: None,
             level: 1,
             item: None,
         });

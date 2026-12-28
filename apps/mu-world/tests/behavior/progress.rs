@@ -15,7 +15,7 @@ use crate::scrolls::wait_for_log;
 use crate::support::WAIT;
 use crate::world::{OPEN_CELL, Player, seed};
 
-const STRENGTH: u8 = 0;
+pub(super) const STRENGTH: u8 = 0;
 const AGILITY: u8 = 1;
 const VITALITY: u8 = 2;
 const ENERGY: u8 = 3;
@@ -55,7 +55,7 @@ async fn enter(player: &mut Player) -> EnterWorld {
 }
 
 /// Sends the request and returns the answer, skipping the recovery and maximum notices.
-async fn spend(player: &mut Player, stat: u8) -> Vec<u8> {
+pub(super) async fn spend(player: &mut Player, stat: u8) -> Vec<u8> {
     spend_with_notices(player, stat).await.pop().unwrap()
 }
 

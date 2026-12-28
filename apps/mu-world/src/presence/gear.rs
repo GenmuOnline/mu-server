@@ -176,7 +176,7 @@ impl Presence {
         }
     }
 
-    async fn settle_gear(
+    pub(super) async fn settle_gear(
         &self,
         played: &Played,
         token: SessionToken,

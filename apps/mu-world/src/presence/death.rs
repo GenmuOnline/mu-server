@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use game::{MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
 use storage::{
-    DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery, InventoryRejection,
-    InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
+    DeathPenalty, DeathSave, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery,
+    InventoryRejection, InventoryResult, ItemId, OperationId, SaveResult, SessionToken, StorageError, VaultPosition,
+    ZenLoss,
 };
 use tokio::sync::oneshot::{self, error::TryRecvError};
 use tokio::time::Instant;
@@ -15,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::ground::DeathDrop;
-use super::saves::current_player;
+use super::saves::{Checkpoint, current_player};
 use super::{Account, Played, Presence, ToWorld, database_deadline};
 use crate::character_inventory::{CharacterInventory, GroundRequestKind, awaits, claim};
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
@@ -110,6 +111,10 @@ impl<Command: Clone + PartialEq> Charge<Command> {
 
     fn expired(&self, window: Duration) -> bool {
         self.first_sent.is_some_and(|sent| sent.elapsed() >= window)
+    }
+
+    fn needs_replan(&self) -> bool {
+        self.first_sent.is_some() && self.command.is_none() && self.reload.is_none() && !self.closed
     }
 }
 
@@ -208,15 +213,21 @@ trait Wallet {
     async fn read_vaults(&self, positions: Vec<u16>) -> VaultRead;
     async fn new_id(&self) -> Option<OperationId>;
     /// The command for the balance expected and left, and for the vaults if any were consulted.
-    fn plan(&self, id: OperationId, carried: (u64, u64), vaults: Option<PlannedVaults>) -> Option<Self::Command>;
+    fn plan(
+        &self,
+        id: OperationId,
+        carried: (u64, u64),
+        vaults: Option<PlannedVaults>,
+        save: Option<DeathSave>,
+    ) -> Option<Self::Command>;
     fn id(command: &Self::Command) -> OperationId;
     /// Holds the inventory for `command`; `false` while something else holds it.
     fn reserve(&self, command: &Self::Command) -> bool;
-    async fn send(&self, command: &Self::Command) -> PenaltyReply;
+    async fn send(&mut self, command: &Self::Command) -> PenaltyReply;
     /// Whether the command is on record as applied; `None` when that cannot be asked.
     async fn recover(&self, command: &Self::Command) -> Option<bool>;
-    /// Releases the hold of `id` and brings the local balance up to date; `false` to be asked again.
-    async fn reload(&self, id: OperationId) -> bool;
+    /// Releases the hold of `id` and updates the balance, showing it only once the charge is settled.
+    async fn reload(&self, id: OperationId, settled: bool) -> bool;
     /// The roll from the live inventory once the writers of the lethal turn have finished.
     async fn choose_item(&self, serial: u64) -> Option<Option<ItemId>>;
     /// Leaves the item on the floor where the character died.
@@ -234,7 +245,7 @@ enum Owed {
 async fn attempt<W: Wallet>(
     session: &DeathSession,
     charge: &mut Charge<W::Command>,
-    wallet: &W,
+    wallet: &mut W,
     item_turn: bool,
 ) -> Owed {
     if wallet.withdrawn() {
@@ -316,7 +327,7 @@ fn report_drop(serial: u64, item: ItemId, reason: &str, retrying: bool) {
 }
 
 /// Makes one attempt and reports whether nothing is left to do about the Zen of this death.
-async fn charge_zen<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command>, wallet: &W) -> bool {
+async fn charge_zen<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command>, wallet: &mut W) -> bool {
     if !absorb(charge, wallet).await {
         return false;
     }
@@ -333,7 +344,7 @@ async fn charge_zen<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Co
 
 async fn absorb<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> bool {
     if let Some(id) = charge.reload
-        && wallet.reload(id).await
+        && wallet.reload(id, charge.closed).await
     {
         charge.reload = None;
     }
@@ -397,7 +408,7 @@ async fn price<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command
 }
 
 /// Sends the command of unknown outcome as it was, or else a new one over the balances of now.
-async fn send_once<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command>, wallet: &W) {
+async fn send_once<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command>, wallet: &mut W) {
     if charge.closed {
         return;
     }
@@ -447,7 +458,12 @@ async fn plan<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> Option<
     let id = wallet.new_id().await?;
     // Read last: other operations may have run while the database answered.
     let carried = wallet.balance()?;
-    wallet.plan(id, (carried, carried.saturating_sub(carried_loss)), vaults)
+    wallet.plan(
+        id,
+        (carried, carried.saturating_sub(carried_loss)),
+        vaults,
+        charge.facts.save,
+    )
 }
 
 /// The balances the losses were decided over, or, once a command used them, those of now.
@@ -534,7 +550,7 @@ fn left_unpaid(session: &DeathSession, owed: &[Forfeited]) -> bool {
 }
 
 /// Takes new deaths and tries each pending charge once. `true` when none is left.
-async fn round<W: Wallet>(session: &DeathSession, ledger: &mut VecDeque<Charge<W::Command>>, wallet: &W) -> bool {
+async fn round<W: Wallet>(session: &DeathSession, ledger: &mut VecDeque<Charge<W::Command>>, wallet: &mut W) -> bool {
     take_deaths(session, ledger);
     // Items are left in the order of the deaths, but one that has to wait never delays later Zen.
     let mut waiting = 0;
@@ -550,11 +566,24 @@ async fn round<W: Wallet>(session: &DeathSession, ledger: &mut VecDeque<Charge<W
     ledger.is_empty()
 }
 
+async fn charge_while_playing<W: Wallet>(
+    session: &DeathSession,
+    ledger: &mut VecDeque<Charge<W::Command>>,
+    wallet: &mut W,
+) -> bool {
+    let settled = round(session, ledger, wallet).await;
+    if ledger.iter().any(Charge::needs_replan) {
+        // A confirmed rejection lets a newer checkpoint be used without another delay.
+        return round(session, ledger, wallet).await;
+    }
+    settled
+}
+
 /// Tries until the Zen is settled or `patience` has passed. Pending items do not hold an exit.
 async fn settle_within<W: Wallet>(
     session: &DeathSession,
     ledger: &mut VecDeque<Charge<W::Command>>,
-    wallet: &W,
+    wallet: &mut W,
     (patience, pause): (Duration, Duration),
 ) -> bool {
     let started = Instant::now();
@@ -591,6 +620,7 @@ struct SessionWallet<'a> {
     session: &'a DeathSession,
     token: SessionToken,
     charging: Charging,
+    checkpoint: Option<&'a mut Checkpoint>,
 }
 
 impl SessionWallet<'_> {
@@ -608,16 +638,6 @@ impl SessionWallet<'_> {
         Some(awaits(&state.pending, id))
     }
 
-    async fn receipt(&self, penalty: &DeathPenalty) -> Option<InventoryRecovery> {
-        let operation = penalty.operation();
-        let query = self.presence.0.database.recover_inventory_operation(&operation);
-        let wait = self.presence.0.limits.database_timeout;
-        database_deadline(wait, "recover death charge", query)
-            .await
-            .inspect_err(|error| warn!(%error, "cannot recover a death charge"))
-            .ok()
-    }
-
     fn show_balance(&self) {
         let zen = match self.played.inventory.state.lock() {
             Ok(state) if state.pending.is_none() => state.zen,
@@ -628,6 +648,88 @@ impl SessionWallet<'_> {
             zen: u32::try_from(zen).unwrap_or(MAX_CARRIED_ZEN),
         };
         let _ = self.presence.0.world.send(changed);
+    }
+}
+
+impl Presence {
+    async fn death_receipt(&self, penalty: &DeathPenalty) -> Result<InventoryRecovery, StorageError> {
+        let operation = penalty.operation();
+        let query = self.0.database.recover_inventory_operation(&operation);
+        let wait = self.0.limits.database_timeout;
+        database_deadline(wait, "recover death charge", query)
+            .await
+            .inspect_err(|error| warn!(%error, "cannot recover a death charge"))
+    }
+
+    pub(super) async fn reconcile_death_checkpoint(&self, checkpoint: &mut Checkpoint) -> Result<(), StorageError> {
+        if let Some(penalty) = checkpoint.pending_death.clone() {
+            let reply = recorded_reply(self.death_receipt(&penalty).await?);
+            checkpoint.resolve_death(&penalty, reply == PenaltyReply::Committed);
+        }
+        Ok(())
+    }
+
+    async fn write_death(&self, penalty: &DeathPenalty, owner: InventoryParticipant) -> PenaltyReply {
+        let wait = self.0.limits.database_timeout;
+        let write = self.0.database.apply_death_penalty(penalty, owner);
+        match database_deadline(wait, "death charge", write).await {
+            Ok(InventoryResult::NotPlaying) => self.reply_after_refusal(penalty, SaveResult::NotPlaying).await,
+            result => reply_of(result),
+        }
+    }
+
+    async fn reply_after_refusal(&self, penalty: &DeathPenalty, refusal: SaveResult) -> PenaltyReply {
+        match self.death_receipt(penalty).await {
+            Ok(InventoryRecovery::NotCommitted) if refusal == SaveResult::Stale => PenaltyReply::Refused,
+            Ok(found) => recorded_reply(found),
+            Err(_) => PenaltyReply::Unknown,
+        }
+    }
+
+    async fn write_death_at_checkpoint(
+        &self,
+        played: &Played,
+        owner: InventoryParticipant,
+        penalty: &DeathPenalty,
+        checkpoint: &mut Checkpoint,
+    ) -> PenaltyReply {
+        let reply = self.send_checkpointed_death(played, owner, penalty, checkpoint).await;
+        if reply != PenaltyReply::Unknown {
+            checkpoint.resolve_death(penalty, reply == PenaltyReply::Committed);
+        }
+        reply
+    }
+
+    async fn send_checkpointed_death(
+        &self,
+        played: &Played,
+        owner: InventoryParticipant,
+        penalty: &DeathPenalty,
+        checkpoint: &mut Checkpoint,
+    ) -> PenaltyReply {
+        match self.settle_before_death(played, owner.token, checkpoint).await {
+            Ok(None) => {
+                checkpoint.pending_death = Some(penalty.clone());
+                self.write_death(penalty, owner).await
+            }
+            Ok(Some(refusal)) => self.reply_after_refusal(penalty, refusal).await,
+            Err(error) => {
+                warn!(%error, "cannot settle the preceding save before storing a death");
+                PenaltyReply::Unknown
+            }
+        }
+    }
+
+    async fn settle_before_death(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<Option<SaveResult>, StorageError> {
+        if let Some(refusal) = self.settle_position(played, token, checkpoint).await? {
+            return Ok(Some(refusal));
+        }
+        Ok(self.settle_gear(played, token, checkpoint).await?.refusal())
     }
 }
 
@@ -724,6 +826,7 @@ impl Wallet for SessionWallet<'_> {
         id: OperationId,
         (expected, left): (u64, u64),
         vaults: Option<PlannedVaults>,
+        save: Option<DeathSave>,
     ) -> Option<DeathPenalty> {
         let vaults = match vaults {
             None => None,
@@ -738,11 +841,24 @@ impl Wallet for SessionWallet<'_> {
                     .collect::<Option<_>>()?,
             }),
         };
+        let save = match (save, self.checkpoint.as_deref()) {
+            (None, _) => None,
+            (Some(save), Some(checkpoint)) => Some(checkpoint.death_write(self.played.account, save)),
+            (Some(save), None) => Some(
+                self.played
+                    .progress
+                    .checkpoint
+                    .try_lock()
+                    .ok()?
+                    .death_write(self.played.account, save),
+            ),
+        };
         Some(DeathPenalty {
             id,
             character: self.played.character.id,
             carried: ZenLoss::new(expected, left)?,
             vaults,
+            save,
         })
     }
 
@@ -761,33 +877,39 @@ impl Wallet for SessionWallet<'_> {
         self.free(&state, Some(penalty.id)) && claim(&mut state.pending, penalty.operation())
     }
 
-    async fn send(&self, penalty: &DeathPenalty) -> PenaltyReply {
+    async fn send(&mut self, penalty: &DeathPenalty) -> PenaltyReply {
         let owner = InventoryParticipant {
             character: self.played.character.id,
             run: self.presence.0.run,
             token: self.token,
         };
-        let wait = self.presence.0.limits.database_timeout;
-        let write = self.presence.0.database.apply_death_penalty(penalty, owner);
-        match database_deadline(wait, "death charge", write).await {
-            // This session no longer plays the character: only the receipt can tell what happened.
-            Ok(InventoryResult::NotPlaying) => self
-                .receipt(penalty)
-                .await
-                .map_or(PenaltyReply::Unknown, recorded_reply),
-            result => reply_of(result),
+        if penalty.save.is_none() {
+            return self.presence.write_death(penalty, owner).await;
         }
+        if let Some(checkpoint) = self.checkpoint.as_deref_mut() {
+            return self
+                .presence
+                .write_death_at_checkpoint(self.played, owner, penalty, checkpoint)
+                .await;
+        }
+        // The exit takes the checkpoint first, so the background charge cannot wait on it.
+        let Ok(mut checkpoint) = self.played.progress.checkpoint.try_lock() else {
+            return PenaltyReply::Unknown;
+        };
+        self.presence
+            .write_death_at_checkpoint(self.played, owner, penalty, &mut checkpoint)
+            .await
     }
 
     async fn recover(&self, penalty: &DeathPenalty) -> Option<bool> {
-        let found = self.receipt(penalty).await?;
+        let found = self.presence.death_receipt(penalty).await.ok()?;
         Some(matches!(
             found,
             InventoryRecovery::Resolved(InventoryOutcome::Applied { .. })
         ))
     }
 
-    async fn reload(&self, id: OperationId) -> bool {
+    async fn reload(&self, id: OperationId, settled: bool) -> bool {
         // Only our own hold is resolved; whoever holds it otherwise reloads for itself.
         if self.held_by(id) != Some(false)
             && (self.presence.reconcile_death_charge(self.played, id).await.is_none()
@@ -796,7 +918,9 @@ impl Wallet for SessionWallet<'_> {
             warn!(character = ?self.played.character.id, "cannot reload the balance after a death charge");
             return false;
         }
-        self.show_balance();
+        if settled {
+            self.show_balance();
+        }
         true
     }
 
@@ -914,20 +1038,26 @@ impl Presence {
                 return;
             };
             let mut ledger = session.ledger.lock().await;
-            let wallet = SessionWallet {
+            let mut wallet = SessionWallet {
                 presence: self,
                 played: &played,
                 session: &session,
                 token,
                 charging: Charging::WhilePlaying,
+                checkpoint: None,
             };
-            unfinished = !round(&session, &mut ledger, &wallet).await;
+            unfinished = !charge_while_playing(&session, &mut ledger, &mut wallet).await;
             played.save_what_waited_for_zen();
         }
     }
 
     /// Charges what is still owed before the character is released, even with admissions closed.
-    pub(super) async fn settle_deaths(&self, played: &Played, token: SessionToken) -> Settlement {
+    pub(super) async fn settle_deaths(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Settlement {
         let Some(session) = &played.death else {
             return Settlement::Done;
         };
@@ -936,17 +1066,18 @@ impl Presence {
             return Settlement::Done;
         }
         let mut ledger = session.ledger.lock().await;
-        let wallet = SessionWallet {
+        let mut wallet = SessionWallet {
             presence: self,
             played,
             session,
             token,
             charging: Charging::Leaving,
+            checkpoint: Some(checkpoint),
         };
         let limits = &self.0.limits;
         // Retries last one database deadline, long enough for a hiccup and short enough not to hold the exit.
         let timing = (limits.database_timeout, limits.retry_interval);
-        let settled = settle_within(session, &mut ledger, &wallet, timing).await;
+        let settled = settle_within(session, &mut ledger, &mut wallet, timing).await;
         // An item still owed is no reason to wait: nothing of this stay will be written.
         if session.handle.inbox.zen_abandoned() {
             return Settlement::Unpaid;
@@ -979,6 +1110,7 @@ impl Presence {
             session,
             token,
             charging: Charging::Leaving,
+            checkpoint: None,
         };
         let owed = forfeit(session, &mut ledger, &wallet).await;
         report_forfeit(played, reason, &owed);
