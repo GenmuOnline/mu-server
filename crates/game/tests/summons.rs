@@ -724,6 +724,37 @@ fn a_summon_follows_its_elf_to_another_map() {
 }
 
 #[test]
+fn moving_a_summon_preserves_its_pending_reflection_until_dispatch() {
+    let mut arena = Arena::empty();
+    let summon = arena.call();
+    let index = arena.seen(summon).expect("in view").index;
+    let target = arena.world.monster_at(arena.elf, index).expect("summon target");
+    let strike = game::Strike {
+        attacker: arena.elf,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+
+    for map in [ELSEWHERE, MAP] {
+        arena.world.queue_monster_reflection(summon, strike, millis(arena.now));
+        arena.place_elf(map, HOME);
+        assert_eq!(arena.world.monster_at(arena.elf, index), Some(target));
+        arena.facts.clear();
+
+        arena.run(100);
+
+        assert_eq!(arena.world.monster_at(arena.elf, index), Some(target));
+        assert!(
+            !arena
+                .facts
+                .iter()
+                .any(|fact| matches!(fact, Fact::AttackResult { .. } | Fact::MonsterKilled(_)))
+        );
+    }
+}
+
+#[test]
 fn a_summon_is_dismissed_when_its_elf_enters_icarus() {
     let mut arena = Arena::empty();
     arena.call();

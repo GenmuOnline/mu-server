@@ -382,8 +382,8 @@ impl World {
                 continue;
             };
             monster.life.restore();
+            monster.hunt.reborn();
             monster.routine.reborn(cell);
-            monster.hunt.forget();
             map.place_monster(MonsterSighting {
                 monster: id,
                 index: monster.index,

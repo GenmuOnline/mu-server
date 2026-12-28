@@ -119,12 +119,17 @@ impl Hunt {
         }
     }
 
-    /// A reborn monster forgets its quarry and starts with an empty reflection budget.
+    /// Clears the pursuit while keeping the reflection slots of the current life.
     pub(super) fn forget(&mut self) {
         self.mind = Mind::with_rules(self.mind.rules);
         self.unanswered.clear();
-        self.reflections = 0;
         self.refuge = Refuge::default();
+    }
+
+    /// The new life starts with an empty reflection budget.
+    pub(super) fn reborn(&mut self) {
+        self.forget();
+        self.reflections = 0;
     }
 
     /// Holds a message until its delay has passed; a full queue loses the new one.
