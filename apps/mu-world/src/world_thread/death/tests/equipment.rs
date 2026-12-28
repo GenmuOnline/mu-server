@@ -1,12 +1,12 @@
 //! A change of gear that was calculated before a level and applied after it.
 
-use std::num::NonZeroUsize;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use game::skills::SkillBook;
-use game::{Arrival, ClassKey, CombatAttributes, Direction, MapNumber, PlayerId, Progress, Stat};
+use game::{Arrival, ClassKey, CombatAttributes, Dice, Direction, MapNumber, PlayerId, Progress, Stat};
 use game::{ExperienceWaiting, LevelPoints, PointTier, ProgressionRules, ShareMode, Strike};
 use protocol::Packet;
 use sqlx::PgPool;
@@ -630,6 +630,11 @@ async fn a_zero_damage_monster_hit_leaves_a_shield_that_a_positive_hit_wears(poo
     arena.sim.land_monster_blows(blow());
     hero.expects(&[0xc1, 8, 0xd7, 0, 1, 0, 0, 0]).await;
     assert_eq!(durability(&arena), 1, "a connected hit of zero must spare the shield");
+    assert_eq!(
+        arena.sim.dice.roll(NonZeroU32::new(7).expect("armor wear die")),
+        1,
+        "the zero-damage hit must leave the next wear roll in the script"
+    );
 
     set_defense(&mut arena, 18);
     arena.sim.dice.script([(1, 0), (1, 0), (7, 1)]);

@@ -535,6 +535,37 @@ fn a_monster_can_roll_the_maximum_of_the_full_damage_range() {
 }
 
 #[test]
+fn a_monster_uses_one_damage_die_for_a_range_with_u32_max_faces() {
+    for (min_damage, max_damage) in [(0, u32::MAX - 1), (1, u32::MAX)] {
+        let kind = MonsterKind {
+            min_damage,
+            max_damage,
+            ..bull_fighter()
+        };
+        let mut arena = Arena::with_kind(&[], kind);
+        let player = arena.enter("Alice", BESIDE);
+        let (monster, ..) = arena.monster(player);
+        let victim = Victim { evasion: 0, defense: 0 };
+        let mut dice = Quiet::script([(30, 3), (u32::MAX, u32::MAX - 1)]);
+
+        let hit = arena
+            .world
+            .monster_strike((monster, player), victim, &mut dice, &mut Vec::new());
+
+        assert_eq!(
+            hit,
+            Some(Hit::Damaged {
+                amount: max_damage,
+                critical: false,
+                excellent: false,
+                ignored_defense: false,
+            })
+        );
+        assert!(dice.0.is_empty(), "rolls left over: {:?}", dice.0);
+    }
+}
+
+#[test]
 fn a_monster_strike_uses_the_worlds_lucky_hit_and_damage_percentages() {
     let mut arena = Arena::new(&[]);
     arena.world.set_hit_rules(HitRules {
