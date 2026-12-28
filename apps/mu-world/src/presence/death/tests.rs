@@ -182,6 +182,10 @@ impl Wallet for Scripted {
         true
     }
 
+    async fn choose_item(&self) -> Option<Option<ItemId>> {
+        Some(None)
+    }
+
     async fn drop_item(&self, item: ItemId, _facts: DeathFacts, _remaining: Duration) -> DeathDrop {
         self.assert_held();
         if self.floor_busy.get() {

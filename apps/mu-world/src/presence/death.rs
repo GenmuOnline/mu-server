@@ -69,12 +69,24 @@ struct Charge<Command = DeathPenalty> {
 
 /// The dropped item of one death is rolled once and handed to the floor once.
 enum ItemStage {
+    Choosing,
     Chosen(OwedItem),
     /// A transfer was sent and its receipt is still being read.
     InDoubt(OwedItem, oneshot::Receiver<DeathDrop>),
     /// The last transfer was known not to have moved the item.
     Releasing(ItemId),
     Done,
+}
+
+impl ItemStage {
+    fn chosen(item: Option<ItemId>) -> Self {
+        item.map_or(Self::Done, |id| {
+            Self::Chosen(OwedItem {
+                id,
+                failing_since: None,
+            })
+        })
+    }
 }
 
 /// Named by its identity, so that a retry can never leave a different item.
@@ -98,7 +110,7 @@ impl OwedItem {
 }
 
 impl<Command: Clone + PartialEq> Charge<Command> {
-    fn new(facts: DeathFacts) -> Self {
+    fn new(facts: DeathFacts, needs_item_choice: bool) -> Self {
         Self {
             facts,
             price: None,
@@ -108,12 +120,11 @@ impl<Command: Clone + PartialEq> Charge<Command> {
             first_sent: None,
             closed: false,
             reload: None,
-            item: facts.item.map_or(ItemStage::Done, |id| {
-                ItemStage::Chosen(OwedItem {
-                    id,
-                    failing_since: None,
-                })
-            }),
+            item: if needs_item_choice {
+                ItemStage::Choosing
+            } else {
+                ItemStage::chosen(facts.item)
+            },
         }
     }
 
@@ -232,6 +243,8 @@ trait Wallet {
     async fn recover(&self, command: &Self::Command) -> Option<bool>;
     /// Releases the hold of `id` and brings the local balance up to date; `false` to be asked again.
     async fn reload(&self, id: OperationId) -> bool;
+    /// The roll from the live inventory once the writers of the lethal turn have finished.
+    async fn choose_item(&self) -> Option<Option<ItemId>>;
     /// Leaves the item on the floor where the character died.
     async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop;
     /// Clears the durable debt before a known failure leaves the item with its owner.
@@ -259,6 +272,14 @@ async fn attempt<W: Wallet>(
     }
     let own = charge.command.as_ref().map(W::id).or(charge.reload);
     wallet.settle_earlier_write(own).await;
+    if matches!(charge.item, ItemStage::Choosing) {
+        let Some(item) = wallet.choose_item().await else {
+            return Owed::Zen;
+        };
+        session.handle.inbox.item_chosen(charge.facts.serial, item);
+        charge.facts.item = item;
+        charge.item = ItemStage::chosen(item);
+    }
     if !charge_zen(session, charge, wallet).await {
         return Owed::Zen;
     }
@@ -286,6 +307,7 @@ async fn leave_item<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> b
             Err(TryRecvError::Closed) => (*owed, DeathDrop::Unconfirmed("its transfer was never confirmed")),
         },
         ItemStage::Releasing(_) => return release_item(charge, wallet).await,
+        ItemStage::Choosing => return false,
         ItemStage::Done => return true,
     };
     charge.item = next_stage(owed, outcome, (charge.facts.serial, wallet.retry_window()));
@@ -525,7 +547,8 @@ fn take_deaths<Command: Clone + PartialEq>(session: &DeathSession, ledger: &mut 
     while let Some(facts) = session.handle.inbox.pop() {
         // Only monsters take Zen.
         if facts.cause == DeathCause::Monster {
-            ledger.push_back(Charge::new(facts));
+            let deferred = session.handle.inbox.item_choice_is_pending(facts.serial);
+            ledger.push_back(Charge::new(facts, deferred));
         }
     }
 }
@@ -841,6 +864,20 @@ impl Wallet for SessionWallet<'_> {
         }
         self.show_balance();
         true
+    }
+
+    async fn choose_item(&self) -> Option<Option<ItemId>> {
+        self.balance()?;
+        let (reply, received) = oneshot::channel();
+        self.presence
+            .0
+            .world
+            .send(ToWorld::ChooseDeathItem {
+                player: self.played.player,
+                reply,
+            })
+            .ok()?;
+        received.await.ok()
     }
 
     async fn drop_item(&self, item: ItemId, facts: DeathFacts, remaining: Duration) -> DeathDrop {

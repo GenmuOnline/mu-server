@@ -224,6 +224,10 @@ pub enum ToWorld {
         player: PlayerId,
         slot: u8,
     },
+    ChooseDeathItem {
+        player: PlayerId,
+        reply: oneshot::Sender<Option<storage::ItemId>>,
+    },
     Damage {
         player: PlayerId,
         amount: u32,
@@ -289,6 +293,7 @@ impl ToWorld {
             Self::Damage { .. } => "damage",
             Self::ZenChanged { .. } => "zen change",
             Self::ItemLost { .. } => "item loss",
+            Self::ChooseDeathItem { .. } => "death item choice",
             Self::Position { .. } => "position",
             Self::StopForExit { .. } => "stop for exit",
             Self::Snapshot { .. } => "save snapshot",
@@ -1245,9 +1250,10 @@ impl Simulation {
             message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. } | ToWorld::VaultAction { .. }) => {
                 self.handle_vault_message(message)
             }
-            message @ (ToWorld::ZenChanged { .. } | ToWorld::ItemLost { .. } | ToWorld::Damage { .. }) => {
-                self.handle_death_message(message)
-            }
+            message @ (ToWorld::ZenChanged { .. }
+            | ToWorld::ItemLost { .. }
+            | ToWorld::Damage { .. }
+            | ToWorld::ChooseDeathItem { .. }) => self.handle_death_message(message),
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),

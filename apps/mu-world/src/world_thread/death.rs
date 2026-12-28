@@ -9,8 +9,9 @@ use protocol::profiles::custom_1_02_09::game::{ItemRemoved, Life, ObjectDied, Re
 
 use super::combat::Softened;
 use super::{Attachment, Client, Simulation, ToWorld};
+use crate::character_inventory::GroundRequestKind;
 use crate::combat::resource_word;
-use crate::death::{DeathCause, DeathFacts, DeathHandle};
+use crate::death::{DeathCause, DeathFacts, DeathHandle, DeathInbox};
 use crate::profile::direction_byte;
 
 #[cfg(test)]
@@ -42,6 +43,9 @@ impl Simulation {
         match message {
             ToWorld::ZenChanged { player, zen } => self.show_zen(player, zen),
             ToWorld::ItemLost { player, slot } => self.show_item_lost(player, slot),
+            ToWorld::ChooseDeathItem { player, reply } => {
+                let _ = reply.send(self.choose_death_item(player));
+            }
             ToWorld::Damage {
                 player,
                 amount,
@@ -107,26 +111,27 @@ impl Simulation {
             map,
             cell,
         });
-        let item = self
-            .gear
-            .get(&player)
-            .and_then(|gear| death.item_at_death(cause, &gear.inventory, &mut self.dice));
         // Taken here, on the live values and behind the fallen mark, so it happens once per death.
         if cause == DeathCause::Monster
             && let Some(combat) = client.combat.as_mut()
         {
             combat.lose_experience(|experience| death.experience_after_death(experience));
         }
-        let facts = DeathFacts {
+        let mut facts = DeathFacts {
             serial,
             cause,
             map,
             cell,
             level: death.level(),
-            item,
+            item: None,
         };
         let inbox = death.inbox.clone();
+        let risks_item = death.risks_item(cause);
+        inbox.mark_dead();
         self.cancel_trade(player);
+        if risks_item {
+            self.capture_death_item(player, &mut facts, &inbox);
+        }
         self.close_windows(player);
         self.stop_reserved_walk(player);
         inbox.push(facts);
@@ -134,6 +139,33 @@ impl Simulation {
         // The world dropped the supports of the fallen.
         self.refresh_aid(player);
         self.retire_summon(player);
+    }
+
+    fn capture_death_item(&mut self, player: PlayerId, facts: &mut DeathFacts, inbox: &DeathInbox) {
+        let Some(inventory) = self.gear.get(&player).map(|gear| &gear.inventory) else {
+            return;
+        };
+        let hold = inventory.try_hold();
+        let ready = hold.is_some()
+            && !inventory.trade.is_reserved()
+            && inventory.state.try_lock().is_ok_and(|state| {
+                state.pending.is_none()
+                    && state.vault_pending.is_none()
+                    && state.ground_pending != Some(GroundRequestKind::PickUp)
+            });
+        if ready {
+            facts.item = self.choose_death_item(player);
+        } else {
+            inbox.defer_item_choice(facts.serial);
+        }
+    }
+
+    fn choose_death_item(&mut self, player: PlayerId) -> Option<storage::ItemId> {
+        let client = self.clients.get(&player)?;
+        client.fallen?;
+        let death = client.death.as_ref()?;
+        let gear = self.gear.get(&player)?;
+        death.item_at_death(DeathCause::Monster, &gear.inventory, &mut self.dice)
     }
 
     fn close_windows(&mut self, player: PlayerId) {

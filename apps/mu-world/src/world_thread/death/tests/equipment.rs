@@ -214,6 +214,19 @@ async fn a_death_waits_to_choose_while_a_trade_still_holds_the_inventory(pool: P
 
     let death = hero.handle.inbox.pop().unwrap();
     assert_eq!(death.item, None, "the committing trade still owns the held item");
+    assert!(hero.handle.inbox.item_choice_is_pending(death.serial));
+
+    let remaining = ItemId::from_u128(2);
+    inventory.state.lock().unwrap().slots.get_mut(&1).unwrap().id = remaining;
+    assert!(inventory.trade.release(trade));
+    let (reply, mut choice) = oneshot::channel();
+    arena
+        .sim
+        .handle_death_message(crate::world_thread::ToWorld::ChooseDeathItem {
+            player: hero.player,
+            reply,
+        });
+    assert_eq!(choice.try_recv().unwrap(), Some(remaining));
 }
 
 #[sqlx::test]
