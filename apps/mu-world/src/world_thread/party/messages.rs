@@ -32,7 +32,7 @@ impl Simulation {
     pub(super) fn party_list(&self, player: PlayerId, slots: Option<PartySlots>) {
         let members = (0_u8..)
             .zip(slots.into_iter().flatten())
-            .filter_map(|(slot, member)| self.party_member(slot, member?))
+            .filter_map(|(slot, member)| self.party_member(player, slot, member?))
             .collect();
         let list = PartyList {
             result: u8::from(slots.is_some()),
@@ -47,18 +47,24 @@ impl Simulation {
 
     /// One packet with the whole party for each of its members, itself included.
     pub(super) fn party_life(&self, slots: PartySlots) {
-        let members = (0_u8..)
-            .zip(slots)
-            .filter_map(|(slot, member)| self.life_entry(slot, member?))
-            .collect();
-        let life = PartyLife { members };
-        for member in slots.into_iter().flatten() {
-            self.tell_party(member, life.write());
+        for recipient in slots.into_iter().flatten() {
+            let members = (0_u8..)
+                .zip(slots)
+                .filter_map(|(slot, member)| self.life_entry(recipient, slot, member?))
+                .collect();
+            self.tell_party(recipient, PartyLife { members }.write());
         }
     }
 
-    fn life_entry(&self, slot: u8, member: PlayerId) -> Option<PartyLifeMember> {
-        let combat = self.clients.get(&member)?.combat.as_ref();
+    fn hides_party_values(&self, recipient: PlayerId, member: PlayerId) -> bool {
+        recipient != member && self.world.is_hidden(member)
+    }
+
+    fn life_entry(&self, recipient: PlayerId, slot: u8, member: PlayerId) -> Option<PartyLifeMember> {
+        let client = self.clients.get(&member)?;
+        let combat = (!self.hides_party_values(recipient, member))
+            .then_some(client.combat.as_ref())
+            .flatten();
         let tenths = combat.map_or(0, |combat| {
             let maximum = Amount::from_single(combat.attributes().max_health);
             combat.vitals().life.tenths_of(maximum)
@@ -83,15 +89,27 @@ impl Simulation {
     }
 
     /// Members within their reconnection grace are still in the world, with their own values.
-    fn party_member(&self, slot: u8, member: PlayerId) -> Option<PartyListMember> {
+    fn party_member(&self, recipient: PlayerId, slot: u8, member: PlayerId) -> Option<PartyListMember> {
         let client = self.clients.get(&member)?;
+        let name = fitting_name(&client.name, self.limits.text_encoding).to_owned();
+        if self.hides_party_values(recipient, member) {
+            return Some(PartyListMember {
+                name,
+                slot,
+                map: 0,
+                x: 0,
+                y: 0,
+                life: 0,
+                maximum_life: 0,
+            });
+        }
         let (map, cell) = self.world.where_is(member)?;
         let (life, maximum_life) = client
             .combat
             .as_ref()
             .map_or((0.0, 0.0), |combat| (combat.life(), combat.attributes().max_health));
         Some(PartyListMember {
-            name: fitting_name(&client.name, self.limits.text_encoding).to_owned(),
+            name,
             slot,
             map: map.0,
             x: cell.x,

@@ -10,7 +10,9 @@ use config::{ConsoleConfig, DatabaseConfig, LogConfig};
 use protocol::TextEncoding;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Hello, Login, Notice};
+use protocol::profiles::custom_1_02_09::{DEFAULT_REFUSED_NAME_PARTS, MAX_CHARACTER_NAME_BYTES, NAME};
 use serde::{Deserialize, Deserializer, de};
+use toml::Spanned;
 
 use crate::session::MAX_CONNECTIONS;
 
@@ -54,7 +56,7 @@ pub struct Config {
     #[serde(skip)]
     config_file: Option<PathBuf>,
     #[serde(skip)]
-    module_lines: declarations::ModuleLines,
+    declaration_lines: declarations::DeclarationLines,
     #[serde(deserialize_with = "world_table")]
     pub world: WorldConfig,
     pub client: ClientConfig,
@@ -102,11 +104,29 @@ pub struct WorldConfig {
     pub pvp: bool,
     pub generation: PathBuf,
     pub game_profile: String,
+    #[serde(deserialize_with = "staff_role_check_seconds")]
+    pub staff_role_check_seconds: NonZeroU32,
     pub content_settings: Option<PathBuf>,
     pub vip_profile: Option<PathBuf>,
     pub required_vip: Option<String>,
     #[serde(default = "default_ground_item_lifetime")]
     pub ground_item_lifetime_seconds: NonZeroU64,
+}
+
+impl WorldConfig {
+    pub(crate) fn game_profile_path(&self) -> PathBuf {
+        self.generation
+            .join("profiles")
+            .join(format!("{}.toml", self.game_profile))
+    }
+}
+
+fn staff_role_check_seconds<'de, D: Deserializer<'de>>(input: D) -> Result<NonZeroU32, D::Error> {
+    let seconds = NonZeroU32::deserialize(input)?;
+    if seconds.get() > 60 {
+        return Err(de::Error::custom("must be at most 60 seconds"));
+    }
+    Ok(seconds)
 }
 
 fn world_table<'de, D: Deserializer<'de>>(input: D) -> Result<WorldConfig, D::Error> {
@@ -143,6 +163,64 @@ pub struct ClientConfig {
     pub obfuscation: bool,
     #[serde(default = "default_text_encoding", deserialize_with = "parse_text_encoding")]
     pub text_encoding: TextEncoding,
+    #[serde(default, deserialize_with = "parse_name_parts")]
+    refused_name_parts: Option<Spanned<NameParts>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum NameParts {
+    Array(Vec<Option<String>>),
+    WrongType,
+}
+
+fn parse_name_parts<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Spanned<NameParts>>, D::Error> {
+    let value = Spanned::<toml::Value>::deserialize(deserializer)?;
+    let span = value.span();
+    let parts = match value.into_inner() {
+        toml::Value::Array(values) => NameParts::Array(
+            values
+                .into_iter()
+                .map(|value| match value {
+                    toml::Value::String(part) => Some(part),
+                    _ => None,
+                })
+                .collect(),
+        ),
+        _ => NameParts::WrongType,
+    };
+    Ok(Some(Spanned::new(span, parts)))
+}
+
+fn checked_protocol_name_parts(protocol: &str, parts: &[&str]) -> Result<Vec<String>, String> {
+    parts
+        .iter()
+        .enumerate()
+        .map(|(position, part)| {
+            if let Some(reason) = invalid_name_part(part) {
+                return Err(format!("protocol {protocol} refused_name_parts[{position}]: {reason}"));
+            }
+            Ok(part.to_ascii_lowercase())
+        })
+        .collect()
+}
+
+fn invalid_name_part(part: &str) -> Option<String> {
+    if part.is_empty() {
+        return Some("must not be empty".to_owned());
+    }
+    if part.trim_matches(' ').is_empty() {
+        return Some("must not consist only of spaces".to_owned());
+    }
+    if !part.is_ascii() {
+        return Some("must contain only ASCII".to_owned());
+    }
+    if part.bytes().any(|byte| byte.is_ascii_control()) {
+        return Some("must not contain ASCII control bytes".to_owned());
+    }
+    if part.len() > MAX_CHARACTER_NAME_BYTES {
+        return Some(format!("must be at most {MAX_CHARACTER_NAME_BYTES} bytes"));
+    }
+    None
 }
 
 fn default_version() -> String {
@@ -168,6 +246,47 @@ impl ClientConfig {
         check_identifier("client.serial", &self.serial, Login::SERIAL_MAX_LENGTH)?;
         if self.obfuscation && !cfg!(feature = "obfuscation") {
             return Err(ConfigProblem::ObfuscationNotBuilt);
+        }
+        Ok(())
+    }
+    pub(crate) fn effective_refused_name_parts(&self, protocol: &str) -> Result<Vec<String>, String> {
+        match self.refused_name_parts.as_ref().map(Spanned::get_ref) {
+            Some(NameParts::Array(parts)) => Ok(parts.iter().flatten().cloned().collect()),
+            Some(NameParts::WrongType) => unreachable!("world configuration was checked on load"),
+            None if protocol == NAME => checked_protocol_name_parts(protocol, DEFAULT_REFUSED_NAME_PARTS),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    fn normalize_name_parts(&mut self, text: &str) -> Result<(), ConfigProblem> {
+        let Some(parts) = &mut self.refused_name_parts else {
+            return Ok(());
+        };
+        let span = parts.span();
+        let problem = |start, position, reason| {
+            let line = 1 + text.get(..start).unwrap_or_default().matches('\n').count();
+            ConfigProblem::InvalidClientNamePart { line, position, reason }
+        };
+        let NameParts::Array(values) = parts.get_mut() else {
+            return Err(problem(span.start, None, "must be an array of text".to_owned()));
+        };
+        for (position, part) in values.iter_mut().enumerate() {
+            let reason = match part {
+                Some(part) => invalid_name_part(part),
+                None => Some("must be text".to_owned()),
+            };
+            if let Some(reason) = reason {
+                // Read the original array to locate the element in the world file.
+                let offset = toml::de::ValueDeserializer::parse(&text[span.clone()])
+                    .ok()
+                    .and_then(|input| Vec::<Spanned<toml::Value>>::deserialize(input).ok())
+                    .and_then(|items| items.get(position).map(|item| item.span().start))
+                    .unwrap_or_default();
+                return Err(problem(span.start + offset, Some(position), reason));
+            }
+            if let Some(part) = part {
+                part.make_ascii_lowercase();
+            }
         }
         Ok(())
     }
@@ -352,6 +471,14 @@ pub enum ConfigProblem {
     InvalidIdentifier { field: &'static str, bytes: usize },
     #[error("client.obfuscation is on but this build has no obfuscation")]
     ObfuscationNotBuilt,
+    #[error("client.refused_name_parts{index}: {reason}",
+        index = .position.map(|position| format!("[{position}]")).unwrap_or_default()
+    )]
+    InvalidClientNamePart {
+        line: usize,
+        position: Option<usize>,
+        reason: String,
+    },
     #[error("{field} must contain exactly one {placeholder} placeholder")]
     NoticePlaceholder {
         field: &'static str,
@@ -419,10 +546,13 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         ConfigProblem::ReceiptBudget { line, reason } => {
             ConfigError(format!("{}:{line}: {reason}", content::diagnostic_path(path)))
         }
+        ConfigProblem::InvalidClientNamePart { line, .. } => {
+            ConfigError(format!("{}:{line}: {problem}", content::diagnostic_path(path)))
+        }
         other => ConfigError::new(path, other),
     })?;
     config.config_file = Some(path.to_owned());
-    config.module_lines = declarations::ModuleLines::read(&text);
+    config.declaration_lines = declarations::DeclarationLines::read(&text);
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));
@@ -443,7 +573,8 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
 }
 
 fn parse(text: &str) -> Result<Config, ConfigProblem> {
-    let config: Config = toml::from_str(text)?;
+    let mut config: Config = toml::from_str(text)?;
+    config.client.normalize_name_parts(text)?;
     check(&config, text)?;
     Ok(config)
 }
@@ -930,7 +1061,7 @@ mod tests {
     #[test]
     fn fills_in_what_the_file_leaves_out() {
         let minimal = "[world]\nid = 1\nname = \"Two\"\nhost = \"192.0.2.10\"\nmax_players = 10\nlisted = false\npvp = false\n\
-                       generation = \"../generations/season-1\"\ngame_profile = \"repack-1.02i\"\n\n\
+                       generation = \"../generations/season-1\"\ngame_profile = \"repack-1.02i\"\nstaff_role_check_seconds = 10\n\n\
                        [client]\nlisten = \"127.0.0.1:55902\"\n";
         let config = parse(minimal).expect("minimal file");
         assert_eq!(config.login, LoginConfig::default());

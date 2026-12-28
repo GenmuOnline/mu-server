@@ -50,6 +50,27 @@ impl Database {
         role.map(|role| parse_role(role.as_deref(), operation)).transpose()
     }
 
+    /// Accounts with a selected, marked staff role in the current world run.
+    pub async fn active_staff_accounts(
+        &self,
+        world: WorldId,
+        run: RunId,
+    ) -> Result<std::collections::HashSet<AccountId>, StorageError> {
+        let rows = sqlx::query_scalar!(
+            "SELECT account_sessions.account_id FROM account_sessions
+             JOIN worlds ON worlds.id = account_sessions.world_id
+             JOIN characters ON characters.id = account_sessions.character_id
+             WHERE worlds.id = $1 AND worlds.run_id = $2 AND worlds.last_seen_at IS NOT NULL
+               AND characters.deleted_at IS NULL AND characters.staff_role IN ('game_master', 'administrator')",
+            world.number(),
+            run.0,
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| classify("active_staff_accounts", &error))?;
+        Ok(rows.into_iter().map(AccountId).collect())
+    }
+
     /// Locks the world, session and selected character until the guard is dropped.
     pub async fn lock_active_session_role(
         &self,

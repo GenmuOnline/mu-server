@@ -41,6 +41,7 @@ async fn a_lethal_hit_kills_once_and_announces_it() {
     let mut arena = Arena::new().await;
     let mut hero = arena.hero("Alice", 1).await;
     let player = hero.player;
+    arena.sim.dice.script([]);
     assert_eq!(arena.hit(player, 500), DamageOutcome::Killed);
     assert_eq!(arena.hit(player, 500), DamageOutcome::Ignored);
     hero.expects(&[0xc1, 5, 0x17, 0, 1]).await;
@@ -101,6 +102,21 @@ async fn the_return_waits_for_the_carried_balance() {
 }
 
 #[tokio::test]
+async fn two_deaths_choose_their_destinations_without_using_combat_rolls() {
+    let mut arena = Arena::new().await;
+    let hero = arena.hero("Alice", 1).await;
+    arena.sim.dice.script([]);
+
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    arena.sim.turn(Duration::from_secs(4));
+    assert!(!arena.sim.is_dead(hero.player));
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+
+    assert_eq!(hero.handle.inbox.pop().expect("first death").serial, 1);
+    assert_eq!(hero.handle.inbox.pop().expect("second death").serial, 2);
+}
+
+#[tokio::test]
 async fn a_death_keeps_the_level_held_when_it_happened() {
     let mut arena = Arena::new().await;
     let hero = arena.hero("Alice", 1).await;
@@ -136,7 +152,8 @@ async fn dying_ends_a_pending_trade() {
     let alice = arena.hero("Alice", 1).await;
     let bob = arena.hero("Bobby", 2).await;
     assert!(arena.sim.invite_trade(alice.player, 1, bob.player, 2));
-    arena.hit(bob.player, 500);
+    arena.sim.dice.script([]);
+    assert_eq!(arena.hit(bob.player, 500), DamageOutcome::Killed);
     assert!(arena.sim.trades.participants(alice.player).is_none());
 }
 

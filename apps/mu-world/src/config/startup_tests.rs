@@ -95,6 +95,108 @@ fn rejects_a_text_encoding_it_does_not_know() {
 }
 
 #[test]
+fn accepts_client_name_parts() {
+    let example = without_obfuscation().replace("[client]", "[client]\nrefused_name_parts = ['mask']");
+    parse(&example).expect("the client profile accepts a replacement list");
+}
+
+#[test]
+fn world_name_parts_override_the_validated_protocol_default() {
+    let example = without_obfuscation();
+    for (setting, expected, other) in [
+        ("", &["webzen"][..], &[][..]),
+        ("refused_name_parts = []", &[][..], &[][..]),
+        (
+            "refused_name_parts = ['B Ad', '1234567890', 'B Ad', 'B A']",
+            &["b ad", "1234567890", "b ad", "b a"][..],
+            &["b ad", "1234567890", "b ad", "b a"][..],
+        ),
+    ] {
+        let config = parse(&example.replace("[client]", &format!("[client]\n{setting}"))).unwrap();
+        assert_eq!(
+            config.client.effective_refused_name_parts(super::NAME).unwrap(),
+            expected
+        );
+        assert_eq!(config.client.effective_refused_name_parts("other").unwrap(), other);
+    }
+}
+
+#[test]
+fn built_in_name_parts_obey_the_world_setting_rules() {
+    assert_eq!(
+        super::checked_protocol_name_parts(super::NAME, super::DEFAULT_REFUSED_NAME_PARTS),
+        Ok(vec!["webzen".to_owned()])
+    );
+    assert_eq!(
+        super::checked_protocol_name_parts(super::NAME, &["valid", ""]).unwrap_err(),
+        "protocol custom-1.02.09 refused_name_parts[1]: must not be empty"
+    );
+}
+
+#[test]
+fn rejects_invalid_client_name_parts_at_their_file_positions() {
+    let scratch = Scratch::new("refused-name-parts");
+    let path = scratch.0.join("world.toml");
+    let file = content::diagnostic_path(&path);
+    let example = without_obfuscation();
+    let client_line = example
+        .lines()
+        .position(|line| line == "[client]")
+        .expect("client table")
+        + 1;
+
+    for (part, reason) in [
+        ("''", "must not be empty"),
+        ("'   '", "must not consist only of spaces"),
+        ("'café'", "must contain only ASCII"),
+        ("'abcdefghijk'", "must be at most 10 bytes"),
+        (r#""a\u001fb""#, "must not contain ASCII control bytes"),
+        (r#""\u007f""#, "must not contain ASCII control bytes"),
+    ] {
+        let text = example.replace(
+            "[client]",
+            &format!("[client]\nrefused_name_parts = [\n  'ok',\n  {part},\n]"),
+        );
+        scratch.write("world.toml", &text);
+        let error = load(&path).expect_err("invalid name part").to_string();
+        assert_eq!(
+            error,
+            format!("{file}:{}: client.refused_name_parts[1]: {reason}", client_line + 3)
+        );
+    }
+}
+
+#[test]
+fn rejects_wrong_name_part_types_with_their_positions() {
+    let scratch = Scratch::new("name-part-types");
+    let path = scratch.0.join("world.toml");
+    let example = without_obfuscation();
+    let client_line = example
+        .lines()
+        .position(|line| line == "[client]")
+        .expect("client table")
+        + 1;
+    let file = content::diagnostic_path(&path);
+    for (value, offset, field, reason) in [
+        ("'ok'", 1, "client.refused_name_parts", "must be an array of text"),
+        ("[\n  'ok',\n  7,\n]", 3, "client.refused_name_parts[1]", "must be text"),
+    ] {
+        let text = example.replace("[client]", &format!("[client]\nrefused_name_parts = {value}"));
+        scratch.write("world.toml", &text);
+        assert_eq!(
+            load(&path).expect_err("invalid name parts").to_string(),
+            format!("{file}:{}: {field}: {reason}", client_line + offset)
+        );
+    }
+}
+
+#[test]
+fn rejects_an_unknown_client_name_filter_key() {
+    let error = rejected_change("[client]", "[client]\nrefused_name_part = ['webzen']");
+    assert!(error.contains("unknown field `refused_name_part`"), "{error}");
+}
+
+#[test]
 fn rejects_a_notice_its_text_encoding_cannot_write() {
     let example = without_obfuscation()
         .replace("windows-1252", "ascii")
@@ -932,6 +1034,48 @@ fn a_world_without_pvp_rejects_an_unknown_automatic_area_policy() {
     let error = config.load_generation().expect_err("invalid area policy").to_string();
     assert!(
         error.contains("world-rules.toml") && error.contains("monsters_only"),
+        "{error}"
+    );
+}
+
+#[test]
+fn missing_or_invalid_staff_role_check_period_names_its_world_file() {
+    let scratch = Scratch::new("staff-check-period");
+    let path = scratch.0.join("world.toml");
+    let example = without_obfuscation();
+    let line = "staff_role_check_seconds = 10";
+    assert!(example.contains(line));
+    for replacement in ["", "staff_role_check_seconds = 0", "staff_role_check_seconds = 'fast'"] {
+        scratch.write("world.toml", &example.replace(line, replacement));
+        let error = load(&path)
+            .expect_err("a positive staff role check period is required")
+            .to_string();
+        assert!(
+            error.contains("world.toml") && error.contains("line ") && error.contains("staff_role_check_seconds"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn staff_role_check_cannot_exceed_one_minute() {
+    let scratch = Scratch::new("staff-check-limit");
+    let path = scratch.0.join("world.toml");
+    let example = without_obfuscation();
+    let field = "staff_role_check_seconds = 10";
+    let line = example
+        .lines()
+        .position(|entry| entry.starts_with(field))
+        .expect("staff check period")
+        + 1;
+    scratch.write("world.toml", &example.replace(field, "staff_role_check_seconds = 60"));
+    load(&path).expect("one minute is valid");
+    scratch.write("world.toml", &example.replace(field, "staff_role_check_seconds = 61"));
+    let error = load(&path).expect_err("one minute is the maximum").to_string();
+    assert!(
+        error.contains("world.toml")
+            && error.contains(&format!("line {line},"))
+            && error.contains("world.staff_role_check_seconds"),
         "{error}"
     );
 }

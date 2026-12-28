@@ -16,6 +16,14 @@ impl SystemDice {
         Self::from_source(&mut SysRng)
     }
 
+    pub(crate) fn fork(&mut self) -> Self {
+        Self {
+            source: self.source.fork(),
+            #[cfg(test)]
+            script: None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn script(&mut self, rolls: impl IntoIterator<Item = (u32, u32)>) {
         self.script = Some(rolls.into_iter().collect());

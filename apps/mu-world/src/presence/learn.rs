@@ -168,7 +168,11 @@ fn reserve_lesson(
         return Err(Declined::Vetoed);
     }
     let place = planned_place(student, &state, used.slot, (catalog, book))?;
-    let item = state.slots.get(&used.slot).ok_or(Declined::Vetoed)?;
+    let item = state
+        .slots
+        .get(&used.slot)
+        .filter(|item| !played.owes_death_item(item.id))
+        .ok_or(Declined::Vetoed)?;
     let skill = StoredSkill {
         key: place.skill.0.clone(),
         position: place.position,

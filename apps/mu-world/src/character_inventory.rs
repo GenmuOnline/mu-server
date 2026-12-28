@@ -23,29 +23,47 @@ use crate::profile::skills::SkillPacketError;
 use crate::wear::Ledger;
 
 #[derive(Default)]
-pub(crate) struct TradeGate(AtomicU64);
+pub(crate) struct TradeGate {
+    reservation: AtomicU64,
+    released: tokio::sync::Notify,
+}
 
 impl TradeGate {
     pub(crate) fn reserve(&self, id: game::trade::TradeId) -> bool {
         id.reservation_key().is_some_and(|key| {
-            self.0
+            self.reservation
                 .compare_exchange(0, key, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
         })
     }
     pub(crate) fn release(&self, id: game::trade::TradeId) -> bool {
-        id.reservation_key().is_some_and(|key| {
-            self.0
+        let released = id.reservation_key().is_some_and(|key| {
+            self.reservation
                 .compare_exchange(key, 0, Ordering::AcqRel, Ordering::Acquire)
                 .is_ok()
-        })
+        });
+        if released {
+            self.released.notify_waiters();
+        }
+        released
     }
+
+    pub(crate) async fn wait_for_release(&self) {
+        loop {
+            let released = self.released.notified();
+            if !self.is_reserved() {
+                return;
+            }
+            released.await;
+        }
+    }
+
     pub(crate) fn is_reserved(&self) -> bool {
-        self.0.load(Ordering::Acquire) != 0
+        self.reservation.load(Ordering::Acquire) != 0
     }
     pub(crate) fn owns(&self, id: game::trade::TradeId) -> bool {
         id.reservation_key()
-            .is_some_and(|key| self.0.load(Ordering::Acquire) == key)
+            .is_some_and(|key| self.reservation.load(Ordering::Acquire) == key)
     }
 }
 
@@ -134,6 +152,7 @@ pub(crate) struct CharacterInventory {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GroundRequestKind {
     Drop,
+    DeathDrop,
     PickUp,
 }
 
@@ -238,8 +257,11 @@ impl CharacterInventory {
     }
 
     pub(crate) fn matches(&self, stored: &StoredInventory) -> bool {
-        self.zen == stored.zen
-            && self.slots.len() == stored.items.len()
+        self.zen == stored.zen && self.matches_items(stored)
+    }
+
+    pub(crate) fn matches_items(&self, stored: &StoredInventory) -> bool {
+        self.slots.len() == stored.items.len()
             && stored.items.iter().all(|row| {
                 let Some(item) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
                     return false;

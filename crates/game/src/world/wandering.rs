@@ -21,6 +21,10 @@ pub(super) struct Wandering {
 }
 
 impl Wandering {
+    pub(super) fn hunts_game_masters(&self) -> bool {
+        self.rules.hunt_game_masters
+    }
+
     pub(super) fn reaction(&self) -> Duration {
         self.rules.reaction
     }

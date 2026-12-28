@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use game::skills::SkillBook;
 use game::{Arrival, ClassKey, CombatAttributes, Dice, Direction, MapNumber, PlayerId, Progress, Stat};
-use game::{ExperienceWaiting, LevelPoints, PointTier, ProgressionRules, ShareMode, Strike};
+use game::{ExperienceWaiting, ItemDrop, LevelPoints, PointTier, ProgressionRules, ShareMode, Strike};
 use protocol::Packet;
 use sqlx::PgPool;
 use storage::{Creation, Database, ItemId, ItemSlot, NewAccount, NewCharacter, PoolLimits};
@@ -21,7 +21,7 @@ use super::super::super::wear::GearTracking;
 use super::super::super::{EquipmentChange, Experience, JoiningOutput, PlayerCombat, VisibleIndex};
 use super::aid::fortitude;
 use super::strikes::with_bull_fighter;
-use super::{AT, Arena, Hero};
+use super::{AT, Arena, DamageOutcome, Hero};
 use crate::character_inventory::{CharacterInventory, SharedInventory, granted_skills};
 use crate::combat::{ag_word, resource_word};
 use crate::config::MonsterExperienceLimits;
@@ -148,6 +148,18 @@ async fn elf_about_to_wear_a_bow(arena: &mut Arena, pool: &PgPool) -> (Hero, Equ
 }
 
 impl Arena {
+    fn enable_death_item_loss(&mut self, hero: &mut Hero) {
+        let drop = ItemDrop {
+            one_in: NonZeroU32::new(32).unwrap(),
+            equipment_attempts: 1,
+            backpack_attempts: 1,
+        };
+        for rank in &mut Arc::make_mut(&mut hero.handle.rules).ranks {
+            rank.item_drop = Some(drop);
+        }
+        self.sim.clients.get_mut(&hero.player).unwrap().death = Some(hero.handle.clone());
+    }
+
     async fn join_with(&mut self, combat: PlayerCombat) -> Hero {
         let socket = TcpStream::connect(self.address).await.expect("connect");
         let outbox = self.outboxes.recv().await.expect("outbox");
@@ -172,6 +184,164 @@ impl Arena {
             seen: Vec::new(),
         }
     }
+}
+
+#[sqlx::test]
+async fn a_lethal_hit_captures_the_item_held_before_the_slot_changes(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    inventory.state.lock().unwrap().slots.get_mut(&1).unwrap().id = ItemId::from_u128(2);
+
+    assert_eq!(hero.handle.inbox.pop().unwrap().item, Some(ItemId::from_u128(1)));
+}
+
+#[sqlx::test]
+async fn a_death_waits_to_choose_while_a_trade_still_holds_the_inventory(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    let buyer = PlayerId::default();
+    arena.sim.trades.invite(hero.player, buyer, 100).unwrap();
+    let trade = arena.sim.trades.trade_id(hero.player).unwrap();
+    assert!(inventory.trade.reserve(trade));
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+
+    let death = hero.handle.inbox.pop().unwrap();
+    assert_eq!(death.item, None, "the committing trade still owns the held item");
+    assert!(hero.handle.inbox.item_choice_is_pending(death.serial));
+
+    let remaining = ItemId::from_u128(2);
+    inventory.state.lock().unwrap().slots.get_mut(&1).unwrap().id = remaining;
+    assert!(inventory.trade.release(trade));
+    let (reply, mut choice) = oneshot::channel();
+    arena
+        .sim
+        .handle_death_message(crate::world_thread::ToWorld::ChooseDeathItem {
+            player: hero.player,
+            serial: death.serial,
+            reply,
+        });
+    assert_eq!(choice.try_recv().unwrap(), Some(Some(remaining)));
+}
+
+#[sqlx::test]
+async fn capturing_the_item_reserves_its_id_before_enqueuing_the_death(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, _) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    let mut facts = hero.handle.inbox.pop().unwrap();
+    hero.handle.inbox.item_settled(facts.serial);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    arena
+        .sim
+        .capture_death_item(hero.player, &mut facts, &hero.handle.inbox);
+
+    let captured = facts.item.expect("the held bow");
+    assert!(hero.handle.inbox.owes_item(captured));
+    assert!(hero.handle.inbox.pop().is_none());
+}
+
+#[sqlx::test]
+async fn deferred_selection_rechecks_a_manual_drop_and_reserves_before_replying(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    inventory.state.lock().unwrap().ground_pending = Some(crate::character_inventory::GroundRequestKind::Drop);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    let death = hero.handle.inbox.pop().unwrap();
+
+    let choose = |arena: &mut Arena| {
+        let (reply, mut result) = oneshot::channel();
+        arena
+            .sim
+            .handle_death_message(crate::world_thread::ToWorld::ChooseDeathItem {
+                player: hero.player,
+                serial: death.serial,
+                reply,
+            });
+        result.try_recv().unwrap()
+    };
+    assert_eq!(choose(&mut arena), None);
+    assert!(hero.handle.inbox.item_choice_is_pending(death.serial));
+
+    inventory.state.lock().unwrap().ground_pending = None;
+    let selected = choose(&mut arena)
+        .flatten()
+        .expect("the bow chosen once the transfer is safe");
+    assert!(hero.handle.inbox.owes_item(selected));
+}
+
+#[sqlx::test]
+async fn a_death_waits_to_choose_while_a_manual_drop_is_pending(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    inventory.state.lock().unwrap().ground_pending = Some(crate::character_inventory::GroundRequestKind::Drop);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+
+    let death = hero.handle.inbox.pop().unwrap();
+    assert_eq!(death.item, None);
+    assert!(hero.handle.inbox.item_choice_is_pending(death.serial));
+}
+
+#[sqlx::test]
+async fn an_item_acquired_after_the_second_death_stays_in_the_backpack(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    arena.sim.dice = SystemDice::from_system().unwrap();
+    arena.sim.stand_up(hero.player, None);
+
+    let held_at_second_death = ItemId::from_u128(2);
+    {
+        let mut state = inventory.state.lock().unwrap();
+        let mut bow = state.slots.remove(&1).unwrap();
+        bow.id = held_at_second_death;
+        let size = state.catalog.validate_instance(&bow.instance).unwrap().size;
+        state
+            .backpack
+            .place(
+                bow.id,
+                game::inventory::Grid::backpack().position(0).unwrap(),
+                game::Size {
+                    width: size[0],
+                    height: size[1],
+                },
+            )
+            .unwrap();
+        state.slots.insert(12, bow);
+    }
+    arena.sim.dice.script([(32, 0), (64, 0)]);
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+    arena.sim.dice = SystemDice::from_system().unwrap();
+    arena.sim.stand_up(hero.player, None);
+
+    let acquired_after_death = ItemId::from_u128(3);
+    let mut state = inventory.state.lock().unwrap();
+    let (position, size) = state.backpack.remove(held_at_second_death).unwrap();
+    state.backpack.place(acquired_after_death, position, size).unwrap();
+    state.slots.get_mut(&12).unwrap().id = acquired_after_death;
+    let first = hero.handle.inbox.pop().unwrap();
+    let second = hero.handle.inbox.pop().unwrap();
+    assert_eq!(
+        (first.item, second.item),
+        (Some(ItemId::from_u128(1)), Some(held_at_second_death))
+    );
+    assert_eq!(state.slots[&12].id, acquired_after_death);
 }
 
 fn times(seen: &[u8], packet: &[u8]) -> usize {

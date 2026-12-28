@@ -19,3 +19,6 @@ pub const MAX_CHARACTER_SLOTS: usize = 5;
 
 /// Capacity in bytes of a character name in the client.
 pub const MAX_CHARACTER_NAME_BYTES: usize = 10;
+
+/// ASCII name fragments that cause the original client to omit a remote character.
+pub const DEFAULT_REFUSED_NAME_PARTS: &[&str] = &["webzen"];

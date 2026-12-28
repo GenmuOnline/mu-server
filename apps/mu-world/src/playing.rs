@@ -104,7 +104,6 @@ pub(crate) struct PlayingService {
 pub(crate) struct Playing {
     pub(crate) player: PlayerId,
     pub(crate) inventory: SharedInventory,
-    pub(crate) gm_active: bool,
 }
 
 impl PlayingService {
@@ -146,20 +145,16 @@ impl PlayingService {
     ) -> Result<Playing, Flow> {
         let intro = self.intro.clone();
         match presence
-            .resume(name, move |character, position, inventory, combat| {
+            .resume(name, move |character, position, inventory, combat, game_master| {
                 intro
-                    .write((character, listed), position, inventory, combat)
+                    .write((character, listed, game_master), position, inventory, combat)
                     .inspect_err(log_write_failure)
                     .ok()
             })
             .await
         {
             Resume::Resumed(player, inventory) => {
-                return Ok(Playing {
-                    player,
-                    inventory,
-                    gm_active: false,
-                });
+                return Ok(Playing { player, inventory });
             }
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
             Resume::Missing => {}
@@ -201,17 +196,17 @@ impl PlayingService {
         let vip = presence.read_vip().await;
         let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
-        let mut intro = self
-            .intro
-            .write((&character, listed), position, packet, &combat)
-            .inspect_err(log_write_failure)
-            .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         let settings = self
             .query(self.database.client_settings(character.id))
             .await?
             .and_then(|settings| settings_packet(character.id, &settings));
-        intro.extend(settings.iter().cloned());
         let game_master = self.claim_character(presence, &character).await?;
+        let mut intro = self
+            .intro
+            .write((&character, listed, game_master), position, packet, &combat)
+            .inspect_err(log_write_failure)
+            .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
+        intro.extend(settings.iter().cloned());
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
         let gear = Box::new(GearTracking {
@@ -241,11 +236,7 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
-        Ok(Playing {
-            player,
-            inventory,
-            gm_active: false,
-        })
+        Ok(Playing { player, inventory })
     }
 
     fn death_session(&self, inventory: &SharedInventory, character: &StoredCharacter) -> Option<Arc<DeathSession>> {
@@ -269,7 +260,7 @@ impl PlayingService {
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 
-    /// Binds the session to the character and returns whether monsters must ignore that character.
+    /// Binds the session to the character and reads its game master status.
     async fn claim_character(&self, presence: &PresenceSession, character: &StoredCharacter) -> Result<bool, Flow> {
         if !presence.release_retained().await {
             return Err(Flow::Close(CloseReason::Refused));
@@ -757,23 +748,8 @@ impl PlayingService {
             return Ok(None);
         }
         let operation_id = operation.id;
-        {
-            let mut state = playing
-                .inventory
-                .state
-                .lock()
-                .map_err(|_| Flow::Close(CloseReason::Refused))?;
-            if playing.inventory.trade.is_reserved()
-                || state.economic_operation_is_pending()
-                || state.zen != u64::from(snapshot.carried_zen)
-            {
-                return Err(Flow::Close(CloseReason::Refused));
-            }
-            // A death charge can take the inventory while this one was quoted: refuse, without closing.
-            if state.pending.is_some() {
-                return Ok(None);
-            }
-            state.vault_pending = Some(operation.clone());
+        if !admit_vault_operation(playing, &context.live, snapshot.carried_zen, &operation)? {
+            return Ok(None);
         }
         let pending_operation = operation.clone();
         let guard = context.lease.guard();
@@ -1109,6 +1085,32 @@ fn valid_vault_pin(pin: u16) -> bool {
     }
     let digits = format!("{pin:04}");
     !digits.bytes().all(|digit| digit == digits.as_bytes()[0])
+}
+
+fn admit_vault_operation(
+    playing: &Playing,
+    live: &VaultActionGuard,
+    carried_zen: u32,
+    operation: &VaultOperation,
+) -> Result<bool, Flow> {
+    let mut state = playing
+        .inventory
+        .state
+        .lock()
+        .map_err(|_| Flow::Close(CloseReason::Refused))?;
+    if playing.inventory.trade.is_reserved()
+        || state.economic_operation_is_pending()
+        || state.zen != u64::from(carried_zen)
+    {
+        return Err(Flow::Close(CloseReason::Refused));
+    }
+    let reserved_deposit = matches!(&operation.change, VaultChange::MoveItem { movement, .. }
+        if matches!(movement.from, VaultItemLocation::Character(_)) && live.owes_death_item(movement.id));
+    if state.pending.is_some() || reserved_deposit {
+        return Ok(false);
+    }
+    state.vault_pending = Some(operation.clone());
+    Ok(true)
 }
 
 fn clear_vault_pending(playing: &Playing, id: storage::OperationId) {

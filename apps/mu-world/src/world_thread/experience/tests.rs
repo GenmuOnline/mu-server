@@ -192,6 +192,7 @@ pub(super) fn client() -> Client {
         combat: Some(PlayerCombat::entering(knight(), 110.0, 20.0).with_experience(0)),
         death: None,
         fallen: None,
+        concealed_aid: Default::default(),
     }
 }
 
@@ -320,6 +321,7 @@ impl Arena {
             facing: Direction::East,
             received: Instant::now(),
             aimed: None,
+            weapon: game::WeaponReach::Hand,
             hold: None,
             emptied: None,
         };

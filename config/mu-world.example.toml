@@ -9,6 +9,7 @@ ground_item_lifetime_seconds = 120 # ordinary dropped player items
 pvp = false
 
 generation = "../generations/season-1" # relative to this file
+staff_role_check_seconds = 10    # refresh active character staff roles every 1 to 60 seconds
 game_profile = "repack-1.02i"    # selects the game rules in the generation's profiles/<name>.toml
 # content_settings = "season-1-settings.toml" # optional overrides, also relative to this file
 
@@ -23,6 +24,7 @@ obfuscation = true              # requires a build with the obfuscation feature
 version = "10209"
 serial = "MULORDSVERSAO102"
 text_encoding = "windows-1252"   # "ascii", "windows-1252" or "utf-8"
+# refused_name_parts = ["webzen"] # custom-1.02.09 default, set [] to disable
 
 [limits]
 saved_skill_diagnostic_rows = 20 # maximum rows shown when an incompatible saved skill prevents startup

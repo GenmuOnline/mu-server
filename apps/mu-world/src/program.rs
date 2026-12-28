@@ -308,6 +308,7 @@ async fn open_database(config: &Config) -> Result<Database, StartError> {
 async fn database_for(config: &Config, generation: &mut Generation) -> Result<Database, StartError> {
     let database = open_database(config).await?;
     load_population(&database, generation, &config.world.generation).await?;
+    config.check_death_rules(generation)?;
     // Before registering, so that a refused start leaves the database as it was.
     catalog::check_saved_skills(
         &database,

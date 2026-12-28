@@ -598,3 +598,45 @@ async fn a_support_asked_before_the_casters_new_life_is_refused() {
     stage.ward(caster.player, 1, 2);
     assert_eq!(stage.mana(caster.player), 90.0);
 }
+
+#[tokio::test]
+async fn the_end_of_greater_defense_from_a_hidden_caster_is_not_announced_to_the_receiver() {
+    let mut stage = Stage::new().await;
+    let mut caster = stage.join("Alice", 1, NEAR).await;
+    let mut receiver = stage.join("Bobby", 2, NEAR).await;
+    let mut observer = stage.join("Carol", 3, NEAR).await;
+    stage.arm(caster.player);
+    stage.arm(receiver.player);
+    assert!(stage.sim.world.set_hidden(caster.player, true, &mut Vec::new()));
+    stage.ward(caster.player, 1, 2);
+    caster.expects(&[0xc3, 8, 0x19, 27, 0, 1, 0x80, 2]).await;
+
+    stage.sim.turn(Duration::from_secs(62));
+    assert_eq!(
+        stage.sim.clients[&receiver.player]
+            .combat
+            .as_ref()
+            .unwrap()
+            .attributes()
+            .defense,
+        1
+    );
+    let marker = Packet::short(0x00, &[0x33, 0xff]).expect("marker");
+    stage.sim.clients[&receiver.player]
+        .connection()
+        .unwrap()
+        .outbox
+        .push(marker.clone())
+        .unwrap();
+    receiver.expects(marker.as_bytes()).await;
+    stage.sim.clients[&observer.player]
+        .connection()
+        .unwrap()
+        .outbox
+        .push(marker.clone())
+        .unwrap();
+    observer.expects(marker.as_bytes()).await;
+    caster.expects(&[0xc1, 6, 0x1b, 27, 0, 2]).await;
+    assert!(!observer.has_seen(&[0xc1, 6, 0x1b, 27, 0, 2]));
+    assert!(!receiver.has_seen(&[0xc1, 6, 0x1b, 27, 0, 2]));
+}

@@ -710,6 +710,26 @@ fn the_caster_and_the_observers_see_the_skill_and_the_caster_gets_the_damage() {
 }
 
 #[test]
+fn a_hidden_caster_can_damage_a_monster_without_showing_the_cast_to_an_observer() {
+    let mut duel = Duel::beside();
+    let observer = enter(&mut duel.world, "Onlooker", cell(100, 99));
+    duel.world.set_hidden(duel.player, true, &mut Vec::new());
+    let mut facts = Vec::new();
+    let mut dice = Scripted::new([(42, 3), (1, 0), (6, 5), (26, 1)]);
+
+    let outcome = duel
+        .cast_paced((ENERGY_BALL, 700), &mut Verdict(Pace::OnTime), &mut dice, &mut facts)
+        .expect("hidden caster can still cast");
+
+    assert_eq!(outcome.attack.hit, hit_for(5));
+    assert!(
+        !facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::SkillCast { to, .. } if *to == observer))
+    );
+}
+
+#[test]
 fn a_missed_skill_is_still_shown_as_successful() {
     let mut duel = Duel::beside();
 
@@ -1369,7 +1389,7 @@ fn a_refused_bow_skill_never_waits_for_an_arrow() {
         .world
         .release(
             duel.player,
-            (duel.vitals, Duration::ZERO),
+            (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
             (&mut dice, &KnightOpponent),
             &mut facts,
         )
@@ -1600,7 +1620,7 @@ fn a_held_bow_skill_lands_after_the_target_joins_the_party() {
 
     let released = duel.world.release(
         duel.player,
-        (duel.vitals, Duration::ZERO),
+        (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
         (&mut dice, &PartyMate),
         &mut facts,
     );
@@ -1628,11 +1648,15 @@ fn a_held_basic_shot_lands_after_the_target_joins_the_party() {
         pace: &mut Verdict(Pace::OnTime),
         combatants: &KnightOpponent,
     };
-    assert_eq!(duel.world.hold_swing(order, &duel.attacker, judges, &mut facts), Ok(()));
+    assert_eq!(
+        duel.world
+            .hold_swing(order, (&duel.attacker, game::WeaponReach::Bow), judges, &mut facts),
+        Ok(())
+    );
 
     let released = duel.world.release(
         duel.player,
-        (duel.vitals, Duration::ZERO),
+        (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
         (&mut dice, &PartyMate),
         &mut facts,
     );
@@ -1703,7 +1727,7 @@ fn a_pvp_refusal_still_shows_the_targeted_skill_without_charging() {
         assert_eq!(
             duel.world.release(
                 duel.player,
-                (duel.vitals, Duration::ZERO),
+                (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
                 (&mut dice, opponents),
                 &mut facts
             ),

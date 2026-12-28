@@ -263,6 +263,7 @@ impl Dice for Min {
 fn monster_rules() -> MonsterRules {
     let millis = Duration::from_millis;
     MonsterRules {
+        hunt_game_masters: false,
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),
             roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -1388,7 +1389,7 @@ fn hold_triple_shot(field: &mut Field, facts: &mut Vec<Fact>) {
 }
 
 fn release(field: &mut Field, facts: &mut Vec<Fact>) -> Option<Released> {
-    let order = (field.vitals, Duration::from_millis(100));
+    let order = (field.vitals, Duration::from_millis(100), game::WeaponReach::Bow);
     field
         .world
         .release(field.player, order, (&mut no_dice(), &()), facts)
@@ -1488,7 +1489,7 @@ fn step_west(field: &mut Field) {
 /// The release is refused, shows and hits nothing and leaves no window for a list.
 fn assert_dropped(field: &mut Field, skill: &str, index: u16, why: AttackRefusal) {
     let mut facts = Vec::new();
-    let order = (field.vitals, Duration::from_millis(100));
+    let order = (field.vitals, Duration::from_millis(100), game::WeaponReach::Bow);
 
     let released = field
         .world
