@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::num::NonZeroU16;
 
 use content::Generation;
 use game::items::ItemCatalog;
@@ -25,18 +26,23 @@ pub enum SavedSkillError {
     #[error("cannot read the saved skills: {0}")]
     Read(#[from] StorageError),
     #[error(
-        "skills in character_skills are unknown to the catalog or do not fit the {places} places (first 20 shown): {rows}"
+        "skills in character_skills are unknown to the catalog or do not fit the {places} places (first {max_rows} shown): {rows}"
     )]
-    Misfit { places: u8, rows: String },
+    Misfit {
+        places: u8,
+        max_rows: NonZeroU16,
+        rows: String,
+    },
 }
 
 /// A saved skill the list cannot show would vanish from its owner's.
 pub(super) async fn check_saved_skills(
     database: &Database,
     (catalog, places): (&SkillCatalog, u8),
+    max_rows: NonZeroU16,
 ) -> Result<(), SavedSkillError> {
     let known: Vec<&str> = catalog.kinds().map(|skill| skill.key.0.as_str()).collect();
-    let misfits = database.misfit_skills(places, &known).await?;
+    let misfits = database.misfit_skills(places, &known, max_rows).await?;
     if misfits.is_empty() {
         return Ok(());
     }
@@ -51,6 +57,7 @@ pub(super) async fn check_saved_skills(
         .collect();
     Err(SavedSkillError::Misfit {
         places,
+        max_rows,
         rows: rows.join("; "),
     })
 }

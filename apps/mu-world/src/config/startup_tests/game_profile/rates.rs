@@ -89,7 +89,7 @@ fn mistyped_generation_rate_keeps_its_path() {
         "generation.toml",
         &format!("{MANIFEST}[rewards.loot.monsters]\nzen_amount_multiplier = 'double'"),
     );
-    refuses(&world, &["generation.toml:4", ZEN, "double"]);
+    refuses(&world, &["generation.toml:5", ZEN, "double"]);
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn rejects_events_in_the_manifest() {
     let scratch = Scratch::new("manifest-events");
     let world = generation_copy(&scratch);
     scratch.write("generation.toml", &format!("{MANIFEST}{}", super::WINDOW));
-    refuses(&world, &["generation.toml:4:", "rewards.events is not supported"]);
+    refuses(&world, &["generation.toml:5:", "rewards.events is not supported"]);
 }
 
 #[test]

@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod monster_limits;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -312,11 +314,11 @@ impl Field {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([
-            (MAP, rules(cells)),
-            (OTHER_MAP, rules(Box::new([0; 65_536]))),
-        ]));
-        let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max);
+        let mut world = World::new(
+            BTreeMap::from([(MAP, rules(cells)), (OTHER_MAP, rules(Box::new([0; 65_536])))]),
+            hit_rules::REPACK,
+        );
+        let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max, monster_limits::monster_limits());
         assert_eq!(omitted, Ok(Vec::new()));
         let arrival = Arrival {
             name: "Caster".into(),
@@ -1528,3 +1530,5 @@ fn a_held_announcement_is_dropped_when_a_step_leaves_its_cell_out_of_range() {
 
     assert_dropped(&mut field, TRIPLE_SHOT, index, AttackRefusal::OutOfRange);
 }
+
+mod hit_rules;

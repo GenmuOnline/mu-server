@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, reason = "fixture helpers of a test crate")]
 
+mod monster_limits;
+
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::num::{NonZeroU16, NonZeroU32};
@@ -601,7 +603,7 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
         start_tolerance_cells: 2,
         longest_path_steps: 15,
     };
-    let mut world = World::new(BTreeMap::from([(map, rules)]));
+    let mut world = World::new(BTreeMap::from([(map, rules)]), hit_rules::REPACK);
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -616,7 +618,12 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
     };
     let kind = bull_fighter();
     world
-        .set_monsters(std::slice::from_ref(&kind), &[spawn], &mut dice(&[]))
+        .set_monsters(
+            std::slice::from_ref(&kind),
+            &[spawn],
+            &mut dice(&[]),
+            monster_limits::monster_limits(),
+        )
         .expect("a valid spawn");
     let mut facts = Vec::new();
     let mut enter = |x| {
@@ -676,3 +683,5 @@ fn a_monster_without_a_quarry_can_be_interrupted() {
     let held = turn(&mut mind, &standing(&kind), &terrain(&[]), &view);
     assert_eq!((held.action, mind.target()), (Action::Hold, None));
 }
+
+mod hit_rules;

@@ -104,7 +104,7 @@ fn field_of(monster: MonsterKind) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]));
+    let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]), crate::test_monsters::HIT_RULES);
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -117,7 +117,12 @@ fn field_of(monster: MonsterKind) -> World {
         life: None,
         respawn: None,
     };
-    let Ok(_) = world.set_monsters(&[monster], &[spawn], &mut Scripted::new([])) else {
+    let Ok(_) = world.set_monsters(
+        &[monster],
+        &[spawn],
+        &mut Scripted::new([]),
+        crate::test_monsters::monster_limits(),
+    ) else {
         panic!("invalid spawn");
     };
     world

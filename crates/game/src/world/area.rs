@@ -240,7 +240,7 @@ impl World {
         let Some(force) = self.listed_force(&list, caster) else {
             return Ok(None);
         };
-        caster.attacker.check_skill(force)?;
+        caster.attacker.check_skill(force, self.hits)?;
         let Some((center, radius)) = self.count_list(&list, caster.limits) else {
             return Ok(None);
         };
@@ -293,9 +293,10 @@ impl World {
             (SkillTarget::Listed { radius }, SkillAction::Damage(damage)) => (damage, radius, true),
             _ => return Err(CastRefusal::NotArea),
         };
+        let rules = self.hits;
         let (_, map) = self.map_of_player(cast.player)?;
         let force = caster.force(damage, map.class_for(cast.player, skill)?);
-        caster.attacker.check_skill(force).map_err(AttackRefusal::from)?;
+        caster.attacker.check_skill(force, rules).map_err(AttackRefusal::from)?;
         map.check_announced(cast.player, cast.cell, skill.range)?;
         let turn = Turn {
             player: cast.player,
@@ -418,9 +419,9 @@ impl World {
         let index = aim.index();
         let attacker = &mut sweep.attacker;
         let attack = match aim {
-            CastAim::Monster(aim) => resolve_skill_hit(attacker, sweep.force, aim.defender, dice)?,
+            CastAim::Monster(aim) => resolve_skill_hit(attacker, sweep.force, aim.defender, self.hits, dice)?,
             CastAim::Player { player, defense, .. } => {
-                resolve_player_skill_hit(attacker, sweep.force, (defense, self.buffs(player)), dice)?
+                resolve_player_skill_hit(attacker, sweep.force, (defense, self.buffs(player)), self.hits, dice)?
             }
         };
         attacker.life = attack.life_left;

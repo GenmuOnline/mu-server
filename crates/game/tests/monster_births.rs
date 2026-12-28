@@ -1,12 +1,15 @@
 //! Monster births as observed by a player and by the operator.
 
+mod monster_limits;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, Fact, GroundIdentity, MapNumber, MapRules, MonsterKind,
-    MonsterSighting, Npc, NpcKind, OmittedBirth, PlayerId, Spawn, SpawnError, SpawnFacing, Terrain, World,
+    MonsterLimits, MonsterSighting, Npc, NpcKind, OmittedBirth, PlayerId, Spawn, SpawnError, SpawnFacing, Terrain,
+    World,
 };
 
 const MAP: MapNumber = MapNumber(0);
@@ -53,7 +56,7 @@ fn world_with_range(attributes: &[(Cell, u8)], view_cells: u8) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    World::new(BTreeMap::from([(MAP, rules)]))
+    World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK)
 }
 
 fn kind(key: &str, number: u16, life: u32) -> MonsterKind {
@@ -120,7 +123,16 @@ fn npc() -> Npc {
 }
 
 fn install(world: &mut World, spawns: &[Spawn], dice: &mut dyn Dice) -> Vec<OmittedBirth> {
-    match world.set_monsters(&kinds(), spawns, dice) {
+    install_with_limits(world, spawns, dice, monster_limits::monster_limits())
+}
+
+fn install_with_limits(
+    world: &mut World,
+    spawns: &[Spawn],
+    dice: &mut dyn Dice,
+    limits: MonsterLimits,
+) -> Vec<OmittedBirth> {
+    match world.set_monsters(&kinds(), spawns, dice, limits) {
         Ok(omitted) => omitted,
         Err(error) => panic!("could not install the monsters: {error}"),
     }
@@ -248,6 +260,23 @@ fn an_area_birth_is_omitted_after_a_hundred_blocked_pairs() {
 }
 
 #[test]
+fn an_area_birth_stops_after_the_configured_two_attempts() {
+    let mut world = world(&[(cell(8, 11), WALL)]);
+    let limits = MonsterLimits {
+        birth_attempts: NonZeroU16::MIN.saturating_add(1),
+        ..monster_limits::monster_limits()
+    };
+    let mut dice = Scripted::new([(2, 0), (1, 0), (2, 0), (1, 0)]);
+    let spawns = [spawn(cell(8, 11), cell(9, 11), 1)];
+    assert_eq!(
+        install_with_limits(&mut world, &spawns, &mut dice, limits),
+        [OmittedBirth { row: 1, ordinal: 1 }]
+    );
+    assert!(dice.0.is_empty());
+    assert!(births(&mut world).is_empty());
+}
+
+#[test]
 fn a_blocked_point_reports_each_omitted_birth() {
     let mut world = world(&[(cell(9, 9), WALL)]);
     let spawns = [point(cell(20, 20)), spawn(cell(9, 9), cell(9, 9), 2)];
@@ -342,7 +371,7 @@ fn assert_rejected(kinds: &[MonsterKind], spawns: &[Spawn], expected: &SpawnErro
     let mut world = world(&[]);
     install(&mut world, &[point(cell(20, 20))], &mut no_rolls());
 
-    let result = world.set_monsters(kinds, spawns, &mut no_rolls());
+    let result = world.set_monsters(kinds, spawns, &mut no_rolls(), monster_limits::monster_limits());
 
     assert_eq!(result.as_ref(), Err(expected));
     assert_eq!(cells(&mut world), [cell(20, 20)]);
@@ -404,8 +433,11 @@ fn npcs_and_monsters_share_the_object_numbers_below_the_players() {
     let fitting = [spawn(cell(30, 30), cell(30, 30), 4798)];
     let crowded = [spawn(cell(30, 30), cell(30, 30), 4799)];
 
-    assert_eq!(world.set_monsters(&kinds(), &fitting, &mut no_rolls()), Ok(Vec::new()));
-    let rejected = world.set_monsters(&kinds(), &crowded, &mut no_rolls());
+    assert_eq!(
+        world.set_monsters(&kinds(), &fitting, &mut no_rolls(), monster_limits::monster_limits()),
+        Ok(Vec::new())
+    );
+    let rejected = world.set_monsters(&kinds(), &crowded, &mut no_rolls(), monster_limits::monster_limits());
 
     assert_eq!(rejected, Err(SpawnError::TooManyObjects(4800)));
 }
@@ -415,7 +447,12 @@ fn monsters_cannot_be_installed_in_an_occupied_world() {
     let mut world = world(&[]);
     let player = enter(&mut world);
 
-    let result = world.set_monsters(&kinds(), &[point(cell(20, 20))], &mut no_rolls());
+    let result = world.set_monsters(
+        &kinds(),
+        &[point(cell(20, 20))],
+        &mut no_rolls(),
+        monster_limits::monster_limits(),
+    );
 
     assert_eq!(result, Err(SpawnError::OccupiedWorld));
     assert_eq!(world.monster_sightings(player), []);
@@ -700,3 +737,5 @@ fn sparse_monster_walks() {
     assert!(players.iter().all(|&id| world.monster_sightings(id).is_empty()));
     assert_eq!(world.sightings(players[25 * 50 + 25]).len(), 48);
 }
+
+mod hit_rules;

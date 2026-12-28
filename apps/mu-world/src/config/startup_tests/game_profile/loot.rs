@@ -42,7 +42,7 @@ fn a_profile_cannot_hide_an_unreachable_generation_priority() {
         "generation.toml",
         &format!("{MANIFEST}[loot]\npriority_seconds = {}", i64::MAX),
     );
-    rejects_unreachable_period(&world, &scratch.0.join("generation.toml"), 4, "loot.priority_seconds");
+    rejects_unreachable_period(&world, &scratch.0.join("generation.toml"), 5, "loot.priority_seconds");
 }
 
 #[test]

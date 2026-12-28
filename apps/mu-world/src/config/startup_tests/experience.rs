@@ -211,7 +211,12 @@ fn felled_bull_fighter(world: &mut World) -> (Kill, PlayerId) {
     };
     // The database generation leaves monsters to the database, so the files supply this one.
     let monsters = example_config().load_generation().expect("season 1").monsters;
-    let Ok(_) = world.set_monsters(&monsters, &[spawn], &mut ZeroDraw) else {
+    let Ok(_) = world.set_monsters(
+        &monsters,
+        &[spawn],
+        &mut ZeroDraw,
+        crate::test_monsters::monster_limits(),
+    ) else {
         panic!("invalid spawn");
     };
     let mut facts = Vec::new();
@@ -256,7 +261,7 @@ fn field_of(prepared: &PreparedWorld) -> World {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]));
+    let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]), crate::test_monsters::HIT_RULES);
     let rules = prepared.generation.game_rules();
     let rates = KillRates::new(
         rules.rewards.monster_experience_multiplier.get(),

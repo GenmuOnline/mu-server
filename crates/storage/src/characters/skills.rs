@@ -1,3 +1,5 @@
+use std::num::NonZeroU16;
+
 use sqlx::PgConnection;
 
 use super::{CharacterId, read_integer};
@@ -152,15 +154,17 @@ impl Database {
         &self,
         places: u8,
         known: &[&str],
+        max_rows: NonZeroU16,
     ) -> Result<Vec<(CharacterId, StoredSkill)>, StorageError> {
         let known: Vec<String> = known.iter().copied().map(str::to_owned).collect();
         sqlx::query!(
             "SELECT character_id, skill_key, position, level FROM character_skills
              WHERE position >= $1 OR skill_key <> ALL($2)
              ORDER BY character_id, position
-             LIMIT 20",
+             LIMIT $3",
             i16::from(places),
             &known,
+            i64::from(max_rows.get()),
         )
         .fetch_all(&self.pool)
         .await

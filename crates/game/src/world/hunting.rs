@@ -19,9 +19,6 @@ use crate::{
     resolve_monster_hit,
 };
 
-/// Messages a monster can hold while their delay runs, as many as the original's object queue.
-const PENDING_MESSAGES: usize = 10;
-
 /// What a player opposes to a monster's blow, read at the instant it lands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Victim {
@@ -119,8 +116,8 @@ impl Hunt {
     }
 
     /// Holds a message until its delay has passed; a full queue loses the new one.
-    pub(super) fn queue(&mut self, message: Message, due: Duration) {
-        if self.unanswered.len() < PENDING_MESSAGES {
+    pub(super) fn queue(&mut self, message: Message, due: Duration, capacity: NonZeroU8) {
+        if self.unanswered.len() < usize::from(capacity.get()) {
             self.unanswered.push(Unanswered { message, due });
         }
     }
@@ -184,7 +181,7 @@ impl World {
         let monster = self.monsters.get(monster).filter(|monster| !monster.life.is_dead())?;
         let map = self.maps.get(&monster.map)?;
         map.players.get(player).filter(|player| !player.fallen)?;
-        let hit = resolve_monster_hit(&monster.hunt.kind, victim, dice)?;
+        let hit = resolve_monster_hit(&monster.hunt.kind, victim, self.hits, dice)?;
         facts.push(Fact::PlayerDamaged { to: player, hit });
         Some(hit)
     }

@@ -1,5 +1,8 @@
 //! One monster death with known contributors, built through the world.
 
+#[path = "../monster_limits/mod.rs"]
+mod monster_limits;
+
 use std::collections::BTreeMap;
 use std::num::{NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -30,7 +33,7 @@ pub fn arena(life: u32, classes: &[&str]) -> (World, Vec<PlayerId>) {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+    let mut world = World::new(BTreeMap::from([(MAP, rules)]), hit_rules::REPACK);
     let at = |cell: Cell| Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -44,7 +47,7 @@ pub fn arena(life: u32, classes: &[&str]) -> (World, Vec<PlayerId>) {
         respawn: None,
     };
     let spawns = [at(HOME), at(Cell { x: 101, y: 100 })];
-    let omitted = world.set_monsters(&[monster(life)], &spawns, &mut NoDice);
+    let omitted = world.set_monsters(&[monster(life)], &spawns, &mut NoDice, monster_limits::monster_limits());
     assert!(omitted.is_ok_and(|omitted| omitted.is_empty()));
     let players = classes.iter().map(|class| enter(&mut world, class)).collect();
     (world, players)
@@ -153,3 +156,6 @@ pub fn at_level(players: &[PlayerId], level: u16) -> Vec<Recipient> {
         })
         .collect()
 }
+
+#[path = "../hit_rules/mod.rs"]
+mod hit_rules;
