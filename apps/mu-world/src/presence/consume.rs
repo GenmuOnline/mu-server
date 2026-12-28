@@ -153,6 +153,14 @@ impl Presence {
         let Some(_hold) = played.inventory.try_hold() else {
             return refused(ready.life);
         };
+        if played.inventory.state.lock().is_ok_and(|state| {
+            state
+                .slots
+                .get(&request.slot)
+                .is_some_and(|item| played.owes_death_item(item.id))
+        }) {
+            return refused(ready.life);
+        }
         if refuses_full_potion(played, &drink, ready) {
             return refused(ready.life);
         }

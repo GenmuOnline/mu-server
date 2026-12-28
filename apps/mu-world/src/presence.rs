@@ -924,6 +924,9 @@ impl crate::world_thread::TradePeers {
             return None;
         }
         let item = state.slots.get(&source_slot)?;
+        if played.owes_death_item(item.id) {
+            return None;
+        }
         state.backpack.get(item.id)?;
         let definition = state.catalog.validate_instance(&item.instance).ok()?;
         let bytes = crate::profile::items::inventory_bytes(crate::profile::items::Item {

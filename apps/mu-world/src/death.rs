@@ -1,6 +1,6 @@
 //! What a death leaves behind for the session to charge, shared with the simulation.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -46,6 +46,7 @@ pub(crate) fn reputation_of(stored: &str) -> Reputation {
 #[derive(Default)]
 pub(crate) struct DeathInbox {
     pending: Mutex<VecDeque<DeathFacts>>,
+    items_owed: Mutex<BTreeMap<u64, ItemId>>,
     dead: AtomicBool,
     /// Serial of the newest death whose Zen has no known outcome, or zero.
     zen_owed: AtomicU64,
@@ -65,6 +66,9 @@ impl DeathInbox {
         self.dead.store(true, Ordering::Release);
         if facts.cause == DeathCause::Monster {
             self.zen_owed.store(facts.serial, Ordering::Release);
+            if let Some(item) = facts.item {
+                self.items_owed().insert(facts.serial, item);
+            }
         }
         self.pending().push_back(facts);
         self.arrived.notify_one();
@@ -72,6 +76,18 @@ impl DeathInbox {
 
     pub(crate) fn pop(&self) -> Option<DeathFacts> {
         self.pending().pop_front()
+    }
+
+    fn items_owed(&self) -> MutexGuard<'_, BTreeMap<u64, ItemId>> {
+        self.items_owed.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn owes_item(&self, item: ItemId) -> bool {
+        self.items_owed().values().any(|&owed| owed == item)
+    }
+
+    pub(crate) fn item_settled(&self, serial: u64) {
+        self.items_owed().remove(&serial);
     }
 
     /// The outcome of the Zen of death `serial` is known; a newer death stays owed.

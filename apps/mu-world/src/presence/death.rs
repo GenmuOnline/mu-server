@@ -255,6 +255,7 @@ async fn attempt<W: Wallet>(
     // Released before the item: waiting for the floor never keeps the character down.
     session.handle.inbox.zen_settled(charge.facts.serial);
     if item_turn && leave_item(charge, wallet).await {
+        session.handle.inbox.item_settled(charge.facts.serial);
         return Owed::Nothing;
     }
     Owed::Item
@@ -286,7 +287,7 @@ fn next_stage(owed: OwedItem, outcome: DeathDrop, (serial, window): (u64, Durati
         DeathDrop::Busy => {
             let next = owed.failed(window);
             if matches!(next, ItemStage::Done) {
-                report_drop(serial, "the inventory stayed busy", false);
+                report_drop(serial, owed.id, "the inventory stayed busy", false);
             }
             next
         }
@@ -299,20 +300,23 @@ fn next_stage(owed: OwedItem, outcome: DeathDrop, (serial, window): (u64, Durati
         ),
         DeathDrop::Retry(reason) => {
             let next = owed.failed(window);
-            report_drop(serial, reason, matches!(next, ItemStage::Chosen(_)));
+            report_drop(serial, owed.id, reason, matches!(next, ItemStage::Chosen(_)));
             next
         }
         DeathDrop::Abandoned(reason) => {
-            report_drop(serial, reason, false);
+            report_drop(serial, owed.id, reason, false);
             ItemStage::Done
         }
     }
 }
 
-fn report_drop(serial: u64, reason: &str, retrying: bool) {
+fn report_drop(serial: u64, item: ItemId, reason: &str, retrying: bool) {
     warn!(
         serial,
-        reason, retrying, "the item of a death was not left on the floor"
+        ?item,
+        reason,
+        retrying,
+        "the item of a death was not left on the floor"
     );
 }
 
@@ -833,6 +837,12 @@ fn reputation_of(stored: &str) -> Reputation {
 }
 
 impl Played {
+    pub(super) fn owes_death_item(&self, item: ItemId) -> bool {
+        self.death
+            .as_ref()
+            .is_some_and(|death| death.handle.inbox.owes_item(item))
+    }
+
     /// Whether this is still the stay in the world that `session` charges.
     fn charges_into(&self, session: &Arc<DeathSession>) -> bool {
         self.death.as_ref().is_some_and(|current| Arc::ptr_eq(current, session))

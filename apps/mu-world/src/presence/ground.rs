@@ -441,7 +441,7 @@ impl Presence {
 
     async fn prepare_ground_drop(&self, played: &Played, index: u16, request: &DropItem) -> Option<PendingGround> {
         let id = self.ground_operation_id().await?;
-        let plan = drop_plan(played, request.slot)?;
+        let plan = drop_plan(played, request.slot).filter(|plan| !played.owes_death_item(plan.id))?;
         let cell = Cell {
             x: request.x,
             y: request.y,

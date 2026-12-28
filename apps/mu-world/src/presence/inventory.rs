@@ -434,6 +434,9 @@ fn prepare(played: &Played, character: &StoredCharacter, request: &MoveItem, loc
     let state = played.inventory.state.lock().ok()?;
     let from = CharacterSlot::from_index(request.source_slot)?;
     let to = CharacterSlot::from_index(request.target_slot)?;
+    if !matches!(to, CharacterSlot::Backpack(_)) && played.owes_death_item(state.slots.get(&request.source_slot)?.id) {
+        return None;
+    }
     let source = lookup(&state, from)?.item;
     let bytes = inventory_bytes(Item {
         definition: source.definition,
