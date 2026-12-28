@@ -72,3 +72,25 @@ fn other_weapons_spend_nothing() {
     assert_eq!(shot(Some(&sword), Some(&shield)), Ok(None));
     assert_eq!(shot(None, None), Ok(None));
 }
+
+#[test]
+fn extended_left_bows_spend_arrows() {
+    let arrows = Held::new(4, 15, 2);
+    for number in [20, 21] {
+        let bow = Held::new(4, number, 20);
+        assert_eq!(shot(Some(&arrows), Some(&bow)), Ok(Some((0, 1))), "bow 4,{number}");
+    }
+}
+
+#[test]
+fn extended_right_crossbows_spend_bolts() {
+    let bolts = Held::new(4, 7, 2);
+    for number in [22, 23, 31] {
+        let crossbow = Held::new(4, number, 20);
+        assert_eq!(
+            shot(Some(&crossbow), Some(&bolts)),
+            Ok(Some((1, 1))),
+            "crossbow 4,{number}"
+        );
+    }
+}
