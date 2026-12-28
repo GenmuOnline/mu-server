@@ -652,7 +652,7 @@ pub(crate) fn spawn_world_with(
 fn simulation(
     world: World,
     limits: WorldLimits,
-    dice: SystemDice,
+    mut dice: SystemDice,
     features: Features,
 ) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
     let (inbox, receiver) = mpsc::unbounded_channel();
@@ -681,6 +681,7 @@ fn simulation(
         handling,
         completion,
         world,
+        respawn_dice: dice.fork(),
         dice,
         limits,
         shops: features.shops,
@@ -1020,6 +1021,8 @@ struct Simulation {
     handling: watch::Sender<&'static str>,
     world: World,
     dice: SystemDice,
+    /// Choosing a save destination must not consume a combat or loot roll.
+    respawn_dice: SystemDice,
     limits: WorldLimits,
     shops: BTreeMap<String, Arc<ShopSnapshot>>,
     movements: Arc<MovementSlots>,

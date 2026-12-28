@@ -285,7 +285,7 @@ impl Simulation {
 
     fn respawn_destination(&mut self, mut position: PlayerPosition, rules: &DeathRules) -> PlayerPosition {
         if let Some(terrain) = self.world.terrain(position.map) {
-            position.cell = rules.respawn_cell(position.map, terrain, position.cell, &mut self.dice);
+            position.cell = rules.respawn_cell(position.map, terrain, position.cell, &mut self.respawn_dice);
         }
         position
     }
