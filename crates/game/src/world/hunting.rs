@@ -8,7 +8,7 @@ use super::combat::UNTARGETABLE;
 use super::monsters::Monster;
 use super::viewport::Subject;
 use super::wandering::{Routine, Turn};
-use super::{Map, MonsterId, MonsterSighting, MonsterTarget, PlayerId, Strike, World};
+use super::{Map, MonsterId, MonsterSighting, MonsterTarget, PlayerId, Strike, StrikeOutcome, World};
 use crate::engagement::{
     Action, Blow, Candidate, EngagementRules, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision,
     distance, heel,
@@ -126,13 +126,9 @@ impl Hunt {
         self.refuge = Refuge::default();
     }
 
-    fn has_message_room(&self, capacity: NonZeroU8) -> bool {
-        self.unanswered.len() + self.reflections < usize::from(capacity.get())
-    }
-
     /// Holds a message until its delay has passed; a full queue loses the new one.
     pub(super) fn queue(&mut self, message: Message, due: Duration, capacity: NonZeroU8) {
-        if self.has_message_room(capacity) {
+        if self.unanswered.len() < usize::from(capacity.get()) {
             self.unanswered.push(Unanswered { message, due });
         }
     }
@@ -207,7 +203,7 @@ impl World {
         Some(hit)
     }
 
-    /// Schedules fixed damage back to the monster that just dealt a blow.
+    /// Schedules fixed damage back to the monster that just dealt a blow, in its own queue.
     pub fn queue_monster_reflection(&mut self, monster: MonsterId, strike: Strike, now: Duration) {
         let Some((record, rules)) = self.monsters.get_mut(monster).zip(self.wandering.as_ref()) else {
             return;
@@ -215,7 +211,7 @@ impl World {
         let Some(limits) = self.monster_limits else {
             return;
         };
-        if !record.hunt.has_message_room(limits.pending_messages) {
+        if record.hunt.reflections >= usize::from(limits.pending_messages.get()) {
             return;
         }
         record.hunt.reflections += 1;
@@ -248,8 +244,10 @@ impl World {
         };
         monster.hunt.reflections -= 1;
         let index = monster.index;
-        let mut outcomes = Vec::new();
-        if self.strike_monster(target, strike, now, &mut outcomes).is_err() {
+        if !matches!(
+            self.strike_monster(target, strike, now, facts),
+            Ok(StrikeOutcome::Survived)
+        ) {
             return;
         }
         facts.push(Fact::AttackResult {
@@ -262,7 +260,6 @@ impl World {
                 ignored_defense: false,
             },
         });
-        facts.extend(outcomes);
     }
 }
 
