@@ -217,14 +217,7 @@ async fn bow_user(arena: &mut Arena, pool: &PgPool, durability: u16, target: Ski
         durability: 1,
         options: Vec::new(),
     });
-    let definitions = generation.items();
-    let mut catalog = game::items::ItemCatalog::new(definitions.durability_rules().clone());
-    catalog.insert(definitions.get("short_bow").unwrap().clone()).unwrap();
-    let mut arrow = definitions.get("arrow").unwrap().clone();
-    arrow.max_level = 2;
-    arrow.durability = 20;
-    catalog.insert(arrow).unwrap();
-    let state = CharacterInventory::load(Arc::new(catalog), stored).unwrap();
+    let state = CharacterInventory::load(bow_catalog(generation.items()), stored).unwrap();
     let attributes = state.combat_attributes(&class, &character).unwrap();
     let (skills, book) = bow_skill_rules(arena, target);
     let hero = arena
@@ -254,6 +247,17 @@ async fn bow_user(arena: &mut Arena, pool: &PgPool, durability: u16, target: Ski
         },
     );
     (hero, inventory)
+}
+
+fn bow_catalog(definitions: &game::items::ItemCatalog) -> Arc<game::items::ItemCatalog> {
+    let mut catalog = game::items::ItemCatalog::new(definitions.durability_rules().clone());
+    catalog.insert(definitions.get("short_bow").unwrap().clone()).unwrap();
+    // This fixture admits the +2 projectile that the shipped catalog does not stock.
+    let mut arrow = definitions.get("arrow").unwrap().clone();
+    arrow.max_level = 2;
+    arrow.durability = 20;
+    catalog.insert(arrow).unwrap();
+    Arc::new(catalog)
 }
 
 fn queue_bow_release(arena: &mut Arena, player: PlayerId, inventory: &SharedInventory) {
