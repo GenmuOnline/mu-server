@@ -153,3 +153,26 @@ fn a_world_can_override_the_kill_recovery_delay_and_share() -> Result<(), Box<dy
     assert_eq!(rules.kill_bonus_divisor.get(), 4);
     Ok(())
 }
+
+#[test]
+fn a_recovery_profile_must_declare_the_kill_delay() -> Result<(), Box<dyn Error>> {
+    missing_kill_setting("kill_delay_milliseconds", "2000")
+}
+
+#[test]
+fn a_recovery_profile_must_declare_the_kill_bonus_divisor() -> Result<(), Box<dyn Error>> {
+    missing_kill_setting("kill_bonus_divisor", "8")
+}
+
+fn missing_kill_setting(key: &str, value: &str) -> Result<(), Box<dyn Error>> {
+    let directory = altered_profile(|text| text.replace(&format!("{key} = {value}\n"), ""))?;
+    let Err(error) = load(directory.path(), None) else {
+        return Err(format!("loaded recovery rules without {key}").into());
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains("repack-1.02i.toml:") && error.contains(&format!("recovery.{key}")),
+        "{error}"
+    );
+    Ok(())
+}
