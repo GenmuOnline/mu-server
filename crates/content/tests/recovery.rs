@@ -165,7 +165,11 @@ fn a_recovery_profile_must_declare_the_kill_bonus_divisor() -> Result<(), Box<dy
 }
 
 fn missing_kill_setting(key: &str, value: &str) -> Result<(), Box<dyn Error>> {
-    let directory = altered_profile(|text| text.replace(&format!("{key} = {value}\n"), ""))?;
+    let directory = support::TestDirectory::new()?;
+    copy_tree(&season_one_path(), directory.path())?;
+    let path = directory.path().join("profiles/repack-1.02i.toml");
+    let text = fs::read_to_string(&path)?;
+    fs::write(path, text.replace(&format!("{key} = {value}\n"), ""))?;
     let Err(error) = load(directory.path(), None) else {
         return Err(format!("loaded recovery rules without {key}").into());
     };
@@ -189,6 +193,28 @@ fn a_zero_kill_bonus_divisor_names_the_file_and_key_line() -> Result<(), Box<dyn
         error
             .to_string()
             .ends_with("server.toml:2: recovery.kill_bonus_divisor must be positive"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_recovery_profile_must_declare_the_kill_queue_capacity() -> Result<(), Box<dyn Error>> {
+    missing_kill_setting("kill_queue_capacity", "10")
+}
+
+#[test]
+fn a_zero_kill_queue_capacity_names_the_file_and_key_line() -> Result<(), Box<dyn Error>> {
+    let directory = support::TestDirectory::new()?;
+    let settings = directory.path().join("server.toml");
+    fs::write(&settings, "[recovery]\nkill_queue_capacity = 0\n")?;
+    let Err(error) = season_one(Some(&settings)) else {
+        return Err("accepted a zero kill queue capacity".into());
+    };
+    assert!(
+        error
+            .to_string()
+            .ends_with("server.toml:2: recovery.kill_queue_capacity must be positive"),
         "{error}"
     );
     Ok(())

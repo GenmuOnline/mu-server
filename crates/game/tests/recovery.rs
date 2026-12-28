@@ -535,3 +535,37 @@ fn a_fall_cancels_a_kill_recovery_before_the_character_gets_back_up() {
     recovery.recover_monster_kills(Duration::from_millis(2001), maxima(110, 20, 25), gear, &rules);
     assert_eq!(recovery.vitals(), Vitals::new(40, 4, 10));
 }
+
+#[test]
+fn only_ten_due_kill_recoveries_fit_in_the_repack_queue() {
+    let mut recovery = hurt(40, 4, 10);
+    let rules = rules();
+    let maxima = maxima(1000, 80, 20);
+    let gear = EquipmentRecovery::default();
+    for _ in 0..11 {
+        recovery.queue_monster_kill(Duration::ZERO, 6, &rules);
+    }
+
+    recovery.recover_monster_kills(Duration::from_secs(2), maxima, gear, &rules);
+    assert_eq!(recovery.vitals().life.units(), 40);
+    recovery.recover_monster_kills(Duration::from_millis(2001), maxima, gear, &rules);
+    assert_eq!(recovery.vitals().life.units(), 100);
+}
+
+#[test]
+fn a_full_kill_recovery_queue_keeps_what_was_already_waiting() {
+    let mut recovery = hurt(40, 4, 10);
+    let rules = rules();
+    let maxima = maxima(1000, 80, 20);
+    let gear = EquipmentRecovery::default();
+    for _ in 0..10 {
+        recovery.queue_monster_kill(Duration::ZERO, 6, &rules);
+    }
+    recovery.queue_monster_kill(Duration::from_millis(1000), 25, &rules);
+
+    recovery.recover_monster_kills(Duration::from_millis(2001), maxima, gear, &rules);
+    assert_eq!(recovery.vitals().life.units(), 100);
+    recovery.queue_monster_kill(Duration::from_millis(2001), 7, &rules);
+    recovery.recover_monster_kills(Duration::from_millis(4002), maxima, gear, &rules);
+    assert_eq!(recovery.vitals().life.units(), 107);
+}
