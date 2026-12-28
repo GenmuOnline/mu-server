@@ -1369,7 +1369,7 @@ fn a_refused_bow_skill_never_waits_for_an_arrow() {
         .world
         .release(
             duel.player,
-            (duel.vitals, Duration::ZERO),
+            (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
             (&mut dice, &KnightOpponent),
             &mut facts,
         )
@@ -1600,7 +1600,7 @@ fn a_held_bow_skill_lands_after_the_target_joins_the_party() {
 
     let released = duel.world.release(
         duel.player,
-        (duel.vitals, Duration::ZERO),
+        (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
         (&mut dice, &PartyMate),
         &mut facts,
     );
@@ -1628,11 +1628,15 @@ fn a_held_basic_shot_lands_after_the_target_joins_the_party() {
         pace: &mut Verdict(Pace::OnTime),
         combatants: &KnightOpponent,
     };
-    assert_eq!(duel.world.hold_swing(order, &duel.attacker, judges, &mut facts), Ok(()));
+    assert_eq!(
+        duel.world
+            .hold_swing(order, (&duel.attacker, game::WeaponReach::Bow), judges, &mut facts),
+        Ok(())
+    );
 
     let released = duel.world.release(
         duel.player,
-        (duel.vitals, Duration::ZERO),
+        (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
         (&mut dice, &PartyMate),
         &mut facts,
     );
@@ -1703,7 +1707,7 @@ fn a_pvp_refusal_still_shows_the_targeted_skill_without_charging() {
         assert_eq!(
             duel.world.release(
                 duel.player,
-                (duel.vitals, Duration::ZERO),
+                (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
                 (&mut dice, opponents),
                 &mut facts
             ),

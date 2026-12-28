@@ -19,6 +19,7 @@ pub(crate) mod credentials;
 pub(crate) mod wire;
 
 mod admission;
+mod ammunition;
 mod creation;
 mod death;
 mod death_drop;
