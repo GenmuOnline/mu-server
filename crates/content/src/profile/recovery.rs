@@ -17,7 +17,7 @@ pub(crate) struct RecoveryLayer {
     pulse_milliseconds: Option<Spanned<u64>>,
     equipment_every_pulses: Option<Spanned<u32>>,
     kill_delay_milliseconds: Option<Spanned<u32>>,
-    kill_bonus_divisor: Option<NonZeroU32>,
+    kill_bonus_divisor: Option<Spanned<u32>>,
     potion_pulse_percent: Option<Spanned<u32>>,
     refuse_full: Option<bool>,
     resources: Option<Table<ResourceLayer>>,
@@ -115,7 +115,8 @@ impl RecoveryDraft {
             "recovery.kill_delay_milliseconds",
         )?;
         replace(&mut self.kill_delay, kill_delay);
-        replace(&mut self.kill_bonus_divisor, layer.kill_bonus_divisor);
+        let kill_bonus_divisor = positive(source, layer.kill_bonus_divisor, "recovery.kill_bonus_divisor")?;
+        replace(&mut self.kill_bonus_divisor, kill_bonus_divisor.and_then(NonZeroU32::new));
         let percent = positive(source, layer.potion_pulse_percent, "recovery.potion_pulse_percent")?;
         replace(&mut self.potion_pulse_percent, percent);
         replace(&mut self.refuse_full, layer.refuse_full);
