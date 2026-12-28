@@ -128,7 +128,18 @@ fn names_that_differ_only_in_case_are_one_module() {
 #[test]
 fn too_many_modules_points_at_the_first_one_past_the_limit() {
     let text = with_modules("[\n    \"a\",\n    \"b\",\n    \"c\",\n]").replacen("modules = 8", "modules = 1", 1);
-    let error = load(&text).expect_err("three modules").to_string();
+    let root = TestDirectory::new().expect("a settings directory");
+    let path = root.path().join("world.toml");
+    fs::write(&path, &text).expect("the world settings");
+    let error = load_for_world(Path::new(SEASON), "repack-1.02i", Some(&path), None)
+        .expect_err("three modules")
+        .to_string();
     let line = line_of(&text, "    \"b\"").expect("second line");
-    assert!(error.contains(&format!("world.toml:{line}:")), "{error}");
+    assert_eq!(
+        error,
+        format!(
+            "{}:{line}: muna.modules has more than muna.limits.modules (1)",
+            path.display()
+        )
+    );
 }

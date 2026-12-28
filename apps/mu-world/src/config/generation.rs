@@ -95,7 +95,10 @@ impl Config {
         self.read_with(content::load_for_database)
     }
 
-    fn read_with(&self, load: Loader) -> Result<ServerContent, GenerationError> {
+    fn read_with(
+        &self,
+        load: impl FnOnce(&Path, &str, Option<&Path>, Option<&Path>) -> Result<ServerContent, content::ContentError>,
+    ) -> Result<ServerContent, GenerationError> {
         load(
             &self.world.generation,
             &self.world.game_profile,
@@ -117,7 +120,7 @@ impl Config {
     fn load_with(&self, load: Loader, scripts: &Scripts) -> Result<Generation, GenerationError> {
         let Content {
             mut generation, muna, ..
-        } = self.checked_content(load)?;
+        } = self.checked_content(self.read_with(load)?)?;
         self.apply_modules(&mut generation, muna.as_ref(), scripts)?;
         Ok(generation)
     }
@@ -137,16 +140,20 @@ impl Config {
 
     /// The configured content with everything that can be checked without running a rule.
     pub(crate) fn database_content(&self) -> Result<Content, GenerationError> {
-        self.checked_content(content::load_for_database)
+        self.checked_content(self.read_content()?)
     }
 
-    fn checked_content(&self, load: Loader) -> Result<Content, GenerationError> {
+    pub(crate) fn reload_content(&self) -> Result<Content, GenerationError> {
+        self.checked_content(self.read_with(content::load_for_reload)?)
+    }
+
+    fn checked_content(&self, content: ServerContent) -> Result<Content, GenerationError> {
         let path = &self.world.generation;
         let ServerContent {
             mut generation,
             muna,
             files,
-        } = self.read_with(load)?;
+        } = content;
         if generation.protocol == "webzen-1.02i" {
             generation.protocol = NAME.to_owned();
         }
