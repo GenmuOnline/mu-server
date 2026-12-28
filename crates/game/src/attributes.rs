@@ -427,17 +427,8 @@ fn wear_percent(current: u8, maximum: u16) -> u32 {
 
 /// The kind of weapon that fixes the reach, as Main picks it from the item types.
 fn weapon_reach(gear: &Gear) -> WeaponReach {
-    let crossbow = gear.is(RIGHT, 4, |number| matches!(number, 8..=14 | 16 | 18..));
-    let bow = gear.is(LEFT, 4, |number| matches!(number, 0..=6 | 17 | 20 | 21));
-    if bow {
-        WeaponReach::Bow
-    } else if crossbow {
-        WeaponReach::Crossbow
-    } else if gear.at(RIGHT).is_some_and(|piece| piece.group == 3) {
-        WeaponReach::Spear
-    } else {
-        WeaponReach::Hand
-    }
+    let identity = |hand| gear.at(hand).map(|piece| (piece.group, piece.number));
+    WeaponReach::from_hands(identity(RIGHT), identity(LEFT))
 }
 
 /// The hand a physical hit uses. Only item types matter, so a broken weapon still counts.

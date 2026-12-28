@@ -19,6 +19,18 @@ pub enum WeaponReach {
 }
 
 impl WeaponReach {
+    /// Classifies the equipped client item types in their respective hands.
+    pub fn from_hands(right: Option<(u8, u8)>, left: Option<(u8, u8)>) -> Self {
+        if matches!(left, Some((4, 0..=6 | 17 | 20 | 21))) {
+            return Self::Bow;
+        }
+        match right {
+            Some((4, 8..=14 | 16 | 18 | 19 | 22..)) => Self::Crossbow,
+            Some((3, _)) => Self::Spear,
+            _ => Self::Hand,
+        }
+    }
+
     /// Which projectile this kind of weapon needs to strike.
     pub fn ammunition(self) -> Option<Ammunition> {
         match self {

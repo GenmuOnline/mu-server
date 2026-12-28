@@ -2,6 +2,7 @@
 
 use thiserror::Error;
 
+use crate::WeaponReach;
 use crate::items::ItemDefinition;
 
 const RIGHT_HAND: u8 = 0;
@@ -53,14 +54,18 @@ impl Shot {
     }
 }
 
+/// Reads the same weapon class that fixes attack reach.
+pub fn weapon_reach(right: Option<Weapon<'_>>, left: Option<Weapon<'_>>) -> WeaponReach {
+    let identity = |item: Weapon<'_>| (item.definition.client.group, item.definition.client.number);
+    WeaponReach::from_hands(right.map(identity), left.map(identity))
+}
+
 /// Finds the ammunition an attack spends, or `None` when neither hand holds a ranged weapon.
 pub fn plan_shot(right: Option<Weapon<'_>>, left: Option<Weapon<'_>>) -> Result<Option<Shot>, NoAmmunition> {
-    let (slot, held, needed) = if left.is_some_and(is_bow) {
-        (RIGHT_HAND, right, ARROW)
-    } else if right.is_some_and(is_crossbow) {
-        (LEFT_HAND, left, BOLT)
-    } else {
-        return Ok(None);
+    let (slot, held, needed) = match weapon_reach(right, left).ammunition() {
+        Some(Ammunition::Arrow) => (RIGHT_HAND, right, ARROW),
+        Some(Ammunition::Bolt) => (LEFT_HAND, left, BOLT),
+        None => return Ok(None),
     };
     let ammunition = held.filter(|item| is(*item, needed)).ok_or(NoAmmunition)?;
     let remaining = ammunition.units.checked_sub(1).ok_or(NoAmmunition)?;
@@ -69,12 +74,4 @@ pub fn plan_shot(right: Option<Weapon<'_>>, left: Option<Weapon<'_>>) -> Result<
 
 fn is(item: Weapon<'_>, number: u8) -> bool {
     item.definition.client.group == BOW_GROUP && item.definition.client.number == number
-}
-
-fn is_bow(item: Weapon<'_>) -> bool {
-    item.definition.client.group == BOW_GROUP && matches!(item.definition.client.number, 0..=6 | 17)
-}
-
-fn is_crossbow(item: Weapon<'_>) -> bool {
-    item.definition.client.group == BOW_GROUP && matches!(item.definition.client.number, 8..=14 | 16 | 18 | 19)
 }
