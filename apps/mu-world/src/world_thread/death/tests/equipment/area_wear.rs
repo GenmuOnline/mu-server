@@ -11,7 +11,8 @@ const BOW_SKILL: &str = "fixture_bow_skill";
 async fn the_paid_last_arrow_keeps_its_bonus_after_the_bow_wears_in_a_list(pool: PgPool) {
     let mut arena = monster_arena(6, 2).await;
     let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
-    release_bow_area(&mut arena, hero.player, Some(&inventory));
+    queue_bow_release(&mut arena, hero.player, &inventory);
+    arena.sim.turn(Duration::from_millis(20));
     let targets = monster_indices(&arena, hero.player);
     assert_eq!(targets.len(), 2);
 
@@ -43,6 +44,74 @@ async fn the_paid_last_arrow_keeps_its_bonus_after_the_bow_wears_in_a_list(pool:
     assert_monster_damage(&mut hero, targets[0], 26).await;
     assert_monster_damage(&mut hero, targets[1], 25).await;
     hero.expects(&[0xc1, 6, 0x2a, 1, 9, 0]).await;
+}
+
+const AXE_BLOWS: [(u32, u32); 6] = [(67, 3), (6, 0), (4, 0), (67, 3), (4, 0), (4, 0)];
+
+#[sqlx::test]
+async fn monsters_in_a_list_use_the_axe_then_bare_hand(pool: PgPool) {
+    let mut arena = monster_arena(2, 1).await;
+    let mut hero = arena.hero("Alice", 1).await;
+    let skill = prepare_wear_attacker(&mut arena, hero.player, SkillTarget::Listed { radius: 4 });
+    equip_brittle_axe(&mut arena, &pool, hero.player).await;
+    let target = monster_indices(&arena, hero.player)[0];
+    queue_area(&mut arena, hero.player, skill.clone(), false);
+    arena.sim.turn(Duration::from_millis(10));
+
+    arena.sim.dice.script(AXE_BLOWS);
+    queue_bow_area(
+        &mut arena,
+        hero.player,
+        AreaOrder::Hits {
+            skill: Some(skill),
+            targets: vec![target, target],
+        },
+        Arming::bare(),
+    );
+    arena.sim.turn(Duration::from_millis(20));
+
+    let [high, low] = target.to_be_bytes();
+    let mut cursor = 0;
+    hero.expects_after(&mut cursor, &[0xc1, 8, 0xd7, high, low, 0, 3, 0])
+        .await;
+    hero.expects_after(&mut cursor, &[0xc1, 8, 0xd7, high, low, 0, 2, 0])
+        .await;
+}
+
+#[sqlx::test]
+async fn monsters_only_uses_the_axe_then_bare_hand(pool: PgPool) {
+    let mut arena = monster_arena(2, 2).await;
+    let mut hero = arena.hero("Alice", 1).await;
+    let skill = prepare_wear_attacker(&mut arena, hero.player, SkillTarget::Around { radius: 4 });
+    equip_brittle_axe(&mut arena, &pool, hero.player).await;
+    let targets = monster_indices(&arena, hero.player);
+    assert_eq!(targets.len(), 2);
+
+    arena.sim.dice.script(AXE_BLOWS);
+    queue_area(&mut arena, hero.player, skill, false);
+    arena.sim.turn(Duration::from_millis(10));
+
+    assert_monster_damage(&mut hero, targets[0], 3).await;
+    assert_monster_damage(&mut hero, targets[1], 2).await;
+}
+
+#[sqlx::test]
+async fn monsters_in_a_loose_release_see_the_bow_break_between_blows(pool: PgPool) {
+    let mut arena = monster_arena(14, 2).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 1, SkillTarget::Around { radius: 4 }).await;
+    let targets = monster_indices(&arena, hero.player);
+    assert_eq!(targets.len(), 2);
+    queue_bow_release(&mut arena, hero.player, &inventory);
+
+    // F19 and F40: the bow at 1/20 rolls 17. Broken, it rolls 16 from the next fixed face.
+    arena
+        .sim
+        .dice
+        .script([(180, 3), (12, 0), (14, 0), (180, 3), (12, 0), (13, 1)]);
+    arena.sim.turn(Duration::from_millis(20));
+
+    assert_monster_damage(&mut hero, targets[0], 3).await;
+    assert_monster_damage(&mut hero, targets[1], 2).await;
 }
 
 async fn monster_arena(defense: u32, count: u16) -> Arena {
@@ -187,7 +256,7 @@ async fn bow_user(arena: &mut Arena, pool: &PgPool, durability: u16, target: Ski
     (hero, inventory)
 }
 
-fn release_bow_area(arena: &mut Arena, player: PlayerId, inventory: Option<&SharedInventory>) {
+fn queue_bow_release(arena: &mut Arena, player: PlayerId, inventory: &SharedInventory) {
     let (held, mut admitted) = oneshot::channel();
     queue_bow_area(
         arena,
@@ -204,29 +273,25 @@ fn release_bow_area(arena: &mut Arena, player: PlayerId, inventory: Option<&Shar
     );
     arena.sim.turn(Duration::from_millis(10));
     assert_eq!(admitted.try_recv(), Ok(()));
-    let emptied = inventory.map(|inventory| {
-        inventory
-            .state
-            .lock()
-            .unwrap()
-            .slots
-            .remove(&0)
-            .expect("last arrow spent");
-        let attributes = arena.sim.gear_attributes(player).unwrap();
-        EquipmentChange {
-            equipment: crate::profile::EMPTY_APPEARANCE,
-            changes: Vec::new(),
-            attributes,
-            skills: Vec::new(),
-        }
-    });
+    inventory
+        .state
+        .lock()
+        .unwrap()
+        .slots
+        .remove(&0)
+        .expect("last arrow spent");
+    let emptied = EquipmentChange {
+        equipment: crate::profile::EMPTY_APPEARANCE,
+        changes: Vec::new(),
+        attributes: arena.sim.gear_attributes(player).unwrap(),
+        skills: Vec::new(),
+    };
     arena.sim.handle(ToWorld::Loose(LooseRequest {
         player,
         player_index: 1,
-        emptied,
+        emptied: Some(emptied),
         announced: true,
     }));
-    arena.sim.turn(Duration::from_millis(20));
 }
 
 fn queue_bow_area(arena: &mut Arena, player: PlayerId, order: AreaOrder, arming: Arming) {
