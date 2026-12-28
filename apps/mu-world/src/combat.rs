@@ -392,6 +392,12 @@ impl PlayerCombat {
         }
     }
 
+    pub(crate) fn clear_kill_recoveries(&mut self) {
+        if let Resources::Recovering(recovery) = &mut self.resources {
+            recovery.clear_kill_recoveries();
+        }
+    }
+
     /// Gives a spent potion to a living character. Mana is always told, as the original does.
     pub(crate) fn drink(&mut self, potion: Potion, level: u16) -> Result<Vec<Packet>, WriteError> {
         let maxima = self.maxima();

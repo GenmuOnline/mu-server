@@ -376,13 +376,18 @@ impl Recovery {
         self.vitals
     }
 
-    /// Records damage or a cost; reaching zero life cancels the pending cure.
+    /// Records damage or a cost. Reaching zero life cancels pending cures and kill recoveries.
     pub fn set_life(&mut self, life: Amount) {
         self.vitals.life = life;
         if life == Amount::default() {
             self.cure = Cure::default();
-            self.kills.clear();
+            self.clear_kill_recoveries();
         }
+    }
+
+    /// Discards recoveries already scheduled for this character.
+    pub fn clear_kill_recoveries(&mut self) {
+        self.kills.clear();
     }
 
     /// Records a mana cost.
