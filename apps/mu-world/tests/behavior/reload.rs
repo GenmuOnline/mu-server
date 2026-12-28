@@ -7,10 +7,14 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::{BuyItem, BuyItemResult, EnterWorld, ZenBalance};
 use sqlx::PgPool;
 
+use crate::attack::still_monsters;
 use crate::characters::{Generation, create_character, creation_result, signed_in};
-use crate::login::{log_text, start};
+use crate::experience::{enter_among, hunt, rule_that_in_play, seed_hunt, until_experience};
+use crate::login::{greet, log_text, start};
+use crate::npc::{shop_window, talk};
 use crate::program::{Running, read_stderr, spawn, type_into, wait_for_exit};
 use crate::support::{Client, PASSWORD, WAIT, account, config_text, url_of};
 use crate::world::{OPEN_CELL, Player, seed};
@@ -27,6 +31,19 @@ const TRAVEL: &str = concat!(
 );
 const MOVE: &str = include_str!("../../../../generations/season-1/scripts/move.luau");
 const REPACK: &str = "previous_xp=1000.0 previous_common_chance=0.42857142857142855 previous_zen=2500.0";
+
+const XP_RULE: &str = "scripts/monster_experience.luau";
+const XP_ONE: &str = "[rewards.experience]\nmonster_multiplier = 1.0\n";
+const DELAYED_RESOURCES: &str = include_str!("../shared/delayed-resources.toml");
+const LORENCIA_KRIS: &str = "key = \"lorencia\"\nentries = [\n  { slot = 0, item = \"kris\", raw_price = 245 },\n";
+const LORENCIA_AXE: &str = "  { slot = 1, item = \"small_axe\", raw_price = 84 },\n";
+const KRIS_HEAD: &str = "[[item]]\nkey = \"kris\"\nclient = { group = 0, number = 0 }\nsize = [1, 2]\n";
+const SMALL_AXE_HEAD: &str = "[[item]]\nkey = \"small_axe\"\nclient = { group = 1, number = 0 }\nsize = [1, 3]\n";
+const SHOP_CELL: [u8; 2] = [116, 141];
+const ORIGINAL_STOCK: [u8; 22] = [
+    0xc2, 0, 22, 0x31, 0, 2, 0, 0, 0, 20, 0, 0, 0, 0, 1, 0, 0, 18, 0, 0, 0x10, 0,
+];
+const RESTARTED_STOCK: [u8; 14] = [0xc2, 0, 14, 0x31, 0, 1, 0, 0, 0, 21, 0, 0, 0, 0];
 
 /// Every line `mu-world` answers from now on.
 pub(super) fn answers_of(running: &mut Running) -> Receiver<String> {
@@ -58,6 +75,15 @@ impl World {
         generation.add_module("welcome", WELCOME);
         generation.add_module("move", MOVE);
         generation.write("world.toml", settings);
+        Self::from_generation(pool, label, generation, amend).await
+    }
+
+    async fn from_generation(
+        pool: &PgPool,
+        label: &str,
+        generation: Generation,
+        amend: impl FnOnce(String) -> String,
+    ) -> Self {
         let path = generation.path("world.toml");
         let line = format!("[world]\ncontent_settings = '{}'\n", path.display());
         let mut running = start(pool, label, "[log]\ndirectory = \"logs\"", |config| {
@@ -116,22 +142,28 @@ impl World {
 
     /// The log file is written in the background, so it is only complete once the world has stopped.
     fn quit_and_read_log(mut self) -> (Vec<String>, String) {
+        let log = self.stop();
+        (self.answers.iter().collect(), log)
+    }
+
+    fn stop(&mut self) -> String {
         self.type_line("quit");
         assert!(wait_for_exit(&mut self.running).success());
-        let log = log_text(&self.running);
-        (self.answers.iter().collect(), log)
+        log_text(&self.running)
     }
 }
 
 /// `turn` and `now_ms` depend on when the order arrived; every other field is fixed.
-fn assert_applied(answer: &str, headline: &str, values: &str) {
+fn assert_applied(answer: &str, headline: &str, values: &str) -> (u64, u128) {
     let expected = format!("{headline} {values} world=0 turn=");
     let rest = answer
         .strip_prefix(&expected)
         .unwrap_or_else(|| panic!("{answer}\nexpected {expected}"));
     let (turn, now) = rest.split_once(" now_ms=").expect("the time of the turn");
-    assert!(turn.parse::<u64>().is_ok_and(|turn| turn > 0), "{answer}");
-    assert!(now.parse::<u64>().is_ok(), "{answer}");
+    let turn = turn.parse::<u64>().expect("the publication turn");
+    assert!(turn > 0, "{answer}");
+    let now = now.parse::<u128>().expect("milliseconds since world startup");
+    (turn, now)
 }
 
 #[sqlx::test]
@@ -206,8 +238,14 @@ async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
 
     world.set_experience("1000.0");
     assert_eq!(world.reload(), UNCHANGED);
+    fs::write(&world.settings, "").expect("remove the redundant rate");
+    assert_eq!(world.reload(), UNCHANGED);
     let (unread, log) = world.quit_and_read_log();
-    assert_eq!(log.matches(UNCHANGED).count(), 2, "{log}");
+    assert_eq!(log.matches(UNCHANGED).count(), 3, "{log}");
+    assert!(
+        !log.contains("restart_to_apply") && !log.contains(" applied ") && !log.contains(" applied\""),
+        "{log}"
+    );
     assert_eq!(unread, Vec::<String>::new());
 }
 
@@ -229,16 +267,25 @@ async fn reloading_name_parts_reports_that_the_client_settings_need_a_restart(po
 
 #[sqlx::test]
 async fn a_setting_that_needs_a_restart_is_listed_next_to_what_was_applied(pool: PgPool) {
-    let mut world = World::start(&pool, "reload-restart", "").await;
+    let mut world = World::amended(&pool, "reload-restart", "", |config| {
+        config + "\n[limits]\nconnections_per_address = 2\n"
+    })
+    .await;
     world.set_experience("5.0");
-    world.edit_config("[client]", "[limits]\nconnections_per_address = 3\n\n[client]");
+    world.edit_config("connections_per_address = 2", "connections_per_address = 3");
 
-    assert!(world.reload().starts_with("reward rates applied "));
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates applied", &values);
     assert_eq!(world.answer(), "restart to apply: limits");
+    let _first = greet(&world.running).await;
+    let _second = greet(&world.running).await;
+    let mut third = Client::connect(world.running.address, false).await;
+    third.expect_closed(WAIT).await;
     assert_eq!(world.reload(), UNCHANGED);
     assert_eq!(world.answer(), "restart to apply: limits");
     let (_, log) = world.quit_and_read_log();
     assert_eq!(log.matches(r#""restart_to_apply":"limits""#).count(), 2, "{log}");
+    assert_eq!(log.matches("reward rates applied").count(), 1, "{log}");
 }
 
 #[sqlx::test]
@@ -371,11 +418,269 @@ async fn adding_muna_or_changing_how_vaults_charge_keeps_the_rates_too(pool: PgP
 
 #[sqlx::test]
 async fn an_edited_shop_or_catalog_only_asks_for_a_restart(pool: PgPool) {
-    let mut world = World::start(&pool, "reload-shop", "").await;
-    world.edit("content/items.toml", "\n", "\n# edited\n");
+    seed(&pool, "Customer", "Buyer", SHOP_CELL).await;
+    let generation = Generation::copy("reload-shop");
+    include_shops(&generation);
+    generation.write("world.toml", DELAYED_RESOURCES);
+    let mut world = World::from_generation(&pool, "reload-shop", generation, |config| config).await;
+    let mut customer = enter_shop(&world).await;
+    assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
 
+    for (file, before, after) in shop_and_catalog_edits() {
+        world.edit(file, &before, &after);
+        assert_eq!(world.reload(), UNCHANGED);
+        assert_eq!(world.answer(), "restart to apply: generation");
+        assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+
+        world.edit(file, &after, &before);
+        assert_eq!(world.reload(), UNCHANGED);
+    }
+    let (extra, log) = world.quit_and_read_log();
+    assert!(extra.is_empty(), "{extra:?}");
+    assert_eq!(log.matches(r#""restart_to_apply":"generation""#).count(), 2, "{log}");
+}
+
+#[sqlx::test]
+async fn the_small_axe_keeps_its_live_durability_until_restart(pool: PgPool) {
+    seed(&pool, "Customer", "Buyer", SHOP_CELL).await;
+    let generation = Generation::copy("reload-axe-durability");
+    include_shops(&generation);
+    generation.write("world.toml", DELAYED_RESOURCES);
+    let mut world = World::from_generation(&pool, "reload-axe-durability", generation, |config| config).await;
+    let mut customer = enter_shop(&world).await;
+    assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+
+    let before = format!("{SMALL_AXE_HEAD}durability = 18");
+    let after = format!("{SMALL_AXE_HEAD}durability = 19");
+    world.edit("content/items.toml", &before, &after);
     assert_eq!(world.reload(), UNCHANGED);
     assert_eq!(world.answer(), "restart to apply: generation");
+    assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+
+    assert!(world.stop().contains(r#""restart_to_apply":"generation""#));
+    let restarted =
+        World::from_generation(&pool, "reload-starts-with-new-axe", world.generation, |config| config).await;
+    let mut returned = enter_shop(&restarted).await;
+    let mut expected = ORIGINAL_STOCK;
+    expected[17] = 19;
+    assert_eq!(
+        stock(&mut returned).await.as_bytes(),
+        expected,
+        "the restarted shop sells an axe with durability 19"
+    );
+    assert!(restarted.quit().is_empty());
+}
+
+#[sqlx::test]
+async fn a_live_reload_changes_experience_and_keeps_shop_edits_for_restart(pool: PgPool) {
+    let mut world = live_hunt_world(&pool, "reload-formula-and-stock", true).await;
+    let (mut knight, monsters) = enter_among(&world.running, 2).await;
+    let mut customer = enter_shop(&world).await;
+    assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+
+    for (file, before, after) in shop_and_catalog_edits() {
+        world.edit(file, &before, &after);
+    }
+    world.edit(
+        "content/shops.toml",
+        LORENCIA_KRIS,
+        &LORENCIA_KRIS.replace("raw_price = 245", "raw_price = 365"),
+    );
+    world.generation.write(XP_RULE, &fixed_experience(30));
+    world.set_experience("2.0");
+    assert_award(&mut knight, monsters[0], 24).await;
+
+    let answer = world.reload();
+    let (turn, now) = assert_applied(
+        &answer,
+        "reward rates and MUna rules applied",
+        &experience_values("2.0"),
+    );
+    assert_eq!(world.answer(), "restart to apply: generation");
+    assert_award(&mut knight, monsters[1], 60).await;
+    assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+    assert_kris_purchase(&mut customer, 760, 20).await;
+
+    world.generation.write(XP_RULE, &fixed_experience(40));
+    world.set_experience("3.0");
+
+    let log = world.stop();
+    assert_publication_log(&log, turn, now);
+    assert_eq!(world.answers.iter().collect::<Vec<_>>(), Vec::<String>::new());
+    let restarted = World::from_generation(
+        &pool,
+        "reload-starts-on-disk",
+        world.generation,
+        with_experience_test_limits,
+    )
+    .await;
+    let (mut knight, monsters) = enter_among(&restarted.running, 2).await;
+    assert_award(&mut knight, monsters[0], 120).await;
+    let mut returned = return_to_shop_with_kris(&restarted).await;
+    assert_eq!(stock(&mut returned).await.as_bytes(), RESTARTED_STOCK);
+    assert_kris_purchase(&mut returned, 400, 21).await;
+    let saved_zen: i64 = sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Buyer'")
+        .fetch_one(&pool)
+        .await
+        .expect("the buyer's remaining Zen");
+    assert_eq!(saved_zen, 400);
+    assert!(restarted.quit().is_empty());
+}
+
+#[sqlx::test]
+async fn a_formula_only_reload_applies_the_new_award_at_the_same_rate(pool: PgPool) {
+    let mut world = live_hunt_world(&pool, "reload-only-formula", false).await;
+    let (mut knight, monsters) = enter_among(&world.running, 2).await;
+    assert_award(&mut knight, monsters[0], 24).await;
+    world.generation.write(XP_RULE, &fixed_experience(30));
+
+    assert_applied(&world.reload(), "MUna rules applied", &experience_values("1.0"));
+    assert_award(&mut knight, monsters[1], 30).await;
+    assert!(world.quit().is_empty());
+}
+
+fn shop_and_catalog_edits() -> [(&'static str, String, String); 2] {
+    [
+        (
+            "content/shops.toml",
+            format!("{LORENCIA_KRIS}{LORENCIA_AXE}]"),
+            format!("{LORENCIA_KRIS}]"),
+        ),
+        (
+            "content/items.toml",
+            format!("{KRIS_HEAD}durability = 20"),
+            format!("{KRIS_HEAD}durability = 21"),
+        ),
+    ]
+}
+
+async fn enter_shop(world: &World) -> Player {
+    let mut customer = Player::login(&world.running, "Customer", false).await;
+    customer.enter("Buyer", SHOP_CELL).await;
+    assert_eq!(customer.client.receive().await.code(), 0x13);
+    customer
+}
+
+async fn return_to_shop_with_kris(world: &World) -> Player {
+    let mut customer = Player::login(&world.running, "Customer", false).await;
+    customer.select("Buyer").await;
+    let entry = EnterWorld::read(&customer.client.receive().await).unwrap().unwrap();
+    assert_eq!(([entry.x, entry.y], entry.map, entry.zen), (SHOP_CELL, 0, 760));
+    assert_eq!(
+        customer.client.receive().await.as_bytes(),
+        [0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 20, 0, 0, 0, 0]
+    );
+    customer.client.expect_empty_skill_list().await;
+    assert_eq!(customer.client.receive().await.code(), 0x13);
+    customer
+}
+
+async fn assert_kris_purchase(customer: &mut Player, remaining_zen: u32, durability: u8) {
+    let _stock = open_shop(customer).await;
+    customer.client.send(BuyItem { slot: 0 }.write().unwrap()).await;
+    assert_eq!(
+        customer.client.receive().await,
+        ZenBalance { zen: remaining_zen }.write().unwrap(),
+    );
+    let bought = BuyItemResult::read(&customer.client.receive().await).unwrap().unwrap();
+    assert_eq!(
+        (bought.result != u8::MAX, bought.item),
+        (true, vec![0, 0, durability, 0, 0, 0, 0])
+    );
+    customer.client.send(Packet::short(0x31, &[]).unwrap()).await;
+}
+
+async fn stock(customer: &mut Player) -> Packet {
+    let stock = open_shop(customer).await;
+    customer.client.send(Packet::short(0x31, &[]).unwrap()).await;
+    stock
+}
+
+async fn open_shop(customer: &mut Player) -> Packet {
+    talk(customer, 1).await;
+    shop_window(customer).await;
+    let stock = customer.client.receive().await;
+    assert_eq!(stock.code(), 0x31);
+    stock
+}
+
+async fn live_hunt_world(pool: &PgPool, label: &str, shopper: bool) -> World {
+    seed_hunt(pool).await;
+    if shopper {
+        seed(pool, "Customer", "Buyer", SHOP_CELL).await;
+        sqlx::query("UPDATE characters SET zen = 1000 WHERE name = 'Buyer'")
+            .execute(pool)
+            .await
+            .expect("the buyer starts with enough Zen");
+    }
+    still_monsters(pool, 2).await;
+    let generation = Generation::copy(label);
+    if shopper {
+        include_shops(&generation);
+    }
+    generation.write("world.toml", &format!("{DELAYED_RESOURCES}\n{XP_ONE}"));
+    generation.write(XP_RULE, &fixed_experience(24));
+    World::from_generation(pool, label, generation, with_experience_test_limits).await
+}
+
+fn with_experience_test_limits(config: String) -> String {
+    config + "\n[limits.monster_experience]\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500\n"
+}
+
+fn include_shops(generation: &Generation) {
+    generation.write(
+        "content/npcs.toml",
+        include_str!("../../../../generations/season-1/content/npcs.toml"),
+    );
+    generation.write(
+        "content/shops.toml",
+        include_str!("../../../../generations/season-1/content/shops.toml"),
+    );
+}
+
+fn fixed_experience(amount: u16) -> String {
+    rule_that_in_play(&format!(
+        "return {{ shares = {{ {{ recipient = kill.contributions[1].recipient, base_experience = {amount} }} }} }}"
+    ))
+}
+
+async fn assert_award(knight: &mut Player, monster: [u8; 2], expected: u16) {
+    hunt(knight, monster).await;
+    let (_, notice) = until_experience(knight).await;
+    assert_eq!(notice.key.to_be_bytes(), monster);
+    assert_eq!(notice.experience, expected);
+}
+
+fn experience_values(applied: &str) -> String {
+    format!(
+        "previous_xp=1.0 previous_common_chance=0.42857142857142855 previous_zen=2500.0 \
+         applied_xp={applied} applied_common_chance=0.42857142857142855 applied_zen=2500.0"
+    )
+}
+
+fn assert_publication_log(log: &str, turn: u64, now: u128) {
+    let mut entries = log
+        .lines()
+        .filter(|line| line.contains("reward rates and MUna rules applied"));
+    let entry = entries.next().expect("one logged publication");
+    assert!(entries.next().is_none(), "{log}");
+    for (field, value) in [
+        ("previous_xp", "1.0"),
+        ("previous_common_chance", "0.42857142857142855"),
+        ("previous_zen", "2500.0"),
+        ("applied_xp", "2.0"),
+        ("applied_common_chance", "0.42857142857142855"),
+        ("applied_zen", "2500.0"),
+        ("restart_to_apply", "generation"),
+    ] {
+        assert!(entry.contains(&format!(r#""{field}":"{value}""#)), "{entry}");
+    }
+    assert!(
+        entry.contains(r#""level":"INFO""#) && entry.contains(r#""world":0"#),
+        "{entry}"
+    );
+    assert!(entry.contains(&format!(r#""turn":{turn},"#)), "{entry}");
+    assert!(entry.contains(&format!(r#""now_ms":"{now}""#)), "{entry}");
 }
 
 #[sqlx::test]
