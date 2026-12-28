@@ -9,8 +9,9 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::exit::Unshown;
-use super::{Checkpoint, Played, PresenceSession, database_deadline, direction_byte};
+use super::{Checkpoint, Played, PresenceSession, database_deadline};
 use crate::presence::{Link, Playing, Presence, WorldPresence};
+use crate::profile::direction_byte;
 use crate::world_thread::{OnlineTarget, RelocationOutcome};
 
 pub(crate) struct TravelDestination {
@@ -158,6 +159,13 @@ impl TravelSession {
         if played.progress.stale.is_completed() {
             return Err(TravelError::NotPlaying);
         }
+        self.presence
+            .reconcile_death_checkpoint(checkpoint)
+            .await
+            .map_err(|problem| {
+                tracing::warn!(%problem, "cannot resolve a death receipt before travel");
+                TravelError::Unavailable
+            })?;
         let Some(attempt) = checkpoint.uncertain else {
             return Ok(());
         };

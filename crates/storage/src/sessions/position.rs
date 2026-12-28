@@ -46,7 +46,7 @@ pub struct StatPoints {
 
 impl StatPoints {
     /// In the column order of the queries.
-    fn columns(self) -> [i32; 7] {
+    pub(crate) fn columns(self) -> [i32; 7] {
         [
             self.level,
             self.strength,

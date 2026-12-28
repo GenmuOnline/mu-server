@@ -75,12 +75,17 @@ async fn an_expired_drop_projection_does_not_discard_paid_experience_on_exit(poo
 
     world.kill_knight().await?;
     assert_eq!(zen_told(&mut world.traveler).await?, 95_000);
-    assert_eq!(stored_experience(&pool).await?, EXPERIENCE);
+    let saved = || {
+        sqlx::query_as::<_, (i64, i64)>("SELECT experience, save_version FROM characters WHERE name = 'Knight'")
+            .fetch_one(&pool)
+    };
+    let (experience, paid_version) = saved().await?;
+    assert_eq!(experience, EXPERIENCE_AFTER);
     world.server.presence.expire_death_drop_projection_for_test().await;
     world.stop().await;
 
     assert_eq!(stored_carried(&pool).await?, 95_000);
-    assert_eq!(stored_experience(&pool).await?, EXPERIENCE_AFTER);
+    assert_eq!(saved().await?, (EXPERIENCE_AFTER, paid_version + 1));
     Ok(())
 }
 

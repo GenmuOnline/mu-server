@@ -10,8 +10,8 @@ use crate::characters::skills;
 use crate::error::classify;
 use crate::items::read_inventories;
 use crate::{
-    AccountId, CharacterId, Database, DeathVaultLosses, ItemId, ItemSlot, NewItem, RunId, SaveVersion, SessionToken,
-    StorageError, StoredInventory, StoredItemOption, StoredSkill,
+    AccountId, CharacterId, Database, DeathVaultLosses, DeathWrite, ItemId, ItemSlot, NewItem, RunId, SaveVersion,
+    SessionToken, StorageError, StoredInventory, StoredItemOption, StoredSkill,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -84,7 +84,7 @@ pub struct VaultZenChange {
     pub vaults: DeathVaultLosses,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InventoryChange {
     /// Requires the current selected character version as part of this operation's receipt.
     CheckVersion {
@@ -117,9 +117,13 @@ pub enum InventoryChange {
     },
     SetZen(ZenChange),
     SetVaultZen(VaultZenChange),
+    SaveDeath {
+        character: CharacterId,
+        save: DeathWrite,
+    },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct InventoryOperation {
     pub id: OperationId,
     pub changes: Vec<InventoryChange>,

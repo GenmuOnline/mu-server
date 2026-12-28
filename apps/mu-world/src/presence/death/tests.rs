@@ -12,7 +12,7 @@ use storage::{InventoryOutcome, InventoryRecovery, ItemId, OperationId};
 
 use super::{
     Charge, Charging, DeathDrop, DeathSession, Forfeited, PlannedVaults, VaultRead, Vaults, Wallet, ZenState, forfeit,
-    left_unpaid, may_charge, recorded_reply, retry_window_of, round, settle_within, zen_unpaid,
+    left_unpaid, may_charge, recorded_reply, retry_window_of, settle_within, zen_unpaid,
 };
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::death_zen::DeathZen;
@@ -84,7 +84,7 @@ impl Scripted {
     }
 }
 
-impl Wallet for Scripted {
+impl Wallet for &Scripted {
     type Command = Sent;
     type Hold = OwnedMutexGuard<()>;
 
@@ -135,7 +135,13 @@ impl Wallet for Scripted {
         Some(OperationId::from_u128(self.ids.get()))
     }
 
-    fn plan(&self, id: OperationId, carried: (u64, u64), vaults: Option<PlannedVaults>) -> Option<Sent> {
+    fn plan(
+        &self,
+        id: OperationId,
+        carried: (u64, u64),
+        vaults: Option<PlannedVaults>,
+        _save: Option<storage::DeathSave>,
+    ) -> Option<Sent> {
         Some(Sent {
             id,
             carried,
@@ -151,7 +157,7 @@ impl Wallet for Scripted {
         !self.busy.get()
     }
 
-    async fn send(&self, command: &Sent) -> PenaltyReply {
+    async fn send(&mut self, command: &Sent) -> PenaltyReply {
         self.assert_held();
         self.sent.borrow_mut().push(command.clone());
         if self.hangs.get() {
@@ -168,7 +174,7 @@ impl Wallet for Scripted {
         self.receipt.get().unwrap_or(Some(false))
     }
 
-    async fn reload(&self, _id: OperationId) -> bool {
+    async fn reload(&self, _id: OperationId, _settled: bool) -> bool {
         self.assert_held();
         if self.reload_fails.get() {
             return false;
@@ -234,16 +240,28 @@ fn die(session: &DeathSession, serial: u64, cause: DeathCause) {
 
 fn die_with_item(session: &DeathSession, serial: u64, cause: DeathCause, item: Option<ItemId>) {
     session.handle.inbox.push(DeathFacts {
+        item,
+        ..death_record(serial, cause)
+    });
+}
+
+fn death_record(serial: u64, cause: DeathCause) -> DeathFacts {
+    DeathFacts {
         serial,
         cause,
         map: MapNumber(0),
         cell: Cell { x: 1, y: 1 },
+        save: None,
         level: 10,
-        item,
-    });
+        item: None,
+    }
 }
 
 type Ledger = VecDeque<Charge<Sent>>;
+
+async fn round(session: &DeathSession, ledger: &mut Ledger, mut wallet: &Scripted) -> bool {
+    super::round(session, ledger, &mut wallet).await
+}
 
 /// A session that died once, with the ledger its charges go to.
 fn dead() -> (DeathSession, Ledger) {
@@ -271,6 +289,7 @@ async fn a_level_reached_before_the_charge_does_not_change_the_losses() {
             cause: DeathCause::Monster,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
+            save: None,
             level,
             item: None,
         });
@@ -379,7 +398,7 @@ async fn a_refusal_is_never_retried() {
 async fn a_death_waits_for_the_operation_already_writing_the_inventory() {
     let (session, mut ledger) = dead_with_item(Some(item(14)));
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    let operation = wallet.hold().await;
+    let operation = (&wallet).hold().await;
     let waiting = tokio::time::timeout(Duration::from_millis(1), round(&session, &mut ledger, &wallet)).await;
     assert!(waiting.is_err());
     assert_eq!((wallet.sent.borrow().len(), wallet.dropped.borrow().len()), (0, 0));
@@ -395,7 +414,7 @@ async fn a_death_waits_for_the_operation_already_writing_the_inventory() {
 async fn a_charge_that_waited_through_the_end_of_the_stay_is_left_to_the_exit() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
-    let operation = wallet.hold().await;
+    let operation = (&wallet).hold().await;
     let mut charging = std::pin::pin!(round(&session, &mut ledger, &wallet));
     assert!(
         tokio::time::timeout(Duration::from_millis(1), &mut charging)
@@ -442,7 +461,7 @@ const EXIT: (Duration, Duration) = (Duration::from_secs(5), Duration::from_secs(
 async fn leaving_retries_once_even_when_the_pause_outlasts_its_patience() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Stale, PenaltyReply::Committed]);
-    assert!(settle_within(&session, &mut ledger, &wallet, EXIT).await);
+    assert!(settle_within(&session, &mut ledger, &mut &wallet, EXIT).await);
     assert_eq!(wallet.sent.borrow().len(), 2);
 }
 
@@ -452,7 +471,7 @@ async fn leaving_can_finish_when_only_the_item_is_waiting_for_the_floor() {
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
     wallet.floor_busy.set(true);
 
-    assert!(settle_within(&session, &mut ledger, &wallet, EXIT).await);
+    assert!(settle_within(&session, &mut ledger, &mut &wallet, EXIT).await);
     assert_eq!(wallet.sent.borrow().len(), 1);
     assert!(wallet.dropped.borrow().is_empty());
 }
@@ -461,7 +480,7 @@ async fn leaving_can_finish_when_only_the_item_is_waiting_for_the_floor() {
 async fn leaving_gives_up_after_its_patience() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Unknown, PenaltyReply::Unknown]);
-    assert!(!settle_within(&session, &mut ledger, &wallet, EXIT).await);
+    assert!(!settle_within(&session, &mut ledger, &mut &wallet, EXIT).await);
     assert_eq!(wallet.sent.borrow().len(), 2);
 }
 
@@ -523,7 +542,24 @@ async fn a_death_that_takes_nothing_sends_nothing() {
     let session = session_taking(0, 0);
     let mut ledger = Ledger::new();
     let wallet = Scripted::new(1000, &[]);
-    die(&session, 1, DeathCause::Monster);
+    session.handle.inbox.push(DeathFacts {
+        save: Some(storage::DeathSave {
+            position: storage::CharacterPosition {
+                map_number: 0,
+                x: 130,
+                y: 116,
+                facing_direction: 0,
+            },
+            condition: storage::CharacterCondition {
+                experience: Some(17_912),
+                health: 100.0,
+                mana: 40.0,
+            },
+            level: 10,
+            stat_points: None,
+        }),
+        ..death_record(1, DeathCause::Monster)
+    });
     assert!(round(&session, &mut ledger, &wallet).await);
     assert_eq!(wallet.reads.get(), 0);
 }
@@ -565,7 +601,7 @@ async fn a_drop_busy_for_its_retry_window_gives_up() {
     wallet.floor_busy.set(true);
     assert!(!round(&session, &mut ledger, &wallet).await);
 
-    tokio::time::advance(wallet.retry_window()).await;
+    tokio::time::advance((&wallet).retry_window()).await;
     assert!(round(&session, &mut ledger, &wallet).await);
 
     wallet.floor_busy.set(false);
@@ -607,6 +643,7 @@ impl super::Presence {
             character: played.character.id,
             carried: storage::ZenLoss::new(expected, left).unwrap(),
             vaults: None,
+            save: None,
         };
         let mut state = played.inventory.state.lock().unwrap();
         state.zen = expected;
@@ -616,10 +653,91 @@ impl super::Presence {
     pub(crate) async fn active_death_for_test(&self) -> Arc<DeathSession> {
         self.active_played_for_test().await.death.clone().unwrap()
     }
+
+    /// Leaves the checkpoint waiting for a committed charge whose balance was already reloaded.
+    pub(crate) async fn leave_committed_death_receipt_for_test(&self, expected: u64, remaining: u64) {
+        let played = self.active_played_for_test().await;
+        let accounts = self.0.accounts.live();
+        let [account] = accounts.as_slice() else {
+            panic!("expected one active account");
+        };
+        let token = account.owner.lock().await.as_ref().unwrap().token;
+        let character = played.character_now();
+        let points = crate::live_character::stat_points_of(&character);
+        let save = fall_with_points(&character, points).save.unwrap();
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        let penalty = storage::DeathPenalty {
+            id: self.0.database.new_operation_id().await.unwrap(),
+            character: character.id,
+            carried: storage::ZenLoss::new(expected, remaining).unwrap(),
+            vaults: None,
+            save: Some(checkpoint.death_write(played.account, save)),
+        };
+        let owner = storage::InventoryParticipant {
+            character: character.id,
+            run: self.0.run,
+            token,
+        };
+        assert_eq!(self.write_death(&penalty, owner).await, PenaltyReply::Committed);
+        checkpoint.pending_death = Some(penalty);
+        drop(checkpoint);
+        self.set_live_zen_for_test(remaining).await;
+    }
 }
 
 #[cfg(feature = "obfuscation")]
 impl super::Presence {
+    /// Records a fall and then confirms a newer point before the charge can run.
+    pub(crate) async fn death_with_an_unanswered_checkpoint_for_test(&self) -> Result<(), Box<dyn std::error::Error>> {
+        use storage::{AfterSave, CharacterSave, PositionSave, SaveResult, StatPoints};
+
+        let played = self.active_played_for_test().await;
+        let character = played.character_now();
+        let points = crate::live_character::stat_points_of(&character);
+        let accounts = self.0.accounts.live();
+        let token = accounts
+            .first()
+            .ok_or("no account")?
+            .owner
+            .lock()
+            .await
+            .as_ref()
+            .ok_or("no owner")?
+            .token;
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        let session = played.death.as_ref().ok_or("no death session")?;
+        session.handle.inbox.push(fall_with_points(&character, points));
+
+        let latest = StatPoints {
+            strength: 29,
+            unspent_stat_points: 1,
+            ..points
+        };
+        played.inventory.live.spend(latest);
+        let mut save = CharacterSave {
+            position: PositionSave {
+                character: character.id,
+                expected: checkpoint.version,
+                position: checkpoint.position(),
+            },
+            condition: None,
+            stat_points: Some(latest),
+        };
+        let SaveResult::Saved(version) = self
+            .0
+            .database
+            .save_character(self.0.run, token, save, AfterSave::KeepPlaying)
+            .await?
+        else {
+            return Err("the newer point was not stored".into());
+        };
+        checkpoint.confirm(version, save);
+        save.position.expected = version;
+        save.stat_points = None;
+        checkpoint.uncertain = Some(save);
+        Ok(())
+    }
+
     /// Rotates the token as a takeover does, leaves under the old one and then under the new one.
     pub(crate) async fn leave_across_token_rotation_for_test(
         &self,
@@ -659,6 +777,28 @@ impl super::Presence {
             return Err("the session was not replaced".into());
         };
         Ok(token)
+    }
+}
+
+#[cfg(feature = "obfuscation")]
+fn fall_with_points(character: &storage::StoredCharacter, points: storage::StatPoints) -> DeathFacts {
+    DeathFacts {
+        save: Some(storage::DeathSave {
+            position: storage::CharacterPosition {
+                map_number: 0,
+                x: 130,
+                y: 116,
+                facing_direction: 0,
+            },
+            condition: storage::CharacterCondition {
+                experience: Some(character.experience),
+                health: character.current_health,
+                mana: character.current_mana,
+            },
+            level: points.level,
+            stat_points: Some(points),
+        }),
+        ..death_record(1, DeathCause::Monster)
     }
 }
 
@@ -731,13 +871,13 @@ async fn a_forfeit_names_every_owed_death_once_and_sends_nothing() {
     die(&session, 2, DeathCause::Player(game::PlayerId::default()));
     die(&session, 3, DeathCause::Monster);
     let wallet = Scripted::new(1000, &[]);
-    let owed = forfeit(&session, &mut ledger, &wallet).await;
+    let owed = forfeit(&session, &mut ledger, &&wallet).await;
     let unsent = |serial| Forfeited {
         serial,
         zen: ZenState::Unsent,
     };
     assert_eq!(owed, [unsent(1), unsent(3)]);
-    assert!(forfeit(&session, &mut ledger, &wallet).await.is_empty());
+    assert!(forfeit(&session, &mut ledger, &&wallet).await.is_empty());
     assert!(wallet.sent.borrow().is_empty());
 }
 
@@ -746,7 +886,7 @@ async fn a_forfeit_asks_what_happened_to_a_sent_command_without_resending_it() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[PenaltyReply::Unknown]);
     assert!(!round(&session, &mut ledger, &wallet).await);
-    let owed = forfeit(&session, &mut ledger, &wallet).await;
+    let owed = forfeit(&session, &mut ledger, &&wallet).await;
     let zen = ZenState::Sent { applied: Some(false) };
     assert_eq!(owed, [Forfeited { serial: 1, zen }]);
     assert_eq!((wallet.sent.borrow().len(), wallet.recoveries.get()), (1, 1));
@@ -758,7 +898,7 @@ async fn a_forfeit_tells_apart_a_charged_death_with_only_its_item_left() {
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
     wallet.floor_busy.set(true);
     assert!(!round(&session, &mut ledger, &wallet).await);
-    let owed = forfeit(&session, &mut ledger, &wallet).await;
+    let owed = forfeit(&session, &mut ledger, &&wallet).await;
     assert_eq!(
         owed,
         [Forfeited {
@@ -965,7 +1105,7 @@ async fn a_charge_given_up_unpaid_never_lets_the_fallen_return() {
 async fn an_expired_charge_on_record_as_paid_lets_the_fallen_return() {
     let (session, mut ledger, wallet) = expired(Some(true)).await;
     assert_eq!(respawn_balance(&session), Some(1000));
-    let owed = forfeit(&session, &mut ledger, &wallet).await;
+    let owed = forfeit(&session, &mut ledger, &&wallet).await;
     assert!(!left_unpaid(&session, &owed));
 }
 
@@ -978,7 +1118,7 @@ async fn a_charge_given_up_unpaid_stays_unpaid_while_its_item_is_owed() {
     wallet.floor_busy.set(true);
     assert!(!round(&session, &mut ledger, &wallet).await);
     assert!(!round(&session, &mut ledger, &wallet).await);
-    let owed = forfeit(&session, &mut ledger, &wallet).await;
+    let owed = forfeit(&session, &mut ledger, &&wallet).await;
     assert!(left_unpaid(&session, &owed));
 }
 
@@ -1001,9 +1141,9 @@ async fn cancel_during_receipt(work: impl Future, wallet: &Scripted) {
 async fn a_forfeited_debt_stays_unpaid_after_its_entry_is_gone() {
     let (session, mut ledger) = dead();
     let wallet = Scripted::new(1000, &[]);
-    let owed = forfeit(&session, &mut ledger, &wallet).await;
+    let owed = forfeit(&session, &mut ledger, &&wallet).await;
     assert!(left_unpaid(&session, &owed));
-    let again = forfeit(&session, &mut ledger, &wallet).await;
+    let again = forfeit(&session, &mut ledger, &&wallet).await;
     assert!(left_unpaid(&session, &again));
 }
 
@@ -1013,9 +1153,9 @@ async fn a_cancelled_forfeit_does_not_lose_the_debt() {
     let wallet = Scripted::new(1000, &[PenaltyReply::Unknown]);
     assert!(!round(&session, &mut ledger, &wallet).await);
     wallet.receipt_hangs.set(true);
-    cancel_during_receipt(forfeit(&session, &mut ledger, &wallet), &wallet).await;
+    cancel_during_receipt(forfeit(&session, &mut ledger, &&wallet), &wallet).await;
     wallet.receipt_hangs.set(false);
-    let owed = forfeit(&session, &mut ledger, &wallet).await;
+    let owed = forfeit(&session, &mut ledger, &&wallet).await;
     assert_eq!((wallet.recoveries.get(), wallet.sent.borrow().len()), (2, 1));
     assert!(zen_unpaid(&owed));
     assert!(left_unpaid(&session, &owed));

@@ -2,13 +2,14 @@
 
 use std::time::{Duration, Instant};
 
-use game::{Cell, Location, MapNumber, PlayerId};
+use game::{DeathRules, Location, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{ItemRemoved, Life, ObjectDied, Respawn, ZenBalance};
+use storage::{CharacterCondition, DeathSave};
 
 use super::combat::Softened;
-use super::{Attachment, Client, Simulation, ToWorld};
+use super::{Attachment, Client, PlayerPosition, Simulation, ToWorld};
 use crate::combat::resource_word;
 use crate::death::{DeathCause, DeathFacts, DeathHandle, DeathInbox};
 use crate::profile::direction_byte;
@@ -33,8 +34,7 @@ pub enum DamageOutcome {
 #[derive(Clone, Copy)]
 pub(super) struct Fallen {
     respawn_at: Duration,
-    map: MapNumber,
-    cell: Cell,
+    pub(super) destination: PlayerPosition,
 }
 
 impl Simulation {
@@ -107,23 +107,22 @@ impl Simulation {
     }
 
     fn kill(&mut self, player: PlayerId, cause: DeathCause) {
-        let Some((map, cell)) = self.world.where_is(player) else {
+        let Some(position) = self.position(player) else {
             return;
         };
+        let Some(death) = self.clients.get(&player).and_then(|client| client.death.clone()) else {
+            return;
+        };
+        let destination = self.respawn_destination(position, &death.rules);
         self.next_death += 1;
         let serial = self.next_death;
-        let now = self.now;
         let Some(client) = self.clients.get_mut(&player) else {
-            return;
-        };
-        let Some(death) = &client.death else {
             return;
         };
         self.world.set_fallen(player, true);
         client.fallen = Some(Fallen {
-            respawn_at: death.rules.respawn_at(now),
-            map,
-            cell,
+            respawn_at: death.rules.respawn_at(self.now),
+            destination,
         });
         // Taken here, on the live values and behind the fallen mark, so it happens once per death.
         if cause == DeathCause::Monster
@@ -131,24 +130,23 @@ impl Simulation {
         {
             combat.lose_experience(|experience| death.experience_after_death(experience));
         }
+        death.inbox.mark_dead();
         let mut facts = DeathFacts {
             serial,
             cause,
-            map,
-            cell,
+            map: position.map,
+            cell: position.cell,
+            save: self.save_death(player, death.level()),
             level: death.level(),
             item: None,
         };
-        let inbox = death.inbox.clone();
-        let risks_item = death.risks_item(cause);
-        inbox.mark_dead();
         self.cancel_trade(player);
-        if risks_item {
-            self.capture_death_item(player, &mut facts, &inbox);
+        if death.risks_item(cause) {
+            self.capture_death_item(player, &mut facts, &death.inbox);
         }
         self.close_windows(player);
         self.stop_reserved_walk(player);
-        inbox.push(facts);
+        death.inbox.push(facts);
         self.announce_death(player);
         if let Some(client) = self.clients.get_mut(&player) {
             client.concealed_aid.clear();
@@ -156,6 +154,22 @@ impl Simulation {
         // The world dropped the supports of the fallen.
         self.refresh_aid(player);
         self.retire_summon(player);
+    }
+
+    fn save_death(&self, player: PlayerId, level: u16) -> Option<DeathSave> {
+        let (position, condition) = self.fallen_snapshot(player)?;
+        let stat_points = self.gear.get(&player).and_then(|gear| gear.inventory.live.unsaved());
+        Some(DeathSave {
+            position: position.stored(),
+            condition,
+            level,
+            stat_points,
+        })
+    }
+
+    pub(super) fn fallen_snapshot(&self, player: PlayerId) -> Option<(PlayerPosition, CharacterCondition)> {
+        let client = self.clients.get(&player)?;
+        Some((client.fallen?.destination, client.combat.as_ref()?.respawn_condition()))
     }
 
     fn capture_death_item(&mut self, player: PlayerId, facts: &mut DeathFacts, inbox: &DeathInbox) {
@@ -255,8 +269,11 @@ impl Simulation {
         let Some((death, fallen, mut combat)) = self.fallen_player(player) else {
             return;
         };
-        let Some(destination) = self.respawn_destination(player, &death, fallen) else {
-            return;
+        let at = fallen.destination;
+        let destination = Location {
+            map: at.map,
+            cell: at.cell,
+            facing: at.facing,
         };
         combat.revive();
         let mut facts = Vec::new();
@@ -308,16 +325,11 @@ impl Simulation {
         Some((client.death.clone()?, client.fallen?, client.combat.clone()?))
     }
 
-    fn respawn_destination(&mut self, player: PlayerId, death: &DeathHandle, fallen: Fallen) -> Option<Location> {
-        let terrain = self.world.terrain(fallen.map)?;
-        let cell = death
-            .rules
-            .respawn_cell(fallen.map, terrain, fallen.cell, &mut self.dice);
-        Some(Location {
-            map: fallen.map,
-            cell,
-            facing: self.world.facing(player)?,
-        })
+    fn respawn_destination(&mut self, mut position: PlayerPosition, rules: &DeathRules) -> PlayerPosition {
+        if let Some(terrain) = self.world.terrain(position.map) {
+            position.cell = rules.respawn_cell(position.map, terrain, position.cell, &mut self.respawn_dice);
+        }
+        position
     }
 }
 
