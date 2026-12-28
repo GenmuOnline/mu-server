@@ -431,8 +431,10 @@ impl Recovery {
         let divisor = rules.kill_bonus_divisor.get();
         while let Some(kill) = self.kills.front().copied().filter(|kill| now > kill.due) {
             self.kills.pop_front();
-            let level = u8::try_from(kill.level).map_or(0, u32::from);
-            add(&mut self.vitals.life, Amount::from_units(level), maxima.life);
+            let Ok(level) = u8::try_from(kill.level) else {
+                continue;
+            };
+            add(&mut self.vitals.life, Amount::from_units(u32::from(level)), maxima.life);
             let life = maxima.life.total().ratio(gear.life_per_kill, divisor);
             add(&mut self.vitals.life, life, maxima.life);
             let mana = maxima.mana.total().ratio(gear.mana_per_kill, divisor);
