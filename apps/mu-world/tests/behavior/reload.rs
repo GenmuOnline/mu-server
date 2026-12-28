@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use protocol::Packet;
+use protocol::profiles::custom_1_02_09::game::{BuyItem, BuyItemResult, EnterWorld, ZenBalance};
 use sqlx::PgPool;
 
 use crate::attack::still_monsters;
@@ -210,7 +211,7 @@ async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
     let (unread, log) = world.quit_and_read_log();
     assert_eq!(log.matches(UNCHANGED).count(), 3, "{log}");
     assert!(
-        !log.contains("restart_to_apply") && !log.contains("rates applied"),
+        !log.contains("restart_to_apply") && !log.contains(" applied ") && !log.contains(" applied\""),
         "{log}"
     );
     assert_eq!(unread, Vec::<String>::new());
@@ -428,13 +429,19 @@ async fn a_live_reload_changes_experience_and_keeps_shop_edits_for_restart(pool:
     let (mut knight, monsters) = enter_among(&world.running, 2).await;
     let mut customer = enter_shop(&world).await;
     assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
-    assert_award(&mut knight, monsters[0], 24).await;
 
     for (file, before, after) in shop_and_catalog_edits() {
         world.edit(file, &before, &after);
     }
+    world.edit(
+        "content/shops.toml",
+        LORENCIA_KRIS,
+        &LORENCIA_KRIS.replace("raw_price = 245", "raw_price = 365"),
+    );
     world.generation.write(XP_RULE, &fixed_experience(30));
     world.set_experience("2.0");
+    assert_award(&mut knight, monsters[0], 24).await;
+
     let answer = world.reload();
     let (turn, now) = assert_applied(
         &answer,
@@ -444,13 +451,31 @@ async fn a_live_reload_changes_experience_and_keeps_shop_edits_for_restart(pool:
     assert_eq!(world.answer(), "restart to apply: generation");
     assert_award(&mut knight, monsters[1], 60).await;
     assert_eq!(stock(&mut customer).await.as_bytes(), ORIGINAL_STOCK);
+    assert_kris_purchase(&mut customer, 760, 20).await;
+
+    world.generation.write(XP_RULE, &fixed_experience(40));
+    world.set_experience("3.0");
 
     let log = world.stop();
     assert_publication_log(&log, turn, now);
     assert_eq!(world.answers.iter().collect::<Vec<_>>(), Vec::<String>::new());
-    let restarted = World::from_generation(&pool, "reload-starts-on-disk", world.generation, |config| config).await;
-    let mut returned = enter_shop(&restarted).await;
+    let restarted = World::from_generation(
+        &pool,
+        "reload-starts-on-disk",
+        world.generation,
+        with_experience_test_limits,
+    )
+    .await;
+    let (mut knight, monsters) = enter_among(&restarted.running, 2).await;
+    assert_award(&mut knight, monsters[0], 120).await;
+    let mut returned = return_to_shop_with_kris(&restarted).await;
     assert_eq!(stock(&mut returned).await.as_bytes(), RESTARTED_STOCK);
+    assert_kris_purchase(&mut returned, 400, 21).await;
+    let saved_zen: i64 = sqlx::query_scalar("SELECT zen FROM characters WHERE name = 'Buyer'")
+        .fetch_one(&pool)
+        .await
+        .expect("the buyer's remaining Zen");
+    assert_eq!(saved_zen, 400);
     assert!(restarted.quit().is_empty());
 }
 
@@ -488,6 +513,37 @@ async fn enter_shop(world: &World) -> Player {
     customer
 }
 
+async fn return_to_shop_with_kris(world: &World) -> Player {
+    let mut customer = Player::login(&world.running, "Customer", false).await;
+    customer.select("Buyer").await;
+    let entry = EnterWorld::read(&customer.client.receive().await).unwrap().unwrap();
+    assert_eq!([entry.x, entry.y], SHOP_CELL);
+    assert_eq!(entry.map, 0);
+    assert_eq!(entry.zen, 760);
+    assert_eq!(
+        customer.client.receive().await.as_bytes(),
+        [0xc4, 0, 14, 0xf3, 0x10, 1, 12, 0, 0, 20, 0, 0, 0, 0]
+    );
+    customer.client.expect_empty_skill_list().await;
+    assert_eq!(customer.client.receive().await.code(), 0x13);
+    customer
+}
+
+async fn assert_kris_purchase(customer: &mut Player, remaining_zen: u32, durability: u8) {
+    talk(customer, 1).await;
+    shop_window(customer).await;
+    assert_eq!(customer.client.receive().await.code(), 0x31);
+    customer.client.send(BuyItem { slot: 0 }.write().unwrap()).await;
+    assert_eq!(
+        customer.client.receive().await,
+        ZenBalance { zen: remaining_zen }.write().unwrap(),
+    );
+    let bought = BuyItemResult::read(&customer.client.receive().await).unwrap().unwrap();
+    assert_ne!(bought.result, u8::MAX);
+    assert_eq!(bought.item, [0, 0, durability, 0, 0, 0, 0]);
+    customer.client.send(Packet::short(0x31, &[]).unwrap()).await;
+}
+
 async fn stock(customer: &mut Player) -> Packet {
     talk(customer, 1).await;
     shop_window(customer).await;
@@ -500,6 +556,10 @@ async fn live_hunt_world(pool: &PgPool, label: &str, shopper: bool) -> World {
     seed_hunt(pool).await;
     if shopper {
         seed(pool, "Customer", "Buyer", SHOP_CELL).await;
+        sqlx::query("UPDATE characters SET zen = 1000 WHERE name = 'Buyer'")
+            .execute(pool)
+            .await
+            .expect("the buyer starts with enough Zen");
     }
     still_monsters(pool, 2).await;
     let generation = Generation::copy(label);
@@ -508,7 +568,11 @@ async fn live_hunt_world(pool: &PgPool, label: &str, shopper: bool) -> World {
     }
     generation.write("world.toml", &format!("{DELAYED_RESOURCES}\n{XP_ONE}"));
     generation.write(XP_RULE, &fixed_experience(24));
-    World::from_generation(pool, label, generation, |config| config).await
+    World::from_generation(pool, label, generation, with_experience_test_limits).await
+}
+
+fn with_experience_test_limits(config: String) -> String {
+    config + "\n[limits.monster_experience]\nproposal_milliseconds = 4000\nexecution_milliseconds = 3500\n"
 }
 
 fn include_shops(generation: &Generation) {
