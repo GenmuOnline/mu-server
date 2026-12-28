@@ -66,7 +66,7 @@ enum Calling {
 #[derive(Debug, Clone)]
 enum Resources {
     Still(Vitals),
-    Recovering(Recovery),
+    Recovering(Box<Recovery>),
 }
 
 impl PlayerCombat {
@@ -218,7 +218,7 @@ impl PlayerCombat {
     /// Starts the recovery clock on entering the world, so that earlier time gives nothing.
     pub(crate) fn start_clock(&mut self, now: Duration) {
         if let (Resources::Still(vitals), Some(rules)) = (&self.resources, &self.rules) {
-            self.resources = Resources::Recovering(Recovery::new(*vitals, now, rules));
+            self.resources = Resources::Recovering(Box::new(Recovery::new(*vitals, now, rules)));
         }
     }
 
@@ -354,32 +354,48 @@ impl PlayerCombat {
     /// A level notice fills the client's life and mana bars. The mana packet also carries current AG.
     pub(crate) fn current_resources(&self) -> Result<[Packet; 2], WriteError> {
         let shown = Shown::of(self);
-        let life = Life {
-            slot: CURRENT,
-            amount: shown.life,
-        };
-        let mana = Mana {
-            kind: CURRENT,
-            mana: shown.mana,
-            ag: shown.ag,
-        };
-        Ok([life.write()?, mana.write()?])
+        Ok([shown.current_life()?, shown.current_mana()?])
     }
 
-    /// Applies every recovery pulse due by `now` and returns what changed for the client.
+    /// Applies the due recovery pulses and reports each kill recovery to the client.
     pub(crate) fn advance(&mut self, now: Duration, safe_zone: bool) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
         let maxima = self.maxima();
+        let gear = self.attributes.equipment_recovery;
         let surroundings = Surroundings {
             safe_zone,
             knight: self.knight,
-            // Sitting and recovery options of equipment are not known to the server yet.
-            posture: Posture::Standing { equipment_percent: 0 },
+            posture: Posture::Standing {
+                equipment_percent: gear.standing_life_percent,
+            },
         };
-        if let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) {
-            recovery.advance(now, maxima, surroundings, rules);
+        let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) else {
+            return Ok(Vec::new());
+        };
+        let after_pulses = recovery.advance(now, maxima, surroundings, rules);
+        let applications = recovery.recover_monster_kills(now, maxima, gear, rules);
+
+        let mut packets = before.with_vitals(after_pulses).changes_since(before)?;
+        for vitals in applications {
+            let shown = before.with_vitals(vitals);
+            packets.push(shown.current_life()?);
+            if gear.mana_per_kill != 0 {
+                packets.push(shown.current_mana()?);
+            }
         }
-        Shown::of(self).changes_since(before)
+        Ok(packets)
+    }
+
+    pub(crate) fn queue_kill_recovery(&mut self, now: Duration, level: u16) {
+        if let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) {
+            recovery.queue_monster_kill(now, level, rules);
+        }
+    }
+
+    pub(crate) fn clear_kill_recoveries(&mut self) {
+        if let Resources::Recovering(recovery) = &mut self.resources {
+            recovery.clear_kill_recoveries();
+        }
     }
 
     /// Gives a spent potion to a living character. Mana is always told, as the original does.
@@ -394,17 +410,7 @@ impl PlayerCombat {
         recovery.drink(potion, level, maxima);
         match potion {
             Potion::Life { .. } => Ok(Vec::new()),
-            Potion::Mana { .. } => {
-                let shown = Shown::of(self);
-                Ok(vec![
-                    Mana {
-                        kind: CURRENT,
-                        mana: shown.mana,
-                        ag: shown.ag,
-                    }
-                    .write()?,
-                ])
-            }
+            Potion::Mana { .. } => Ok(vec![Shown::of(self).current_mana()?]),
         }
     }
 
@@ -422,13 +428,7 @@ impl PlayerCombat {
         if let Ok(left) = self.vitals().pay(mana, ag) {
             self.spend(left);
         }
-        let shown = Shown::of(self);
-        Mana {
-            kind: CURRENT,
-            mana: shown.mana,
-            ag: shown.ag,
-        }
-        .write()
+        Shown::of(self).current_mana()
     }
 
     pub(crate) fn vitals(&self) -> Vitals {
@@ -495,6 +495,15 @@ impl Shown {
         }
     }
 
+    fn with_vitals(self, vitals: Vitals) -> Self {
+        Self {
+            life: resource_word(vitals.life.to_single()),
+            mana: resource_word(vitals.mana.to_single()),
+            ag: ag_word(vitals.ag.units()),
+            ..self
+        }
+    }
+
     // The GameServer trims life before announcing the maximums, and mana after.
     fn changes_since(self, before: Self) -> Result<Vec<Packet>, WriteError> {
         let mut packets = Vec::new();
@@ -512,12 +521,16 @@ impl Shown {
         Ok(packets)
     }
 
-    fn life_since(self, before: Self) -> Result<Option<Packet>, WriteError> {
-        let life = Life {
+    fn current_life(self) -> Result<Packet, WriteError> {
+        Life {
             slot: CURRENT,
             amount: self.life,
-        };
-        (self.life != before.life).then(|| life.write()).transpose()
+        }
+        .write()
+    }
+
+    fn life_since(self, before: Self) -> Result<Option<Packet>, WriteError> {
+        (self.life != before.life).then(|| self.current_life()).transpose()
     }
 
     fn maxima_since(self, before: Self) -> Result<Vec<Packet>, WriteError> {
@@ -540,14 +553,18 @@ impl Shown {
         Ok(packets)
     }
 
-    fn mana_since(self, before: Self) -> Result<Option<Packet>, WriteError> {
-        let mana = Mana {
+    fn current_mana(self) -> Result<Packet, WriteError> {
+        Mana {
             kind: CURRENT,
             mana: self.mana,
             ag: self.ag,
-        };
+        }
+        .write()
+    }
+
+    fn mana_since(self, before: Self) -> Result<Option<Packet>, WriteError> {
         ((self.mana, self.ag) != (before.mana, before.ag))
-            .then(|| mana.write())
+            .then(|| self.current_mana())
             .transpose()
     }
 }

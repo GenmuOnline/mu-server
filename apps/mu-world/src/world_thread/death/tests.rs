@@ -27,6 +27,7 @@ use crate::dice::SystemDice;
 mod aid;
 mod equipment;
 mod experience;
+mod recovery;
 mod strikes;
 mod summons;
 mod teleport;

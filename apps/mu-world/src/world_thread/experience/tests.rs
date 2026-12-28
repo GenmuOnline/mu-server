@@ -99,6 +99,14 @@ pub(super) fn await_experience(world: &mut World) {
 }
 
 fn await_at_most(world: &mut World, deaths: usize) {
+    let waiting = ExperienceWaiting {
+        capacity: NonZeroUsize::new(deaths).expect("positive"),
+        wait: Duration::from_millis(200),
+    };
+    await_with(world, waiting);
+}
+
+fn await_with(world: &mut World, waiting: ExperienceWaiting) {
     let tier = PointTier {
         from_level: 2,
         points: 5,
@@ -110,10 +118,6 @@ fn await_at_most(world: &mut World, deaths: usize) {
         stat_points: ["dark_knight", "dark_wizard"]
             .map(|class| (ClassKey(class.into()), points()))
             .into(),
-    };
-    let waiting = ExperienceWaiting {
-        capacity: NonZeroUsize::new(deaths).expect("positive"),
-        wait: Duration::from_millis(200),
     };
     world.set_progression_rules(rules, waiting);
 }
@@ -216,6 +220,7 @@ pub(super) fn knight() -> CombatAttributes {
         excellent_rate: 0,
         damage_reduction: 0,
         damage_reflect: 0,
+        equipment_recovery: Default::default(),
         zen_bonus_percent: 0,
         damage_bonus: 0,
         resistances: [0; 4],
@@ -1065,6 +1070,70 @@ fn a_death_after_an_exit_began_pays_the_one_who_stayed_and_does_not_delay_it() {
     assert_eq!(experience_of(&arena, leaver), Some(24));
     assert_eq!(experience_of(&arena, stayer), Some(48));
     assert_eq!(counts(&arena), (3, 0, 0));
+}
+
+#[test]
+fn a_reflected_kill_after_exit_begins_does_not_recover_life_while_the_snapshot_waits() {
+    let (mut arena, mut worker) = held(fixed_rule("reflected-while-leaving"), 2);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .expect("Season 1")
+        .generation;
+    let rules = generation.game_rules().recovery.clone().expect("recovery rules");
+    let monsters = generation.game_rules().monsters;
+    let kill_delay = rules.kill_delay;
+    let tick = Duration::from_millis(1);
+    let wait = kill_delay + monsters.reflect_delay + Duration::from_millis(200);
+    await_with(
+        &mut arena.sim.world,
+        ExperienceWaiting {
+            capacity: NonZeroUsize::MIN.saturating_add(1),
+            wait,
+        },
+    );
+    let mut combat = PlayerCombat::entering(knight(), 40.0, 20.0)
+        .with_experience(0)
+        .recovering(Arc::new(rules), &knight(), true);
+    combat.start_clock(arena.sim.now);
+    arena.sim.clients.get_mut(&arena.hero).unwrap().combat = Some(combat);
+    arena.kill(1, 1_000);
+    let owed = worker.evaluate_next();
+    let sim = &mut arena.sim;
+    sim.world.set_monster_rules(monsters);
+    let monster = sim
+        .world
+        .monster_sightings(arena.hero)
+        .into_iter()
+        .find(|seen| seen.index == 2)
+        .unwrap()
+        .monster;
+    let strike = Strike {
+        attacker: arena.hero,
+        level: 7,
+        mode: ShareMode::Individual,
+        damage: 1,
+    };
+    sim.world.queue_monster_reflection(monster, strike, sim.now);
+    let reflection_due = sim.now + monsters.reflect_delay + tick;
+    let recovery_due = reflection_due + kill_delay + tick;
+
+    assert!(arena.sim.stop_for_exit(arena.hero).is_some());
+    arena.sim.turn(reflection_due);
+    assert!(
+        arena.sim.world.monster_at(arena.hero, 2).is_none(),
+        "the reflection killed the monster"
+    );
+    arena.sim.turn(recovery_due);
+    let mut snapshot = leave(&mut arena);
+    assert!(snapshot.try_recv().is_err(), "the earlier kill still owes experience");
+    worker.answer(owed);
+    arena.sim.turn(recovery_due + tick);
+
+    let condition = snapshot.try_recv().expect("the final snapshot").condition.unwrap();
+    assert_eq!(
+        (condition.health, condition.mana, condition.experience),
+        (40.0, 20.0, Some(24))
+    );
 }
 
 #[test]

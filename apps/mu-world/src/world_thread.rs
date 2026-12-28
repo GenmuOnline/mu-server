@@ -2076,6 +2076,9 @@ impl Simulation {
         // A character never leaves fallen: the saved position is the respawn one.
         self.stand_up(player, None);
         let client = self.clients.get_mut(&player)?;
+        if let Some(combat) = client.combat_mut() {
+            combat.clear_kill_recoveries();
+        }
         client.attachment = Attachment::Leaving(client.take_connection());
         // No death confirmed from here on counts the leaver, as with a lost connection.
         self.world.set_connected(player, false);
