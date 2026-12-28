@@ -54,7 +54,7 @@ pub struct Config {
     #[serde(skip)]
     config_file: Option<PathBuf>,
     #[serde(skip)]
-    module_lines: declarations::ModuleLines,
+    declaration_lines: declarations::DeclarationLines,
     #[serde(deserialize_with = "world_table")]
     pub world: WorldConfig,
     pub client: ClientConfig,
@@ -430,7 +430,7 @@ pub fn load(path: &Path) -> Result<Config, ConfigError> {
         other => ConfigError::new(path, other),
     })?;
     config.config_file = Some(path.to_owned());
-    config.module_lines = declarations::ModuleLines::read(&text);
+    config.declaration_lines = declarations::DeclarationLines::read(&text);
     if let Some(directory) = path.parent() {
         config.world.generation = directory.join(config.world.generation);
         config.world.content_settings = config.world.content_settings.map(|settings| directory.join(settings));

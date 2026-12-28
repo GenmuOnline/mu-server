@@ -37,6 +37,15 @@ pub enum GenerationError {
     },
     #[error("world {world:?}: {reason}")]
     StatPoints { world: String, reason: String },
+    #[error(
+        "{prefix}{}: the [death] table is required when the world loads monsters or enables PvP",
+        diagnostic_path(.profile),
+        prefix = .declaration.as_ref().map(|declaration| format!("{declaration}: ")).unwrap_or_default()
+    )]
+    DeathRules {
+        profile: PathBuf,
+        declaration: Option<String>,
+    },
     #[error("{}: {problem}", diagnostic_path(.path))]
     Incompatible { path: PathBuf, problem: ProfileProblem },
 }
@@ -60,8 +69,6 @@ pub enum ProfileProblem {
     Class(String),
     #[error("the game profile has no [{0}] table")]
     AttackRules(&'static str),
-    #[error("the [death] table is required when the world loads monsters or enables PvP")]
-    DeathRules,
     #[error("class {0:?} has no [class.combat] table")]
     Combat(String),
     #[error("class {class:?} has invalid starting equipment{context}: {reason}")]
@@ -175,9 +182,9 @@ impl Config {
         if generation.game_rules().death.is_some() || (generation.monsters.is_empty() && !self.world.pvp) {
             return Ok(());
         }
-        Err(GenerationError::Incompatible {
-            path: self.world.game_profile_path(),
-            problem: ProfileProblem::DeathRules,
+        Err(GenerationError::DeathRules {
+            profile: self.world.game_profile_path(),
+            declaration: self.game_profile_declaration(),
         })
     }
 
