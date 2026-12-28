@@ -1,3 +1,5 @@
+use std::num::NonZeroU16;
+
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
@@ -860,10 +862,20 @@ async fn saved_skills_that_do_not_fit_the_book_are_named_with_their_owner(pool: 
     }
 
     assert_eq!(
-        database.misfit_skills(20, &["energy_ball", "fire_ball"]).await.unwrap(),
+        database
+            .misfit_skills(20, &["energy_ball", "fire_ball"], NonZeroU16::MIN.saturating_add(19))
+            .await
+            .unwrap(),
         [
             (character, skill(1, "triple_shot")),
             (character, skill(20, "fire_ball"))
         ]
+    );
+    assert_eq!(
+        database
+            .misfit_skills(20, &["energy_ball", "fire_ball"], NonZeroU16::MIN)
+            .await
+            .unwrap(),
+        [(character, skill(1, "triple_shot"))]
     );
 }

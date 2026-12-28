@@ -116,7 +116,17 @@ mod tests {
             trade_invite_duration: Duration::from_secs(30),
         };
         let dice = SystemDice::from_system()?;
-        Ok(simulation(World::new(Default::default()), limits, dice, Features::default()).1)
+        Ok(simulation(
+            World::new(
+                Default::default(),
+                crate::test_monsters::HIT_RULES,
+                crate::test_monsters::engagement_rules(),
+            ),
+            limits,
+            dice,
+            Features::default(),
+        )
+        .1)
     }
 
     fn publication(

@@ -257,9 +257,24 @@ impl PlayerCombat {
     /// Fills life and mana, as a character who comes back does.
     pub(crate) fn revive(&mut self) {
         let mut vitals = self.vitals();
-        vitals.life = Amount::from_single(self.attributes.max_health);
-        vitals.mana = Amount::from_single(self.attributes.max_mana);
+        (vitals.life, vitals.mana) = self.respawn_resources();
         self.put(vitals);
+    }
+
+    pub(crate) fn respawn_condition(&self) -> CharacterCondition {
+        let (life, mana) = self.respawn_resources();
+        CharacterCondition {
+            experience: self.experience,
+            health: life.to_single(),
+            mana: mana.to_single(),
+        }
+    }
+
+    fn respawn_resources(&self) -> (Amount, Amount) {
+        (
+            Amount::from_single(self.attributes.max_health),
+            Amount::from_single(self.attributes.max_mana),
+        )
     }
 
     /// The values of the equipment worn now, without supports.

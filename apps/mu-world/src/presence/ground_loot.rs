@@ -14,7 +14,6 @@ use storage::{
 use tokio::time::Instant;
 use tracing::warn;
 
-use super::death::RESEND_WINDOW;
 use super::ground::{GroundAttempt, cancellable_attempt, invalidate_inventory};
 use super::shop::{free_backpack_cell, new_item};
 use super::{Played, Presence, database_deadline};
@@ -164,11 +163,13 @@ impl Presence {
             return Some(Write::InDoubt);
         };
         let unchanged = played.inventory.state.lock().is_ok_and(|state| state.matches(&stored));
-        Some(if nothing_was_credited(unchanged, started.elapsed()) {
-            Write::NotCredited(Some(stored))
-        } else {
-            Write::InDoubt
-        })
+        Some(
+            if nothing_was_credited(unchanged, started.elapsed(), self.0.limits.receipt_resend) {
+                Write::NotCredited(Some(stored))
+            } else {
+                Write::InDoubt
+            },
+        )
     }
 
     async fn settle_loot(&self, played: &Played, lease: &GroundPickupLease, reply: Reply, write: Write) -> Flow {
@@ -289,8 +290,8 @@ fn report_retirement(write: &Write, id: OperationId, played: &Played, lease: &Gr
 }
 
 /// Without a receipt, only an untouched inventory inside the window proves that nothing was saved.
-fn nothing_was_credited(unchanged: bool, since_the_write: Duration) -> bool {
-    unchanged && since_the_write < RESEND_WINDOW
+fn nothing_was_credited(unchanged: bool, since_the_write: Duration, resend: Duration) -> bool {
+    unchanged && since_the_write < resend
 }
 
 /// `None` when it does not fit: no room in the backpack, or the balance would pass the cap.
@@ -344,10 +345,11 @@ mod tests {
 
     #[test]
     fn a_drop_without_a_receipt_returns_only_while_nothing_can_have_paid_it() {
-        let in_time = RESEND_WINDOW - Duration::from_millis(1);
-
-        assert!(nothing_was_credited(true, in_time));
-        assert!(!nothing_was_credited(false, in_time));
-        assert!(!nothing_was_credited(true, RESEND_WINDOW));
+        for resend in [Duration::from_secs(43_200), Duration::from_secs(240)] {
+            let in_time = resend - Duration::from_millis(1);
+            assert!(nothing_was_credited(true, in_time, resend));
+            assert!(!nothing_was_credited(false, in_time, resend));
+            assert!(!nothing_was_credited(true, resend, resend));
+        }
     }
 }

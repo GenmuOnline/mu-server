@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
@@ -94,7 +96,11 @@ impl Scene {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MAP, rules()), (AWAY, rules())]));
+        let mut world = World::new(
+            BTreeMap::from([(MAP, rules()), (AWAY, rules())]),
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let elf = enter(&mut world, 1, 100);
         let friend = enter(&mut world, 2, friend);
         let heal = SkillKey(HEAL.to_owned());
@@ -365,3 +371,5 @@ fn a_number_does_not_name_a_player_out_of_view_or_without_a_connection() {
     assert_eq!(far.world.player_at(far.elf, 1, 2), None);
     assert_eq!(gone.world.player_at(gone.elf, 1, 2), None);
 }
+
+mod hit_rules;

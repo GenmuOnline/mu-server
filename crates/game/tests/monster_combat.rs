@@ -2,14 +2,17 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
+mod monster_limits;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
 use game::{
     Arrival, AttackJudges, AttackOrder, Attacker, Attribute, Cell, ClassKey, CountedHands, DamageRange, Dice,
-    Direction, Fact, Hit, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterRules, Pace, Path,
-    PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
+    Direction, Fact, Hit, HitRules, Location, MapNumber, MapRules, MonsterId, MonsterKind, MonsterLimits, MonsterRules,
+    Pace, Path, PhysicalDamage, PlayerId, ShareMode, Spawn, SpawnFacing, Strike, Substitutions, SummonRules, SwingPace,
     TeleportOrder, Terrain, Victim, World,
 };
 
@@ -53,6 +56,7 @@ fn millis(value: u64) -> Duration {
 
 fn rules() -> MonsterRules {
     MonsterRules {
+        hunt_game_masters: false,
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),
             roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -123,6 +127,22 @@ impl Arena {
     }
 
     fn on_map(number: MapNumber, cells: &[(u8, u8, u8)], kind: MonsterKind, view_cells: u8) -> Self {
+        Self::with_rules(
+            number,
+            cells,
+            kind,
+            view_cells,
+            (monster_limits::monster_limits(), engagement_rules::engagement_rules()),
+        )
+    }
+
+    fn with_rules(
+        number: MapNumber,
+        cells: &[(u8, u8, u8)],
+        kind: MonsterKind,
+        view_cells: u8,
+        (limits, engagement): (MonsterLimits, game::engagement::EngagementRules),
+    ) -> Self {
         let mut terrain: Box<[u8; 65_536]> = Box::new([0; 65_536]);
         for &(x, y, attribute) in cells {
             terrain[usize::from(y) * 256 + usize::from(x)] = attribute;
@@ -146,9 +166,9 @@ impl Arena {
             life: None,
             respawn: None,
         };
-        let mut world = World::new(BTreeMap::from([(number, map)]));
+        let mut world = World::new(BTreeMap::from([(number, map)]), hit_rules::REPACK, engagement);
         assert_eq!(
-            world.set_monsters(&[kind], &[spawn], &mut Quiet::default()),
+            world.set_monsters(&[kind], &[spawn], &mut Quiet::default(), limits),
             Ok(Vec::new())
         );
         world.set_monster_rules(rules());
@@ -197,8 +217,8 @@ impl Arena {
         (sighting.monster, sighting.index, sighting.cell)
     }
 
-    fn hit_monster(&mut self, player: PlayerId, at: u64) {
-        self.swing(player, at, (20, 1));
+    fn hit_monster(&mut self, player: PlayerId, at: u64) -> Hit {
+        self.swing(player, at, (20, 1))
     }
 
     fn step_to(&mut self, player: PlayerId, facing: Direction) {
@@ -242,7 +262,7 @@ impl Arena {
     }
 
     /// One swing of fixed weapon damage; `provocation` is the face of the die rolled from 5 damage up.
-    fn swing(&mut self, player: PlayerId, at: u64, (weapon, provocation): (u32, u32)) {
+    fn swing(&mut self, player: PlayerId, at: u64, (weapon, provocation): (u32, u32)) -> Hit {
         let (_, index, _) = self.monster(player);
         let order = AttackOrder {
             player,
@@ -284,7 +304,8 @@ impl Arena {
         };
         self.world
             .attack(order, &archer, judges, &mut Vec::new())
-            .expect("the hit lands");
+            .expect("the hit lands")
+            .hit
     }
 }
 
@@ -458,6 +479,37 @@ fn a_strike_uses_the_shared_accuracy_and_takes_defense_from_19_to_26() {
         };
         assert_eq!(facts, [told]);
     }
+}
+
+#[test]
+fn a_monster_strike_uses_the_worlds_lucky_hit_and_damage_percentages() {
+    let mut arena = Arena::new(&[]);
+    arena.world.set_hit_rules(HitRules {
+        lucky_hit_percent: 17,
+        lucky_damage_percent: 35,
+        ..hit_rules::REPACK
+    });
+    let player = arena.enter("Alice", BESIDE);
+    let (monster, ..) = arena.monster(player);
+    let victim = Victim {
+        evasion: 31,
+        defense: 3,
+    };
+    let mut dice = Quiet::script([(100, 16), (8, 7)]);
+    let hit = arena
+        .world
+        .monster_strike((monster, player), victim, &mut dice, &mut Vec::new());
+
+    assert_eq!(
+        hit,
+        Some(Hit::Damaged {
+            amount: 8,
+            critical: false,
+            excellent: false,
+            ignored_defense: false
+        })
+    );
+    assert!(dice.0.is_empty());
 }
 
 #[test]
@@ -676,10 +728,20 @@ fn a_provoking_hit_interrupts_the_first_attack() {
 }
 
 #[test]
-fn an_interruption_needs_one_of_the_ten_places_its_hit_also_uses() {
+fn an_interruption_needs_one_of_the_same_queue_places_its_hit_uses() {
     // Seven damage deals one point past the defense of 6, too little to provoke.
-    for (earlier, first_strike) in [(8, 2_500), (9, 1_000)] {
-        let mut arena = Arena::new(&[]);
+    for (limit, earlier, first_strike) in [(10, 8, 2_500), (10, 9, 1_000), (3, 1, 2_500), (3, 2, 1_000)] {
+        let limits = MonsterLimits {
+            pending_messages: NonZeroU8::MIN.saturating_add(limit - 1),
+            ..monster_limits::monster_limits()
+        };
+        let mut arena = Arena::with_rules(
+            MAP,
+            &[],
+            bull_fighter(),
+            15,
+            (limits, engagement_rules::engagement_rules()),
+        );
         let player = arena.enter("Alice", BESIDE);
         arena.pulse();
         for _ in 0..earlier {
@@ -689,7 +751,11 @@ fn an_interruption_needs_one_of_the_ten_places_its_hit_also_uses() {
 
         let strikes = arena.strikes_on(player, 3_000);
 
-        assert_eq!(strikes.first(), Some(&first_strike), "{earlier} earlier hits");
+        assert_eq!(
+            strikes.first(),
+            Some(&first_strike),
+            "{earlier} earlier hits with a queue of {limit}"
+        );
     }
 }
 
@@ -747,3 +813,149 @@ fn a_wandering_route_over_safe_ground_is_dropped_on_noticing_a_player() {
 
     assert!(!trail.contains(&safe), "{trail:?}");
 }
+
+#[test]
+fn a_one_message_queue_keeps_the_reaction_and_drops_its_interruption() {
+    let limits = MonsterLimits {
+        pending_messages: NonZeroU8::MIN,
+        ..monster_limits::monster_limits()
+    };
+    let mut arena = Arena::with_rules(
+        MAP,
+        &[],
+        bull_fighter(),
+        15,
+        (limits, engagement_rules::engagement_rules()),
+    );
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.pulse();
+    arena.swing(player, 550, (20, 0));
+
+    let reaction = arena.pulse();
+
+    assert!(
+        reaction
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { target, .. }
+        if *target == Cell { x: 107, y: 100 }))
+    );
+}
+
+#[test]
+fn a_reborn_monster_hunts_for_the_configured_four_noticed_turns() {
+    let rules = game::engagement::EngagementRules {
+        noticed_turns: NonZeroU8::MIN.saturating_add(3),
+        ..engagement_rules::engagement_rules()
+    };
+    let mut arena = Arena::with_rules(MAP, &[], bull_fighter(), 15, (monster_limits::monster_limits(), rules));
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+    let (_, index, _) = arena.monster(player);
+    let target = arena.world.monster_at(player, index).expect("alive");
+    let lethal = Strike {
+        attacker: player,
+        level: 1,
+        mode: ShareMode::Individual,
+        damage: 120,
+    };
+    arena
+        .world
+        .strike_monster(target, lethal, millis(1_000), &mut Vec::new())
+        .expect("it dies");
+    while arena.world.monster_at(player, index).is_none() {
+        assert!(arena.now < 13_000, "the monster is overdue to respawn");
+        assert!(arena.strikes_on(player, arena.now + 500).is_empty());
+    }
+    let reborn = arena.now;
+
+    let strikes = arena.strikes_on(player, reborn + 11_500);
+
+    // Four counted attacks, the zero-counter attack, then an idle pulse to notice the quarry again.
+    assert_eq!(
+        strikes,
+        [1_000, 3_000, 5_000, 7_000, 9_000, 11_500].map(|after| reborn + after)
+    );
+}
+
+#[test]
+fn a_hunter_drops_a_player_who_hides() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", BESIDE);
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+
+    arena.world.set_hidden(player, true, &mut Vec::new());
+
+    assert_eq!(arena.strikes_on(player, 8_000), []);
+}
+
+#[test]
+fn with_the_hunt_rule_a_monster_strikes_a_visible_game_master() {
+    let mut arena = Arena::new(&[]);
+    arena.world.set_monster_rules(MonsterRules {
+        hunt_game_masters: true,
+        ..rules()
+    });
+    let player = arena.enter("Admin", BESIDE);
+    arena.world.set_game_master(player, true);
+
+    assert_eq!(arena.strikes_on(player, 1_000), [1_000]);
+}
+
+#[test]
+fn a_hidden_player_can_hit_a_monster_without_giving_it_a_quarry() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.world.set_hidden(player, true, &mut Vec::new());
+    arena.pulse();
+
+    assert!(matches!(
+        arena.hit_monster(player, 950),
+        Hit::Damaged { amount: 14, .. }
+    ));
+
+    assert!(arena.strikes_on(player, 8_000).is_empty());
+    assert_eq!(arena.monster(player).2, DEN);
+}
+
+#[test]
+fn a_hit_landed_while_hidden_does_not_provoke_after_unhiding() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Archer", Cell { x: 108, y: 100 });
+    arena.world.set_game_master(player, true);
+    arena.world.set_hidden(player, true, &mut Vec::new());
+    arena.pulse();
+    assert!(matches!(
+        arena.hit_monster(player, 950),
+        Hit::Damaged { amount: 14, .. }
+    ));
+    arena.world.set_hidden(player, false, &mut Vec::new());
+
+    assert!(arena.strikes_on(player, 8_000).is_empty());
+    assert_eq!(arena.monster(player).2, DEN);
+}
+
+#[test]
+fn a_hidden_view_does_not_wake_a_monster_even_during_grace() {
+    let mut arena = Arena::new(&[]);
+    let player = arena.enter("Alice", Cell { x: 108, y: 100 });
+    assert!(arena.world.set_hidden(player, true, &mut Vec::new()));
+    arena.dice = Quiet::script([(2, 1), (7, 6), (7, 3)]);
+
+    assert!(arena.pulse().is_empty());
+    assert_eq!(arena.dice.0.len(), 3);
+    arena.world.set_connected(player, false);
+    assert!(arena.pulse().is_empty());
+    assert_eq!(arena.dice.0.len(), 3);
+
+    arena.world.set_connected(player, true);
+    assert!(arena.world.set_hidden(player, false, &mut Vec::new()));
+    assert!(
+        arena
+            .pulse()
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { .. }))
+    );
+    assert!(arena.dice.0.is_empty());
+}
+
+mod hit_rules;

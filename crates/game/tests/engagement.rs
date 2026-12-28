@@ -1,11 +1,16 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, reason = "fixture helpers of a test crate")]
 
+mod engagement_rules;
+mod monster_limits;
+
 use std::collections::BTreeMap;
 use std::collections::VecDeque;
-use std::num::{NonZeroU16, NonZeroU32};
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use game::engagement::{Action, Blow, Candidate, Hunter, Mind, Mood, Quarry, Standing, Surroundings, Tempo, Turn};
+use game::engagement::{
+    Action, Blow, Candidate, EngagementRules, Hunter, Mind, Mood, Quarry, Standing, Surroundings, Tempo, Turn,
+};
 use game::{
     Arrival, Attribute, Cell, ClassKey, Dice, Direction, Emotion, MapNumber, MapRules, MonsterKind, PlayerId, Spawn,
     SpawnFacing, Terrain, World, path,
@@ -98,7 +103,7 @@ fn turn(mind: &mut Mind, hunter: &Hunter<'_>, terrain: &Terrain, in_view: &[Cand
 
 /// A mind that has noticed `quarry` standing two cells east.
 fn noticing(kind: &MonsterKind, quarry: Quarry) -> Mind {
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     turn(&mut mind, &standing(kind), &terrain(&[]), &[at(quarry, 182, 127)]);
     mind
 }
@@ -108,7 +113,7 @@ fn a_player_four_cells_away_is_noticed_and_one_five_cells_away_is_not() {
     let kind = bull_fighter();
     let [player] = players();
     for (x, expected) in [(184, Some(player)), (185, None)] {
-        let mut mind = Mind::default();
+        let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
         let turn = turn(&mut mind, &standing(&kind), &terrain(&[]), &[at(player, x, 127)]);
         assert_eq!(turn.action, Action::Rest);
         assert_eq!(mind.target(), expected, "x = {x}");
@@ -119,7 +124,7 @@ fn a_player_four_cells_away_is_noticed_and_one_five_cells_away_is_not() {
 fn equal_truncated_distances_keep_the_first_in_the_view_list() {
     let kind = bull_fighter();
     let [diagonal, straight] = players();
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     let view = [at(diagonal, 181, 128), at(straight, 181, 127)];
     turn(&mut mind, &standing(&kind), &terrain(&[]), &view);
     assert_eq!(mind.target(), Some(diagonal));
@@ -134,7 +139,7 @@ fn game_masters_teleporting_and_dead_players_are_passed_over() {
             standing: standing_of_near,
             ..at(skipped, 179, 127)
         };
-        let mut mind = Mind::default();
+        let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
         turn(&mut mind, &standing(&kind), &terrain(&[]), &[near, at(other, 183, 127)]);
         assert_eq!(mind.target(), Some(other), "{near:?}");
     }
@@ -148,7 +153,7 @@ fn species_that_never_act_or_are_summons_notice_nobody() {
             attribute: Attribute(attribute),
             ..bull_fighter()
         };
-        let mut mind = Mind::default();
+        let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
         for _ in 0..2 {
             let turn = turn(&mut mind, &standing(&kind), &terrain(&[]), &[at(player, 181, 127)]);
             assert_eq!(
@@ -308,7 +313,7 @@ fn a_distant_player_in_the_safe_zone_is_noticed_and_approached() {
     let [player] = players();
     let ground = terrain(&[(184, 127, 1)]);
     let view = [at(player, 184, 127)];
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     turn(&mut mind, &standing(&kind), &ground, &view);
     let approach = turn(&mut mind, &standing(&kind), &ground, &view);
     let beside = Cell { x: 183, y: 127 };
@@ -368,6 +373,7 @@ fn a_quarry_that_dies_or_leaves_view_is_abandoned() {
 fn strike(mind: &mut Mind, hunter: &Hunter<'_>, ground: &Terrain, view: &[Candidate], (life, rolls): (u32, &[u32])) {
     let blow = Blow {
         attacker: view[0].quarry,
+        summoned: false,
         life,
         max_life: hunter.kind.life,
     };
@@ -384,7 +390,7 @@ fn strike(mind: &mut Mind, hunter: &Hunter<'_>, ground: &Terrain, view: &[Candid
 fn an_idle_monster_hit_from_afar_turns_on_the_attacker() {
     let kind = bull_fighter();
     let [player] = players();
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     let view = [at(player, 186, 127)];
     strike(&mut mind, &standing(&kind), &terrain(&[]), &view, (100, &[]));
     assert_eq!(mind.target(), Some(player));
@@ -400,7 +406,7 @@ fn a_distant_attacker_behind_a_wall_blocked_cell_or_safe_ground_is_ignored() {
         terrain(&[(180, 127, 2)]),
         terrain(&[(186, 127, 1)]),
     ] {
-        let mut mind = Mind::default();
+        let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
         strike(
             &mut mind,
             &standing(&kind),
@@ -418,7 +424,7 @@ fn water_and_cells_off_the_original_line_do_not_hide_the_attacker() {
     let [player] = players();
     // The line to (184,128) runs through (182,127) and (183,128), not (182,128).
     let ground = terrain(&[(181, 127, 8), (182, 128, 4)]);
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     strike(
         &mut mind,
         &standing(&kind),
@@ -464,7 +470,7 @@ fn a_hit_between_two_blows_neither_tosses_a_coin_nor_changes_the_quarry() {
 }
 
 /// A walking monster that has noticed a player and is then hit by another.
-fn hit_on_the_move(attribute: u8, life: u32, from: u8, roll: u32) -> (Mind, Quarry) {
+fn hit_on_the_move(attribute: u8, life: u32, from: u8) -> (Mind, Quarry) {
     let kind = MonsterKind {
         attribute: Attribute(attribute),
         ..bull_fighter()
@@ -476,30 +482,30 @@ fn hit_on_the_move(attribute: u8, life: u32, from: u8, roll: u32) -> (Mind, Quar
         ..standing(&kind)
     };
     let view = [at(attacker, from, 127), at(quarry, 182, 127)];
-    strike(&mut mind, &walking, &terrain(&[]), &view, (life, &[roll]));
+    strike(&mut mind, &walking, &terrain(&[]), &view, (life, &[]));
     (mind, quarry)
 }
 
 #[test]
 fn a_walking_monster_never_changes_quarry() {
-    for (from, roll) in [(181, 0), (181, 1), (186, 0), (186, 1)] {
-        let (mind, quarry) = hit_on_the_move(2, 100, from, roll);
-        assert_eq!(mind.target(), Some(quarry), "from {from}, roll {roll}");
+    for from in [181, 186] {
+        let (mind, quarry) = hit_on_the_move(2, 100, from);
+        assert_eq!(mind.target(), Some(quarry), "from {from}");
     }
 }
 
 #[test]
 fn only_species_that_flee_and_below_half_life_run_away_even_from_an_adjacent_hit() {
     for from in [181, 186] {
-        assert_eq!(hit_on_the_move(2, 59, from, 0).0.mood(), Mood::Alert { turns: 10 });
-        assert_eq!(hit_on_the_move(1, 60, from, 0).0.mood(), Mood::Alert { turns: 10 });
-        assert_eq!(hit_on_the_move(1, 59, from, 0).0.mood(), Mood::Fleeing { turns: 2 });
+        assert_eq!(hit_on_the_move(2, 59, from).0.mood(), Mood::Alert { turns: 10 });
+        assert_eq!(hit_on_the_move(1, 60, from).0.mood(), Mood::Alert { turns: 10 });
+        assert_eq!(hit_on_the_move(1, 59, from).0.mood(), Mood::Fleeing { turns: 2 });
     }
 }
 
 #[test]
 fn a_fleeing_monster_backs_three_cells_away_for_three_turns() {
-    let (mut mind, quarry) = hit_on_the_move(1, 59, 186, 0);
+    let (mut mind, quarry) = hit_on_the_move(1, 59, 186);
     let kind = bull_fighter();
     let view = [at(quarry, 182, 129)];
     for _ in 0..3 {
@@ -525,7 +531,7 @@ fn a_blocked_monster_can_still_lose_heart() {
         walking: true,
         ..standing(&kind)
     };
-    strike(&mut mind, &walking, &ground, &view, (59, &[0]));
+    strike(&mut mind, &walking, &ground, &view, (59, &[]));
     assert_eq!(mind.mood(), Mood::Fleeing { turns: 2 });
 }
 
@@ -536,7 +542,7 @@ fn a_species_without_reaction_attribute_ignores_blows() {
         ..bull_fighter()
     };
     let [player] = players();
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     strike(
         &mut mind,
         &standing(&kind),
@@ -555,14 +561,14 @@ fn a_game_master_hitting_from_afar_is_turned_on() {
         standing: Standing::GameMaster,
         ..at(player, 186, 127)
     };
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     strike(&mut mind, &standing(&kind), &terrain(&[]), &[master], (100, &[]));
     assert_eq!(mind.target(), Some(player));
 }
 
 #[test]
 fn a_hit_while_fleeing_starts_the_flight_over() {
-    let (mut mind, quarry) = hit_on_the_move(1, 59, 186, 0);
+    let (mut mind, quarry) = hit_on_the_move(1, 59, 186);
     let kind = MonsterKind {
         attribute: Attribute(1),
         ..bull_fighter()
@@ -574,7 +580,7 @@ fn a_hit_while_fleeing_starts_the_flight_over() {
     let view = [at(quarry, 182, 127)];
     turn(&mut mind, &walking, &terrain(&[]), &view);
     assert_eq!(mind.mood(), Mood::Fleeing { turns: 1 });
-    strike(&mut mind, &walking, &terrain(&[]), &view, (40, &[0]));
+    strike(&mut mind, &walking, &terrain(&[]), &view, (40, &[]));
     assert_eq!(mind.mood(), Mood::Fleeing { turns: 2 });
 }
 
@@ -601,7 +607,8 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
         start_tolerance_cells: 2,
         longest_path_steps: 15,
     };
-    let mut world = World::new(BTreeMap::from([(map, rules)]));
+    let engagement = engagement_rules::engagement_rules();
+    let mut world = World::new(BTreeMap::from([(map, rules)]), hit_rules::REPACK, engagement);
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -615,8 +622,9 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
         respawn: None,
     };
     let kind = bull_fighter();
+    let limits = monster_limits::monster_limits();
     world
-        .set_monsters(std::slice::from_ref(&kind), &[spawn], &mut dice(&[]))
+        .set_monsters(std::slice::from_ref(&kind), &[spawn], &mut dice(&[]), limits)
         .expect("a valid spawn");
     let mut facts = Vec::new();
     let mut enter = |x| {
@@ -643,9 +651,36 @@ fn the_twenty_first_viewer_of_a_monster_is_not_hunted_even_when_adjacent() {
             at(Quarry::Player(player), cell.x, cell.y)
         })
         .collect();
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement);
     turn(&mut mind, &standing(&kind), &terrain(&[]), &view);
     assert_eq!(mind.target(), Some(Quarry::Player(first)));
+}
+
+#[test]
+fn noticing_a_quarry_a_hit_and_an_interruption_use_the_selected_counters() {
+    let rules = EngagementRules {
+        noticed_turns: NonZeroU8::MIN.saturating_add(3),
+        hit_turns: NonZeroU8::MIN.saturating_add(4),
+        interrupted_turns: NonZeroU8::MIN.saturating_add(2),
+        ..engagement_rules::engagement_rules()
+    };
+    let mut mind = Mind::with_rules(rules);
+    let kind = bull_fighter();
+    let hunter = standing(&kind);
+    let [player] = players();
+    let view = [at(player, 182, 127)];
+    let ground = terrain(&[]);
+    turn(&mut mind, &hunter, &ground, &view);
+    assert_eq!(mind.mood(), Mood::Alert { turns: 4 });
+
+    strike(&mut mind, &hunter, &ground, &view, (120, &[]));
+    assert_eq!(mind.mood(), Mood::Alert { turns: 5 });
+    mind.interrupt();
+    assert_eq!(mind.mood(), Mood::Interrupted { turns: 3 });
+    for _ in 0..4 {
+        assert_eq!(turn(&mut mind, &hunter, &ground, &view).action, Action::Hold);
+    }
+    assert_eq!(turn(&mut mind, &hunter, &ground, &view).action, Action::Rest);
 }
 
 #[test]
@@ -670,9 +705,175 @@ fn an_interrupted_monster_holds_for_two_turns_even_on_the_move() {
 fn a_monster_without_a_quarry_can_be_interrupted() {
     let kind = bull_fighter();
     let [player] = players();
-    let mut mind = Mind::default();
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
     mind.interrupt();
     let view = [at(player, 181, 127)];
     let held = turn(&mut mind, &standing(&kind), &terrain(&[]), &view);
     assert_eq!((held.action, mind.target()), (Action::Hold, None));
 }
+
+#[test]
+fn only_the_ownerless_neighbor_rolls_to_draw_the_monsters_attention() {
+    let kind = bull_fighter();
+    let ground = terrain(&[]);
+    let mut ids = SlotMap::<game::MonsterId, ()>::with_key();
+    let [quarry] = players();
+    for (summoned, face, previous, takes_attention) in [
+        (false, 1, None, false),
+        (true, 1, None, true),
+        (false, 0, Some(quarry), true),
+    ] {
+        let rules = EngagementRules {
+            summon_neighbor_one_in: NonZeroU32::new(7).unwrap(),
+            ..engagement_rules::engagement_rules()
+        };
+        let mut mind = Mind::with_rules(rules);
+        let attacker = Quarry::Monster(ids.insert(()));
+        if let Some(previous) = previous {
+            mind.take(previous);
+        }
+        let view = [at(attacker, 181, 127), at(quarry, 180, 128)];
+        let around = Surroundings {
+            terrain: &ground,
+            in_view: &view,
+        };
+        let blow = Blow {
+            attacker,
+            summoned,
+            life: 100,
+            max_life: kind.life,
+        };
+        let mut rolls = Vec::new();
+        mind.react(
+            &standing(&kind),
+            &around,
+            &blow,
+            &mut NeighborDie {
+                rolls: &mut rolls,
+                face,
+            },
+        );
+        let expected_rolls: &[u32] = if summoned { &[] } else { &[7] };
+        assert_eq!(rolls, expected_rolls, "summoned={summoned}, face={face}");
+        assert_eq!(
+            mind.target(),
+            if takes_attention { Some(attacker) } else { previous },
+            "summoned={summoned}, face={face}"
+        );
+    }
+}
+
+struct NeighborDie<'a> {
+    rolls: &'a mut Vec<u32>,
+    face: u32,
+}
+
+impl Dice for NeighborDie<'_> {
+    fn roll(&mut self, sides: NonZeroU32) -> u32 {
+        self.rolls.push(sides.get());
+        self.face
+    }
+}
+
+#[test]
+fn a_stationary_monster_hit_below_half_life_after_a_strike_stays_alert() {
+    let kind = MonsterKind {
+        attribute: Attribute(1),
+        ..bull_fighter()
+    };
+    let [quarry, attacker] = players();
+    let mut mind = noticing(&kind, quarry);
+    let hunter = standing(&kind);
+    let ground = terrain(&[]);
+    let view = [at(attacker, 181, 127), at(quarry, 180, 128)];
+    assert_eq!(turn(&mut mind, &hunter, &ground, &view).action, Action::Strike(quarry));
+
+    strike(&mut mind, &hunter, &ground, &view, (59, &[]));
+
+    assert_eq!(mind.mood(), Mood::Alert { turns: 10 });
+    assert_eq!(mind.target(), Some(quarry));
+}
+
+#[test]
+fn a_moving_monster_flees_with_the_configured_counter_and_without_rolling() {
+    let rules = EngagementRules {
+        flee_turns: NonZeroU8::new(4).unwrap(),
+        ..engagement_rules::engagement_rules()
+    };
+    let kind = MonsterKind {
+        attribute: Attribute(1),
+        ..bull_fighter()
+    };
+    let [quarry, attacker] = players();
+    let mut mind = Mind::with_rules(rules);
+    mind.take(quarry);
+    let hunter = Hunter {
+        walking: true,
+        ..standing(&kind)
+    };
+    let view = [at(attacker, 181, 127), at(quarry, 182, 127)];
+
+    strike(&mut mind, &hunter, &terrain(&[]), &view, (59, &[]));
+
+    assert_eq!(mind.mood(), Mood::Fleeing { turns: 4 });
+    assert_eq!(mind.target(), Some(quarry));
+}
+
+#[test]
+fn a_wall_consumes_four_configured_blocked_turns_before_the_zero_pulse() {
+    let rules = EngagementRules {
+        blocked_turns: NonZeroU8::new(4).unwrap(),
+        ..engagement_rules::engagement_rules()
+    };
+    let kind = bull_fighter();
+    let [player] = players();
+    let mut mind = Mind::with_rules(rules);
+    mind.take(player);
+    let ground = terrain(&[(182, 127, 4)]);
+    let view = [at(player, 184, 127)];
+
+    assert_eq!(
+        turn(&mut mind, &standing(&kind), &ground, &view).action,
+        Action::Detour(Emotion::Provoked)
+    );
+    assert_eq!(mind.mood(), Mood::Blocked { turns: 4 });
+    for turns in [3, 2, 1, 0] {
+        let waiting = turn(&mut mind, &standing(&kind), &ground, &view);
+        assert_eq!((waiting.action, waiting.delay), (Action::Halt, Some(TEMPO.blocked)));
+        assert_eq!(mind.mood(), Mood::Blocked { turns });
+    }
+    assert_eq!(turn(&mut mind, &standing(&kind), &ground, &view).action, Action::Halt);
+    assert_eq!(mind.mood(), Mood::Calm);
+}
+
+#[test]
+fn a_hidden_player_is_not_noticed() {
+    let kind = bull_fighter();
+    let [player] = players();
+    let hidden = Candidate {
+        standing: Standing::Hidden,
+        ..at(player, 181, 127)
+    };
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
+
+    turn(&mut mind, &standing(&kind), &terrain(&[]), &[hidden]);
+
+    assert_eq!(mind.target(), None);
+}
+
+#[test]
+fn a_hidden_player_hitting_from_afar_is_not_turned_on() {
+    let kind = bull_fighter();
+    let [player] = players();
+    let hidden = Candidate {
+        standing: Standing::Hidden,
+        ..at(player, 186, 127)
+    };
+    let mut mind = Mind::with_rules(engagement_rules::engagement_rules());
+
+    strike(&mut mind, &standing(&kind), &terrain(&[]), &[hidden], (100, &[]));
+
+    assert_eq!(mind.target(), None);
+}
+
+mod hit_rules;

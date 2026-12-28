@@ -254,7 +254,7 @@ impl World {
 
     fn show_support(&self, order: SupportOrder<'_>, receiver: PlayerId, facts: &mut Vec<Fact>) {
         let mut observers = self.player_observers(order.player);
-        if receiver != order.player && !observers.contains(&receiver) {
+        if receiver != order.player && !self.is_hidden(order.player) && !observers.contains(&receiver) {
             observers.push(receiver);
         }
         for to in std::iter::once(order.player).chain(observers) {

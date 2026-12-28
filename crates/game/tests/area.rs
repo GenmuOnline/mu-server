@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
+mod monster_limits;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
@@ -260,6 +263,7 @@ impl Dice for Min {
 fn monster_rules() -> MonsterRules {
     let millis = Duration::from_millis;
     MonsterRules {
+        hunt_game_masters: false,
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),
             roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -312,11 +316,12 @@ impl Field {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([
-            (MAP, rules(cells)),
-            (OTHER_MAP, rules(Box::new([0; 65_536]))),
-        ]));
-        let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max);
+        let mut world = World::new(
+            BTreeMap::from([(MAP, rules(cells)), (OTHER_MAP, rules(Box::new([0; 65_536])))]),
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
+        let omitted = world.set_monsters(&[bull_fighter()], spawns, &mut Max, monster_limits::monster_limits());
         assert_eq!(omitted, Ok(Vec::new()));
         let arrival = Arrival {
             name: "Caster".into(),
@@ -1384,7 +1389,7 @@ fn hold_triple_shot(field: &mut Field, facts: &mut Vec<Fact>) {
 }
 
 fn release(field: &mut Field, facts: &mut Vec<Fact>) -> Option<Released> {
-    let order = (field.vitals, Duration::from_millis(100));
+    let order = (field.vitals, Duration::from_millis(100), game::WeaponReach::Bow);
     field
         .world
         .release(field.player, order, (&mut no_dice(), &()), facts)
@@ -1484,7 +1489,7 @@ fn step_west(field: &mut Field) {
 /// The release is refused, shows and hits nothing and leaves no window for a list.
 fn assert_dropped(field: &mut Field, skill: &str, index: u16, why: AttackRefusal) {
     let mut facts = Vec::new();
-    let order = (field.vitals, Duration::from_millis(100));
+    let order = (field.vitals, Duration::from_millis(100), game::WeaponReach::Bow);
 
     let released = field
         .world
@@ -1528,3 +1533,5 @@ fn a_held_announcement_is_dropped_when_a_step_leaves_its_cell_out_of_range() {
 
     assert_dropped(&mut field, TRIPLE_SHOT, index, AttackRefusal::OutOfRange);
 }
+
+mod hit_rules;

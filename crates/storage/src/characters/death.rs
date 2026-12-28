@@ -2,8 +2,9 @@ use crate::error::classify;
 use crate::operations::Replay;
 use crate::sessions::lock_session_account_for_run;
 use crate::{
-    CharacterId, Database, InventoryChange, InventoryOperation, InventoryParticipant, InventoryResult, OperationId,
-    RunId, SessionToken, StorageError, VaultPosition, VaultZenChange, ZenChange,
+    AccountId, CharacterCondition, CharacterId, CharacterPosition, Database, InventoryChange, InventoryOperation,
+    InventoryParticipant, InventoryResult, OperationId, RunId, SaveVersion, SessionToken, StatPoints, StorageError,
+    VaultPosition, VaultZenChange, ZenChange,
 };
 
 #[cfg(test)]
@@ -49,8 +50,25 @@ pub struct DeathVaults {
     pub balances: Vec<(VaultPosition, u64)>,
 }
 
-/// The Zen one death takes. Keep the value, ID included, until its outcome is known.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Where a death leaves a character for storage, with the level of its remaining experience.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeathSave {
+    pub position: CharacterPosition,
+    pub condition: CharacterCondition,
+    pub level: u16,
+    pub stat_points: Option<StatPoints>,
+}
+
+/// The character revision against which a respawn snapshot can be written.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeathWrite {
+    pub account: AccountId,
+    pub expected: SaveVersion,
+    pub save: DeathSave,
+}
+
+/// The settlement of one death. Keep the value, ID included, until its outcome is known.
+#[derive(Debug, Clone, PartialEq)]
 pub struct DeathPenalty {
     /// Identifies this attempt: while its receipt is retained, sending it again never charges twice.
     pub id: OperationId,
@@ -60,6 +78,8 @@ pub struct DeathPenalty {
     pub carried: ZenLoss,
     /// Absent when the death takes nothing from any vault and none was read.
     pub vaults: Option<DeathVaultLosses>,
+    /// Saves the respawn destination, resources and progression in the same commit as the debit.
+    pub save: Option<DeathWrite>,
 }
 
 impl DeathPenalty {
@@ -77,9 +97,13 @@ impl DeathPenalty {
                 vaults,
             })
         });
+        let save = self.save.map(|save| InventoryChange::SaveDeath {
+            character: self.character,
+            save,
+        });
         InventoryOperation {
             id: self.id,
-            changes: std::iter::once(carried).chain(vaults).collect(),
+            changes: std::iter::once(carried).chain(vaults).chain(save).collect(),
         }
     }
 }

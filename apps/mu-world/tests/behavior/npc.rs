@@ -8,14 +8,14 @@ use crate::world::{Player, seed};
 
 const SHORT_WAIT: Duration = Duration::from_millis(200);
 
-async fn talk(player: &mut Player, key: u16) {
+pub(super) async fn talk(player: &mut Player, key: u16) {
     player
         .client
         .send(Packet::encrypted_short(0x30, &key.to_be_bytes()).unwrap())
         .await;
 }
 
-async fn shop_window(player: &mut Player) {
+pub(super) async fn shop_window(player: &mut Player) {
     assert_eq!(player.client.receive().await.as_bytes(), [0xc1, 6, 0xb2, 0x1a, 2, 0]);
     assert_eq!(player.client.receive().await.as_bytes(), [0xc3, 8, 0x30, 0, 0, 0, 0, 0]);
 }

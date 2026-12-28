@@ -2,7 +2,7 @@
 
 En el chat, `/move lorencia` y `/move 0` llevan a tu personaje a la celda de llegada configurada para Lorencia. Para resolver un mapa por nombre o número, declará su `key` en los mapas de la generación. Noria usa `/move noria` o `/move 3` en el perfil actual.
 
-Un GM que haya activado `/gm on` y tenga `player.move` puede usar `/move Ana lorencia 125 130` para mover a Ana, si está conectada en ese mundo y la celda es transitable. La forma de cuatro argumentos siempre exige autorización de GM, incluso con el nombre propio. `/gm off` desactiva el modo para ese personaje. El viaje de un argumento sigue sujeto a sus reglas.
+Un personaje cuyo nivel tenga `player.move` puede usar `/move Ana lorencia 125 130` para mover a Ana, si está conectada en ese mundo y la celda es transitable. La forma de cuatro argumentos siempre exige ese permiso, incluso con el nombre propio. El viaje de un argumento sigue sujeto a sus reglas.
 
 ## Configuración del mundo
 
@@ -29,4 +29,4 @@ Después de aplicar la migración, reiniciá todos los procesos `mu-world` con l
 
 Luau puede aceptar el viaje con `command:allow_with_zen_cost(costo)` o rechazarlo con un mensaje. PostgreSQL confirma el débito y la posición nueva en la misma operación, con la versión y sesión del personaje. El mundo envía el traslado y el saldo una vez confirmado el resultado. Ante una pérdida de conexión durante el cobro, el servidor verifica el débito antes de permitir que un guardado posterior cambie la posición. La sesión de un traslado normal se conserva.
 
-La forma administrativa verifica en Rust el modo GM, los roles y las conexiones antes de aplicar el traslado. El servidor registra el actor, el destino y el resultado. [Paquete de traslado](../protocols/custom-1.02.09/game/map-change.md) · [Paquete de saldo](../protocols/custom-1.02.09/game/zen-balance.md)
+La forma administrativa verifica en Rust el permiso del nivel vigente y las conexiones antes de aplicar el traslado. El servidor registra el actor, el destino y el resultado. [Paquete de traslado](../protocols/custom-1.02.09/game/map-change.md) · [Paquete de saldo](../protocols/custom-1.02.09/game/zen-balance.md)

@@ -21,6 +21,10 @@ pub(super) struct Wandering {
 }
 
 impl Wandering {
+    pub(super) fn hunts_game_masters(&self) -> bool {
+        self.rules.hunt_game_masters
+    }
+
     pub(super) fn reaction(&self) -> Duration {
         self.rules.reaction
     }
@@ -50,6 +54,7 @@ pub(super) struct Turn<'a> {
     /// The moment the pulse ran, which waits and steps are measured from.
     pub(super) now: Duration,
     pub(super) rules: MonsterRules,
+    rest_one_in: std::num::NonZeroU32,
     pub(super) dice: &'a mut dyn Dice,
     pub(super) facts: &'a mut Vec<Fact>,
     /// Blows ordered between monsters, settled once every monster has decided.
@@ -166,6 +171,7 @@ impl World {
         let mut turn = Turn {
             now,
             rules: wandering.rules,
+            rest_one_in: self.engagement.rest_one_in,
             dice: &mut *dice,
             facts: &mut *facts,
             clashes: Vec::new(),
@@ -207,7 +213,13 @@ impl Map {
     pub(super) fn roam(&mut self, key: u16, routine: &mut Routine, turn: &mut Turn<'_>) {
         let at = self.monsters[&key].cell;
         let attempts = turn.rules.destination_attempts;
-        match idle(&routine.roaming, at, &self.rules.terrain, attempts, turn.dice) {
+        match idle(
+            &routine.roaming,
+            at,
+            &self.rules.terrain,
+            (attempts, turn.rest_one_in),
+            turn.dice,
+        ) {
             Idle::Rest => routine.wait = turn.rules.rest,
             Idle::Immobile => {}
             Idle::NowhereToGo => routine.wait = turn.rules.stuck_rest,

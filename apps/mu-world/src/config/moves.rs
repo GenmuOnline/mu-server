@@ -46,7 +46,7 @@ pub struct StaffConfig {
 }
 
 /// Names that `/move` already answers to or that the session takes first.
-const TAKEN_NAMES: [&str; 6] = ["move", "gm", "post", "reset", "wh", "vault"];
+const TAKEN_NAMES: [&str; 8] = ["move", "gm", "post", "reset", "wh", "vault", "hide", "unhide"];
 
 impl MoveConfig {
     /// The naming rules of MUna 17d5128 `src/commands.rs` for the world's own list, without a VM.

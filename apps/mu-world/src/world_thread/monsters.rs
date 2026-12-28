@@ -220,7 +220,11 @@ mod tests {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MapNumber(0), rules)]));
+        let mut world = World::new(
+            BTreeMap::from([(MapNumber(0), rules)]),
+            crate::test_monsters::HIT_RULES,
+            crate::test_monsters::engagement_rules(),
+        );
         let home = Cell { x: 100, y: 100 };
         let spawn = Spawn {
             id: None,
@@ -235,7 +239,12 @@ mod tests {
             respawn: None,
         };
         let omitted = world
-            .set_monsters(&[one_life_bull_fighter()], &[spawn], &mut NoDice)
+            .set_monsters(
+                &[one_life_bull_fighter()],
+                &[spawn],
+                &mut NoDice,
+                crate::test_monsters::monster_limits(),
+            )
             .expect("spawn");
         assert!(omitted.is_empty());
         world

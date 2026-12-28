@@ -41,6 +41,9 @@ pub enum EquipmentError {
     /// The item in the other hand prevents equipping a bow.
     #[error("a bow can only share hands with arrows")]
     IncompatibleHands,
+    /// The item in the other hand prevents equipping a crossbow.
+    #[error("a crossbow can only share hands with bolts")]
+    IncompatibleCrossbowHands,
     /// The item is invalid in its catalog.
     #[error(transparent)]
     InvalidItem(#[from] CatalogError),
@@ -101,8 +104,8 @@ pub(super) fn validate_piece(slot: u8, item: EquipmentItem<'_>, wearer: &Wearer<
 
 fn fits_slot(slot: u8, kind: Option<EquipKind>, class: &ClassKey) -> bool {
     match (slot, kind) {
-        (0, Some(EquipKind::OneHand | EquipKind::Arrow))
-        | (1, Some(EquipKind::Bow | EquipKind::Shield | EquipKind::Raven))
+        (0, Some(EquipKind::OneHand | EquipKind::Arrow | EquipKind::Crossbow))
+        | (1, Some(EquipKind::Bow | EquipKind::Bolt | EquipKind::Shield | EquipKind::Raven))
         | (7, Some(EquipKind::Wings))
         | (10 | 11, Some(EquipKind::Ring)) => true,
         (1, Some(EquipKind::OneHand)) => matches!(class.0.as_str(), "dark_knight" | "magic_gladiator"),
@@ -127,6 +130,11 @@ pub(super) fn validate_hands(
         && right.is_some_and(|held| held.definition.equip != Some(EquipKind::Arrow))
     {
         return Err(EquipmentError::IncompatibleHands);
+    }
+    if right.is_some_and(|held| held.definition.equip == Some(EquipKind::Crossbow))
+        && left.is_some_and(|held| held.definition.equip != Some(EquipKind::Bolt))
+    {
+        return Err(EquipmentError::IncompatibleCrossbowHands);
     }
     Ok(())
 }

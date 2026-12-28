@@ -173,3 +173,37 @@ async fn a_dissolved_party_hears_no_more_life(pool: PgPool) {
     hears_no_life(&mut anna).await;
     hears_no_life(&mut bruno).await;
 }
+
+#[sqlx::test]
+async fn a_hidden_member_keeps_its_name_but_has_empty_party_values(pool: PgPool) {
+    seed_all(&pool, &[ANNA, BRUNO]).await;
+    halve_life(&pool, BRUNO).await;
+    sqlx::query("UPDATE characters SET staff_role = 'game_master' WHERE name = 'Bruno'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let running = run(&pool, "party-hidden-member").await;
+    let [mut anna, mut bruno] = gather(&running, [ANNA, BRUNO]).await;
+    group(&mut anna, &mut bruno).await;
+    bruno
+        .client
+        .send(Packet::short(0, b"Bruno\0\0\0\0\0/hide\0").unwrap())
+        .await;
+    loop {
+        if bruno.client.receive().await.code() == 0x0d {
+            break;
+        }
+    }
+    loop {
+        if anna.client.receive().await.code() == 0x14 {
+            break;
+        }
+    }
+    anna.client.send(Packet::short(PARTY_LIST, &[]).unwrap()).await;
+    expect_list(&mut anna, &[(0, ANNA, 110, 110), (1, BRUNO.at([0, 0]), 0, 0)]).await;
+    bruno.step_east(BRUNO.cell, false).await;
+    bruno.sees_move(bruno.key, [179, 117], 0x70).await;
+    anna.client.send(Packet::short(PARTY_LIST, &[]).unwrap()).await;
+    expect_list(&mut anna, &[(0, ANNA, 110, 110), (1, BRUNO.at([0, 0]), 0, 0)]).await;
+    assert_eq!(next_life(&mut anna).await, [0xc1, 6, PARTY_LIFE, 2, 0x0a, 0x10]);
+}

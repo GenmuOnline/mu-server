@@ -1,11 +1,13 @@
 use super::{InventoryChange, InventoryOperation, ItemPosition, vault_zen};
-use crate::{AccountId, CharacterId, ItemSlot, SaveVersion, StorageError, StoredItemOption};
+use crate::{AccountId, CharacterId, DeathWrite, ItemSlot, SaveVersion, StorageError, StoredItemOption};
 
 pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
     let mut owners = Vec::new();
     for change in &operation.changes {
         match change {
-            InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } => {
+            InventoryChange::CheckVersion { character, .. }
+            | InventoryChange::AdvanceVersion { character, .. }
+            | InventoryChange::SaveDeath { character, .. } => {
                 owners.push(character.0);
             }
             InventoryChange::CheckItem(item) => owners.push(item.at.character.0),
@@ -88,6 +90,7 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             command.extend(balance.balance.to_be_bytes());
         }
         InventoryChange::SetVaultZen(change) => vault_zen::encode(command, change)?,
+        InventoryChange::SaveDeath { character, save } => encode_death_save(command, *character, *save),
         InventoryChange::LearnSkill { id, at, skill } => {
             command.push(9);
             command.extend(id.0.as_bytes());
@@ -97,6 +100,24 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
         }
     }
     Ok(())
+}
+
+fn encode_death_save(command: &mut Vec<u8>, character: CharacterId, write: DeathWrite) {
+    version(command, 13, character, write.account, write.expected);
+    let save = write.save;
+    let position = save.position;
+    command.extend([position.map_number, position.x, position.y, position.facing_direction]);
+    command.extend(save.level.to_be_bytes());
+    command.extend(save.condition.health.to_bits().to_be_bytes());
+    command.extend(save.condition.mana.to_bits().to_be_bytes());
+    command.push(u8::from(save.condition.experience.is_some()));
+    if let Some(experience) = save.condition.experience {
+        command.extend(experience.to_be_bytes());
+    }
+    command.push(u8::from(save.stat_points.is_some()));
+    if let Some(points) = save.stat_points {
+        command.extend(points.columns().into_iter().flat_map(i32::to_be_bytes));
+    }
 }
 
 fn version(command: &mut Vec<u8>, tag: u8, character: CharacterId, account: AccountId, expected: SaveVersion) {

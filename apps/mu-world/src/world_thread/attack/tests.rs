@@ -158,9 +158,18 @@ fn world_with_resistances(at: Cell, resistances: [u8; 4]) -> World {
         life: None,
         respawn: None,
     };
-    let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules)]),
+        crate::test_monsters::HIT_RULES,
+        crate::test_monsters::engagement_rules(),
+    );
     assert_eq!(
-        world.set_monsters(&[kind], &[spawn], &mut Scripted::new([])),
+        world.set_monsters(
+            &[kind],
+            &[spawn],
+            &mut Scripted::new([]),
+            crate::test_monsters::monster_limits()
+        ),
         Ok(Vec::new())
     );
     world
@@ -232,6 +241,7 @@ impl Duel {
             facing: Direction::South,
             received: self.attacks.epoch + Duration::from_millis(milliseconds),
             aimed: None,
+            weapon: WeaponReach::Hand,
             hold: None,
             emptied: None,
         };
@@ -289,7 +299,8 @@ impl Duel {
 
     /// One swing at the monster, received that long after the world started.
     fn strike(&mut self, milliseconds: u64, attributes: CombatAttributes, dice: Scripted) -> Vec<Fact> {
-        let swing = self.admit_at(self.monster, milliseconds);
+        let mut swing = self.admit_at(self.monster, milliseconds);
+        swing.weapon = attributes.reach;
         self.resolve(swing, Some(&combat(attributes)), dice)
     }
 
@@ -498,6 +509,84 @@ fn a_request_names_the_same_player_life_during_a_disconnect() {
     assert_eq!(duel.admit(OPPONENT).target, Some(initial));
 }
 
+struct DefendedOpponent;
+
+impl game::Combatants for DefendedOpponent {
+    fn defense(&self, _: PlayerId) -> Option<game::PlayerDefense> {
+        Some(game::PlayerDefense {
+            level: 6,
+            defender: game::Defender {
+                evasion: 6,
+                defense: 3,
+                resistances: Default::default(),
+                running: Default::default(),
+            },
+            reduction: 0,
+        })
+    }
+
+    fn same_party(&self, _: PlayerId, _: PlayerId) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_paid_player_shot_is_discarded_after_changing_from_bow_to_crossbow() {
+    let mut duel = duel();
+    add_opponent(&mut duel);
+    duel.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::new(6).unwrap(),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    let bow = CombatAttributes {
+        reach: WeaponReach::Bow,
+        level: 6,
+        ..knight()
+    };
+    let attacker = combat(bow);
+    let mut swing = duel.admit(OPPONENT);
+    swing.weapon = WeaponReach::Bow;
+    let (hold, mut admitted) = tokio::sync::oneshot::channel();
+    swing.hold = Some(hold);
+
+    let mut facts = Vec::new();
+    let mut struck = Vec::new();
+    let mut paid = None;
+    let mut dice = Scripted::new([]);
+    let actor = Actor {
+        player: duel.player,
+        now: Duration::from_secs(1),
+        combat: Some(&attacker),
+        dice: &mut dice,
+        combatants: &DefendedOpponent,
+        attacks: &mut duel.attacks,
+        struck: &mut struck,
+        purse: None,
+        paid: &mut paid,
+    };
+    resolve(&mut duel.world, actor, swing, &mut facts);
+    assert_eq!(admitted.try_recv(), Ok(()));
+    facts.clear();
+
+    let switched = combat(CombatAttributes {
+        reach: WeaponReach::Crossbow,
+        ..bow
+    });
+    let actor = Actor {
+        player: duel.player,
+        now: Duration::from_secs(2),
+        combat: Some(&switched),
+        dice: &mut dice,
+        combatants: &DefendedOpponent,
+        attacks: &mut duel.attacks,
+        struck: &mut struck,
+        purse: None,
+        paid: &mut paid,
+    };
+    super::super::area::release(&mut duel.world, actor, &mut facts);
+    assert!(facts.is_empty());
+}
+
 #[test]
 fn a_request_names_a_different_player_life_after_death() {
     let mut duel = duel();
@@ -639,7 +728,9 @@ fn a_bow_reaches_six_cells() {
         reach: WeaponReach::Bow,
         ..knight()
     };
-    let facts = duel.strike(0, bow, one_point());
+    let mut swing = duel.admit(duel.monster);
+    swing.weapon = WeaponReach::Bow;
+    let facts = duel.resolve(swing, Some(&combat(bow)), one_point());
 
     assert_eq!(facts, duel.landed());
 }
@@ -787,6 +878,7 @@ fn loaded() -> CombatAttributes {
         right_hand: [20, 23],
         left_hand: [30, 33],
         counted_hands: CountedHands::Both,
+        reach: WeaponReach::Bow,
         ..knight()
     }
 }
@@ -806,6 +898,8 @@ fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
     let mut earlier = duel.admit(duel.monster);
     let mut last = duel.admit(duel.monster);
     let mut character = combat(loaded());
+    earlier.weapon = WeaponReach::Bow;
+    last.weapon = WeaponReach::Bow;
     empty_hand(&mut character, &mut [&mut earlier, &mut last]);
 
     for swing in [earlier, last] {
@@ -816,16 +910,70 @@ fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
 }
 
 #[test]
-fn a_later_change_of_equipment_replaces_the_values_the_shot_kept() {
+fn an_unarmed_swing_cannot_use_a_spear_equipped_before_its_turn() {
+    let mut duel = duel_at(cell(102, 100));
+    let swing = duel.admit(duel.monster);
+    let mut character = combat(knight());
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Spear,
+            ..knight()
+        })
+        .expect("equip the spear");
+
+    assert_eq!(duel.resolve(swing, Some(&character), Scripted::new([])), []);
+}
+
+#[test]
+fn an_unarmed_swing_cannot_use_a_bow_equipped_before_its_turn() {
+    let mut duel = duel_at(cell(104, 100));
+    let swing = duel.admit(duel.monster);
+    let mut character = combat(knight());
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Bow,
+            ..knight()
+        })
+        .expect("equip the bow");
+
+    let facts = duel.resolve(swing, Some(&character), Scripted::new([]));
+
+    assert_eq!(facts, []);
+}
+
+#[test]
+fn an_arrow_cannot_pay_for_a_crossbow_equipped_before_the_shot() {
     let mut duel = duel();
     let mut swing = duel.admit(duel.monster);
     let mut character = combat(loaded());
+    swing.weapon = WeaponReach::Bow;
     empty_hand(&mut character, &mut [&mut swing]);
-    let stronger = CombatAttributes {
-        critical_rate: 100,
-        ..knight()
-    };
-    character.refit(stronger).expect("packets");
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Crossbow,
+            ..knight()
+        })
+        .expect("equip a crossbow");
+
+    let facts = duel.resolve(swing, Some(&character), Scripted::new([]));
+
+    assert_eq!(facts, []);
+}
+
+#[test]
+fn a_shot_with_compatible_ammunition_uses_the_current_equipment() {
+    let mut duel = duel();
+    let mut swing = duel.admit(duel.monster);
+    let mut character = combat(loaded());
+    swing.weapon = WeaponReach::Bow;
+    empty_hand(&mut character, &mut [&mut swing]);
+    character
+        .refit(CombatAttributes {
+            reach: WeaponReach::Bow,
+            critical_rate: 100,
+            ..knight()
+        })
+        .expect("equipment changes");
 
     let dice = Scripted::new([(42, 3), (100, 99), (4, 0), (4, 0)]);
     let facts = duel.resolve(swing, Some(&character), dice);
@@ -874,11 +1022,12 @@ fn a_life_that_ended_while_the_arrow_was_paid_is_not_replaced_by_the_next() {
         facing: Direction::South,
         received: duel.attacks.epoch,
         aimed: aimed.map(game::Target::Monster),
+        weapon: WeaponReach::Bow,
         hold: None,
         emptied: None,
     };
     let swing = Swing::admit(&duel.world, &request);
-    let facts = duel.resolve(swing, Some(&combat(knight())), Scripted::new([]));
+    let facts = duel.resolve(swing, Some(&combat(loaded())), Scripted::new([]));
 
     assert_eq!(facts, []);
 }

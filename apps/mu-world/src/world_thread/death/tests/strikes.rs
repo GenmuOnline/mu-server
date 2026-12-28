@@ -11,6 +11,7 @@ const MAP: MapNumber = MapNumber(0);
 pub(super) fn rules() -> MonsterRules {
     let millis = Duration::from_millis;
     MonsterRules {
+        hunt_game_masters: false,
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),
             roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -51,7 +52,11 @@ pub(super) async fn with_bull_fighter() -> Arena {
     kind.accuracy = 1;
     kind.max_damage = kind.min_damage;
     let sim = &mut arena.sim;
-    assert_eq!(sim.world.set_monsters(&[kind], &[spawn], &mut sim.dice), Ok(Vec::new()));
+    assert_eq!(
+        sim.world
+            .set_monsters(&[kind], &[spawn], &mut sim.dice, crate::test_monsters::monster_limits()),
+        Ok(Vec::new())
+    );
     sim.world.set_monster_rules(rules());
     arena
 }
