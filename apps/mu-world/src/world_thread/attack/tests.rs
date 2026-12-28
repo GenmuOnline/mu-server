@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
 use std::time::Duration;
 
-use game::ammunition::Ammunition;
 use game::inventory::equipment::EquipmentItem;
 use game::items::{ClientItem, DurabilityRules, ItemDefinition, ItemInstance, ItemKey, Requirements};
 use game::skills::{Quantity, SkillKey, Terms};
@@ -241,7 +240,7 @@ impl Duel {
             facing: Direction::South,
             received: self.attacks.epoch + Duration::from_millis(milliseconds),
             aimed: None,
-            ammunition: None,
+            weapon: WeaponReach::Hand,
             hold: None,
             emptied: None,
         };
@@ -299,7 +298,8 @@ impl Duel {
 
     /// One swing at the monster, received that long after the world started.
     fn strike(&mut self, milliseconds: u64, attributes: CombatAttributes, dice: Scripted) -> Vec<Fact> {
-        let swing = self.admit_at(self.monster, milliseconds);
+        let mut swing = self.admit_at(self.monster, milliseconds);
+        swing.weapon = attributes.reach;
         self.resolve(swing, Some(&combat(attributes)), dice)
     }
 
@@ -544,7 +544,7 @@ fn a_paid_player_shot_is_discarded_after_changing_from_bow_to_crossbow() {
     };
     let attacker = combat(bow);
     let mut swing = duel.admit(OPPONENT);
-    swing.ammunition = Some(Ammunition::Arrow);
+    swing.weapon = WeaponReach::Bow;
     let (hold, mut admitted) = tokio::sync::oneshot::channel();
     swing.hold = Some(hold);
 
@@ -728,7 +728,7 @@ fn a_bow_reaches_six_cells() {
         ..knight()
     };
     let mut swing = duel.admit(duel.monster);
-    swing.ammunition = Some(Ammunition::Arrow);
+    swing.weapon = WeaponReach::Bow;
     let facts = duel.resolve(swing, Some(&combat(bow)), one_point());
 
     assert_eq!(facts, duel.landed());
@@ -897,8 +897,8 @@ fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
     let mut earlier = duel.admit(duel.monster);
     let mut last = duel.admit(duel.monster);
     let mut character = combat(loaded());
-    earlier.ammunition = Some(Ammunition::Arrow);
-    last.ammunition = Some(Ammunition::Arrow);
+    earlier.weapon = WeaponReach::Bow;
+    last.weapon = WeaponReach::Bow;
     empty_hand(&mut character, &mut [&mut earlier, &mut last]);
 
     for swing in [earlier, last] {
@@ -945,7 +945,7 @@ fn an_arrow_cannot_pay_for_a_crossbow_equipped_before_the_shot() {
     let mut duel = duel();
     let mut swing = duel.admit(duel.monster);
     let mut character = combat(loaded());
-    swing.ammunition = Some(Ammunition::Arrow);
+    swing.weapon = WeaponReach::Bow;
     empty_hand(&mut character, &mut [&mut swing]);
     character
         .refit(CombatAttributes {
@@ -964,7 +964,7 @@ fn a_shot_with_compatible_ammunition_uses_the_current_equipment() {
     let mut duel = duel();
     let mut swing = duel.admit(duel.monster);
     let mut character = combat(loaded());
-    swing.ammunition = Some(Ammunition::Arrow);
+    swing.weapon = WeaponReach::Bow;
     empty_hand(&mut character, &mut [&mut swing]);
     character
         .refit(CombatAttributes {
@@ -1021,7 +1021,7 @@ fn a_life_that_ended_while_the_arrow_was_paid_is_not_replaced_by_the_next() {
         facing: Direction::South,
         received: duel.attacks.epoch,
         aimed: aimed.map(game::Target::Monster),
-        ammunition: Some(Ammunition::Arrow),
+        weapon: WeaponReach::Bow,
         hold: None,
         emptied: None,
     };

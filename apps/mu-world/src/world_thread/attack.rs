@@ -7,10 +7,9 @@ use std::time::{Duration, Instant};
 use game::{
     AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedRules,
     AttackVerdict, Attacker, CombatAttributes, Combatants, DamageRange, Dice, Direction, Fact, Pace, PhysicalDamage,
-    PlayerId, ShareMode, SwingPace, Target, World,
+    PlayerId, ShareMode, SwingPace, Target, WeaponReach, World,
 };
 
-use game::ammunition::Ammunition;
 use game::durability::Stroke;
 use game::recovery::Vitals;
 use game::skills::{AreaLimits, SkillCatalog};
@@ -42,8 +41,8 @@ pub struct AttackRequest {
     pub received: Instant,
     /// The life already bound to a shot, or a number to bind on arrival.
     pub aimed: Option<Target>,
-    /// The planned projectile for a held shot or the one already spent to shoot a monster.
-    pub ammunition: Option<Ammunition>,
+    /// The weapon class on admission, with its projectile spent or awaiting payment.
+    pub weapon: WeaponReach,
     /// The session waits for admission before it pays for a shot at a player.
     pub hold: Option<oneshot::Sender<()>>,
     /// The hand whose last ammunition paid for this attack; it changes even if the swing is dropped.
@@ -57,7 +56,7 @@ pub(super) struct Swing {
     facing: Direction,
     pub(super) received: Instant,
     loaded: Option<Loaded>,
-    ammunition: Option<Ammunition>,
+    weapon: WeaponReach,
     pub(super) hold: Option<oneshot::Sender<()>>,
 }
 
@@ -97,7 +96,7 @@ impl Swing {
             facing: request.facing,
             received: request.received,
             loaded: None,
-            ammunition: request.ammunition,
+            weapon: request.weapon,
             hold: None,
         }
     }
@@ -300,7 +299,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
         now: actor.now,
     };
     let attributes = swing.attributes(combat);
-    if attributes.reach.ammunition() != swing.ammunition {
+    if attributes.reach != swing.weapon {
         return;
     }
 

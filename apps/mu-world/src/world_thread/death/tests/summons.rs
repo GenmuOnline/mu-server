@@ -114,7 +114,7 @@ fn aim_summon(arena: &mut Arena, owner: PlayerId) {
         facing: game::Direction::East,
         received: Instant::now(),
         aimed: None,
-        ammunition: None,
+        weapon: game::WeaponReach::Hand,
         hold: None,
         emptied: None,
     }));
