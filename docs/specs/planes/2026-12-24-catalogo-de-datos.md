@@ -424,7 +424,7 @@ Llena las listas que la tarea 18 dejó vacías, con los [pesos](../items.md#qué
 - [ ] En un sorteo largo con dado de ensayo, la proporción de cada tabla y de cada joya es la de los pesos.
 - [ ] Una pieza que no se puede equipar y lleva `drops` es un error al publicar.
 - [ ] Un ítem caído tiene los plazos de la tarea 19, y al recogerlo queda guardado con su procedencia.
-- [ ] Cada ítem que sale en el sorteo se coloca con los plazos de prioridad y vida de la tarea 19. Si no puede colocarse, se registra la caída perdida. Hoy [`draw_zen`](../../../apps/mu-world/src/world_thread/loot.rs#L136) conserva solo el Zen del sorteo.
+- [ ] Cada ítem que sale en el sorteo se coloca con los plazos de prioridad y vida de la tarea 19. Si no puede colocarse, se registra la caída perdida. Hasta E10, [`draw_zen`](../../../apps/mu-world/src/world_thread/loot.rs#L141) ya cuenta y registra una pérdida si sale un ítem de una tabla poblada.
 - [ ] La frecuencia del Zen ordinario baja a la del 1.02i, porque vuelve a depender de que no haya salido un ítem.
 - [ ] Un cambio de botín publicado en el panel rige desde el próximo arranque.
 

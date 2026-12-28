@@ -3,7 +3,10 @@
 use std::num::{NonZeroU8, NonZeroU32};
 use std::path::Path;
 
-use game::loot::{AdditionalTier, ExtraZenRules, MonsterDropNumbers, MonsterDropRules, OptionOdds};
+use game::loot::{
+    AdditionalTier, DropDurability, ExtraZenRules, LevelDrops, LootCandidate, MonsterDropNumbers, MonsterDropRules,
+    MonsterDropTables, OptionOdds,
+};
 use game::{ExactDecimal, KillRates};
 
 use super::*;
@@ -106,6 +109,55 @@ fn a_death_announces_zen_only_after_the_profiles_delay() {
     arena.turn(1_850);
     assert_eq!(piles(&arena), [31, 24, 24, 24, 24]);
     assert_eq!(losses(&arena), (0, 0));
+}
+
+#[test]
+fn an_unplaced_item_is_counted_and_warned_once_without_replacing_it_with_zen() {
+    let (warnings, _guard) = capture("mu_world::world_thread::loot");
+    let (mut arena, mut worker) = held(paying("item", 24), 2);
+    let generation = generation();
+    let mut numbers = numbers(true);
+    numbers.excellent_one_in = None;
+    let rules = MonsterDropRules::new(numbers).expect("valid numbers");
+    let zen = generation.game_rules().loot.for_zen();
+    let mut loot = MonsterLoot::new(rules, zen, generation.vip.clone(), NonZeroUsize::MIN);
+    let drops = LevelDrops {
+        common: vec![LootCandidate {
+            definition: ItemKey("apple".into()),
+            level: 0,
+            weight: NonZeroU32::MIN,
+            durability: DropDurability::Units(NonZeroU8::MIN),
+            evolves: false,
+        }],
+        excellent: Vec::new(),
+    };
+    let tables = MonsterDropTables::new(&BTreeMap::from([(6, drops)]), generation.items()).expect("valid apple");
+    loot.set_tables(tables);
+    arena.sim.monster_loot = Some(loot);
+    arena
+        .sim
+        .world
+        .set_kill_rates(KillRates::new(1.0, 1.0, 1.0).expect("finite rates"));
+
+    arena.kill(1, 1_000);
+    assert_eq!(losses(&arena), (0, 1), "the item loss is recorded at the draw");
+    answer_at(&mut arena, &mut worker, 1_050);
+    wait_for_zen(&mut arena, 1_000);
+    arena.turn(1_850);
+
+    assert_eq!(experience_of(&arena, arena.hero), Some(24));
+    assert_eq!(
+        piles(&arena),
+        [24, 24, 24, 24],
+        "only the independent extra piles appear"
+    );
+    assert_eq!(arena.sim.loot.len(), 4);
+    assert_eq!(losses(&arena), (0, 1));
+    let warnings = warnings.lock().expect("warnings");
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    for value in ["kill=", "apple", "cannot be placed"] {
+        assert!(warnings[0].contains(value), "missing {value:?} in {}", warnings[0]);
+    }
 }
 
 #[test]

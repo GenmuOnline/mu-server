@@ -40,6 +40,11 @@ impl MonsterLoot {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn set_tables(&mut self, tables: MonsterDropTables) {
+        self.tables = tables;
+    }
+
     /// Deaths whose Zen had no proposal, and drops that did not appear.
     pub(super) fn losses(&self) -> (u64, u64) {
         (self.zen_unpaid, self.drops_lost)
@@ -132,9 +137,9 @@ fn told(priced: Priced, loss: ZenLoss, draw: &ZenDraw, proposal: &ExperienceProp
 }
 
 impl Simulation {
-    /// Draws once, in the turn of the death; only the amounts wait for its experience.
+    /// Draws once in the turn of the death and accounts for any item before awaiting experience.
     pub(super) fn draw_zen(&mut self, kill: &Kill) -> Option<ZenDraw> {
-        let loot = self.monster_loot.as_ref()?;
+        let loot = self.monster_loot.as_mut()?;
         let owner = kill.top_damager.and_then(|player| self.gear.get(&player));
         let death = LootDeath {
             monster: self.world.monster_kind(kill.monster)?,
@@ -142,7 +147,14 @@ impl Simulation {
             vip_drop_bonus_percent: owner.map_or(0, |gear| gear.inventory.live.item_drop_bonus_percent(&loot.vip)),
             tables: &loot.tables,
         };
-        let zen = roll(&death, &loot.rules, &mut self.dice).zen;
+        let rolled = roll(&death, &loot.rules, &mut self.dice);
+        if let Some(item) = rolled.item {
+            loot.lose_drop(
+                kill.id,
+                &format_args!("rolled item {} +{} cannot be placed", item.definition.0, item.level),
+            );
+        }
+        let zen = rolled.zen;
         (zen.ordinary || zen.extra_offsets.is_some()).then(|| ZenDraw {
             kill: kill.id,
             appears_at: kill.at.saturating_add(loot.zen.drop_delay()),
