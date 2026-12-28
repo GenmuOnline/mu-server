@@ -506,7 +506,11 @@ fn a_monster_can_roll_the_maximum_of_the_full_damage_range() {
     let mut arena = Arena::with_kind(&[], kind);
     let player = arena.enter("Alice", BESIDE);
     let (monster, ..) = arena.monster(player);
-    let victim = Victim { evasion: 0, defense: 0 };
+    let victim = Victim {
+        evasion: 0,
+        defense: 0,
+        reduction: 0,
+    };
     let mut facts = Vec::new();
 
     let result = arena
@@ -555,7 +559,11 @@ fn a_monster_uses_one_damage_die_for_a_range_with_u32_max_faces() {
         let mut arena = Arena::with_kind(&[], kind);
         let player = arena.enter("Alice", BESIDE);
         let (monster, ..) = arena.monster(player);
-        let victim = Victim { evasion: 0, defense: 0 };
+        let victim = Victim {
+            evasion: 0,
+            defense: 0,
+            reduction: 0,
+        };
         let unused = (u32::MAX, 0);
         let mut dice = Quiet::script([(30, 3), (u32::MAX, u32::MAX - 1), unused]);
 
