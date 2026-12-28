@@ -200,6 +200,38 @@ async fn new_rates_apply_without_cutting_or_telling_the_players(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn enabling_pvp_without_death_rules_refuses_the_new_experience_rate(pool: PgPool) {
+    let mut world = World::start(&pool, "reload-pvp-without-death", "").await;
+    let profile = "profiles/repack-1.02i.toml";
+    let original = fs::read_to_string(world.generation.path(profile)).expect("read the profile");
+    let (before, after) = original.split_once("[death]").expect("the bundled death rules");
+    let (_, progression) = after.split_once("[progression.").expect("the progression rules");
+    world
+        .generation
+        .write(profile, &format!("{before}[progression.{progression}"));
+    world.edit_config("pvp = false", "pvp = true");
+    world.set_experience("5.0");
+
+    let refused = world.reload();
+    let config = world.running.scratch.join("mu-world.toml");
+    assert!(refused.starts_with("reload refused: "), "{refused}");
+    assert!(
+        refused.contains(&format!("{}:11: world.game_profile", config.display())),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(world.generation.path(profile).to_str().unwrap()),
+        "{refused}"
+    );
+    assert!(refused.contains("[death]") && refused.contains("PvP"), "{refused}");
+
+    world.generation.write(profile, &original);
+    world.edit_config("pvp = true", "pvp = false");
+    let values = format!("{REPACK} applied_xp=5.0 applied_common_chance=0.42857142857142855 applied_zen=2500.0");
+    assert_applied(&world.reload(), "reward rates applied", &values);
+}
+
+#[sqlx::test]
 async fn a_second_reload_without_edits_changes_nothing(pool: PgPool) {
     let mut world = World::start(&pool, "reload-equal", "").await;
     assert_eq!(world.reload(), UNCHANGED);

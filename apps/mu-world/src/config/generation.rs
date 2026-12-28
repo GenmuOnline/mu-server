@@ -37,6 +37,16 @@ pub enum GenerationError {
     },
     #[error("world {world:?}: {reason}")]
     StatPoints { world: String, reason: String },
+    #[error(
+        "{prefix}{}: the [death] table is required {requirement}",
+        diagnostic_path(.profile),
+        prefix = .declaration.as_ref().map(|declaration| format!("{declaration}: ")).unwrap_or_default()
+    )]
+    DeathRules {
+        profile: PathBuf,
+        declaration: Option<String>,
+        requirement: String,
+    },
     #[error("{}: {problem}", diagnostic_path(.path))]
     Incompatible { path: PathBuf, problem: ProfileProblem },
 }
@@ -168,10 +178,30 @@ impl Config {
         self.check_generation(&generation, path)?;
         check_combat_data(&generation, path)?;
         check_attack_rules(&generation, path)?;
+        self.check_death_rules(&generation)?;
         Ok(Content {
             generation,
             muna,
             files,
+        })
+    }
+
+    pub(crate) fn check_death_rules(&self, generation: &Generation) -> Result<(), GenerationError> {
+        if generation.game_rules().death.is_some() {
+            return Ok(());
+        }
+        let requirement = if !generation.monsters.is_empty() || self.world.pvp {
+            "when the world loads monsters or enables PvP".to_owned()
+        } else if let Some(module) = &self.death_zen_module {
+            let origin = self.module_origin(RuleModule::DeathZen);
+            format!("by the death Zen module ({origin}{})", diagnostic_path(&module.path))
+        } else {
+            return Ok(());
+        };
+        Err(GenerationError::DeathRules {
+            profile: self.world.game_profile_path(),
+            declaration: self.game_profile_declaration(),
+            requirement,
         })
     }
 

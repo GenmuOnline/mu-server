@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use sqlx::PgPool;
 
+use crate::characters::Generation;
 use crate::support::{
     WAIT, WORLD, config_text, database_of, free_address, live_world, open_session, session_count, url_of,
     wait_for_listed, world_0,
@@ -519,6 +520,105 @@ async fn sigterm_leaves_no_session_and_the_world_listed_closed(pool: PgPool) {
     assert!(wait_for_exit(&mut running).success());
     assert_left_closed(&pool).await;
     assert_eq!(session_count(&pool).await, 0);
+}
+
+const DEATH_PROFILE: &str = "profiles/repack-1.02i.toml";
+
+fn profile_without_death(name: &str) -> Generation {
+    let generation = Generation::copy(name);
+    let profile = fs::read_to_string(generation.path(DEATH_PROFILE)).expect("read the profile");
+    let (before, rest) = profile.split_once("[death]").expect("the bundled death rules");
+    let (_, progression) = rest.split_once("[progression.").expect("the progression rules");
+    generation.write(DEATH_PROFILE, &format!("{before}[progression.{progression}"));
+    generation
+}
+
+fn monster_free_profile_without_death(name: &str) -> Generation {
+    let generation = profile_without_death(name);
+    let manifest = fs::read_to_string(generation.path("generation.toml")).expect("read the manifest");
+    generation.write("generation.toml", &manifest.replace("season-1", "no-monsters"));
+    generation
+}
+
+#[sqlx::test]
+async fn a_profile_with_monsters_requires_death_rules(pool: PgPool) {
+    let generation = profile_without_death("missing-death-with-monsters");
+    let mut running = spawn("missing-death-with-monsters", Some(&url_of(&pool)), |address| {
+        generation.apply(config_text(address))
+    });
+    type_into(&mut running, "quit\n");
+
+    let status = wait_for_exit(&mut running);
+    let error = read_stderr(&mut running);
+
+    assert!(!status.success(), "the world started without death rules");
+    assert!(error.contains("mu-world.toml:10: world.game_profile"), "{error}");
+    assert!(
+        error.contains(generation.path(DEATH_PROFILE).to_str().unwrap()),
+        "{error}"
+    );
+    assert!(error.contains("[death]") && error.contains("monsters"), "{error}");
+}
+
+#[sqlx::test]
+async fn death_zen_module_without_death_rules_names_the_selected_profile(pool: PgPool) {
+    let name = "missing-death-with-zen-module";
+    let generation = profile_without_death(name);
+    let module = generation.path("scripts/death_zen_loss.luau");
+    generation.add_module(
+        "death_zen_loss",
+        include_str!("../../../../generations/season-1/scripts/death_zen_loss.luau"),
+    );
+    let mut running = spawn(name, Some(&url_of(&pool)), |address| {
+        format!(
+            "{}\n[death_zen_module]\npath = '{}'\nmemory_bytes = 4194304\nexecution_milliseconds = 2000\n\
+             concurrent_evaluations = 1\nwaiting_evaluations = 1\n",
+            generation.apply(config_text(address)),
+            module.display()
+        )
+    });
+    type_into(&mut running, "quit\n");
+
+    assert!(!wait_for_exit(&mut running).success());
+    let error = read_stderr(&mut running);
+    let declaration = running.scratch.join("mu-world.toml");
+    assert_eq!(
+        error.trim_end(),
+        format!(
+            "{}:10: world.game_profile: {}: the [death] table is required by the death Zen module ({}:20: death_zen_module.path: {})",
+            declaration.display(),
+            generation.path(DEATH_PROFILE).display(),
+            declaration.display(),
+            module.display(),
+        )
+    );
+}
+
+#[sqlx::test]
+async fn a_world_without_monsters_can_omit_death_rules(pool: PgPool) {
+    let generation = monster_free_profile_without_death("missing-death-no-monsters");
+    let mut running = crate::login::start(&pool, "missing-death-no-monsters", "", |config| {
+        generation.apply(config)
+    })
+    .await;
+
+    type_into(&mut running, "quit\n");
+    assert!(wait_for_exit(&mut running).success());
+}
+
+#[sqlx::test]
+async fn a_pvp_world_without_monsters_requires_death_rules(pool: PgPool) {
+    let generation = monster_free_profile_without_death("missing-death-pvp");
+    let mut running = spawn("missing-death-pvp", Some(&url_of(&pool)), |address| {
+        generation.apply(config_text(address).replace("pvp = false", "pvp = true"))
+    });
+    type_into(&mut running, "quit\n");
+
+    let status = wait_for_exit(&mut running);
+    let error = read_stderr(&mut running);
+
+    assert!(!status.success(), "the PvP world started without death rules");
+    assert!(error.contains("[death]") && error.contains("PvP"), "{error}");
 }
 
 #[sqlx::test]
