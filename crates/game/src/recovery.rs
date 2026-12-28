@@ -422,14 +422,15 @@ impl Recovery {
         }
     }
 
-    /// Applies all elapsed kill recoveries using the resources and gear at the time they mature.
+    /// Applies each elapsed kill recovery with the current gear and maxima, returning its resulting vitals.
     pub fn recover_monster_kills(
         &mut self,
         now: Duration,
         maxima: Maxima,
         gear: EquipmentRecovery,
         rules: &RecoveryRules,
-    ) {
+    ) -> Vec<Vitals> {
+        let mut applications = Vec::new();
         let divisor = rules.kill_bonus_divisor.get();
         while let Some(kill) = self.kills.front().copied().filter(|kill| now > kill.due) {
             self.kills.pop_front();
@@ -441,7 +442,9 @@ impl Recovery {
             add(&mut self.vitals.life, life, maxima.life);
             let mana = maxima.mana.total().ratio(gear.mana_per_kill, divisor);
             add(&mut self.vitals.mana, mana, maxima.mana);
+            applications.push(self.vitals);
         }
+        applications
     }
 
     /// Restores what the potion gives; a life potion replaces any cure still pending.
