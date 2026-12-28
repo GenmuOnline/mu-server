@@ -107,7 +107,7 @@ impl Arena {
 
     fn paid_values(&self, player: PlayerId) -> CombatAttributes {
         let combat = self.sim.clients[&player].combat.as_ref().expect("combat");
-        self.sim.attacks.loaded(player, combat)
+        self.sim.attacks.loaded(player, combat).expect("paid values")
     }
 }
 

@@ -107,10 +107,7 @@ impl Simulation {
                     now: self.now,
                 };
                 if let Some(hits) = self.begin_list(list, queued.arming) {
-                    let weapons = self
-                        .combat_of(player)
-                        .map(|combat| self.attacks.loaded_weapons(player, combat))
-                        .unwrap_or_default();
+                    let weapons = self.combat_of(player).map(WeaponWear::of).unwrap_or_default();
                     self.land_area_hits(player, hits, weapons, moved);
                 }
             }
@@ -154,7 +151,7 @@ impl Simulation {
     fn begin_list(&mut self, list: AreaList<'_>, arming: Arming) -> Option<AreaHits> {
         let combat = self.clients.get(&list.player)?.combat.as_ref()?;
         let rules = self.attacks.rules.as_ref()?;
-        let attributes = self.attacks.loaded(list.player, combat);
+        let attributes = self.attacks.loaded(list.player, combat)?;
         let attacker = attacker(combat.life(), &attributes, rules.reach);
         let caster = caster((combat, combat.vitals()), &attacker, rules, arming.shot);
         self.world
@@ -213,7 +210,9 @@ impl Simulation {
     }
 
     fn land_area_hits(&mut self, player: PlayerId, mut hits: AreaHits, mut weapons: WeaponWear, moved: &mut Moved) {
-        let paid = self.combat_of(player).map(|combat| self.attacks.loaded(player, combat));
+        let paid = self
+            .combat_of(player)
+            .and_then(|combat| self.attacks.loaded(player, combat));
         loop {
             let mut facts = Vec::new();
             let fighters = Fighters::new(&self.clients, self.parties.as_ref());
