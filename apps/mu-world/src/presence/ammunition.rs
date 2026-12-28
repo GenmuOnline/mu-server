@@ -239,3 +239,26 @@ fn emptied_hand(played: &Played, unit: &Unit) -> Option<EquipmentChange> {
     let attributes = combat_attributes(played, &state)?;
     equipment_change(&equipped, changes, attributes)
 }
+
+#[cfg(all(test, feature = "obfuscation"))]
+impl Presence {
+    pub(crate) async fn spend_aimed_shot_for_test(
+        &self,
+        aimed: oneshot::Sender<()>,
+        recheck: oneshot::Receiver<()>,
+    ) -> bool {
+        let played = self.active_played_for_test().await;
+        let accounts = self.0.accounts.live();
+        let account = accounts.first().expect("one account");
+        let token = account.owner.lock().await.as_ref().expect("the owner").token;
+        let Aim::Ranged { unit, .. } = aim(&played.inventory.state.lock().unwrap()) else {
+            panic!("there is a ranged shot to plan");
+        };
+        aimed.send(()).expect("the test waits for the shot");
+        recheck.await.expect("the equipment changed");
+        let Some(operation) = self.reserve_shot(&played, &unit).await else {
+            return false;
+        };
+        matches!(self.spend(&played, token, operation, &unit).await, Spend::Spent)
+    }
+}
