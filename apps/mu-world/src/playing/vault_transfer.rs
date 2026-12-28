@@ -188,12 +188,11 @@ impl PlayingService {
         {
             return Err(rejected_move());
         }
-        let Some(item) = plan_item(self, &snapshot, request) else {
+        let Some(item) =
+            plan_item(self, &snapshot, request).filter(|item| withdrawing || !live.owes_death_item(item.id))
+        else {
             return Err(rejected_move());
         };
-        if !withdrawing && live.owes_death_item(item.id) {
-            return Err(rejected_move());
-        }
         let (balances, fee, fee_source) = self
             .quote_item_change((playing.inventory.live.level(), fees), &snapshot, withdrawing)
             .await?;

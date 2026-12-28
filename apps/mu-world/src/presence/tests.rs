@@ -1,6 +1,8 @@
 use std::cell::{Cell, RefCell};
-use std::sync::Arc;
 use std::time::Duration;
+
+#[cfg(feature = "obfuscation")]
+use std::sync::Arc;
 
 use storage::{CharacterRole, StorageError};
 use tokio::sync::oneshot;
@@ -159,6 +161,7 @@ impl super::Presence {
         let token = account.owner.lock().await.as_ref().expect("an owner").token;
         self.death_drop_with_replaced_slot_for_test(&played, token, (12, map, cell))
             .await
+            == Some(true)
     }
 
     /// Whether the item left, when a drop had to wait for its receipt.

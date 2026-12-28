@@ -1,5 +1,5 @@
 use super::{InventoryChange, InventoryOperation, ItemPosition, vault_zen};
-use crate::{AccountId, CharacterId, ItemSlot, SaveVersion, StorageError, StoredItemOption};
+use crate::{AccountId, CharacterId, ItemSlot, NewItem, SaveVersion, StorageError, StoredItemOption};
 
 pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
     let mut owners = Vec::new();
@@ -57,18 +57,7 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
             position(command, movement.from);
             position(command, movement.to);
         }
-        InventoryChange::Create { character, item } => {
-            command.push(1);
-            position(
-                command,
-                ItemPosition {
-                    character: *character,
-                    slot: item.slot,
-                },
-            );
-            string(command, &item.definition)?;
-            attributes(command, item.level, item.durability, &item.options)?;
-        }
+        InventoryChange::Create { character, item } => encode_creation(command, *character, item)?,
         InventoryChange::Destroy { id, at } => {
             command.push(2);
             command.extend(id.0.as_bytes());
@@ -104,6 +93,19 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
         }
     }
     Ok(())
+}
+
+fn encode_creation(command: &mut Vec<u8>, character: CharacterId, item: &NewItem) -> Result<(), StorageError> {
+    command.push(1);
+    position(
+        command,
+        ItemPosition {
+            character,
+            slot: item.slot,
+        },
+    );
+    string(command, &item.definition)?;
+    attributes(command, item.level, item.durability, &item.options)
 }
 
 fn version(command: &mut Vec<u8>, tag: u8, character: CharacterId, account: AccountId, expected: SaveVersion) {

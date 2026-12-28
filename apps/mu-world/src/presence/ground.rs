@@ -770,6 +770,7 @@ impl Presence {
         transfer: DeathTransfer,
         reason: &'static str,
     ) -> DeathDrop {
+        warn!(item = ?transfer.item, operation = ?transfer.pending.operation.id, reason, "retiring a death drop in doubt");
         invalidate_inventory(played);
         let pending = transfer.pending;
         let status = GroundSettlement {
@@ -794,9 +795,12 @@ impl Presence {
         let Some(id) = operation_id.await else {
             return Err(DeathDrop::Retry("no operation id from the database"));
         };
-        let Some(plan) = drop_plan(played, slot).filter(|plan| plan.id == item) else {
+        let Some(plan) = drop_plan(played, slot) else {
             return Err(DeathDrop::Abandoned("the item cannot be dropped"));
         };
+        if plan.id != item {
+            return Err(DeathDrop::Abandoned("another item replaced the one named for the drop"));
+        }
         let Some(reservation) = self.0.world.reserve_death_drop(map, item.as_u128(), cell).await else {
             return Err(DeathDrop::Retry("no room on the floor of the map of the death"));
         };
@@ -821,26 +825,28 @@ impl Presence {
         Ok(DeathTransfer { item, request, pending })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "obfuscation"))]
     pub(super) async fn death_drop_with_replaced_slot_for_test(
         &self,
         played: &Played,
         token: SessionToken,
         (slot, map, cell): (u8, MapNumber, Cell),
-    ) -> bool {
-        let original = played.inventory.state.lock().unwrap().slots[&slot].id;
+    ) -> Option<bool> {
+        let original = played.inventory.state.lock().ok()?.slots.get(&slot)?.id;
+        let replacement = ItemId::from_u128(9);
         let operation_id = async {
             let operation_id = self.ground_operation_id().await?;
-            let mut inventory = played.inventory.state.lock().unwrap();
-            inventory.slots.get_mut(&slot).unwrap().id = ItemId::from_u128(9);
+            let mut inventory = played.inventory.state.lock().ok()?;
+            inventory.slots.get_mut(&slot)?.id = replacement;
             Some(operation_id)
         };
 
         let result = self
             .start_death_drop(played, token, (original, map, cell), operation_id)
             .await;
-        played.inventory.state.lock().unwrap().slots.get_mut(&slot).unwrap().id = original;
-        matches!(result, Err(DeathDrop::Abandoned(_)))
+        let mut inventory = played.inventory.state.lock().ok()?;
+        inventory.slots.get_mut(&slot).filter(|item| item.id == replacement)?.id = original;
+        Some(matches!(result, Err(DeathDrop::Abandoned(_))))
     }
 
     async fn finish_death_drop(

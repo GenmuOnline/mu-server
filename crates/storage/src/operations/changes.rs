@@ -220,7 +220,10 @@ pub(super) async fn write(
 ) -> Result<Vec<ItemId>, StorageError> {
     let mut created = Vec::new();
     for change in &operation.changes {
-        created.extend(write_change(connection, operation.id, change).await?);
+        match change {
+            InventoryChange::OweDeathItem { character, item } => owe_death_item(connection, *character, *item).await?,
+            _ => created.extend(write_change(connection, operation.id, change).await?),
+        }
     }
     Ok(created)
 }
@@ -231,7 +234,8 @@ async fn write_change(
     change: &InventoryChange,
 ) -> Result<Option<ItemId>, StorageError> {
     match change {
-        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) => {}
+        InventoryChange::CheckVersion { .. } | InventoryChange::CheckItem(_) | InventoryChange::OweDeathItem { .. } => {
+        }
         InventoryChange::AdvanceVersion { character, .. } => advance_version(connection, *character).await?,
         InventoryChange::Move(movement) => move_item(connection, operation, *movement).await?,
         InventoryChange::Create { character, item } => {
@@ -241,7 +245,6 @@ async fn write_change(
         InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await?,
         InventoryChange::SetZen(balance) => set_zen(connection, *balance).await?,
         InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await?,
-        InventoryChange::OweDeathItem { character, item } => owe_death_item(connection, *character, *item).await?,
         InventoryChange::LearnSkill { id, at, skill } => {
             destroy_item(connection, operation, *id).await?;
             skills::insert_skill(connection, at.character, skill).await?;

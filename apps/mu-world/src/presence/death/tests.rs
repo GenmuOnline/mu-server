@@ -770,6 +770,7 @@ async fn a_forfeit_tells_apart_a_charged_death_with_only_its_item_left() {
 
 const NO_ROOM: DeathDrop = DeathDrop::Retry("no room");
 
+#[cfg(feature = "obfuscation")]
 impl DeathSession {
     pub(crate) async fn item_waiting_for_floor_for_test(&self, item: ItemId) -> bool {
         self.ledger.lock().await.iter().any(|charge| {
