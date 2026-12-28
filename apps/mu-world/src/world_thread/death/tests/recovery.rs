@@ -7,7 +7,7 @@ use game::inventory::equipment::EquipmentItem;
 use game::items::{ItemInstance, OptionKind, Requirements};
 use game::{CombatAttributes, PlayerId, ShareMode, Strike};
 
-use super::strikes::with_bull_fighter;
+use super::strikes::{with_bull_fighter, with_bull_fighters};
 use super::{Arena, knight};
 use crate::combat::PlayerCombat;
 use crate::world_thread::experience::kills_in;
@@ -67,9 +67,9 @@ fn equip_for_recovery(
     arena.sim.clients.get_mut(&player).expect("joined").combat = Some(combat);
 }
 
-fn kill_the_bull_fighter(arena: &mut Arena, player: PlayerId) {
+fn kill_bull_fighter(arena: &mut Arena, player: PlayerId, index: u16) {
     let mut facts = Vec::new();
-    let target = arena.sim.world.monster_at(player, 1).expect("Bull Fighter");
+    let target = arena.sim.world.monster_at(player, index).expect("Bull Fighter");
     let strike = Strike {
         attacker: player,
         level: 1,
@@ -91,7 +91,7 @@ async fn killing_the_bull_fighter_restores_the_six_life_from_the_capture() {
     let mut attributes = knight();
     attributes.max_health = 31_131.0;
     equip_for_recovery(&mut arena, hero.player, attributes, (20_888.0, 20.0), &generation());
-    kill_the_bull_fighter(&mut arena, hero.player);
+    kill_bull_fighter(&mut arena, hero.player, 1);
 
     arena.sim.turn(Duration::from_secs(2));
     assert_eq!(arena.sim.combat_of(hero.player).unwrap().life(), 20_888.0);
@@ -102,13 +102,30 @@ async fn killing_the_bull_fighter_restores_the_six_life_from_the_capture() {
 }
 
 #[tokio::test]
+async fn each_bull_fighter_kill_sends_its_life_recovery_in_order() {
+    let mut arena = with_bull_fighters(2).await;
+    let mut hero = arena.hero("Alice", 3).await;
+    equip_for_recovery(&mut arena, hero.player, knight(), (40.0, 4.0), &generation());
+    for index in [1, 2] {
+        kill_bull_fighter(&mut arena, hero.player, index);
+    }
+
+    arena.sim.turn(Duration::from_secs(2));
+    assert_eq!(arena.sim.combat_of(hero.player).unwrap().life(), 40.0);
+    arena.sim.turn(Duration::from_millis(2001));
+    assert_eq!(arena.sim.combat_of(hero.player).unwrap().life(), 52.0);
+    hero.expects(&[0xc1, 7, 0x26, 0xff, 0, 46, 0, 0xc1, 7, 0x26, 0xff, 0, 52, 0])
+        .await;
+}
+
+#[tokio::test]
 async fn an_excellent_weapon_restores_one_eighth_of_life_and_mana_on_a_kill() {
     let mut arena = with_bull_fighter().await;
     let hero = arena.hero("Alice", 2).await;
     let generation = generation();
     let attributes = with_equipment(&generation, (0, "kris", &[(OptionKind::Excellent, 0x03)]));
     equip_for_recovery(&mut arena, hero.player, attributes, (40.0, 4.0), &generation);
-    kill_the_bull_fighter(&mut arena, hero.player);
+    kill_bull_fighter(&mut arena, hero.player, 1);
     arena.sim.turn(Duration::from_millis(2001));
 
     let combat = arena.sim.combat_of(hero.player).unwrap();

@@ -34,27 +34,38 @@ pub(super) fn rules() -> MonsterRules {
 }
 
 pub(super) async fn with_bull_fighter() -> Arena {
+    with_bull_fighters(1).await
+}
+
+pub(super) async fn with_bull_fighters(count: u8) -> Arena {
     let mut arena = Arena::new().await;
-    let den = Cell { x: AT.x + 1, y: AT.y };
-    let spawn = Spawn {
-        id: None,
-        monster: "bull_fighter".into(),
-        map: MAP,
-        start: den,
-        end: den,
-        distance: 0,
-        facing: SpawnFacing::from(0),
-        count: NonZeroU16::MIN,
-        life: None,
-        respawn: None,
-    };
+    let spawns: Vec<_> = (1..=count)
+        .map(|offset| {
+            let den = Cell {
+                x: AT.x + offset,
+                y: AT.y,
+            };
+            Spawn {
+                id: None,
+                monster: "bull_fighter".into(),
+                map: MAP,
+                start: den,
+                end: den,
+                distance: 0,
+                facing: SpawnFacing::from(0),
+                count: NonZeroU16::MIN,
+                life: None,
+                respawn: None,
+            }
+        })
+        .collect();
     let mut kind = bull_fighter();
     kind.accuracy = 1;
     kind.max_damage = kind.min_damage;
     let sim = &mut arena.sim;
     assert_eq!(
         sim.world
-            .set_monsters(&[kind], &[spawn], &mut sim.dice, crate::test_monsters::monster_limits()),
+            .set_monsters(&[kind], &spawns, &mut sim.dice, crate::test_monsters::monster_limits()),
         Ok(Vec::new())
     );
     sim.world.set_monster_rules(rules());
