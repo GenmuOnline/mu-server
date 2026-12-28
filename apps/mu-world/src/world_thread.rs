@@ -2321,10 +2321,10 @@ impl Simulation {
             }
             drop(deliveries);
             self.keep_payments(std::mem::take(&mut moved.paid));
-            self.tell_player_battle(facts, payment);
             // Record skill costs before refitting the gear, which can change resource maxima.
             self.keep_payments(purse.take());
-            self.wear_weapons(player, struck);
+            self.wear_before_telling(player, struck, &mut facts, None);
+            self.tell_player_battle(facts, payment);
             deliveries = Deliveries::new(&self.clients, &self.ground_items, encoding, Arc::clone(&skills));
         }
         moved.paid.extend(purse);

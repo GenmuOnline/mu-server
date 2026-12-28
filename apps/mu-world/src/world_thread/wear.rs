@@ -7,7 +7,7 @@ use content::WearSettings;
 use game::durability::{Blow, HitWear, HitWearError, WearRules, armor_blow_wear, weapon_blow_wear};
 use game::experience::Progress;
 use game::items::CatalogError;
-use game::{CombatAttributes, CountedHands, Dice, PlayerId, Stats};
+use game::{CombatAttributes, CountedHands, Dice, Fact, PlayerId, Stats};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use runtime::Outbox;
@@ -15,7 +15,7 @@ use storage::StoredCharacter;
 use tracing::warn;
 
 use super::attack::Struck;
-use super::{Attachment, Client, Simulation};
+use super::{Attachment, Client, PlayerCombat, Simulation};
 use crate::character_inventory::{CharacterInventory, SharedInventory};
 use crate::combat::level_packet;
 use crate::live_character::stat_points_of;
@@ -140,11 +140,36 @@ impl Simulation {
         }
     }
 
-    /// Wears the weapon behind each blow that dealt damage, before the next movement.
-    pub(super) fn wear_weapons(&mut self, player: PlayerId, blows: impl IntoIterator<Item = Struck>) {
+    /// Recalculates wear before the victim's armor reads the attacker and the blow is announced.
+    pub(super) fn wear_before_telling(
+        &mut self,
+        player: PlayerId,
+        blows: impl IntoIterator<Item = Struck>,
+        facts: &mut [Fact],
+        paid: Option<&CombatAttributes>,
+    ) -> Option<CombatAttributes> {
+        let before = self.combat_of(player).map(PlayerCombat::revision);
         for struck in blows {
             self.wear_weapon(player, struck);
         }
+        let combat = self
+            .combat_of(player)
+            .filter(|combat| Some(combat.revision()) != before)?;
+        let gear = combat.gear();
+        let worn = combat.under_aid(paid.map_or(gear, |paid| gear.with_paid_ammunition(paid)));
+        let minimum = worn.counted_hands.minimum(worn.right_hand[0], worn.left_hand[0]);
+        for fact in facts {
+            if let Fact::PlayerBlow {
+                attacker,
+                attacker_min_damage,
+                ..
+            } = fact
+                && *attacker == player
+            {
+                *attacker_min_damage = minimum;
+            }
+        }
+        Some(worn)
     }
 
     fn wear_with_time(&mut self, player: PlayerId) {

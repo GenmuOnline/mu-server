@@ -78,6 +78,17 @@ pub enum CountedHands {
     Both,
 }
 
+impl CountedHands {
+    /// Selects the minimum used by whoever wears armor against this blow.
+    pub fn minimum(self, right: u32, left: u32) -> u32 {
+        match self {
+            Self::Right => right,
+            Self::Left => left,
+            Self::Both => right.saturating_add(left),
+        }
+    }
+}
+
 /// The hand's range before applying the grade of its loaded projectiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AmmunitionDamage {

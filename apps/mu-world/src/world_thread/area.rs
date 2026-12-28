@@ -11,7 +11,7 @@ use game::{
 use super::arming::{Arming, unless_held};
 use super::attack::{Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
-use super::{Moved, PlayerCombat, Simulation, experience, versus::Fighters};
+use super::{Moved, Simulation, experience, versus::Fighters};
 
 /// What the client asks of an area skill.
 pub enum AreaOrder {
@@ -91,6 +91,7 @@ impl Simulation {
                 let mut facts = Vec::new();
                 let outcome = self.announce_area(cast, (queued.arming, queued.received), &mut facts);
                 let (paid, hits) = outcome.map_or((None, None), |(paid, hits)| (Some(paid), hits));
+                self.keep_payments(paid.map(|left| (player, left)));
                 self.finish_area_step(facts, (player, paid, true), moved);
                 if let Some(hits) = hits {
                     self.land_area_hits(player, hits, moved);
@@ -159,6 +160,7 @@ impl Simulation {
         };
         let before = combat.vitals();
         let weapon = combat.attributes().reach;
+        let ammunition = self.attacks.loaded(player, combat);
         let mut facts = Vec::new();
         let fighters = Fighters::new(&self.clients, self.parties.as_ref());
         let result = self.world.begin_release(
@@ -176,8 +178,14 @@ impl Simulation {
             ag: release.ag,
             ..before
         });
+        self.keep_payments(paid.map(|left| (player, left)));
+        self.wear_before_telling(
+            player,
+            release.blows.iter().filter_map(struck),
+            &mut facts,
+            Some(&ammunition),
+        );
         self.finish_area_step(facts, (player, paid, announced), moved);
-        self.wear_weapons(player, release.blows.iter().filter_map(struck));
         if let Some(hits) = hits {
             self.land_area_hits(player, hits, moved);
         }
@@ -194,25 +202,21 @@ impl Simulation {
             let Some(blow) = result.inspect_err(report).ok().flatten() else {
                 break;
             };
-            self.finish_area_step(facts, (player, None, false), moved);
-            let before = self.combat_of(player).map(PlayerCombat::revision);
-            self.wear_weapons(player, struck(&blow));
-            if self.combat_of(player).map(PlayerCombat::revision) != before {
-                self.refit_paid_area(player, &mut hits, paid.as_ref());
+            if let Some(attributes) = self.wear_before_telling(player, struck(&blow), &mut facts, paid.as_ref()) {
+                self.refit_paid_area(player, &mut hits, &attributes);
             }
+            self.finish_area_step(facts, (player, None, false), moved);
         }
     }
 
-    fn refit_paid_area(&mut self, player: PlayerId, hits: &mut AreaHits, paid: Option<&CombatAttributes>) {
+    fn refit_paid_area(&mut self, player: PlayerId, hits: &mut AreaHits, attributes: &CombatAttributes) {
         let Some(combat) = self.clients.get(&player).and_then(|client| client.combat.as_ref()) else {
             return;
         };
         let Some(rules) = self.attacks.rules.as_ref() else {
             return;
         };
-        let gear = combat.gear();
-        let attributes = combat.under_aid(paid.map_or(gear, |paid| gear.with_paid_ammunition(paid)));
-        let attacker = attacker(combat.life(), &attributes, rules.reach);
+        let attacker = attacker(combat.life(), attributes, rules.reach);
         let caster = caster((combat, combat.vitals()), &attacker, rules, Ok(None));
         self.world.refit_area(hits, &caster);
     }
@@ -221,7 +225,6 @@ impl Simulation {
         moved.deaths.extend(self.confirm_deaths(experience::kills_in(&facts)));
         moved.expired.extend(experience::expired_in(&facts));
         self.tell_player_battle(facts, payment);
-        self.keep_payments(payment.1.map(|left| (payment.0, left)));
     }
 }
 
