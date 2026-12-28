@@ -1,4 +1,4 @@
-//! Where the configuration file declared each rule module, for diagnostics.
+//! Locations of the game profile and rule module declarations, for diagnostics.
 
 use serde::Deserialize;
 use toml::Spanned;
@@ -15,7 +15,8 @@ pub enum RuleModule {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct ModuleLines {
+pub(super) struct DeclarationLines {
+    game_profile: Option<usize>,
     movement: Option<usize>,
     move_aliases: Option<usize>,
     vault_fee: Option<usize>,
@@ -26,10 +27,16 @@ pub(super) struct ModuleLines {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct Document {
+    world: Option<World>,
     commands: Commands,
     vaults: Vaults,
     death_zen_module: Option<PathModule>,
     stat_points_module: Option<PathModule>,
+}
+
+#[derive(Deserialize)]
+struct World {
+    game_profile: Spanned<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -56,13 +63,14 @@ struct PathModule {
     path: Spanned<String>,
 }
 
-impl ModuleLines {
+impl DeclarationLines {
     /// Reads a document the full configuration already accepted.
     pub(super) fn read(text: &str) -> Self {
         let document: Document = toml::from_str(text).unwrap_or_default();
         let line = |offset: usize| 1 + text.get(..offset).unwrap_or_default().matches('\n').count();
         let movement = document.commands.movement.as_ref();
         Self {
+            game_profile: document.world.map(|world| line(world.game_profile.span().start)),
             movement: movement.map(|movement| line(movement.module.span().start)),
             move_aliases: movement
                 .and_then(|movement| movement.aliases.as_ref())
@@ -75,9 +83,13 @@ impl ModuleLines {
 }
 
 impl Config {
+    pub(super) fn game_profile_declaration(&self) -> Option<String> {
+        self.declared(self.declaration_lines.game_profile, "world.game_profile")
+    }
+
     /// `file:line: key` of a module's declaration, when the configuration came from a file.
     pub fn module_declaration(&self, module: RuleModule) -> Option<String> {
-        let lines = &self.module_lines;
+        let lines = &self.declaration_lines;
         let (line, key) = match module {
             RuleModule::Move => (lines.movement, "commands.move.module"),
             RuleModule::VaultFee => (lines.vault_fee, "vaults.fee_module.path"),
@@ -99,7 +111,7 @@ impl Config {
 
     /// Adds the alias list's declaration when the registry blames the world's own list.
     pub(crate) fn move_origin(&self, problem: &str) -> String {
-        let aliases = || prefix(self.declared(self.module_lines.move_aliases, "commands.move.aliases"));
+        let aliases = || prefix(self.declared(self.declaration_lines.move_aliases, "commands.move.aliases"));
         // A rejected list says nothing about the module, which may be switched off.
         let movement = self.commands.movement.as_ref();
         if movement.is_some_and(|movement| movement.check_aliases().is_err()) {
