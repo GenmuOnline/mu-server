@@ -9,8 +9,9 @@ use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
 
 use super::exit::Unshown;
-use super::{Checkpoint, Played, PresenceSession, database_deadline, direction_byte};
+use super::{Checkpoint, Played, PresenceSession, database_deadline};
 use crate::presence::{Link, Playing, Presence, WorldPresence};
+use crate::profile::direction_byte;
 use crate::world_thread::OnlineTarget;
 
 pub(crate) struct TravelDestination {

@@ -18,7 +18,6 @@ use super::schedule::{first_save, next_save};
 use super::{Account, OwnerState, Played, Presence, PresenceSession, database_deadline};
 use crate::character_inventory::SharedInventory;
 use crate::live_character::{AccountVip, LiveCharacter, VipRead, stat_points_of};
-use crate::profile::direction_byte;
 
 mod exit;
 mod reconcile;
@@ -129,6 +128,7 @@ impl Checkpoint {
 /// What the simulation says has to be stored.
 #[derive(Clone, Copy)]
 struct Sample {
+    fallen: bool,
     position: CharacterPosition,
     condition: Option<CharacterCondition>,
     growth: Option<StatPoints>,
@@ -140,7 +140,7 @@ fn writable_growth(
     stored_level: u16,
     condition: Option<CharacterCondition>,
 ) -> Option<StatPoints> {
-    growth.filter(|points| points.level == stored_level || condition.is_some())
+    growth.filter(|points| points.level == stored_level || condition.is_some_and(|value| value.experience.is_some()))
 }
 
 fn stored_condition(character: &StoredCharacter) -> CharacterCondition {
@@ -169,9 +169,16 @@ fn stored_position(character: &StoredCharacter) -> CharacterPosition {
 }
 
 impl Played {
-    /// A final save comes after the charges are settled; a periodic one may run ahead of them.
-    fn storable(&self, condition: Option<CharacterCondition>, periodic: bool) -> Option<CharacterCondition> {
-        condition.filter(|_| !periodic || !self.owes_zen())
+    /// A checkpoint can keep the respawn resources while the experience waits for the charge.
+    fn storable(&self, sample: Sample, periodic: bool) -> Option<CharacterCondition> {
+        let mut condition = sample.condition?;
+        if periodic && self.owes_zen() {
+            if !sample.fallen {
+                return None;
+            }
+            condition.experience = None;
+        }
+        Some(condition)
     }
 
     fn position_saved(&self, outcome: Option<SaveResult>) -> bool {
@@ -682,7 +689,7 @@ impl Presence {
         let Some(sample) = self.latest_sample(played, sample, periodic, &mut checkpoint).await else {
             return Ok(None);
         };
-        let condition = played.storable(sample.condition, periodic);
+        let condition = played.storable(sample, periodic);
         let save = CharacterSave {
             position: PositionSave {
                 character: played.character.id,
@@ -752,7 +759,7 @@ impl Presence {
     ) -> Option<(Option<CharacterCondition>, StatPoints)> {
         let sample = self.snapshot(played, true).await?;
         let leveled = sample.growth?.level != checkpoint.points.level;
-        let condition = played.storable(sample.condition, true).filter(|_| leveled);
+        let condition = played.storable(sample, true).filter(|_| leveled);
         Some((
             condition,
             writable_growth(sample.growth, checkpoint.points.level, condition)?,
@@ -766,14 +773,9 @@ impl Presence {
             .run_until_cancelled(self.0.world.save_snapshot(played.player, !periodic))
             .await
             .flatten()?;
-        let position = snapshot.position;
         Some(Sample {
-            position: CharacterPosition {
-                map_number: position.map.0,
-                x: position.cell.x,
-                y: position.cell.y,
-                facing_direction: direction_byte(position.facing),
-            },
+            fallen: snapshot.fallen,
+            position: snapshot.position.stored(),
             condition: snapshot.condition,
             growth: snapshot.growth,
         })

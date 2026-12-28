@@ -112,6 +112,10 @@ impl Presence {
         if !played.progress.stale.is_completed() {
             self.flush_wear_locked(played, token, checkpoint).await?;
         }
+        // The death may change fields used to recover the last checkpoint.
+        if played.owes_zen() && self.settle_position(played, token, checkpoint).await?.is_some() {
+            return Ok(None);
+        }
         let writes = match self.settle_deaths(played, token).await {
             Settlement::Done => true,
             Settlement::Unpaid => false,
@@ -214,6 +218,7 @@ mod tests {
 
     fn sample(map_number: u8) -> Option<Sample> {
         Some(Sample {
+            fallen: false,
             position: at(map_number),
             condition: None,
             growth: None,
@@ -235,6 +240,7 @@ mod tests {
 
     fn grown(experience: u64, health: f32) -> Option<Sample> {
         Some(Sample {
+            fallen: false,
             position: at(0),
             condition: Some(CharacterCondition {
                 experience: Some(experience),

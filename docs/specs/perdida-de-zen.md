@@ -130,8 +130,16 @@ La regla se evalúa una vez por muerte, fuera del hilo del mundo. Los reintentos
 
 ## Si PostgreSQL no confirma el cobro
 
-El aviso `a death charge was not confirmed` indica un problema al cobrar una decisión ya tomada. Volver a aplicar la tarifa de TOML en ese punto podría cobrar dos veces. El mundo consulta el recibo y conserva la deuda al cambiar de sesión. Mientras la deuda siga abierta, el personaje espera para reaparecer y el guardado periódico omite su XP, vida y maná.
+El aviso `a death charge was not confirmed` indica un problema al cobrar una decisión ya tomada. Volver a aplicar la tarifa de TOML en ese punto podría cobrar dos veces. El mundo consulta el recibo y conserva la deuda al cambiar de sesión. Mientras la deuda siga abierta, el personaje espera para reaparecer. Su guardado periódico conserva la XP y el nivel guardados, pero puede registrar la posición de reaparición con vida y maná completos.
 
 La ventana de reintentos es de 12 horas. Si la base rechaza el cobro definitivamente o se agota la ventana sin constancia de pago, el personaje queda caído hasta volver a entrar. Se omite el guardado final de esa condición. El aviso `giving up on a death charge` informa si se pudo comprobar el cobro al vencer el plazo.
 
-La XP y el objeto que puede caer al piso se guardan por separado del Zen. Si se perdió la respuesta y al vencer el plazo sigue sin poder leerse el recibo, puede haberse descontado el Zen aunque la base conserve la XP anterior. Conviene verificar el recibo antes de corregir un saldo.
+El cobro guarda en la misma transacción el Zen, la XP que deja la muerte con su nivel, la posición de reaparición y los recursos completos. El recibo identifica esa transacción. Si se pierde la respuesta, un reintento conserva el identificador y el contenido de la operación.
+
+## Salida y caída del proceso
+
+El 1.02i eleva a 1 la vida y el maná guardados por debajo de ese valor y carga al personaje en su celda guardada, incluso si es la celda de la muerte. [GameServer, `gObjSetCharacter` en `user.cpp:1348–1351`, revisión `7253ea15`](evidencia/gameserver.md#f3-03-elegir-y-entrar--cable).
+
+OpenMU cancela la reaparición pendiente al quitar del mundo al personaje y lo mueve a la puerta de la zona segura de su mapa antes de guardarlo. Tras un corte de proceso, vuelve al último estado guardado. [`Player.cs:1299–1340,1829–1856`](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/Player.cs#L1829-L1856), [`RespawnCoordinator.cs:400–432`](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/RespawnCoordinator.cs#L400-L432), [`PlayerMapTransitions.cs:185–188,398–405`](https://github.com/MUnique/OpenMU/blob/45f0e430021eb65b311e334a52ded8192f9232f1/src/GameLogic/PlayerMapTransitions.cs#L398-L405).
+
+Por decisión del dueño del 27 de diciembre de 2026, este servidor guarda al caído como lo dejaría su reaparición, tanto al salir definitivamente del mundo o vencer la gracia como en cada guardado periódico. Se guardan el destino de reaparición de su mapa y la vida y el maná completos. La salida no vuelve a cobrar la muerte. Si se reconecta durante la gracia, conserva la posición y la muerte que siguen activas en memoria. Después de un corte, la entrada carga el último estado confirmado.

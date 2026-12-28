@@ -1,16 +1,15 @@
 //! Kills and brings back characters. Monster and player attacks reach it through `damage_player`.
 
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use game::{Cell, DeathRules, Location, MapNumber, PlayerId};
+use game::{DeathRules, Location, PlayerId};
 use protocol::Packet;
 use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{ItemRemoved, Life, ObjectDied, Respawn, ZenBalance};
-use tokio::sync::oneshot;
+use storage::{CharacterCondition, DeathSave};
 
 use super::combat::Softened;
-use super::{Attachment, Client, Simulation, ToWorld, WorldGone, WorldHandle};
+use super::{Attachment, Client, PlayerPosition, Simulation, ToWorld};
 use crate::combat::resource_word;
 use crate::death::{DeathCause, DeathFacts, DeathHandle};
 use crate::profile::direction_byte;
@@ -35,26 +34,7 @@ pub enum DamageOutcome {
 #[derive(Clone, Copy)]
 pub(super) struct Fallen {
     respawn_at: Duration,
-    map: MapNumber,
-    cell: Cell,
-}
-
-impl WorldHandle {
-    pub(crate) async fn recover_fall(
-        &self,
-        map: MapNumber,
-        cell: Cell,
-        rules: Arc<DeathRules>,
-    ) -> Result<Option<Cell>, WorldGone> {
-        let (recovered, result) = oneshot::channel();
-        self.send(ToWorld::RecoverFall {
-            map,
-            cell,
-            rules,
-            recovered,
-        })?;
-        result.await.map_err(|_| WorldGone)
-    }
+    pub(super) destination: PlayerPosition,
 }
 
 impl Simulation {
@@ -69,14 +49,6 @@ impl Simulation {
                 outcome,
             } => {
                 let _ = outcome.send(self.damage_player(player, amount, cause));
-            }
-            ToWorld::RecoverFall {
-                map,
-                cell,
-                rules,
-                recovered,
-            } => {
-                let _ = recovered.send(self.recovery_cell(map, cell, &rules));
             }
             _ => {}
         }
@@ -120,23 +92,22 @@ impl Simulation {
         self.cancel_trade(player);
         self.close_windows(player);
         self.stop_reserved_walk(player);
-        let Some((map, cell)) = self.world.where_is(player) else {
+        let Some(position) = self.position(player) else {
             return;
         };
+        let Some(death) = self.clients.get(&player).and_then(|client| client.death.clone()) else {
+            return;
+        };
+        let destination = self.respawn_destination(position, &death.rules);
         self.next_death += 1;
         let serial = self.next_death;
-        let now = self.now;
         let Some(client) = self.clients.get_mut(&player) else {
-            return;
-        };
-        let Some(death) = &client.death else {
             return;
         };
         self.world.set_fallen(player, true);
         client.fallen = Some(Fallen {
-            respawn_at: death.rules.respawn_at(now),
-            map,
-            cell,
+            respawn_at: death.rules.respawn_at(self.now),
+            destination,
         });
         // Taken here, on the live values and behind the fallen mark, so it happens once per death.
         if cause == DeathCause::Monster
@@ -144,18 +115,35 @@ impl Simulation {
         {
             combat.lose_experience(|experience| death.experience_after_death(experience));
         }
-        death.inbox.push(DeathFacts {
-            serial,
-            cause,
-            map,
-            cell,
-            facing: self.world.facing(player),
-            level: death.level(),
-        });
+        death.inbox.mark_dead();
         self.announce_death(player);
         // The world dropped the supports of the fallen.
         self.refresh_aid(player);
+        death.inbox.push(DeathFacts {
+            serial,
+            cause,
+            map: position.map,
+            cell: position.cell,
+            save: self.save_death(player, death.level()),
+            level: death.level(),
+        });
         self.retire_summon(player);
+    }
+
+    fn save_death(&self, player: PlayerId, level: u16) -> Option<DeathSave> {
+        let (position, condition) = self.fallen_snapshot(player)?;
+        let stat_points = self.gear.get(&player).and_then(|gear| gear.inventory.live.unsaved());
+        Some(DeathSave {
+            position: position.stored(),
+            condition,
+            level,
+            stat_points,
+        })
+    }
+
+    pub(super) fn fallen_snapshot(&self, player: PlayerId) -> Option<(PlayerPosition, CharacterCondition)> {
+        let client = self.clients.get(&player)?;
+        Some((client.fallen?.destination, client.combat.as_ref()?.respawn_condition()))
     }
 
     fn close_windows(&mut self, player: PlayerId) {
@@ -239,8 +227,11 @@ impl Simulation {
         let Some((death, fallen, mut combat)) = self.fallen_player(player) else {
             return;
         };
-        let Some(destination) = self.respawn_destination(player, &death, fallen) else {
-            return;
+        let at = fallen.destination;
+        let destination = Location {
+            map: at.map,
+            cell: at.cell,
+            facing: at.facing,
         };
         combat.revive();
         let mut facts = Vec::new();
@@ -292,18 +283,11 @@ impl Simulation {
         Some((client.death.clone()?, client.fallen?, client.combat.clone()?))
     }
 
-    pub(super) fn recovery_cell(&mut self, map: MapNumber, cell: Cell, rules: &DeathRules) -> Option<Cell> {
-        let terrain = self.world.terrain(map)?;
-        Some(rules.respawn_cell(map, terrain, cell, &mut self.dice))
-    }
-
-    fn respawn_destination(&mut self, player: PlayerId, death: &DeathHandle, fallen: Fallen) -> Option<Location> {
-        let cell = self.recovery_cell(fallen.map, fallen.cell, &death.rules)?;
-        Some(Location {
-            map: fallen.map,
-            cell,
-            facing: self.world.facing(player)?,
-        })
+    fn respawn_destination(&mut self, mut position: PlayerPosition, rules: &DeathRules) -> PlayerPosition {
+        if let Some(terrain) = self.world.terrain(position.map) {
+            position.cell = rules.respawn_cell(position.map, terrain, position.cell, &mut self.dice);
+        }
+        position
     }
 }
 

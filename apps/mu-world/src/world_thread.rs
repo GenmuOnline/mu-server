@@ -125,12 +125,6 @@ pub enum ToWorld {
         cell: Cell,
         checked: oneshot::Sender<Result<(), EnterError>>,
     },
-    RecoverFall {
-        map: MapNumber,
-        cell: Cell,
-        rules: Arc<game::DeathRules>,
-        recovered: oneshot::Sender<Option<Cell>>,
-    },
     Detach {
         player: PlayerId,
         safe: oneshot::Sender<bool>,
@@ -269,7 +263,6 @@ impl ToWorld {
             Self::Enter { .. } => "enter",
             Self::Join { .. } => "join",
             Self::ValidateArrival { .. } => "validate arrival",
-            Self::RecoverFall { .. } => "recover fall",
             Self::Detach { .. } => "detach",
             Self::Reattach { .. } => "reattach",
             Self::Walk { .. } | Self::WalkFrom { .. } => "walk",
@@ -313,6 +306,17 @@ pub struct PlayerPosition {
     pub map: MapNumber,
     pub cell: Cell,
     pub facing: Direction,
+}
+
+impl PlayerPosition {
+    pub(crate) fn stored(self) -> storage::CharacterPosition {
+        storage::CharacterPosition {
+            map_number: self.map.0,
+            x: self.cell.x,
+            y: self.cell.y,
+            facing_direction: crate::profile::direction_byte(self.facing),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1252,10 +1256,9 @@ impl Simulation {
             message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. } | ToWorld::VaultAction { .. }) => {
                 self.handle_vault_message(message)
             }
-            message @ (ToWorld::ZenChanged { .. }
-            | ToWorld::ItemLost { .. }
-            | ToWorld::Damage { .. }
-            | ToWorld::RecoverFall { .. }) => self.handle_death_message(message),
+            message @ (ToWorld::ZenChanged { .. } | ToWorld::ItemLost { .. } | ToWorld::Damage { .. }) => {
+                self.handle_death_message(message)
+            }
             ToWorld::Position { player, reply } => reply_if_present(reply, self.position(player)),
             ToWorld::StopForExit { player, reply } => reply_if_present(reply, self.stop_for_exit(player)),
             ToWorld::Relocation(request) => self.handle_relocation(request),

@@ -4,11 +4,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use game::{Cell, DeathRules, Direction, ExperienceBand, MapNumber, PlayerId, Reputation};
-use storage::CharacterPosition;
+use game::{Cell, DeathRules, ExperienceBand, MapNumber, PlayerId, Reputation};
+use storage::DeathSave;
 use tokio::sync::Notify;
-
-use crate::profile::direction_byte;
 
 /// Who killed a character. Only monsters cost experience, Zen and items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,26 +16,15 @@ pub enum DeathCause {
 }
 
 /// One death, numbered so that the session charges it once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeathFacts {
     pub serial: u64,
     pub cause: DeathCause,
     pub map: MapNumber,
     pub cell: Cell,
-    pub facing: Option<Direction>,
+    pub save: Option<DeathSave>,
     /// The level held when it fell, which decides the losses even if it grows before the charge.
     pub level: u16,
-}
-
-impl DeathFacts {
-    pub(crate) fn fall_position(self) -> Option<CharacterPosition> {
-        Some(CharacterPosition {
-            map_number: self.map.0,
-            x: self.cell.x,
-            y: self.cell.y,
-            facing_direction: direction_byte(self.facing?),
-        })
-    }
 }
 
 /// The rank of a stored reputation name; the schema admits no other.
@@ -71,8 +58,12 @@ impl DeathInbox {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn push(&self, facts: DeathFacts) {
+    pub(crate) fn mark_dead(&self) {
         self.dead.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn push(&self, facts: DeathFacts) {
+        self.mark_dead();
         if facts.cause == DeathCause::Monster {
             self.zen_owed.store(facts.serial, Ordering::Release);
         }
@@ -202,7 +193,7 @@ mod tests {
             cause: DeathCause::Monster,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
-            facing: None,
+            save: None,
             level: 1,
         });
         inbox

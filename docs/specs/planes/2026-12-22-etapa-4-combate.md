@@ -469,7 +469,7 @@ Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máxi
 
 **Archivos.** `crates/game/src/death.rs`. `protocols/custom-1.02.09/game/respawn.toml`. `crates/storage/src/characters/death.rs` y `.sqlx/`. `apps/mu-world/src/world_thread/death.rs`.
 
-**Interfaz.** `GameRules.death` lleva el tiempo de reaparición, los tramos de pérdida de XP y de Zen, la pérdida opcional del baúl principal y la probabilidad de tirar un ítem, todo por reputación. El perfil del repack carga para el personaje común los números de héroe, porque la VM usa `ApplyHeroSystem = 1`. Al morir, el personaje deja de ser blanco y se cierran sus ventanas. Reaparece con vida y maná completos en la zona segura que la evidencia asigna a su mapa. Puede volver desde el primer pulso posterior a los 5 s, siempre que se haya resuelto el cobro de Zen. `Database::apply_death_penalty` descuenta el Zen de la mochila y de los baúles que correspondan en una transacción.
+**Interfaz.** `GameRules.death` lleva el tiempo de reaparición, los tramos de pérdida de XP y de Zen, la pérdida opcional del baúl principal y la probabilidad de tirar un ítem, todo por reputación. El perfil del repack carga para el personaje común los números de héroe, porque la VM usa `ApplyHeroSystem = 1`. Al morir, el personaje deja de ser blanco y se cierran sus ventanas. Reaparece con vida y maná completos en la zona segura que la evidencia asigna a su mapa. Puede volver desde el primer pulso posterior a los 5 s, siempre que se haya resuelto el cobro de Zen. `Database::apply_death_penalty` descuenta el Zen de la mochila y de los baúles que correspondan y guarda la XP con su nivel y el estado de reaparición en una transacción.
 
 - [x] Un personaje de nivel 50 con la mitad del tramo de XP pierde el 2 % del tramo. Uno de nivel 5 no pierde. Uno con menos XP que la pérdida queda en el mínimo de su nivel y no baja.
 - [x] Con 10.000 de Zen en la mochila, el perfil inicial cobra 100 a nivel 50, 200 a nivel 150, nada a nivel 200 y 300 a nivel 250. Ningún baúl pierde Zen por defecto. Si el operador configura los mismos tramos en `main_vault_zen`, sobre 50.000 del principal se cobran 500, 1.000, 0 y 1.500 respectivamente.
@@ -477,7 +477,12 @@ Con `true`, el mundo rechaza una poción de vida si la vida ya alcanzó su máxi
 - [x] Con el dado en 0 sobre 32, el ítem de la casilla sorteada pasa al piso con la transferencia de la etapa 3. Con cualquier otro valor no cae nada.
 - [x] Con cada número del perfil en cero no hay penalidad. Morir con una tienda, el baúl o un comercio abiertos los cierra sin perder ni duplicar. Un personaje sin conexión muere igual y su guardado de salida lo refleja.
 
-**Confirmación del cobro.** El plazo de reaparición es un mínimo. El mundo espera a que se resuelva el cobro de Zen y conserva el mismo recibo al reintentar. Mientras se deba Zen, el guardado periódico omite la condición del personaje. Si el rechazo es definitivo o vence el plazo de conciliación, se registra el incidente y se descarta ese guardado final.
+**Confirmación del cobro.** El plazo de reaparición es un mínimo. El mundo espera a que se resuelva el cobro de Zen y conserva el mismo recibo al reintentar. Mientras se deba Zen, el guardado periódico conserva la XP y el nivel anteriores. Si el rechazo es definitivo o vence el plazo de conciliación, se registra el incidente y se descarta ese guardado final.
+
+**Salida y corte.** La [decisión del 27 de diciembre](../perdida-de-zen.md#salida-y-caída-del-proceso) sigue la salida de OpenMU. La salida definitiva, el vencimiento de la gracia y el guardado periódico escriben el destino de reaparición y los recursos completos si el personaje está muerto. La reconexión dentro de la gracia conserva la muerte viva en el mundo. La entrada después de un corte carga el último estado confirmado.
+
+- [x] Salir durante la muerte y volver a entrar, tanto por selección de personaje como después de vencer la gracia. Comprobar destino, recursos completos y un solo cobro. Reconectar dentro de la gracia y comprobar la celda y el aviso de muerte.
+- [x] Cortar el proceso después de guardar un personaje caído sin cargo de Zen. Cortarlo también después de confirmar el cobro y antes de recibir su respuesta. En ambos casos verificar la posición, los recursos y la XP al volver. En el segundo, verificar nivel y un solo recibo.
 
 ### 13. Desgastar y reparar el equipo
 

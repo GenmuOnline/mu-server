@@ -21,7 +21,7 @@ pub use accounts::{AccountForLogin, AccountId, AccountSummary, Ban, NewAccount};
 pub use catalog::{InventoryCatalogError, InventoryCatalogLayout};
 pub use characters::{
     CharacterCreationReceipt, CharacterCreationRecovery, CharacterId, CharacterSummary, Creation, DeathPenalty,
-    DeathVaultLosses, DeathVaults, Deletion, NewCharacter, NewCharacterWithItems, Restoration, SaveVersion,
+    DeathSave, DeathVaultLosses, DeathVaults, Deletion, NewCharacter, NewCharacterWithItems, Restoration, SaveVersion,
     StoredCharacter, StoredSkill, ZenLoss,
 };
 pub use database::{Database, PendingMigration, PoolLimits, SchemaState};

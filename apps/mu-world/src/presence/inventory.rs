@@ -412,7 +412,7 @@ fn is_death_charge(operation: &InventoryOperation) -> bool {
     operation.changes.iter().all(|change| {
         matches!(
             change,
-            InventoryChange::SetZen(_) | InventoryChange::SetVaultZen(_) | InventoryChange::MarkFallen { .. }
+            InventoryChange::SetZen(_) | InventoryChange::SetVaultZen(_) | InventoryChange::SaveDeath { .. }
         )
     })
 }

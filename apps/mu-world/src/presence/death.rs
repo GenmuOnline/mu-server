@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use game::{CharacterSlot, MAX_CARRIED_ZEN, PenaltyReply, PenaltySettlement, PlayerId, Reputation};
 use storage::{
-    CharacterPosition, DeathPenalty, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery,
+    DeathPenalty, DeathSave, DeathVaultLosses, InventoryOutcome, InventoryParticipant, InventoryRecovery,
     InventoryRejection, InventoryResult, ItemId, OperationId, SessionToken, VaultPosition, ZenLoss,
 };
 use tokio::sync::MutexGuard;
@@ -220,7 +220,7 @@ trait Wallet {
         id: OperationId,
         carried: (u64, u64),
         vaults: Option<PlannedVaults>,
-        fall: Option<CharacterPosition>,
+        save: Option<DeathSave>,
     ) -> Option<Self::Command>;
     fn id(command: &Self::Command) -> OperationId;
     /// Holds the inventory for `command`; `false` while something else holds it.
@@ -457,7 +457,7 @@ async fn plan<W: Wallet>(charge: &mut Charge<W::Command>, wallet: &W) -> Option<
         id,
         (carried, carried.saturating_sub(carried_loss)),
         vaults,
-        charge.facts.fall_position(),
+        charge.facts.save,
     )
 }
 
@@ -647,7 +647,7 @@ impl SessionWallet<'_> {
             .ok()
     }
 
-    async fn checkpoint_for_fall(&self) -> Result<MutexGuard<'_, Checkpoint>, PenaltyReply> {
+    async fn checkpoint_for_death(&self) -> Result<MutexGuard<'_, Checkpoint>, PenaltyReply> {
         let mut checkpoint = self
             .played
             .progress
@@ -662,7 +662,7 @@ impl SessionWallet<'_> {
             Ok(None) => checkpoint.forget_condition(),
             Ok(Some(_)) => return Err(PenaltyReply::Refused),
             Err(error) => {
-                warn!(%error, "cannot settle the preceding save before recording a fall");
+                warn!(%error, "cannot settle the preceding save before storing a death");
                 return Err(PenaltyReply::Unknown);
             }
         }
@@ -780,7 +780,7 @@ impl Wallet for SessionWallet<'_> {
         id: OperationId,
         (expected, left): (u64, u64),
         vaults: Option<PlannedVaults>,
-        fall: Option<CharacterPosition>,
+        save: Option<DeathSave>,
     ) -> Option<DeathPenalty> {
         let vaults = match vaults {
             None => None,
@@ -800,7 +800,7 @@ impl Wallet for SessionWallet<'_> {
             character: self.played.character.id,
             carried: ZenLoss::new(expected, left)?,
             vaults,
-            fall,
+            save,
         })
     }
 
@@ -821,8 +821,8 @@ impl Wallet for SessionWallet<'_> {
 
     async fn send(&self, penalty: &DeathPenalty) -> PenaltyReply {
         // The exit already holds its checkpoint. The background charge must not wait on it.
-        let _checkpoint = if penalty.fall.is_some() && self.charging == Charging::WhilePlaying {
-            match self.checkpoint_for_fall().await {
+        let _checkpoint = if penalty.save.is_some() && self.charging == Charging::WhilePlaying {
+            match self.checkpoint_for_death().await {
                 Ok(checkpoint) => Some(checkpoint),
                 Err(reply) => return reply,
             }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 
 use game::{Cell, DeathRules, LevelTier, LevelTiers, MapNumber, PenaltyReply, RankPenalty, Reputation};
-use storage::{CharacterPosition, InventoryOutcome, InventoryRecovery, ItemId, OperationId};
+use storage::{InventoryOutcome, InventoryRecovery, ItemId, OperationId};
 
 use super::{
     Charge, Charging, DeathDrop, DeathSession, Forfeited, PlannedVaults, VaultRead, Vaults, Wallet, ZenState, forfeit,
@@ -141,7 +141,7 @@ impl Wallet for Scripted {
         id: OperationId,
         carried: (u64, u64),
         vaults: Option<PlannedVaults>,
-        _fall: Option<CharacterPosition>,
+        _save: Option<storage::DeathSave>,
     ) -> Option<Sent> {
         Some(Sent {
             id,
@@ -246,7 +246,7 @@ fn death_record(serial: u64, cause: DeathCause) -> DeathFacts {
         cause,
         map: MapNumber(0),
         cell: Cell { x: 1, y: 1 },
-        facing: None,
+        save: None,
         level: 10,
     }
 }
@@ -275,7 +275,7 @@ async fn a_level_reached_before_the_charge_does_not_change_the_losses() {
             cause: DeathCause::Monster,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
-            facing: None,
+            save: None,
             level,
         });
         let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
@@ -518,7 +518,21 @@ async fn a_death_that_takes_nothing_sends_nothing() {
     let mut ledger = Ledger::new();
     let wallet = Scripted::new(1000, &[]);
     session.handle.inbox.push(DeathFacts {
-        facing: Some(game::Direction::South),
+        save: Some(storage::DeathSave {
+            position: storage::CharacterPosition {
+                map_number: 0,
+                x: 130,
+                y: 116,
+                facing_direction: 0,
+            },
+            condition: storage::CharacterCondition {
+                experience: Some(17_912),
+                health: 100.0,
+                mana: 40.0,
+            },
+            level: 10,
+            stat_points: None,
+        }),
         ..death_record(1, DeathCause::Monster)
     });
     assert!(round(&session, &mut ledger, &wallet).await);
@@ -573,7 +587,7 @@ impl super::Presence {
             character: played.character.id,
             carried: storage::ZenLoss::new(expected, left).unwrap(),
             vaults: None,
-            fall: None,
+            save: None,
         };
         let mut state = played.inventory.state.lock().unwrap();
         state.zen = expected;
