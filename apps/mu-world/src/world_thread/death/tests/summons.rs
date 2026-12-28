@@ -114,6 +114,7 @@ fn aim_summon(arena: &mut Arena, owner: PlayerId) {
         facing: game::Direction::East,
         received: Instant::now(),
         aimed: None,
+        weapon: game::WeaponReach::Hand,
         hold: None,
         emptied: None,
     }));
@@ -256,7 +257,12 @@ async fn caster() -> (Arena, super::Hero) {
         arena
             .sim
             .world
-            .set_monsters(&[goblin()], &[], &mut arena.sim.dice)
+            .set_monsters(
+                &[goblin()],
+                &[],
+                &mut arena.sim.dice,
+                crate::test_monsters::monster_limits()
+            )
             .is_ok()
     );
     arena.sim.attacks.rules = Some(rules());

@@ -160,7 +160,11 @@ impl Stage {
 
 /// A vault within reach of where the tests stand their players.
 fn world_with_a_vault(map: MapRules) -> World {
-    let mut world = World::new([(MapNumber(0), map)].into());
+    let mut world = World::new(
+        [(MapNumber(0), map)].into(),
+        crate::test_monsters::HIT_RULES,
+        crate::test_monsters::engagement_rules(),
+    );
     let vault = Npc {
         key: "vault".into(),
         kind: NpcKind::Vault,

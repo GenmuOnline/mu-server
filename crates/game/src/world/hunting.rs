@@ -10,7 +10,8 @@ use super::viewport::Subject;
 use super::wandering::{Routine, Turn};
 use super::{Map, MonsterId, MonsterSighting, PlayerId, World};
 use crate::engagement::{
-    Action, Blow, Candidate, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision, distance, heel,
+    Action, Blow, Candidate, EngagementRules, Hunter, Mind, Quarry, Standing, Surroundings, Tempo, Turn as Decision,
+    distance, heel,
 };
 use crate::monster::behavior::{Draw, Idle, wander};
 use crate::path::SafeGround;
@@ -18,9 +19,6 @@ use crate::{
     Buffs, Cell, Direction, Emotion, Fact, Hit, MonsterKind, MonsterRules, PlayerCombatTarget, path,
     resolve_monster_hit,
 };
-
-/// Messages a monster can hold while their delay runs, as many as the original's object queue.
-const PENDING_MESSAGES: usize = 10;
 
 /// What a player opposes to a monster's blow, read at the instant it lands.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,7 +40,7 @@ pub(super) struct Hunt {
 /// What a hit leaves for the monster to handle later.
 #[derive(Clone, Copy)]
 pub(super) enum Message {
-    Reaction(Quarry),
+    Reaction { attacker: Quarry, summoned: bool },
     Interruption,
 }
 
@@ -102,10 +100,10 @@ impl Hunt {
         &self.kind
     }
 
-    pub(super) fn new(kind: Arc<MonsterKind>) -> Self {
+    pub(super) fn new(kind: Arc<MonsterKind>, rules: EngagementRules) -> Self {
         Self {
             kind,
-            mind: Mind::default(),
+            mind: Mind::with_rules(rules),
             unanswered: Vec::new(),
             refuge: Refuge::default(),
         }
@@ -113,14 +111,14 @@ impl Hunt {
 
     /// A reborn monster remembers nothing of its earlier life.
     pub(super) fn forget(&mut self) {
-        self.mind = Mind::default();
+        self.mind = Mind::with_rules(self.mind.rules);
         self.unanswered.clear();
         self.refuge = Refuge::default();
     }
 
     /// Holds a message until its delay has passed; a full queue loses the new one.
-    pub(super) fn queue(&mut self, message: Message, due: Duration) {
-        if self.unanswered.len() < PENDING_MESSAGES {
+    pub(super) fn queue(&mut self, message: Message, due: Duration, capacity: NonZeroU8) {
+        if self.unanswered.len() < usize::from(capacity.get()) {
             self.unanswered.push(Unanswered { message, due });
         }
     }
@@ -184,7 +182,7 @@ impl World {
         let monster = self.monsters.get(monster).filter(|monster| !monster.life.is_dead())?;
         let map = self.maps.get(&monster.map)?;
         map.players.get(player).filter(|player| !player.fallen)?;
-        let hit = resolve_monster_hit(&monster.hunt.kind, victim, dice)?;
+        let hit = resolve_monster_hit(&monster.hunt.kind, victim, self.hits, dice)?;
         facts.push(Fact::PlayerDamaged { to: player, hit });
         Some(hit)
     }
@@ -434,13 +432,21 @@ impl Map {
             .collect();
         for pending in due {
             match pending.message {
-                Message::Reaction(attacker) => self.react_to(key, monster, attacker, turn.dice),
+                Message::Reaction { attacker, summoned } => {
+                    self.react_to(key, monster, (attacker, summoned), turn.dice)
+                }
                 Message::Interruption => monster.hunt.mind.interrupt(),
             }
         }
     }
 
-    fn react_to(&self, key: u16, monster: &mut Monster, attacker: Quarry, dice: &mut dyn crate::Dice) {
+    fn react_to(
+        &self,
+        key: u16,
+        monster: &mut Monster,
+        (attacker, summoned): (Quarry, bool),
+        dice: &mut dyn crate::Dice,
+    ) {
         let mut seen = self.seen_by(key);
         // The original only asks that the attacker be alive, listed among the viewers or not.
         if seen.iter().all(|candidate| candidate.quarry != attacker) {
@@ -453,6 +459,7 @@ impl Map {
         let hunter = hunter(&monster.hunt.kind, &self.monsters[&key], &monster.routine);
         let blow = Blow {
             attacker,
+            summoned,
             life: monster.life.left(),
             max_life: monster.life.max(),
         };

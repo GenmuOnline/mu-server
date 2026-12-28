@@ -17,9 +17,6 @@ use protocol::profiles::custom_1_02_09::game::{ItemDurability, RepairResult};
 #[cfg(test)]
 mod tests;
 
-// Wings, rings and pendants gain one point of wear each time the periodic step is due.
-const PERIODIC_POINTS: u32 = 1;
-
 #[derive(Clone, Copy)]
 struct Tracked {
     live: LiveDurability,
@@ -145,7 +142,7 @@ impl<K: Ord + Copy> Ledger<K> {
 
     /// Wears the item of a slot returned by [`Ledger::second`].
     pub(crate) fn wear_periodically(&mut self, rules: &WearRules, key: K, durability: &mut u8) -> bool {
-        self.take_unit(key, durability, PERIODIC_POINTS, rules.periodic_limit)
+        self.take_unit(key, durability, rules.periodic_points.get(), rules.periodic_limit)
     }
 }
 

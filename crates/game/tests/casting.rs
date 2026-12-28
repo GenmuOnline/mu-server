@@ -2,6 +2,9 @@
 
 #![allow(clippy::expect_used, reason = "test helpers fail loudly")]
 
+mod engagement_rules;
+mod monster_limits;
+
 use std::collections::BTreeSet;
 use std::collections::{BTreeMap, VecDeque};
 use std::num::{NonZeroU16, NonZeroU32};
@@ -490,7 +493,11 @@ impl Duel {
             start_tolerance_cells: 3,
             longest_path_steps: 14,
         };
-        let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+        let mut world = World::new(
+            BTreeMap::from([(MAP, rules)]),
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let spawn = Spawn {
             id: None,
             monster: "bull_fighter".into(),
@@ -503,7 +510,12 @@ impl Duel {
             life: None,
             respawn: None,
         };
-        let omitted = world.set_monsters(&[kind], &[spawn], &mut Scripted::new([]));
+        let omitted = world.set_monsters(
+            &[kind],
+            &[spawn],
+            &mut Scripted::new([]),
+            monster_limits::monster_limits(),
+        );
         assert_eq!(omitted, Ok(Vec::new()));
         let player = enter(&mut world, "Caster", cell(100, 100));
         let index = world.monster_sightings(player).first().expect("in view").index;
@@ -1357,7 +1369,7 @@ fn a_refused_bow_skill_never_waits_for_an_arrow() {
         .world
         .release(
             duel.player,
-            (duel.vitals, Duration::ZERO),
+            (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
             (&mut dice, &KnightOpponent),
             &mut facts,
         )
@@ -1588,7 +1600,7 @@ fn a_held_bow_skill_lands_after_the_target_joins_the_party() {
 
     let released = duel.world.release(
         duel.player,
-        (duel.vitals, Duration::ZERO),
+        (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
         (&mut dice, &PartyMate),
         &mut facts,
     );
@@ -1616,11 +1628,15 @@ fn a_held_basic_shot_lands_after_the_target_joins_the_party() {
         pace: &mut Verdict(Pace::OnTime),
         combatants: &KnightOpponent,
     };
-    assert_eq!(duel.world.hold_swing(order, &duel.attacker, judges, &mut facts), Ok(()));
+    assert_eq!(
+        duel.world
+            .hold_swing(order, (&duel.attacker, game::WeaponReach::Bow), judges, &mut facts),
+        Ok(())
+    );
 
     let released = duel.world.release(
         duel.player,
-        (duel.vitals, Duration::ZERO),
+        (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
         (&mut dice, &PartyMate),
         &mut facts,
     );
@@ -1691,7 +1707,7 @@ fn a_pvp_refusal_still_shows_the_targeted_skill_without_charging() {
         assert_eq!(
             duel.world.release(
                 duel.player,
-                (duel.vitals, Duration::ZERO),
+                (duel.vitals, Duration::ZERO, game::WeaponReach::Bow),
                 (&mut dice, opponents),
                 &mut facts
             ),
@@ -1734,3 +1750,5 @@ fn check_costly_targeted_refusal(
             .all(|fact| matches!(fact, Fact::SkillCast { succeeded: false, .. }))
     );
 }
+
+mod hit_rules;

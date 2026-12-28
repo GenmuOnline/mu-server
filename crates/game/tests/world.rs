@@ -1,5 +1,7 @@
 //! Movement and visibility as observed through world facts.
 
+mod engagement_rules;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::time::Duration;
@@ -51,7 +53,11 @@ fn rules(view_cells: u8, attributes: &[(Cell, u8)]) -> MapRules {
 }
 
 fn world(view_cells: u8, attributes: &[(Cell, u8)]) -> World {
-    World::new(BTreeMap::from([(MAP, rules(view_cells, attributes))]))
+    World::new(
+        BTreeMap::from([(MAP, rules(view_cells, attributes))]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    )
 }
 
 fn arrival(name: &str, cell: Cell) -> Arrival {
@@ -107,10 +113,14 @@ fn walking_a_player_does_not_roll_the_dice() {
 
 #[test]
 fn ground_interaction_uses_the_authoritative_map_cell_and_terrain() {
-    let mut world = World::new(BTreeMap::from([
-        (MAP, rules(3, &[(cell(11, 10), 0x04), (cell(10, 11), 0x08)])),
-        (OTHER_MAP, rules(3, &[])),
-    ]));
+    let mut world = World::new(
+        BTreeMap::from([
+            (MAP, rules(3, &[(cell(11, 10), 0x04), (cell(10, 11), 0x08)])),
+            (OTHER_MAP, rules(3, &[])),
+        ]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let player = enter(&mut world, "Collector", cell(10, 10));
     assert!(world.can_drop_at(player, cell(9, 10)));
     assert!(!world.can_drop_at(player, cell(11, 10)));
@@ -250,7 +260,11 @@ fn relocation_reintroduces_existing_items_without_the_creation_flag() {
 
 #[test]
 fn a_standing_turn_updates_facing_and_only_tells_its_observers() {
-    let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let player = enter(&mut world, "Turning", cell(10, 10));
     let observer = enter(&mut world, "Observer", cell(11, 10));
     enter(&mut world, "Distant", cell(20, 10));
@@ -303,7 +317,11 @@ fn a_standing_turn_does_not_cancel_an_active_walk() {
 
 #[test]
 fn relocation_keeps_the_player_id_and_rebuilds_visibility_on_the_destination_map() {
-    let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let origin = cell(10, 10);
     let destination = cell(20, 20);
     let player = enter(&mut world, "Traveler", origin);
@@ -406,10 +424,11 @@ fn rejected_relocations_leave_the_player_and_pending_walk_in_place() {
     let blocked = cell(50, 50);
     let unknown_map = MapNumber(99);
     let start = cell(10, 10);
-    let mut world = World::new(BTreeMap::from([
-        (MAP, rules(3, &[])),
-        (OTHER_MAP, rules(3, &[(blocked, 4)])),
-    ]));
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[(blocked, 4)]))]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let player = enter(&mut world, "Traveler", start);
     let observer = enter(&mut world, "Observer", start);
     start_walk(&mut world, player, East, Duration::ZERO);
@@ -628,7 +647,12 @@ fn equal_deadline_steps_keep_out_of_view_players_out_regardless_of_entry_order()
 
 #[test]
 fn sequential_visibility_reports_a_transient_sighting_between_equal_deadline_steps() {
-    let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(1, &[]))]), VisibilityUpdate::Sequential);
+    let mut world = World::with_visibility(
+        BTreeMap::from([(MAP, rules(1, &[]))]),
+        VisibilityUpdate::Sequential,
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let left = enter(&mut world, "Left", cell(10, 10));
     let right = enter(&mut world, "Right", cell(12, 10));
     start_walk(&mut world, left, East, Duration::ZERO);
@@ -899,7 +923,12 @@ fn a_new_path_replaces_the_one_in_progress() {
 #[test]
 fn a_replacement_applies_due_steps_using_the_maps_visibility_mode() {
     for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
-        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(1, &[]))]), mode);
+        let mut world = World::with_visibility(
+            BTreeMap::from([(MAP, rules(1, &[]))]),
+            mode,
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let left = enter(&mut world, "Left", cell(10, 10));
         let right = enter(&mut world, "Right", cell(12, 10));
         start_walk(&mut world, left, East, Duration::ZERO);
@@ -931,7 +960,12 @@ fn a_refused_replacement_cancels_the_path_in_progress() {
     for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
         let from = cell(10, 10);
         let stopped_at = cell(11, 10);
-        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(5, &[(cell(11, 11), 8)]))]), mode);
+        let mut world = World::with_visibility(
+            BTreeMap::from([(MAP, rules(5, &[(cell(11, 11), 8)]))]),
+            mode,
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let walker = enter(&mut world, "Walker", from);
         let observer = enter(&mut world, "Observer", cell(9, 10));
         enter(&mut world, "Far", cell(50, 10));
@@ -989,7 +1023,11 @@ fn a_path_longer_than_the_limit_is_refused() {
         let from = cell(10, 10);
         let mut map_rules = rules(5, &[]);
         map_rules.longest_path_steps = longest_path_steps;
-        let mut world = World::new(BTreeMap::from([(MAP, map_rules)]));
+        let mut world = World::new(
+            BTreeMap::from([(MAP, map_rules)]),
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let walker = enter(&mut world, "Walker", from);
         enter(&mut world, "Observer", cell(9, 10));
         let mut facts = Vec::new();
@@ -1082,7 +1120,11 @@ fn assert_turn_refused(blocked: Cell) {
 fn zero_step_time_applies_the_whole_walk_at_the_requested_time() {
     let mut rules = rules(1, &[]);
     rules.step = Duration::ZERO;
-    let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let from = cell(10, 10);
     let walker = enter(&mut world, "Walker", from);
     let mut facts = Vec::new();
@@ -1156,7 +1198,11 @@ fn nobody_enters_on_a_blocked_cell_or_an_unknown_map() {
 
 #[test]
 fn separate_maps_do_not_share_visibility_or_player_ids() {
-    let mut world = World::new(BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]));
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules(3, &[])), (OTHER_MAP, rules(3, &[]))]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let position = cell(10, 10);
     let first = enter(&mut world, "First", position);
     let mut other = arrival("Other", position);
@@ -1249,7 +1295,12 @@ fn the_last_step_keeps_the_facing_announced_to_other_players() {
 #[test]
 fn a_diagonal_step_at_the_corner_reports_the_lost_then_gained_players_in_id_order() {
     for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
-        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(1, &[]))]), mode);
+        let mut world = World::with_visibility(
+            BTreeMap::from([(MAP, rules(1, &[]))]),
+            mode,
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let walker = enter(&mut world, "Walker", cell(253, 253));
         let left = enter(&mut world, "Left", cell(252, 254));
         let above = enter(&mut world, "Above", cell(253, 252));
@@ -1346,7 +1397,11 @@ fn simultaneous_walkers_report_a_shared_cell_only_once_with_zero_view_radius() {
 fn an_immediate_walk_reports_the_final_view_even_when_it_moves_farther_than_the_radius() {
     let mut rules = rules(1, &[]);
     rules.step = Duration::ZERO;
-    let mut world = World::new(BTreeMap::from([(MAP, rules)]));
+    let mut world = World::new(
+        BTreeMap::from([(MAP, rules)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
     let walker = enter(&mut world, "Walker", cell(0, 0));
     enter(&mut world, "Passed", cell(12, 0));
     let observer = enter(&mut world, "Observer", cell(15, 0));
@@ -1428,7 +1483,7 @@ proptest! {
         for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
             let mut map = rules(radius, &[]);
             map.step = step;
-            let mut world = World::with_visibility(BTreeMap::from([(MAP, map)]), mode);
+            let mut world = World::with_visibility(BTreeMap::from([(MAP, map)]), mode, hit_rules::REPACK, engagement_rules::engagement_rules());
             let mut views = PlayerViews::new();
             let mut facts = Vec::new();
             let starts = [cell(center, center), cell(low, high), cell(high, low), cell(high, high)];
@@ -1551,7 +1606,12 @@ fn check_views(world: &World, radius: u8, views: &mut PlayerViews, facts: &mut V
 #[ignore = "measures crowded walks in release mode"]
 fn crowded_walks() {
     for mode in [VisibilityUpdate::Simultaneous, VisibilityUpdate::Sequential] {
-        let mut world = World::with_visibility(BTreeMap::from([(MAP, rules(15, &[]))]), mode);
+        let mut world = World::with_visibility(
+            BTreeMap::from([(MAP, rules(15, &[]))]),
+            mode,
+            hit_rules::REPACK,
+            engagement_rules::engagement_rules(),
+        );
         let mut crowd = Vec::new();
         let mut views = PlayerViews::new();
         for column in 0..50 {
@@ -1707,3 +1767,5 @@ fn a_death_drop_is_reserved_on_its_own_map_wherever_the_player_is_by_then() {
         |fact| matches!(fact, Fact::GroundAppeared { to, items, new: true } if *to == witness && items[0].key == drop.key)
     ));
 }
+
+mod hit_rules;
