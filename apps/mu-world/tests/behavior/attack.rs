@@ -435,16 +435,23 @@ async fn blows_that_take_no_life_leave_the_armor_alone(pool: PgPool) {
     let mut knight = Player::login(&running, "Player", false).await;
     knight.select("Knight").await;
 
-    // Each blow picks the shield two times in seven, so thirty cannot all spare it by chance.
+    // Count only connected blows followed by the unchanged life notice.
     let mut blows = 0;
+    let mut connected = false;
     while blows < 30 {
         let packet = knight.client.receive().await;
         assert_ne!(packet.code(), 0x2a, "a harmless blow wore the shield");
+        if packet.code() == 0xd7 {
+            assert_eq!(&packet.as_bytes()[3..7], &[knight.key[0], knight.key[1], 0, 0]);
+            connected = packet.as_bytes()[7] == 0;
+        }
         if packet.code() == 0x26 && packet.as_bytes()[3] == 0xff {
             assert_eq!(packet.as_bytes(), [0xc1, 7, 0x26, 0xff, 0, 110, 0]);
-            blows += 1;
+            blows += u8::from(connected);
+            connected = false;
         }
     }
+    knight.client.expect_no_opcode(0x2a, Duration::from_millis(550)).await;
 }
 
 #[sqlx::test]

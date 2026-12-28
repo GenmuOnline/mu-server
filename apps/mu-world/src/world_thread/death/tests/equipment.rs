@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use game::skills::SkillBook;
-use game::{Arrival, ClassKey, CombatAttributes, Direction, MapNumber, PlayerId, Progress, Stat};
+use game::{Arrival, ClassKey, CombatAttributes, Dice, Direction, MapNumber, PlayerId, Progress, Stat};
 use game::{ExperienceWaiting, ItemDrop, LevelPoints, PointTier, ProgressionRules, ShareMode, Strike};
 use protocol::Packet;
 use sqlx::PgPool;
@@ -765,6 +765,53 @@ async fn a_targeted_player_skill_uses_the_casters_minimum_for_armor_wear(pool: P
 
     assert_brittle_shield_broke(&arena, victim.player);
     assert_eq!(arena.sim.combat_of(victim.player).expect("victim").life(), 100.0);
+}
+
+#[sqlx::test]
+async fn a_zero_damage_monster_hit_leaves_a_shield_that_a_positive_hit_wears(pool: PgPool) {
+    let mut arena = with_bull_fighter().await;
+    let mut hero = arena.hero("Alice", 1).await;
+    let player = hero.player;
+    equip_brittle_shield(&mut arena, &pool, player).await;
+    let monster = arena.sim.world.monster_sightings(player)[0].monster;
+    let blow = || vec![game::Fact::MonsterStrike { monster, player }];
+    let set_defense = |arena: &mut Arena, defense| {
+        let combat = arena
+            .sim
+            .clients
+            .get_mut(&player)
+            .expect("joined")
+            .combat
+            .as_mut()
+            .expect("combat");
+        let mut gear = *combat.attributes();
+        gear.defense = defense;
+        combat.refit(gear).expect("valid combat attributes");
+    };
+    let durability = |arena: &Arena| {
+        arena.sim.gear[&player].inventory.state.lock().expect("inventory").slots[&1]
+            .instance
+            .durability
+    };
+    assert_eq!(durability(&arena), 1);
+
+    set_defense(&mut arena, 19);
+    arena.sim.dice.script([(1, 0), (1, 0), (7, 1)]);
+    arena.sim.land_monster_blows(blow());
+    hero.expects(&[0xc1, 8, 0xd7, 0, 1, 0, 0, 0]).await;
+    assert_eq!(durability(&arena), 1, "a connected hit of zero must spare the shield");
+    assert_eq!(
+        arena.sim.dice.roll(NonZeroU32::new(7).expect("armor wear die")),
+        1,
+        "the zero-damage hit must leave the next wear roll in the script"
+    );
+
+    set_defense(&mut arena, 18);
+    arena.sim.dice.script([(1, 0), (1, 0), (7, 1)]);
+    arena.sim.land_monster_blows(blow());
+    hero.expects(&[0xc1, 8, 0xd7, 0, 1, 0, 1, 0]).await;
+    hero.expects(&[0xc1, 6, 0x2a, 1, 0, 0]).await;
+    assert_eq!(durability(&arena), 0);
 }
 
 #[sqlx::test]
