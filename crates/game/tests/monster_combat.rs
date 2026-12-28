@@ -520,7 +520,8 @@ fn a_monster_can_roll_the_maximum_of_the_full_damage_range() {
             hit: expected
         }]
     );
-    let mut dice = Quiet::script([(30, 3), (65_536, 0x1234), (65_536, 0xabcd)]);
+    let unused = (65_536, 0);
+    let mut dice = Quiet::script([(30, 3), (65_536, 0x1234), (65_536, 0xabcd), unused]);
     let result = arena
         .world
         .monster_strike((monster, player), victim, &mut dice, &mut Vec::new());
@@ -533,7 +534,7 @@ fn a_monster_can_roll_the_maximum_of_the_full_damage_range() {
             ignored_defense: false,
         })
     );
-    assert!(dice.0.is_empty());
+    assert_eq!(dice.0, VecDeque::from([unused]), "unexpected extra damage roll");
 }
 
 #[test]
@@ -548,7 +549,8 @@ fn a_monster_uses_one_damage_die_for_a_range_with_u32_max_faces() {
         let player = arena.enter("Alice", BESIDE);
         let (monster, ..) = arena.monster(player);
         let victim = Victim { evasion: 0, defense: 0 };
-        let mut dice = Quiet::script([(30, 3), (u32::MAX, u32::MAX - 1)]);
+        let unused = (u32::MAX, 0);
+        let mut dice = Quiet::script([(30, 3), (u32::MAX, u32::MAX - 1), unused]);
 
         let hit = arena
             .world
@@ -563,7 +565,7 @@ fn a_monster_uses_one_damage_die_for_a_range_with_u32_max_faces() {
                 ignored_defense: false,
             })
         );
-        assert!(dice.0.is_empty(), "rolls left over: {:?}", dice.0);
+        assert_eq!(dice.0, VecDeque::from([unused]), "unexpected extra damage roll");
     }
 }
 
