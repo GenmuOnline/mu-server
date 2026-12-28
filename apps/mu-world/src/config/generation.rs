@@ -1,4 +1,3 @@
-use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use content::{ClassData, FileDigests, Generation, MunaSettings, ServerContent, diagnostic_path};
@@ -144,11 +143,8 @@ impl Config {
         self.checked_content(self.read_content()?)
     }
 
-    pub(crate) fn reload_content(&self, running_modules: Option<NonZeroUsize>) -> Result<Content, GenerationError> {
-        let content = self.read_with(|folder, profile, settings, vip| {
-            content::load_for_database_with_module_limit(folder, profile, settings, vip, running_modules)
-        })?;
-        self.checked_content(content)
+    pub(crate) fn reload_content(&self) -> Result<Content, GenerationError> {
+        self.checked_content(self.read_with(content::load_for_reload)?)
     }
 
     fn checked_content(&self, content: ServerContent) -> Result<Content, GenerationError> {

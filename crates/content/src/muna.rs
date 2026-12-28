@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Deserialize;
 use toml::Spanned;
@@ -20,6 +20,22 @@ pub struct MunaSettings {
     pub file: PathBuf,
     /// One-based line of the version.
     pub api_line: usize,
+}
+
+impl MunaSettings {
+    /// The running limit takes precedence when preparing a live update.
+    pub fn check_module_count(&self, running: Option<NonZeroUsize>) -> Result<(), ContentError> {
+        for maximum in running.into_iter().chain([self.limits.modules]) {
+            if let Some(excess) = self.modules.get(maximum.get()) {
+                return Err(ContentError::new(
+                    &self.file,
+                    excess.line,
+                    format!("muna.modules has more than muna.limits.modules ({maximum})"),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One selected module.
@@ -56,17 +72,8 @@ pub(crate) struct MunaSection {
 }
 
 impl MunaSection {
-    pub(crate) fn read(
-        self,
-        source: &Source,
-        running_modules: Option<NonZeroUsize>,
-    ) -> Result<MunaSettings, ContentError> {
+    pub(crate) fn read(self, source: &Source) -> Result<MunaSettings, ContentError> {
         let line = |offset| line_at(source.text.as_bytes(), offset);
-        for maximum in running_modules.into_iter().chain([self.limits.modules]) {
-            if let Some(excess) = self.modules.get_ref().get(maximum.get()) {
-                return Err(module_limit_error(&source.path, line(excess.span().start), maximum));
-            }
-        }
         let mut seen = BTreeMap::new();
         let modules = self
             .modules
@@ -88,14 +95,6 @@ impl MunaSection {
             file: source.path.clone(),
         })
     }
-}
-
-fn module_limit_error(file: &Path, line: usize, maximum: NonZeroUsize) -> ContentError {
-    ContentError::new(
-        file,
-        line,
-        format!("muna.modules has more than muna.limits.modules ({maximum})"),
-    )
 }
 
 // A plain name cannot point anywhere outside the scripts folder.

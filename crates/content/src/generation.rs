@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::num::{NonZeroU8, NonZeroUsize};
+use std::num::NonZeroU8;
 use std::path::Path;
 use std::time::Duration;
 
@@ -159,16 +159,19 @@ pub fn load_for_database(
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
 ) -> Result<ServerContent, ContentError> {
-    load_for_database_with_module_limit(folder, game_profile, settings, vip_profile, None)
+    let content = load_for_reload(folder, game_profile, settings, vip_profile)?;
+    if let Some(muna) = &content.muna {
+        muna.check_module_count(None)?;
+    }
+    Ok(content)
 }
 
-/// Reads database-backed content with the running module limit checked before the file's limit.
-pub fn load_for_database_with_module_limit(
+/// Reads content for reload, which must call [`MunaSettings::check_module_count`] with the applicable limit.
+pub fn load_for_reload(
     folder: &Path,
     game_profile: &str,
     settings: Option<&Path>,
     vip_profile: Option<&Path>,
-    running_modules: Option<NonZeroUsize>,
 ) -> Result<ServerContent, ContentError> {
     let mut files = Reader::default();
     let (source, mut manifest, game_profile_source) = open_manifests(&mut files, folder, game_profile)?;
@@ -216,7 +219,7 @@ pub fn load_for_database_with_module_limit(
         wear: wear::load(&mut files, &content)?,
     };
     let muna = settings
-        .map(|(source, settings)| generation.apply_settings(&source, max_step_milliseconds, settings, running_modules))
+        .map(|(source, settings)| generation.apply_settings(&source, max_step_milliseconds, settings))
         .transpose()?
         .flatten();
     rebuild_kits(&mut generation.classes, &generation.items)?;
@@ -420,12 +423,8 @@ impl Generation {
         source: &Source,
         max_step_milliseconds: u64,
         settings: ServerSettings,
-        running_modules: Option<NonZeroUsize>,
     ) -> Result<Option<MunaSettings>, ContentError> {
-        let muna = settings
-            .muna
-            .map(|section| section.read(source, running_modules))
-            .transpose()?;
+        let muna = settings.muna.map(|section| section.read(source)).transpose()?;
         self.vip.apply(source, settings.vip)?;
         classes::apply_overrides(source, &mut self.classes, &self.maps, settings.classes)?;
         for grant in settings.starter_grants {
