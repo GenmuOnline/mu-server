@@ -59,6 +59,7 @@ fn the_repack_profile_declares_refuse_full_off_and_keeps_the_recorded_numbers() 
     assert_eq!(rules.pulse, Duration::from_secs(1));
     assert_eq!(rules.kill_delay, Duration::from_millis(2000));
     assert_eq!(rules.kill_bonus_divisor.get(), 8);
+    assert_eq!(rules.kill_queue_capacity.get(), 10);
     assert_eq!((rules.resources.every_pulses, rules.resources.mana_per_mille), (3, 37));
     assert_eq!(
         rules.potions.get(&ItemKey("large_healing_potion".to_owned())),

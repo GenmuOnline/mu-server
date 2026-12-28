@@ -85,6 +85,7 @@ pulse_milliseconds = 1000
 equipment_every_pulses = 7
 kill_delay_milliseconds = 2000
 kill_bonus_divisor = 8
+kill_queue_capacity = 10
 potion_pulse_percent = 30
 
 [recovery.resources]

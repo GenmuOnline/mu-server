@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use game::items::{ItemCatalog, ItemDefinition, ItemKey};
@@ -18,6 +18,7 @@ pub(crate) struct RecoveryLayer {
     equipment_every_pulses: Option<Spanned<u32>>,
     kill_delay_milliseconds: Option<Spanned<u32>>,
     kill_bonus_divisor: Option<Spanned<u32>>,
+    kill_queue_capacity: Option<Spanned<usize>>,
     potion_pulse_percent: Option<Spanned<u32>>,
     refuse_full: Option<bool>,
     resources: Option<Table<ResourceLayer>>,
@@ -67,6 +68,7 @@ pub(super) struct RecoveryDraft {
     equipment_every: Option<u32>,
     kill_delay: Option<u32>,
     kill_bonus_divisor: Option<NonZeroU32>,
+    kill_queue_capacity: Option<NonZeroUsize>,
     potion_pulse_percent: Option<u32>,
     refuse_full: Option<bool>,
     resources: ResourceLayer,
@@ -116,7 +118,15 @@ impl RecoveryDraft {
         )?;
         replace(&mut self.kill_delay, kill_delay);
         let kill_bonus_divisor = positive(source, layer.kill_bonus_divisor, "recovery.kill_bonus_divisor")?;
-        replace(&mut self.kill_bonus_divisor, kill_bonus_divisor.and_then(NonZeroU32::new));
+        replace(
+            &mut self.kill_bonus_divisor,
+            kill_bonus_divisor.and_then(NonZeroU32::new),
+        );
+        let kill_queue_capacity = positive(source, layer.kill_queue_capacity, "recovery.kill_queue_capacity")?;
+        replace(
+            &mut self.kill_queue_capacity,
+            kill_queue_capacity.and_then(NonZeroUsize::new),
+        );
         let percent = positive(source, layer.potion_pulse_percent, "recovery.potion_pulse_percent")?;
         replace(&mut self.potion_pulse_percent, percent);
         replace(&mut self.refuse_full, layer.refuse_full);
@@ -218,6 +228,7 @@ impl RecoveryDraft {
             equipment_every_pulses: need(profile, self.equipment_every, "recovery.equipment_every_pulses")?,
             kill_delay: Duration::from_millis(u64::from(kill_delay)),
             kill_bonus_divisor: need(profile, self.kill_bonus_divisor, "recovery.kill_bonus_divisor")?,
+            kill_queue_capacity: need(profile, self.kill_queue_capacity, "recovery.kill_queue_capacity")?,
             potion_pulse_percent: need(profile, self.potion_pulse_percent, "recovery.potion_pulse_percent")?,
             refuse_full: need(profile, self.refuse_full, "recovery.refuse_full")?,
             potions: potions(profile, self.potions)?,

@@ -1,7 +1,7 @@
 //! Life, mana and AG that come back over time, after kills or from potions.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Duration;
 
 use thiserror::Error;
@@ -272,6 +272,8 @@ pub struct RecoveryRules {
     pub kill_delay: Duration,
     /// Divisor of each resource's maximum per Excellent recovery unit.
     pub kill_bonus_divisor: NonZeroU32,
+    /// Pending kill recoveries a character can hold.
+    pub kill_queue_capacity: NonZeroUsize,
     /// Largest share of a cure delivered in one pulse.
     pub potion_pulse_percent: u32,
     /// Refuse potions when their resource is already full.
@@ -412,7 +414,7 @@ impl Recovery {
 
     /// Schedules recovery from a direct monster kill at the current world time.
     pub fn queue_monster_kill(&mut self, now: Duration, level: u16, rules: &RecoveryRules) {
-        if self.vitals.life > Amount::default() {
+        if self.vitals.life > Amount::default() && self.kills.len() < rules.kill_queue_capacity.get() {
             self.kills.push_back(KillRecovery {
                 due: now.saturating_add(rules.kill_delay),
                 level,
