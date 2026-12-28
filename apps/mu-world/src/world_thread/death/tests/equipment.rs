@@ -610,7 +610,10 @@ async fn an_area_list_settles_armor_and_death_before_rolling_its_next_entry(pool
 }
 
 async fn equip_brittle_shield(arena: &mut Arena, pool: &PgPool, victim: PlayerId) {
-    let mut character = stored_elf(pool).await;
+    equip_shield_for_wear(arena, stored_elf(pool).await, victim);
+}
+
+fn equip_shield_for_wear(arena: &mut Arena, mut character: StoredCharacter, victim: PlayerId) {
     (character.level, character.agility) = (6, 0);
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
@@ -830,11 +833,48 @@ async fn an_axe_broken_by_the_first_attack_is_bare_for_the_second_attack_of_the_
         .sim
         .dice
         .script([(67, 0), (6, 0), (4, 0), (67, 0), (4, 0), (4, 0)]);
+    queue_wear_attacks(&mut arena, attacker.player, 2);
+    arena.sim.turn(Duration::from_millis(20));
+
+    assert_eq!(arena.sim.combat_of(victim.player).unwrap().life(), 105.0);
+    let mut cursor = 0;
+    attacker.expects_after(&mut cursor, &[0xc1, 6, 0x2a, 0, 0, 0]).await;
+    attacker
+        .expects_after(&mut cursor, &[0xc1, 8, 0xd7, 0, 2, 0, 3, 0])
+        .await;
+    attacker
+        .expects_after(&mut cursor, &[0xc1, 8, 0xd7, 0, 2, 0, 2, 0])
+        .await;
+}
+
+#[sqlx::test]
+async fn a_shield_uses_the_minimum_after_the_attackers_axe_breaks(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let attacker = arena.hero("Alice", 1).await;
+    let victim = arena.hero("Bobby", 2).await;
+    let character = stored_elf(&pool).await;
+    equip_axe_for_wear(&mut arena, character.clone(), attacker.player);
+    equip_shield_for_wear(&mut arena, character, victim.player);
+    wear_target(&mut arena, victim.player);
+    enable_wear_pvp(&mut arena);
+    arena.sim.attacks.rules = Some(super::summons::rules());
+    arena.sim.dice.script([(67, 0), (6, 0), (4, 0), (7, 1)]);
+
+    queue_wear_attacks(&mut arena, attacker.player, 1);
+    arena.sim.turn(Duration::from_millis(20));
+
+    // F39: after the break, 4 divided by the shield's 1 × 5 is zero wear.
+    let combat = arena.sim.combat_of(victim.player).unwrap();
+    assert_eq!(combat.attributes().max_health, 104.0);
+    assert_eq!(combat.life(), 101.0);
+}
+
+fn queue_wear_attacks(arena: &mut Arena, attacker: PlayerId, count: u8) {
     let received = std::time::Instant::now();
-    for _ in 0..2 {
+    for _ in 0..count {
         arena.sim.handle(crate::world_thread::ToWorld::Attack(
             crate::world_thread::AttackRequest {
-                player: attacker.player,
+                player: attacker,
                 player_index: 1,
                 target: 2,
                 action: 0x78,
@@ -847,16 +887,13 @@ async fn an_axe_broken_by_the_first_attack_is_bare_for_the_second_attack_of_the_
             },
         ));
     }
-    arena.sim.turn(Duration::from_millis(20));
-
-    assert_eq!(arena.sim.combat_of(victim.player).unwrap().life(), 105.0);
-    attacker.expects(&[0xc1, 8, 0xd7, 0, 2, 0, 3, 0]).await;
-    attacker.expects(&[0xc1, 6, 0x2a, 0, 0, 0]).await;
-    attacker.expects(&[0xc1, 8, 0xd7, 0, 2, 0, 2, 0]).await;
 }
 
 async fn equip_brittle_axe(arena: &mut Arena, pool: &PgPool, player: PlayerId) {
-    let mut character = stored_elf(pool).await;
+    equip_axe_for_wear(arena, stored_elf(pool).await, player);
+}
+
+fn equip_axe_for_wear(arena: &mut Arena, mut character: StoredCharacter, player: PlayerId) {
     (character.level, character.strength, character.agility) = (6, 28, 20);
     (character.vitality, character.energy) = (25, 10);
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
