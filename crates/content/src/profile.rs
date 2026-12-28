@@ -158,6 +158,7 @@ pub(super) struct MonsterLayer {
     birth_attempts: Option<NonZeroU16>,
     pending_messages: Option<NonZeroU8>,
     engagement: Option<Spanned<Table<EngagementLayer>>>,
+    hunt_game_masters: Option<bool>,
     decision_milliseconds: Option<NonZeroU32>,
     chase_milliseconds: Option<NonZeroU32>,
     blocked_milliseconds: Option<NonZeroU32>,
@@ -265,6 +266,7 @@ struct MonsterDraft {
     declaration: Option<(PathBuf, usize)>,
     birth_attempts: Option<NonZeroU16>,
     pending_messages: Option<NonZeroU8>,
+    hunt_game_masters: Option<bool>,
     decision: Option<NonZeroU32>,
     chase: Option<NonZeroU32>,
     blocked: Option<NonZeroU32>,
@@ -313,6 +315,9 @@ impl MonsterDraft {
             blocked: period(self.blocked, "monsters.blocked_milliseconds")?,
             flee: period(self.flee, "monsters.flee_milliseconds")?,
             reaction: period(self.reaction, "monsters.reaction_milliseconds")?,
+            hunt_game_masters: self
+                .hunt_game_masters
+                .ok_or_else(|| absent("monsters.hunt_game_masters"))?,
             path_step: period(self.path_step, "monsters.path_step_milliseconds")?,
             path_nodes: self.path_nodes.ok_or_else(|| absent("monsters.path_nodes"))?,
             path_retreats: self.path_retreats.ok_or_else(|| absent("monsters.path_retreats"))?,
@@ -418,6 +423,7 @@ impl GameRuleLayers {
         }
         draft.birth_attempts = layer.birth_attempts.or(draft.birth_attempts);
         draft.pending_messages = layer.pending_messages.or(draft.pending_messages);
+        draft.hunt_game_masters = layer.hunt_game_masters.or(draft.hunt_game_masters);
         draft.decision = layer.decision_milliseconds.or(draft.decision);
         draft.chase = layer.chase_milliseconds.or(draft.chase);
         draft.blocked = layer.blocked_milliseconds.or(draft.blocked);

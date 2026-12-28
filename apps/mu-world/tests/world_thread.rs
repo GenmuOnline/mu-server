@@ -1319,7 +1319,13 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         ),
         Ok(Vec::new())
     );
-    world.set_monster_rules(MonsterRules {
+    world.set_monster_rules(wandering_monster_rules());
+    world
+}
+
+fn wandering_monster_rules() -> MonsterRules {
+    MonsterRules {
+        hunt_game_masters: false,
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),
             roam_cells: NonZeroU8::MIN.saturating_add(14),
@@ -1338,8 +1344,7 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         blocked: Duration::from_millis(400),
         flee: Duration::from_millis(800),
         reaction: Duration::from_millis(100),
-    });
-    world
+    }
 }
 
 #[tokio::test]

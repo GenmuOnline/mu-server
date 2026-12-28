@@ -104,7 +104,6 @@ pub(crate) struct PlayingService {
 pub(crate) struct Playing {
     pub(crate) player: PlayerId,
     pub(crate) inventory: SharedInventory,
-    pub(crate) gm_active: bool,
 }
 
 impl PlayingService {
@@ -146,20 +145,16 @@ impl PlayingService {
     ) -> Result<Playing, Flow> {
         let intro = self.intro.clone();
         match presence
-            .resume(name, move |character, position, inventory, combat| {
+            .resume(name, move |character, position, inventory, combat, game_master| {
                 intro
-                    .write((character, listed), position, inventory, combat)
+                    .write((character, listed, game_master), position, inventory, combat)
                     .inspect_err(log_write_failure)
                     .ok()
             })
             .await
         {
             Resume::Resumed(player, inventory) => {
-                return Ok(Playing {
-                    player,
-                    inventory,
-                    gm_active: false,
-                });
+                return Ok(Playing { player, inventory });
             }
             Resume::Unavailable => return Err(Flow::Close(CloseReason::Refused)),
             Resume::Missing => {}
@@ -201,17 +196,17 @@ impl PlayingService {
         let vip = presence.read_vip().await;
         let (loaded, combat) = self.load_inventory(&character, vip).await?;
         let (inventory, packet, equipment) = loaded;
-        let mut intro = self
-            .intro
-            .write((&character, listed), position, packet, &combat)
-            .inspect_err(log_write_failure)
-            .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         let settings = self
             .query(self.database.client_settings(character.id))
             .await?
             .and_then(|settings| settings_packet(character.id, &settings));
-        intro.extend(settings.iter().cloned());
         let game_master = self.claim_character(presence, &character).await?;
+        let mut intro = self
+            .intro
+            .write((&character, listed, game_master), position, packet, &combat)
+            .inspect_err(log_write_failure)
+            .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
+        intro.extend(settings.iter().cloned());
         let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
         let gear = Box::new(GearTracking {
@@ -241,11 +236,7 @@ impl PlayingService {
             .await
             .map_err(|_| Flow::Close(CloseReason::Shutdown))?
             .map_err(refuse_arrival)?;
-        Ok(Playing {
-            player,
-            inventory,
-            gm_active: false,
-        })
+        Ok(Playing { player, inventory })
     }
 
     fn death_session(&self, inventory: &SharedInventory, character: &StoredCharacter) -> Option<Arc<DeathSession>> {
@@ -269,7 +260,7 @@ impl PlayingService {
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 
-    /// Binds the session to the character and returns whether monsters must ignore that character.
+    /// Binds the session to the character and reads its game master status.
     async fn claim_character(&self, presence: &PresenceSession, character: &StoredCharacter) -> Result<bool, Flow> {
         if !presence.release_retained().await {
             return Err(Flow::Close(CloseReason::Refused));

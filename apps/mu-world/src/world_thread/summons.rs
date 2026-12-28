@@ -155,8 +155,8 @@ pub(super) fn packets(
     match fact {
         Fact::SummonLife { percent, .. } => Some(vec![SummonLife { percent: *percent }.write()]),
         // A view of wild monsters alone takes the ordinary route.
-        Fact::MonstersAppeared { monsters, .. } if !monsters.iter().all(|seen| is_wild(world, seen)) => {
-            Some(appearances(monsters, world, clients, encoding))
+        Fact::MonstersAppeared { monsters, to } if !monsters.iter().all(|seen| is_wild(world, seen)) => {
+            Some(appearances(monsters, world, clients, (*to, encoding)))
         }
         _ => None,
     }
@@ -172,12 +172,13 @@ fn appearances(
     seen: &[MonsterSighting],
     world: &World,
     clients: &BTreeMap<PlayerId, Client>,
-    encoding: TextEncoding,
+    (to, encoding): (PlayerId, TextEncoding),
 ) -> Vec<Result<Packet, WriteError>> {
     let mut wild = Vec::new();
     let mut owned = Vec::new();
     for sighting in seen {
         match world.summoner(sighting.monster) {
+            Some(owner) if owner != to && world.is_hidden(owner) => owned.push((*sighting, "")),
             Some(owner) => owned.extend(clients.get(&owner).map(|owner| (*sighting, owner.name.as_str()))),
             None if is_wild(world, sighting) => wild.push(*sighting),
             None => {}
@@ -207,7 +208,7 @@ fn summon_appearances(owned: &[(MonsterSighting, &str)], encoding: TextEncoding)
 }
 
 fn sendable(owner: &str, encoding: TextEncoding) -> bool {
-    let fits = name_fits(owner, encoding);
+    let fits = owner.is_empty() || name_fits(owner, encoding);
     if !fits {
         warn!(%encoding, "cannot show a summon whose owner's name cannot be sent");
     }

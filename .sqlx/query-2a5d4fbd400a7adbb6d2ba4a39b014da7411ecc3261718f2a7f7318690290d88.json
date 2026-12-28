@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT account_sessions.account_id FROM account_sessions\n             JOIN worlds ON worlds.id = account_sessions.world_id\n             JOIN characters ON characters.id = account_sessions.character_id\n             WHERE worlds.id = $1 AND worlds.run_id = $2 AND worlds.last_seen_at IS NOT NULL\n               AND characters.deleted_at IS NULL AND characters.staff_role IN ('game_master', 'administrator')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "account_id",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "account_sessions",
+            "name": "account_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int2",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "2a5d4fbd400a7adbb6d2ba4a39b014da7411ecc3261718f2a7f7318690290d88"
+}

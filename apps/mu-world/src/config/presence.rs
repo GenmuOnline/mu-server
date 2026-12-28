@@ -64,6 +64,7 @@ impl From<&super::Config> for PresenceLimits {
             None => DEFAULT_RESEND_BUDGET_SECONDS,
         };
         Self {
+            staff_role_check: Duration::from_secs(u64::from(settings.world.staff_role_check_seconds.get())),
             database_connections: settings.database.connections,
             database_timeout: Duration::from_secs(timeout),
             retry_interval: Duration::from_secs(settings.registry.renew_seconds.get()),

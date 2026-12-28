@@ -150,6 +150,9 @@ impl Simulation {
         self.stop_reserved_walk(player);
         inbox.push(facts);
         self.announce_death(player);
+        if let Some(client) = self.clients.get_mut(&player) {
+            client.concealed_aid.clear();
+        }
         // The world dropped the supports of the fallen.
         self.refresh_aid(player);
         self.retire_summon(player);

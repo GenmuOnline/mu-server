@@ -11,6 +11,8 @@ const NEVER_ACTS: Attribute = Attribute(0);
 /// The pulses and limits a world's monsters wander with.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonsterRules {
+    /// Whether a visible game master is eligible as ordinary prey.
+    pub hunt_game_masters: bool,
     /// Time between two chances to decide.
     pub decision: Duration,
     /// Time between two checks of the walks in progress.

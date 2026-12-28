@@ -358,3 +358,84 @@ async fn two_casts_of_one_turn_are_both_paid(pool: PgPool) {
         );
     }
 }
+
+#[sqlx::test]
+async fn a_hidden_offensive_caster_is_not_named_to_the_victim_or_observer(pool: PgPool) {
+    seed(&pool, "Player", "Caster", OPEN_CELL).await;
+    seed(&pool, "Second", "Watcher", WATCHER_CELL).await;
+    seed(&pool, "Third", "Onlooker", [177, 117]).await;
+    sqlx::query("UPDATE characters SET level = 30, agility = 0, vitality = 500, current_health = 800")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE characters SET class = 'dark_wizard', energy = 200, current_mana = 100, staff_role = 'game_master' WHERE name = 'Caster'")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO character_skills (character_id, position, skill_key, level) SELECT id, 0, 'fire_ball', 0 FROM characters WHERE name = 'Caster'")
+        .execute(&pool).await.unwrap();
+    let running = start(&pool, "hidden-offensive-cast", "", |config| {
+        config.replace("pvp = false", "pvp = true")
+    })
+    .await;
+    let mut caster = Player::login(&running, "Player", false).await;
+    let mut victim = Player::login(&running, "Second", false).await;
+    let mut observer = Player::login(&running, "Third", false).await;
+    caster.select("Caster").await;
+    victim.enter("Watcher", WATCHER_CELL).await;
+    observer.enter("Onlooker", [177, 117]).await;
+
+    caster.client.send(cast(FIRE_BALL, victim.key)).await;
+    for recipient in [&mut victim, &mut observer] {
+        let shown = packet_of(&mut recipient.client, 0x19).await;
+        assert_eq!(&shown.as_bytes()[4..6], &caster.key);
+    }
+    let hit = packet_of(&mut victim.client, 0xd7).await;
+    assert_eq!(&hit.as_bytes()[3..5], &victim.key);
+    caster
+        .client
+        .send(Packet::short(0, b"Caster\0\0\0\0/hide\0").unwrap())
+        .await;
+    let _ = packet_of(&mut caster.client, 0x0d).await;
+    for recipient in [&mut victim, &mut observer] {
+        let _ = packet_of(&mut recipient.client, 0x14).await;
+    }
+    for attack in [cast(FIRE_BALL, victim.key), attack(0xd7, victim.key, 0x78, EAST)] {
+        caster.client.send(attack).await;
+        expect_anonymous_blow(&mut victim, &mut observer).await;
+    }
+}
+
+async fn expect_anonymous_blow(victim: &mut Player, observer: &mut Player) {
+    loop {
+        let packet = victim.client.receive().await;
+        assert!(
+            ![0x18, 0x19].contains(&packet.code()),
+            "the victim saw the hidden attacker"
+        );
+        if packet.code() == 0xd7 {
+            assert_eq!(&packet.as_bytes()[3..5], &victim.key);
+            assert_ne!(&packet.as_bytes()[5..7], &[0, 0], "the blow dealt no damage");
+            break;
+        }
+    }
+    victim
+        .client
+        .expect_none_of(&[0x18, 0x19], Duration::from_millis(200))
+        .await;
+    observer
+        .client
+        .expect_none_of(&[0x18, 0x19, 0xd7], Duration::from_millis(200))
+        .await;
+}
+
+async fn packet_of(client: &mut crate::support::Client, code: u8) -> Packet {
+    tokio::time::timeout(crate::support::WAIT, async {
+        loop {
+            let packet = client.receive().await;
+            if packet.code() == code {
+                return packet;
+            }
+        }
+    })
+    .await
+    .expect("the expected packet")
+}
