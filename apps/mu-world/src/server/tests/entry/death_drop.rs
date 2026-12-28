@@ -30,62 +30,30 @@ type Floor = (Option<i16>, Option<i16>, Option<i16>);
 
 #[sqlx::test]
 async fn a_cut_before_the_death_charge_commits_keeps_the_owed_item(pool: PgPool) -> TestResult {
-    cut_during_item_settlement(&pool, Cut::BeforeCharge).await
+    let (world, config, _place) = TestWorld::with_full_floor(&pool).await?;
+    refuse_the_death_commit(&pool).await?;
+    let (_, item) = world.report_item_death().await?;
+    wait_for_refused_death_commit(&pool).await?;
+    assert_eq!(floor(&pool).await?, (None, None, None));
+    world.cut().await;
+
+    sqlx::query("DROP TRIGGER refuse_death_commit ON applied_operations")
+        .execute(&pool)
+        .await?;
+    assert_eq!(recovered_death(&pool, config, item).await?, (1_000, true, 0, 0));
+    Ok(())
 }
 
 #[sqlx::test]
 async fn a_cut_after_the_death_charge_commits_removes_the_owed_item_on_entry(pool: PgPool) -> TestResult {
-    cut_during_item_settlement(&pool, Cut::AfterCharge).await
-}
-
-#[derive(Clone, Copy)]
-enum Cut {
-    BeforeCharge,
-    AfterCharge,
-}
-
-async fn cut_during_item_settlement(pool: &PgPool, cut: Cut) -> TestResult {
-    let mut config = example()?;
-    config.limits.ground_items_per_map = 1;
-    let world = TestWorld::start_with(pool, config.clone()).await?;
-    let place = world.simulation.handle.reserve_death_drop(LORENCIA, 9, DEATH).await;
-    assert!(place.is_some());
-    if matches!(cut, Cut::BeforeCharge) {
-        refuse_the_death_commit(pool).await?;
-    }
-    let inventory = world.server.presence.active_inventory_for_test().await;
-    let item = inventory.state.lock().unwrap().slots[&12].id;
-    let death = world
-        .server
-        .presence
-        .report_death_for_test(DeathFacts {
-            serial: 1,
-            cause: DeathCause::Monster,
-            map: LORENCIA,
-            cell: DEATH,
-            level: 1,
-            item: Some(item),
-        })
-        .await;
-    let expected = match cut {
-        Cut::BeforeCharge => {
-            wait_for_refused_death_commit(pool).await?;
-            (1_000, true, 0, 0)
-        }
-        Cut::AfterCharge => {
-            timeout(WAIT, death.handle.inbox.settled()).await?;
-            assert!(death.item_waiting_for_floor_for_test(item).await);
-            (990, false, 1, 1)
-        }
-    };
-    assert_eq!(floor(pool).await?, (None, None, None));
+    let (world, config, _place) = TestWorld::with_full_floor(&pool).await?;
+    let (death, item) = world.report_item_death().await?;
+    timeout(WAIT, death.handle.inbox.settled()).await?;
+    assert!(death.item_waiting_for_floor_for_test(item).await);
+    assert_eq!(floor(&pool).await?, (None, None, None));
     world.cut().await;
-    if matches!(cut, Cut::BeforeCharge) {
-        sqlx::query("DROP TRIGGER refuse_death_commit ON applied_operations")
-            .execute(pool)
-            .await?;
-    }
-    assert_eq!(recovered_death(pool, config, item).await?, expected);
+
+    assert_eq!(recovered_death(&pool, config, item).await?, (990, false, 1, 1));
     Ok(())
 }
 
@@ -133,7 +101,7 @@ async fn recovered_death(
     let held = inventory
         .state
         .lock()
-        .unwrap()
+        .map_err(|_| "the recovered inventory was poisoned")?
         .slots
         .values()
         .any(|held| held.id == item);
@@ -219,29 +187,8 @@ async fn a_drop_whose_write_fails_keeps_the_item_until_a_retry_succeeds(pool: Pg
 
 #[sqlx::test]
 async fn an_item_owed_to_a_full_floor_cannot_be_dropped_by_hand_before_its_retry(pool: PgPool) -> TestResult {
-    let mut config = example()?;
-    config.limits.ground_items_per_map = 1;
-    let mut world = TestWorld::start_with(&pool, config).await?;
-    let floor_space = world
-        .simulation
-        .handle
-        .reserve_death_drop(LORENCIA, 9, DEATH)
-        .await
-        .ok_or("the only place on the floor")?;
-    let inventory = world.server.presence.active_inventory_for_test().await;
-    let item = inventory.state.lock().unwrap().slots[&12].id;
-    let death = world
-        .server
-        .presence
-        .report_death_for_test(DeathFacts {
-            serial: 1,
-            cause: DeathCause::Monster,
-            map: LORENCIA,
-            cell: DEATH,
-            level: 1,
-            item: Some(item),
-        })
-        .await;
+    let (mut world, _config, floor_space) = TestWorld::with_full_floor(&pool).await?;
+    let (death, item) = world.report_item_death().await?;
     timeout(WAIT, death.handle.inbox.settled()).await?;
     assert!(death.item_waiting_for_floor_for_test(item).await);
     death.handle.inbox.revived();
@@ -276,6 +223,35 @@ async fn an_item_owed_to_a_full_floor_cannot_be_dropped_by_hand_before_its_retry
     })
     .await??;
     assert_eq!(moves(&pool).await?, 1);
+    world.stop().await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_item_is_released_when_the_floor_stays_full_past_the_retry_window(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.limits.ground_items_per_map = 1;
+    config.registry.renew_seconds = std::num::NonZeroU64::MIN;
+    config.presence.reconnect_seconds = std::num::NonZeroU64::MIN;
+    let world = TestWorld::start_with(&pool, config).await?;
+    let place = world.simulation.handle.reserve_death_drop(LORENCIA, 9, DEATH).await;
+    assert!(place.is_some());
+    let (death, item) = world.report_item_death().await?;
+    timeout(WAIT, death.handle.inbox.settled()).await?;
+    timeout(WAIT, async {
+        while death.handle.inbox.owes_item(item) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await?;
+
+    let released: bool = sqlx::query_scalar("SELECT death_owed_run IS NULL FROM items WHERE id = $1")
+        .bind(sqlx::types::Uuid::from_u128(item.as_u128()))
+        .fetch_one(&pool)
+        .await?;
+    assert!(released, "the durable debt survived the final failed attempt");
+    assert_eq!(floor(&pool).await?, (None, None, None));
+    assert_eq!(moves(&pool).await?, 0);
     world.stop().await;
     Ok(())
 }
@@ -381,6 +357,46 @@ impl TestWorld {
             registry,
             traveler,
         })
+    }
+
+    async fn with_full_floor(pool: &PgPool) -> TestResult<(Self, Config, game::GroundDropReservation)> {
+        let mut config = example()?;
+        config.limits.ground_items_per_map = 1;
+        let world = Self::start_with(pool, config.clone()).await?;
+        let place = world
+            .simulation
+            .handle
+            .reserve_death_drop(LORENCIA, 9, DEATH)
+            .await
+            .ok_or("the only place on the floor")?;
+        Ok((world, config, place))
+    }
+
+    async fn report_item_death(
+        &self,
+    ) -> TestResult<(std::sync::Arc<crate::presence::death::DeathSession>, storage::ItemId)> {
+        let inventory = self.server.presence.active_inventory_for_test().await;
+        let item = inventory
+            .state
+            .lock()
+            .map_err(|_| "the inventory was poisoned")?
+            .slots
+            .get(&12)
+            .ok_or("the kris in the backpack")?
+            .id;
+        let death = self
+            .server
+            .presence
+            .report_death_for_test(DeathFacts {
+                serial: 1,
+                cause: DeathCause::Monster,
+                map: LORENCIA,
+                cell: DEATH,
+                level: 1,
+                item: Some(item),
+            })
+            .await;
+        Ok((death, item))
     }
 
     async fn restart(pool: &PgPool, config: &mut Config) -> TestResult<Self> {
