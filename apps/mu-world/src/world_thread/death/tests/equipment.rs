@@ -200,6 +200,23 @@ async fn a_lethal_hit_captures_the_item_held_before_the_slot_changes(pool: PgPoo
 }
 
 #[sqlx::test]
+async fn a_death_waits_to_choose_while_a_trade_still_holds_the_inventory(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    arena.enable_death_item_loss(&mut hero);
+    let buyer = PlayerId::default();
+    arena.sim.trades.invite(hero.player, buyer, 100).unwrap();
+    let trade = arena.sim.trades.trade_id(hero.player).unwrap();
+    assert!(inventory.trade.reserve(trade));
+    arena.sim.dice.script([(32, 0), (12, 1)]);
+
+    assert_eq!(arena.hit(hero.player, 500), DamageOutcome::Killed);
+
+    let death = hero.handle.inbox.pop().unwrap();
+    assert_eq!(death.item, None, "the committing trade still owns the held item");
+}
+
+#[sqlx::test]
 async fn an_item_acquired_after_the_second_death_stays_in_the_backpack(pool: PgPool) {
     let mut arena = Arena::new().await;
     let (mut hero, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
