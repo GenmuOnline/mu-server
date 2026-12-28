@@ -3,21 +3,18 @@
 use std::num::NonZeroU32;
 
 use super::{Candidate, Hunter, Mind, Mood, Quarry, Surroundings, reaches, sight};
-use crate::monster::SUMMON;
 use crate::{Attribute, Dice};
 
-const HIT_TURNS: u8 = 10;
-const FLIGHT_TURNS: u8 = 2;
 const NEVER_REACTS: Attribute = Attribute(0);
 const NEVER_FLEES: Attribute = Attribute(2);
-const COIN: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
-const ONE_IN_THREE: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
 
 /// A hit the monster survived.
 #[derive(Clone, Copy, Debug)]
 pub struct Blow {
     /// Who landed it.
     pub attacker: Quarry,
+    /// Whether the attacker is a monster with an owner.
+    pub summoned: bool,
     /// Life left when the monster reacts.
     pub life: u32,
     /// Its full life.
@@ -34,14 +31,14 @@ impl Mind {
             return;
         };
         if matches!(self.mood, Mood::Calm | Mood::Alert { .. }) {
-            self.mood = Mood::Alert { turns: HIT_TURNS };
+            self.mood = Mood::Alert {
+                turns: self.rules.hit_turns.get(),
+            };
         }
         if hunter.walking {
-            // The original tosses its coin before looking at the route, which then rules out a change.
-            dice.roll(COIN);
             self.lose_heart(hunter, blow);
         } else if reaches(hunter, attacker.cell) {
-            if turns_on_neighbor(hunter, attacker.quarry, dice) {
+            if turns_on_neighbor(blow, self.rules.summon_neighbor_one_in, dice) {
                 self.target = Some(attacker.quarry);
             }
         } else if self.target.is_none() && may_turn_on(hunter, around, attacker) {
@@ -51,17 +48,16 @@ impl Mind {
 
     fn lose_heart(&mut self, hunter: &Hunter<'_>, blow: &Blow) {
         if blow.life < blow.max_life.get() / 2 && hunter.kind.attribute != NEVER_FLEES {
-            self.mood = Mood::Fleeing { turns: FLIGHT_TURNS };
+            self.mood = Mood::Fleeing {
+                turns: self.rules.flee_turns.get(),
+            };
         }
     }
 }
 
-/// Within reach only a monster draws the attention: always a summon's, and one time in three a summon's own.
-fn turns_on_neighbor(hunter: &Hunter<'_>, attacker: Quarry, dice: &mut dyn Dice) -> bool {
-    match attacker {
-        Quarry::Player(_) | Quarry::Opponent(_) => false,
-        Quarry::Monster(_) => hunter.kind.attribute != SUMMON || dice.roll(ONE_IN_THREE) == 0,
-    }
+/// An ownerless monster needs a roll to draw attention in reach.
+fn turns_on_neighbor(blow: &Blow, one_in: NonZeroU32, dice: &mut dyn Dice) -> bool {
+    matches!(blow.attacker, Quarry::Monster(_)) && (blow.summoned || dice.roll(one_in) == 0)
 }
 
 /// An idle monster without a quarry turns on someone out of reach only in the open and in clear sight.

@@ -27,6 +27,8 @@ pub struct MonsterDropNumbers {
     pub common_options: OptionOdds,
     /// Skill and luck of an Excellent item.
     pub excellent_options: OptionOdds,
+    /// Threshold of each mask attempt; the first guarantees an Excellent bit.
+    pub excellent_mask_below: [u8; 6],
     /// The additional option, one tier for each face of its three-sided roll.
     pub additional: [AdditionalTier; 3],
 }
@@ -68,6 +70,9 @@ pub enum MonsterDropRulesError {
     /// Face one never comes out of a one-sided roll.
     #[error("the Excellent route needs a roll of at least two sides")]
     ExcellentNeverDrops,
+    /// The first mask attempt must be certain and further attempts cannot become more likely.
+    #[error("the Excellent mask must start at 100 and its thresholds cannot increase")]
+    ExcellentMask,
     /// The winning face is not one of the roll.
     #[error("extra Zen remainder {remainder} is not below {one_in}")]
     ExtraRemainder {
@@ -108,11 +113,20 @@ impl MonsterDropRules {
         if numbers.excellent_one_in == Some(NonZeroU32::MIN) {
             return Err(MonsterDropRulesError::ExcellentNeverDrops);
         }
+        Self::check_excellent_mask(numbers.excellent_mask_below)?;
         if let Some(extra) = numbers.extra_zen {
             extra.check()?;
         }
         check_options(&numbers)?;
         Ok(Self(numbers))
+    }
+
+    /// Verifies an Excellent mask before a configuration layer can replace it.
+    pub fn check_excellent_mask(thresholds: [u8; 6]) -> Result<(), MonsterDropRulesError> {
+        if u32::from(thresholds[0]) != CERTAINTY || !thresholds.windows(2).all(|pair| pair[0] >= pair[1]) {
+            return Err(MonsterDropRulesError::ExcellentMask);
+        }
+        Ok(())
     }
 
     /// The fixed Zen added to the ordinary pile.

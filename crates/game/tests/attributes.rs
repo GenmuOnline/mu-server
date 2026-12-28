@@ -672,7 +672,7 @@ fn bows_and_crossbows_use_the_long_reach() {
     for number in [8, 14, 16, 18] {
         assert_eq!(
             reach(&[(0, &plain((4, number)))]),
-            WeaponReach::Bow,
+            WeaponReach::Crossbow,
             "crossbow 4,{number}"
         );
     }
@@ -685,7 +685,7 @@ fn the_reach_of_a_weapon_follows_its_item_type() {
     let arrow = arrows(0);
     let mut broken = plain((4, 8));
     broken.1.durability = 0;
-    assert_eq!(reach(&[(0, &broken)]), WeaponReach::Bow);
+    assert_eq!(reach(&[(0, &broken)]), WeaponReach::Crossbow);
     assert_eq!(reach(&[(0, &plain((3, 0)))]), WeaponReach::Spear);
     assert_eq!(reach(&[(0, &plain((0, 0)))]), WeaponReach::Hand);
     assert_eq!(reach(&[(0, &arrow)]), WeaponReach::Hand, "arrows alone");

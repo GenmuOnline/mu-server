@@ -310,7 +310,12 @@ async fn database_for(config: &Config, generation: &mut Generation) -> Result<Da
     load_population(&database, generation, &config.world.generation).await?;
     config.check_monster_death_rules(generation)?;
     // Before registering, so that a refused start leaves the database as it was.
-    catalog::check_saved_skills(&database, (generation.skills(), generation.skill_places())).await?;
+    catalog::check_saved_skills(
+        &database,
+        (generation.skills(), generation.skill_places()),
+        config.limits.saved_skill_diagnostic_rows,
+    )
+    .await?;
     catalog::warn_unobtainable_skills(generation);
     catalog::register(&database, generation.items()).await?;
     Ok(database)

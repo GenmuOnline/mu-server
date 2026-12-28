@@ -110,7 +110,7 @@ fn commands_changed(start: &Snapshot, read: &Snapshot) -> bool {
 fn changes_modality(start: &Snapshot, read: &Snapshot) -> bool {
     let moves = |config: &Config| {
         let movement = config.commands.movement.as_ref();
-        movement.map_or((false, false), |moves| (moves.travel.enabled, moves.staff.enabled))
+        movement.map(|moves| (moves.travel.enabled, moves.staff.enabled))
     };
     let fee = |config: &Config| {
         (
@@ -151,4 +151,25 @@ fn replaced_files(start: &Config, read: &Config) -> Vec<PathBuf> {
         );
     }
     replaced
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::example::EXAMPLE;
+
+    #[test]
+    fn adding_or_removing_disabled_movement_changes_modality() {
+        let mut declared: Config = toml::from_str(EXAMPLE).expect("the example configuration");
+        let movement = declared.commands.movement.as_mut().expect("a movement section");
+        movement.travel.enabled = false;
+        movement.staff.enabled = false;
+        let mut absent = declared.clone();
+        absent.commands.movement = None;
+
+        let declared = Snapshot::of(declared, Default::default(), false, None).expect("disabled movement");
+        let absent = Snapshot::of(absent, Default::default(), false, None).expect("no movement section");
+        assert!(changes_modality(&absent, &declared));
+        assert!(changes_modality(&declared, &absent));
+    }
 }

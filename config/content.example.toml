@@ -3,6 +3,14 @@ step_milliseconds = 400
 walk_receive_milliseconds = 100
 visibility_update = "sequential"
 
+# [combat] # Override only the percentages this world changes.
+
+# lucky_hit_percent = 17
+
+# lucky_damage_percent = 35
+
+# excellent_extra_percent = 40
+
 [recovery]
 refuse_full = false # set true to keep potions when their resource is full
 
@@ -44,6 +52,10 @@ zen_amount_multiplier = 1.0
 access = "group"
 priority_seconds = 30
 lifetime_seconds = 60
+
+# [loot.monsters] # The mask starts at 100 and its thresholds cannot increase.
+
+# excellent_mask_below = [100, 50, 25, 0, 0, 0]
 
 # Zen piles have their own periods and never inherit the ones above.
 [loot.zen]

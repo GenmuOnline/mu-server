@@ -1,9 +1,9 @@
 //! The arrow or bolt that a ranged attack or skill spends before it has any effect.
 
-use game::Target;
-use game::ammunition::{NoAmmunition, Shot, Weapon, plan_shot};
+use game::ammunition::{NoAmmunition, Shot, Weapon, plan_shot, weapon_reach};
+use game::{Target, WeaponReach};
 use runtime::Outbox;
-use storage::{InventoryOperation, SessionToken};
+use storage::{InventoryOperation, ItemId, SessionToken};
 use tokio::sync::oneshot;
 use tracing::warn;
 
@@ -22,10 +22,26 @@ const LEFT_HAND: u8 = 1;
 /// What the weapons in hand ask for before an attack.
 enum Aim {
     /// Neither hand holds a ranged weapon.
-    Melee,
+    Melee(WeaponReach),
     /// A ranged weapon without ammunition, or an inventory that cannot change now.
     Held,
-    Ranged(Unit),
+    Ranged(AimedShot),
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+struct AimedShot {
+    weapon: WeaponReach,
+    shot: Shot,
+    stack: ItemId,
+}
+
+impl AimedShot {
+    fn unit(self) -> Unit {
+        Unit {
+            slot: self.shot.slot,
+            remaining: self.shot.remaining,
+        }
+    }
 }
 
 fn aim(state: &CharacterInventory) -> Aim {
@@ -37,11 +53,16 @@ fn aim(state: &CharacterInventory) -> Aim {
             units: item.instance.durability,
         })
     };
-    match plan_shot(weapon(RIGHT_HAND), weapon(LEFT_HAND)) {
-        Ok(None) => Aim::Melee,
-        Ok(Some(shot)) => Aim::Ranged(Unit {
-            slot: shot.slot,
-            remaining: shot.remaining,
+    let (right, left) = (weapon(RIGHT_HAND), weapon(LEFT_HAND));
+    let weapon = weapon_reach(right, left);
+    match plan_shot(right, left) {
+        Ok(None) => Aim::Melee(weapon),
+        Ok(Some(shot)) => state.slots.get(&shot.slot).map_or(Aim::Held, |stack| {
+            Aim::Ranged(AimedShot {
+                weapon,
+                shot,
+                stack: stack.id,
+            })
         }),
         Err(_) => Aim::Held,
     }
@@ -53,7 +74,9 @@ impl PresenceSession {
         &self,
         index: u16,
         target: u16,
-        swing: impl FnOnce(Option<Target>, Option<EquipmentChange>, Option<oneshot::Sender<()>>) -> T + Send + 'static,
+        swing: impl FnOnce(Option<Target>, WeaponReach, Option<EquipmentChange>, Option<oneshot::Sender<()>>) -> T
+        + Send
+        + 'static,
         loose: impl FnOnce(Option<EquipmentChange>) -> T + Send + 'static,
     ) -> Option<T> {
         let wait = self.presence.0.limits.database_timeout;
@@ -67,23 +90,25 @@ impl PresenceSession {
             let Some(Playing::Active(played)) = session.as_ref() else {
                 return None;
             };
-            let unit = match aim(&*played.inventory.state.lock().ok()?) {
-                Aim::Melee => return Some(swing(None, None, None)),
+            let aimed = match aim(&*played.inventory.state.lock().ok()?) {
+                Aim::Melee(weapon) => return Some(swing(None, weapon, None, None)),
                 Aim::Held => return None,
-                Aim::Ranged(unit) => unit,
+                Aim::Ranged(aimed) => aimed,
             };
+            let unit = aimed.unit();
+            let weapon = aimed.weapon;
             let sighted = presence.sight(played, target).await?;
             if matches!(sighted, Target::Monster(_)) {
-                let spend = presence.load_shot(played, token, index, &unit).await;
-                let fire = move |emptied| swing(Some(sighted), emptied, None);
+                let spend = presence.load_shot(played, token, index, aimed).await;
+                let fire = move |emptied| swing(Some(sighted), weapon, emptied, None);
                 return settle_shot(spend, played, &unit, &outbox, fire);
             }
             let (held, accepted) = oneshot::channel();
-            let sent = swing(Some(sighted), None, Some(held));
+            let sent = swing(Some(sighted), weapon, None, Some(held));
             if !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
                 return Some(sent);
             }
-            let spend = presence.load_shot(played, token, index, &unit).await;
+            let spend = presence.load_shot(played, token, index, aimed).await;
             settle_shot(spend, played, &unit, &outbox, loose)
         });
         task?.await.ok()?
@@ -109,9 +134,8 @@ impl PresenceSession {
             let Some(Playing::Active(played)) = session.as_ref() else {
                 return None;
             };
-            let aimed = aim(&*played.inventory.state.lock().ok()?);
-            let unit = match aimed {
-                Aim::Melee => {
+            let aimed = match aim(&*played.inventory.state.lock().ok()?) {
+                Aim::Melee(_) => {
                     return Some(send(Arming {
                         shot: Ok(None),
                         held: None,
@@ -121,19 +145,17 @@ impl PresenceSession {
                     let shot = Err(NoAmmunition);
                     return Some(send(Arming { shot, held: None }));
                 }
-                Aim::Ranged(unit) => unit,
+                Aim::Ranged(aimed) => aimed,
             };
+            let unit = aimed.unit();
             let (held, accepted) = oneshot::channel();
-            let shot = Ok(Some(Shot {
-                slot: unit.slot,
-                remaining: unit.remaining,
-            }));
+            let shot = Ok(Some(aimed.shot));
             let sent = send(Arming { shot, held: Some(held) });
             // A dropped answer means the skill shoots nothing, or was refused.
             if sent.is_err() || !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
                 return Some(sent);
             }
-            let spend = presence.load_shot(played, token, index, &unit).await;
+            let spend = presence.load_shot(played, token, index, aimed).await;
             settle_shot(spend, played, &unit, &outbox, loose)
         });
         task?.await.ok()?
@@ -189,7 +211,7 @@ impl Presence {
         tokio::time::timeout(self.0.limits.database_timeout, asked).await.ok()?
     }
 
-    async fn load_shot(&self, played: &Played, token: SessionToken, index: u16, unit: &Unit) -> Spend {
+    async fn load_shot(&self, played: &Played, token: SessionToken, index: u16, aimed: AimedShot) -> Spend {
         let ready = self.readiness(played, index).await;
         if !self.economy_open() || !ready.is_some_and(|ready| ready.alive && !ready.busy) {
             return Spend::Refused;
@@ -202,19 +224,20 @@ impl Presence {
         let Some(_wear) = self.flush_wear(played, token).await else {
             return Spend::Refused;
         };
-        let Some(operation) = self.reserve_shot(played, unit).await else {
+        let Some(operation) = self.reserve_shot(played, aimed).await else {
             return Spend::Refused;
         };
-        self.spend(played, token, operation, unit).await
+        self.spend(played, token, operation, &aimed.unit()).await
     }
 
-    async fn reserve_shot(&self, played: &Played, unit: &Unit) -> Option<InventoryOperation> {
+    async fn reserve_shot(&self, played: &Played, aimed: AimedShot) -> Option<InventoryOperation> {
         let id = self.spend_id().await?;
         let mut state = played.inventory.state.lock().ok()?;
-        if inventory_reserved(played, &state) {
+        if inventory_reserved(played, &state) || !matches!(aim(&state), Aim::Ranged(current) if current == aimed) {
             return None;
         }
-        let operation = spend_operation(id, played, state.slots.get(&unit.slot)?, unit)?;
+        let unit = aimed.unit();
+        let operation = spend_operation(id, played, state.slots.get(&unit.slot)?, &unit)?;
         state.pending = Some(operation.clone());
         Some(operation)
     }
@@ -230,4 +253,35 @@ fn emptied_hand(played: &Played, unit: &Unit) -> Option<EquipmentChange> {
     let changes = vec![shown_equipment(unit.slot, equipped[usize::from(unit.slot)]).ok()?];
     let attributes = combat_attributes(played, &state)?;
     equipment_change(&equipped, changes, attributes)
+}
+
+#[cfg(all(test, feature = "obfuscation"))]
+impl Presence {
+    pub(crate) async fn spend_aimed_shot_for_test(
+        &self,
+        aimed: oneshot::Sender<()>,
+        recheck: oneshot::Receiver<()>,
+    ) -> Result<bool, &'static str> {
+        let played = self.active_played_for_test().await;
+        let accounts = self.0.accounts.live();
+        let account = accounts.first().ok_or("no playing account")?;
+        let token = account.owner.lock().await.as_ref().ok_or("no owner")?.token;
+        let planned = {
+            let state = played.inventory.state.lock().map_err(|_| "inventory poisoned")?;
+            let Aim::Ranged(planned) = aim(&state) else {
+                return Err("expected a ranged shot to plan");
+            };
+            planned
+        };
+        aimed.send(()).map_err(|_| "test missed the aim")?;
+        recheck.await.map_err(|_| "test did not finish changing equipment")?;
+        let Some(operation) = self.reserve_shot(&played, planned).await else {
+            return Ok(false);
+        };
+        match self.spend(&played, token, operation, &planned.unit()).await {
+            Spend::Spent => Ok(true),
+            Spend::Refused => Ok(false),
+            Spend::Disowned | Spend::Lost => Err("the spend lost the inventory or its owner"),
+        }
+    }
 }

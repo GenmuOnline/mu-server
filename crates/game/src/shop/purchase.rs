@@ -42,7 +42,9 @@ fn family(definition: &ItemDefinition) -> Result<Family, PurchaseValueError> {
     let client = definition.client;
     match (client.group, client.number, definition.equip) {
         // Ammunition, and the maces that get an extra additional-damage special from the server or MyDLL.
-        (_, _, Some(EquipKind::Arrow)) | (4, 7 | 15, _) | (2, 8..=14, _) => Err(PurchaseValueError::Unsupported),
+        (_, _, Some(EquipKind::Arrow | EquipKind::Bolt)) | (4, 7 | 15, _) | (2, 8..=14, _) => {
+            Err(PurchaseValueError::Unsupported)
+        }
         (0..=11, _, _) => Ok(Family::Gear),
         (12, 0..=6, Some(EquipKind::Wings)) => Ok(Family::Wings),
         (13, _, Some(EquipKind::Ring)) => Ok(Family::Ring),

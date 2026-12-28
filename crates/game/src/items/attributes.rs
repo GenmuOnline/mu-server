@@ -90,7 +90,12 @@ impl ItemDefinition {
         level: u8,
         excellent: bool,
     ) -> Result<u16, CatalogError> {
-        if self.durability == 0 || matches!(self.equip, None | Some(EquipKind::Arrow | EquipKind::Raven)) {
+        if self.durability == 0
+            || matches!(
+                self.equip,
+                None | Some(EquipKind::Arrow | EquipKind::Bolt | EquipKind::Raven)
+            )
+        {
             return Ok(u16::from(u8::MAX));
         }
         self.maximum_durability(rules, level, excellent)

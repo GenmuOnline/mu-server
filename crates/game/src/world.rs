@@ -190,6 +190,9 @@ pub struct World {
     respawns: BTreeSet<(Duration, MonsterId)>,
     states: wandering::Pulse,
     lifecycle: crate::LifecycleRules,
+    monster_limits: Option<crate::monster::MonsterLimits>,
+    hits: crate::HitRules,
+    engagement: crate::engagement::EngagementRules,
     kill_rates: KillRates,
     confirmed_kills: u64,
     /// Numbers the loot, so its identity never repeats until restart.
@@ -201,12 +204,21 @@ pub struct World {
 
 impl World {
     /// Creates a world that updates visibility simultaneously for steps with equal deadlines.
-    pub fn new(maps: BTreeMap<MapNumber, MapRules>) -> Self {
-        Self::with_visibility(maps, VisibilityUpdate::Simultaneous)
+    pub fn new(
+        maps: BTreeMap<MapNumber, MapRules>,
+        hits: crate::HitRules,
+        engagement: crate::engagement::EngagementRules,
+    ) -> Self {
+        Self::with_visibility(maps, VisibilityUpdate::Simultaneous, hits, engagement)
     }
 
     /// Creates a world with empty maps and the selected visibility update mode.
-    pub fn with_visibility(maps: BTreeMap<MapNumber, MapRules>, visibility_update: VisibilityUpdate) -> Self {
+    pub fn with_visibility(
+        maps: BTreeMap<MapNumber, MapRules>,
+        visibility_update: VisibilityUpdate,
+        hits: crate::HitRules,
+        engagement: crate::engagement::EngagementRules,
+    ) -> Self {
         let lifecycle = crate::LifecycleRules::default();
         Self {
             maps: maps
@@ -221,6 +233,9 @@ impl World {
             respawns: BTreeSet::new(),
             states: wandering::Pulse::new(lifecycle.state_pulse),
             lifecycle,
+            monster_limits: None,
+            hits,
+            engagement,
             kill_rates: KillRates::NEUTRAL,
             confirmed_kills: 0,
             next_loot: 0,
@@ -263,6 +278,11 @@ impl World {
     pub fn set_lifecycle_rules(&mut self, rules: crate::LifecycleRules) {
         self.states = wandering::Pulse::new(rules.state_pulse);
         self.lifecycle = rules;
+    }
+
+    /// Installs the percentages used when resolving or validating hits.
+    pub fn set_hit_rules(&mut self, rules: crate::HitRules) {
+        self.hits = rules;
     }
 
     /// Looks up a stationary NPC by its wire index.
