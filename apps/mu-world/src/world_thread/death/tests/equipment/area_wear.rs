@@ -139,6 +139,58 @@ async fn a_different_short_bow_cannot_inherit_the_list_paid_by_the_original(pool
     arena.sim.turn(Duration::from_millis(30));
 }
 
+#[sqlx::test]
+async fn a_new_announcement_replaces_the_paid_arrow_with_the_current_projectile(pool: PgPool) {
+    let mut arena = monster_arena(6, 1).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    queue_bow_release(&mut arena, hero.player, &inventory);
+    arena.sim.turn(Duration::from_millis(20));
+
+    inventory.state.lock().unwrap().slots.insert(
+        0,
+        crate::character_inventory::CharacterItem {
+            id: ItemId::from_u128(3),
+            instance: game::items::ItemInstance {
+                definition: game::items::ItemKey("arrow".into()),
+                level: 0,
+                durability: 1,
+                options: Default::default(),
+            },
+        },
+    );
+    let attributes = arena.sim.gear_attributes(hero.player).unwrap();
+    arena.sim.handle(ToWorld::EquipmentChanged {
+        player: hero.player,
+        change: EquipmentChange {
+            equipment: crate::profile::EMPTY_APPEARANCE,
+            changes: Vec::new(),
+            attributes,
+            skills: Vec::new(),
+        },
+    });
+    queue_bow_area(
+        &mut arena,
+        hero.player,
+        AreaOrder::Announce {
+            skill: Some(bow_skill()),
+            cell: AT,
+            heading: 0,
+        },
+        Arming {
+            shot: Ok(Some(Shot { slot: 0, remaining: 1 })),
+            held: None,
+        },
+    );
+    arena.sim.turn(Duration::from_millis(30));
+
+    // The ordinary arrow adds no damage to the bow's maximum of 30.
+    let target = monster_indices(&arena, hero.player)[0];
+    arena.sim.dice.script([(180, 3), (12, 0), (14, 13), (26, 1)]);
+    queue_bow_list(&mut arena, hero.player, target);
+    arena.sim.turn(Duration::from_millis(40));
+    assert_monster_damage(&mut hero, target, 24).await;
+}
+
 fn queue_bow_list(arena: &mut Arena, player: PlayerId, target: u16) {
     queue_bow_area(
         arena,
