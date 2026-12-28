@@ -2,11 +2,8 @@ use std::num::NonZeroU32;
 
 use thiserror::Error;
 
-use super::{Accuracy, Attacker, CountedHands, Hit, PERCENT, Spell, roll_accuracy};
+use super::{Accuracy, Attacker, CountedHands, Hit, HitRules, PERCENT, Spell, roll_accuracy};
 use crate::{Dice, MonsterKind, Victim};
-
-const REDUCED_PERCENT: i64 = 20;
-const EXCELLENT_PERCENT: i64 = 20;
 
 /// Inclusive physical damage of one hand.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -132,6 +129,7 @@ pub(super) struct Landing<'a> {
     pub(super) reduced: bool,
     pub(super) reduction: u32,
     pub(super) guard: Option<&'a crate::Buffs>,
+    pub(super) rules: HitRules,
 }
 
 /// What the dice gave before defense.
@@ -143,16 +141,16 @@ struct Rolled {
 
 impl Attacker {
     /// Refuses ranges that cannot be rolled and hits that would not fit, whatever the dice say.
-    pub(crate) fn check_damage(&self) -> Result<(), DamageError> {
-        self.highest_swing().map(|_| ())
+    pub(crate) fn check_damage(&self, rules: HitRules) -> Result<(), DamageError> {
+        self.highest_swing(rules).map(|_| ())
     }
 
     /// Refuses a weapon skill whose highest hit would not fit.
-    pub(super) fn check_scaled(&self, percent: u32) -> Result<(), DamageError> {
-        scaled(self.highest_swing()?.into(), percent).map(|_| ())
+    pub(super) fn check_scaled(&self, percent: u32, rules: HitRules) -> Result<(), DamageError> {
+        scaled(self.highest_swing(rules)?.into(), percent).map(|_| ())
     }
 
-    fn highest_swing(&self) -> Result<u32, DamageError> {
+    fn highest_swing(&self, rules: HitRules) -> Result<u32, DamageError> {
         let damage = &self.damage;
         damage.right.check(DamageSource::RightHand)?;
         damage.left.check(DamageSource::LeftHand)?;
@@ -160,7 +158,7 @@ impl Attacker {
         let top = |range: DamageRange| {
             let max = u64::from(range.max);
             let extra = if excellent {
-                max * EXCELLENT_PERCENT.unsigned_abs() / 100
+                max * u64::from(rules.excellent_extra_percent) / 100
             } else {
                 0
             };
@@ -186,12 +184,12 @@ impl Attacker {
         // The original compares with "not above", one roll in a hundred more than the rate.
         let rate = self.damage.ignore_defense_rate;
         let ignored_defense = rate > 0 && dice.roll(PERCENT) <= rate.into();
-        let rolled = self.roll_formula(landing.magic, dice);
+        let rolled = self.roll_formula(landing.magic, landing.rules, dice);
         let defense = if ignored_defense { 0 } else { landing.defense };
         let mut damage = rolled.damage - i64::from(defense) + i64::from(rolled.bonus);
         let base_damaged = damage > 0;
         if landing.reduced {
-            damage = damage * REDUCED_PERCENT / 100;
+            damage = damage * i64::from(landing.rules.lucky_damage_percent) / 100;
         }
         damage -= damage * i64::from(landing.reduction.min(100)) / 100;
         let mut damage = floored(damage, self.level);
@@ -210,12 +208,12 @@ impl Attacker {
     }
 
     /// A magic blow rolls its range; anything else rolls the hands.
-    fn roll_formula(&self, magic: Option<(DamageRange, u32)>, dice: &mut dyn Dice) -> Rolled {
+    fn roll_formula(&self, magic: Option<(DamageRange, u32)>, rules: HitRules, dice: &mut dyn Dice) -> Rolled {
         let Some((range, bonus)) = magic else {
             let peak = self.damage.roll_peak(dice);
             return Rolled {
                 peak,
-                damage: self.damage.roll_hands(peak, dice),
+                damage: self.damage.roll_hands(peak, rules, dice),
                 bonus: self.damage.bonus,
             };
         };
@@ -225,7 +223,7 @@ impl Attacker {
         let peak = self.damage.roll_peak(dice);
         Rolled {
             peak,
-            damage: peak.map_or(damage, |peak| peak.of(range)),
+            damage: peak.map_or(damage, |peak| peak.of(range, rules)),
             bonus,
         }
     }
@@ -241,11 +239,11 @@ impl Attacker {
     }
 
     /// Refuses a skill range that cannot be rolled or would not fit.
-    pub(super) fn check_magic(&self, range: DamageRange, bonus: u32) -> Result<(), DamageError> {
+    pub(super) fn check_magic(&self, range: DamageRange, bonus: u32, rules: HitRules) -> Result<(), DamageError> {
         range.check(DamageSource::Skill)?;
         let max = u64::from(range.max);
         let extra = if self.damage.excellent_rate > 0 {
-            max * EXCELLENT_PERCENT.unsigned_abs() / 100
+            max * u64::from(rules.excellent_extra_percent) / 100
         } else {
             0
         };
@@ -255,11 +253,11 @@ impl Attacker {
 }
 
 impl Peak {
-    fn of(self, range: DamageRange) -> i64 {
+    fn of(self, range: DamageRange, rules: HitRules) -> i64 {
         let top = i64::from(range.max);
         match self {
             Self::Critical => top,
-            Self::Excellent => top + top * EXCELLENT_PERCENT / 100,
+            Self::Excellent => top + top * i64::from(rules.excellent_extra_percent) / 100,
         }
     }
 }
@@ -280,10 +278,10 @@ impl PhysicalDamage {
     }
 
     /// Both hands are always rolled, whichever of them counts.
-    fn roll_hands(&self, peak: Option<Peak>, dice: &mut dyn Dice) -> i64 {
+    fn roll_hands(&self, peak: Option<Peak>, rules: HitRules, dice: &mut dyn Dice) -> i64 {
         let [right, left] = [self.right, self.left].map(|hand| {
             let rolled = hand.roll(dice);
-            peak.map_or(rolled, |peak| peak.of(hand))
+            peak.map_or(rolled, |peak| peak.of(hand, rules))
         });
         match self.counted {
             CountedHands::Right => right,
@@ -333,14 +331,20 @@ fn pay(life: &mut f32, cost: u8) -> bool {
 }
 
 /// A monster's blow: the shared accuracy, one damage roll against defense and the level floor.
-pub(crate) fn resolve_monster_hit(kind: &MonsterKind, victim: Victim, dice: &mut dyn Dice) -> Option<Hit> {
-    resolve_monster_hit_reduced(kind, victim, 0, dice)
+pub(crate) fn resolve_monster_hit(
+    kind: &MonsterKind,
+    victim: Victim,
+    rules: HitRules,
+    dice: &mut dyn Dice,
+) -> Option<Hit> {
+    resolve_monster_hit_reduced(kind, victim, 0, rules, dice)
 }
 
 pub(crate) fn resolve_monster_hit_reduced(
     kind: &MonsterKind,
     victim: Victim,
     reduction: u32,
+    rules: HitRules,
     dice: &mut dyn Dice,
 ) -> Option<Hit> {
     let range = DamageRange {
@@ -350,13 +354,13 @@ pub(crate) fn resolve_monster_hit_reduced(
     if range.max < range.min {
         return None;
     }
-    let accuracy = roll_accuracy(kind.accuracy, victim.evasion, dice);
+    let accuracy = roll_accuracy(kind.accuracy, victim.evasion, rules, dice);
     if accuracy == Accuracy::Miss {
         return Some(Hit::Missed);
     }
     let mut damage = range.roll(dice) - i64::from(victim.defense);
     if accuracy == Accuracy::Reduced {
-        damage = damage * REDUCED_PERCENT / 100;
+        damage = damage * i64::from(rules.lucky_damage_percent) / 100;
     }
     damage -= damage * i64::from(reduction.min(100)) / 100;
     Some(Hit::Damaged {

@@ -71,6 +71,8 @@ pub(crate) struct PresenceLimits {
     pub(crate) save_interval: Duration,
     pub(crate) world_stale_after: Duration,
     pub(crate) reconnect_grace: Duration,
+    pub(crate) receipt_retention_floor: Duration,
+    pub(crate) receipt_resend: Duration,
     pub(crate) safe_zone_grace: Duration,
     pub(crate) database_connections: NonZeroU32,
     pub(crate) database_timeout: Duration,
