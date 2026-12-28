@@ -116,7 +116,7 @@ impl Presence {
         if played.owes_zen() && self.settle_position(played, token, checkpoint).await?.is_some() {
             return Ok(None);
         }
-        let writes = match self.settle_deaths(played, token).await {
+        let writes = match self.settle_deaths(played, token, checkpoint).await {
             Settlement::Done => true,
             Settlement::Unpaid => false,
             Settlement::Owing => self.stop_waiting(played, token, checkpoint).await?,

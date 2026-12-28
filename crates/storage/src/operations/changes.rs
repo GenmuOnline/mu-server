@@ -10,8 +10,8 @@ use crate::characters::skills;
 use crate::error::classify;
 use crate::items::{insert_item, insert_options};
 use crate::{
-    CharacterId, DeathSave, ItemId, OperationId, StorageError, StoredInventory, StoredItem, StoredItemOption,
-    StoredSkill,
+    CharacterId, DeathSave, DeathWrite, ItemId, OperationId, StorageError, StoredInventory, StoredItem,
+    StoredItemOption, StoredSkill,
 };
 
 pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInventory]) -> Result<(), InventoryRejection> {
@@ -31,8 +31,9 @@ pub(super) fn validate(changes: &[InventoryChange], inventories: &[StoredInvento
         {
             return Err(InventoryRejection::InvalidChange);
         }
-        if let InventoryChange::CheckVersion { character, .. } | InventoryChange::AdvanceVersion { character, .. } =
-            change
+        if let InventoryChange::CheckVersion { character, .. }
+        | InventoryChange::AdvanceVersion { character, .. }
+        | InventoryChange::SaveDeath { character, .. } = change
             && !versions.insert(character.0)
         {
             return Err(InventoryRejection::InvalidChange);
@@ -195,6 +196,10 @@ pub(super) async fn versions_current(
             character,
             account,
             expected,
+        }
+        | InventoryChange::SaveDeath {
+            character,
+            save: DeathWrite { account, expected, .. },
         }) = change
         else {
             continue;
@@ -243,7 +248,7 @@ async fn write_change(
         InventoryChange::Modify(modification) => modify_item(connection, operation, modification).await,
         InventoryChange::SetZen(balance) => set_zen(connection, *balance).await,
         InventoryChange::SetVaultZen(change) => vault_zen::write(connection, change).await,
-        InventoryChange::SaveDeath { character, save } => write_death_save(connection, *character, *save).await,
+        InventoryChange::SaveDeath { character, save } => write_death_save(connection, *character, save.save).await,
         InventoryChange::LearnSkill { id, at, skill } => learn_skill(connection, operation, *id, *at, skill).await,
     };
     written.map(|()| None)
@@ -292,10 +297,10 @@ async fn write_death_save(
         i32::from(save.level),
         points.as_ref().map(<[i32; 7]>::as_slice),
     )
-    .fetch_one(connection)
+    .fetch_one(&mut *connection)
     .await
     .map_err(|error| classify("write_death_save", &error))?;
-    Ok(())
+    advance_version(connection, character).await
 }
 
 // The version was checked under the owner lock in this transaction.

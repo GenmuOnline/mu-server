@@ -4,8 +4,9 @@ use std::time::Duration;
 
 use game::PlayerId;
 use storage::{
-    AccountId, AfterSave, CharacterCondition, CharacterPosition, CharacterSave, PositionSave, Recovery, SaveResult,
-    SaveVersion, SessionToken, StatPoints, StorageError, StoredCharacter, VipWindow,
+    AccountId, AfterSave, CharacterCondition, CharacterPosition, CharacterSave, DeathPenalty, DeathSave, DeathWrite,
+    PositionSave, Recovery, SaveResult, SaveVersion, SessionToken, StatPoints, StorageError, StoredCharacter,
+    VipWindow,
 };
 use tokio::sync::{Mutex, MutexGuard};
 use tokio::time::{Instant, sleep_until, timeout};
@@ -88,6 +89,7 @@ pub(super) struct Checkpoint {
     /// The level and points as stored.
     points: StatPoints,
     pub(super) uncertain: Option<CharacterSave>,
+    pub(super) pending_death: Option<DeathPenalty>,
     pub(super) gear: Option<GearAttempt>,
     /// Told what each write stored, so that it stops offering it.
     pub(super) live: Arc<LiveCharacter>,
@@ -114,8 +116,51 @@ impl Checkpoint {
         self.uncertain = None;
     }
 
-    pub(super) fn forget_condition(&mut self) {
-        self.condition = None;
+    pub(super) fn death_write(&self, account: AccountId, mut save: DeathSave) -> DeathWrite {
+        let current = self.live.unsaved().filter(|points| points.level == save.level);
+        if self.points.level > save.level {
+            save.level = self.points.level;
+            save.condition.experience = None;
+            save.stat_points = None;
+        } else if current.is_some() || self.points.level == save.level {
+            save.stat_points = current;
+        }
+        DeathWrite {
+            account,
+            expected: self.version,
+            save,
+        }
+    }
+
+    /// A receipt can arrive after this checkpoint has already confirmed a later write.
+    pub(super) fn resolve_death(&mut self, penalty: &DeathPenalty, committed: bool) {
+        if self
+            .pending_death
+            .as_ref()
+            .is_some_and(|pending| pending.id == penalty.id)
+        {
+            self.pending_death = None;
+        }
+        if committed
+            && let Some(write) = penalty.save
+            && self.version == write.expected
+            && let Some(version) = write.expected.next()
+        {
+            let save = write.save;
+            self.confirm(
+                version,
+                CharacterSave {
+                    position: PositionSave {
+                        character: penalty.character,
+                        expected: write.expected,
+                        position: save.position,
+                    },
+                    condition: Some(save.condition),
+                    stat_points: save.stat_points,
+                },
+            );
+            self.points.level = save.level;
+        }
     }
 
     fn holds(&self, save: CharacterSave) -> bool {
@@ -234,6 +279,7 @@ impl PresenceSession {
                 condition: Some(stored_condition(character)),
                 points: stat_points_of(character),
                 uncertain: None,
+                pending_death: None,
                 gear: None,
                 live: Arc::clone(&inventory.live),
                 exit: exit::ExitState::default(),
@@ -460,7 +506,7 @@ impl Presence {
             played.progress.stopped.cancel();
             // Nothing is saved, but the world still stops and the owed deaths are reported.
             let _ = self.snapshot(played, false).await;
-            self.settle_deaths(played, token).await;
+            self.forfeit_deaths(played, token, Untrusted::StaleSession).await;
             return Ok(false);
         }
         let outcome = self
@@ -531,10 +577,13 @@ impl Presence {
     pub(super) async fn settle_doubt(&self, played: &Played, token: SessionToken) -> bool {
         // A write in flight marks what it lost before it frees the checkpoint.
         let wait = self.0.limits.database_timeout;
-        let Ok(checkpoint) = timeout(wait, played.progress.checkpoint.lock()).await else {
+        let Ok(mut checkpoint) = timeout(wait, played.progress.checkpoint.lock()).await else {
             let busy = StorageError::Unavailable("another writer holds the checkpoint".into());
             return warned_unsettled(played, &busy);
         };
+        if let Err(error) = self.reconcile_death_checkpoint(&mut checkpoint).await {
+            return warned_unsettled(played, &error);
+        }
         // A write without an answer marks nothing, and selecting again would hide what it lost.
         let doubted = played.progress.selection_in_question();
         if !doubted && checkpoint.points == stat_points_of(&played.character_now()) {
@@ -738,6 +787,7 @@ impl Presence {
         token: SessionToken,
         checkpoint: &mut Checkpoint,
     ) -> Result<Option<SaveResult>, StorageError> {
+        self.reconcile_death_checkpoint(checkpoint).await?;
         let Some(attempt) = checkpoint.uncertain else {
             return Ok(None);
         };

@@ -10,7 +10,7 @@ use crate::characters::skills;
 use crate::error::classify;
 use crate::items::read_inventories;
 use crate::{
-    AccountId, CharacterId, Database, DeathSave, DeathVaultLosses, ItemId, ItemSlot, NewItem, RunId, SaveVersion,
+    AccountId, CharacterId, Database, DeathVaultLosses, DeathWrite, ItemId, ItemSlot, NewItem, RunId, SaveVersion,
     SessionToken, StorageError, StoredInventory, StoredItemOption, StoredSkill,
 };
 
@@ -119,7 +119,7 @@ pub enum InventoryChange {
     SetVaultZen(VaultZenChange),
     SaveDeath {
         character: CharacterId,
-        save: DeathSave,
+        save: DeathWrite,
     },
 }
 

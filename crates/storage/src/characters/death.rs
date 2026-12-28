@@ -2,9 +2,9 @@ use crate::error::classify;
 use crate::operations::Replay;
 use crate::sessions::lock_session_account_for_run;
 use crate::{
-    CharacterCondition, CharacterId, CharacterPosition, Database, InventoryChange, InventoryOperation,
-    InventoryParticipant, InventoryResult, OperationId, RunId, SessionToken, StatPoints, StorageError, VaultPosition,
-    VaultZenChange, ZenChange,
+    AccountId, CharacterCondition, CharacterId, CharacterPosition, Database, InventoryChange, InventoryOperation,
+    InventoryParticipant, InventoryResult, OperationId, RunId, SaveVersion, SessionToken, StatPoints, StorageError,
+    VaultPosition, VaultZenChange, ZenChange,
 };
 
 #[cfg(test)]
@@ -59,6 +59,14 @@ pub struct DeathSave {
     pub stat_points: Option<StatPoints>,
 }
 
+/// The character revision against which a respawn snapshot can be written.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DeathWrite {
+    pub account: AccountId,
+    pub expected: SaveVersion,
+    pub save: DeathSave,
+}
+
 /// The settlement of one death. Keep the value, ID included, until its outcome is known.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeathPenalty {
@@ -71,7 +79,7 @@ pub struct DeathPenalty {
     /// Absent when the death takes nothing from any vault and none was read.
     pub vaults: Option<DeathVaultLosses>,
     /// Saves the respawn destination, resources and progression in the same commit as the debit.
-    pub save: Option<DeathSave>,
+    pub save: Option<DeathWrite>,
 }
 
 impl DeathPenalty {

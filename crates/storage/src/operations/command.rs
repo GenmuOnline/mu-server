@@ -1,5 +1,5 @@
 use super::{InventoryChange, InventoryOperation, ItemPosition, vault_zen};
-use crate::{AccountId, CharacterId, DeathSave, ItemSlot, SaveVersion, StorageError, StoredItemOption};
+use crate::{AccountId, CharacterId, DeathWrite, ItemSlot, SaveVersion, StorageError, StoredItemOption};
 
 pub(super) fn owners(operation: &InventoryOperation) -> Vec<i64> {
     let mut owners = Vec::new();
@@ -102,9 +102,9 @@ fn encode_change(command: &mut Vec<u8>, change: &InventoryChange) -> Result<(), 
     Ok(())
 }
 
-fn encode_death_save(command: &mut Vec<u8>, character: CharacterId, save: DeathSave) {
-    command.push(12);
-    command.extend(character.0.to_be_bytes());
+fn encode_death_save(command: &mut Vec<u8>, character: CharacterId, write: DeathWrite) {
+    version(command, 13, character, write.account, write.expected);
+    let save = write.save;
     let position = save.position;
     command.extend([position.map_number, position.x, position.y, position.facing_direction]);
     command.extend(save.level.to_be_bytes());
