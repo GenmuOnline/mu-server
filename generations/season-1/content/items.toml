@@ -20,7 +20,7 @@ equip = "wings"
 classes = ["blade_knight", "dark_lord"]
 armor = { defense = 30 }
 upgrade = { profile = "second_wings", max = 13 }
-options = ["luck", "additional_damage", "second_wings"]
+options = ["luck", "additional_life_recovery", "additional_damage", "second_wings"]
 
 [items.box_of_luck]
 client = { group = 14, number = 11, level = 0 }
@@ -94,7 +94,7 @@ classes = "all"
 armor = { defense = 1 }
 shield = { blocking = 3 }
 upgrade = { profile = "standard", max = 13 }
-options = ["luck", "additional_defense", "excellent_armor"]
+options = ["luck", "additional_blocking", "excellent_armor"]
 
 [items.wizard_ring]
 client = { group = 13, number = 20, level = 0 }

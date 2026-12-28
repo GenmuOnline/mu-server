@@ -1,11 +1,13 @@
-use game::items::{ClassRequirement, EquipKind, ItemDefinition, ItemProblem, OptionKind};
+use std::collections::BTreeSet;
+
+use game::items::{CatalogError, ClassRequirement, EquipKind, ItemDefinition, ItemProblem, OptionKind};
 use game::skills::SkillCatalog;
 use serde::Deserialize;
 use toml::Spanned;
 
 use super::upgrades::{ProfileName, UpgradeFile};
 use super::{ClientRecord, ItemRecord, RequirementRecord, WeaponRecord};
-use crate::{ClassData, ContentError, Source, requirements};
+use crate::{ClassData, ContentError, FileError, Source, requirements};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -130,10 +132,15 @@ impl PublishedItem {
     ) -> Result<ItemDefinition, ContentError> {
         let (key, source) = entry;
         let equip = self.equipment(entry)?;
-        if equip.is_none()
+        if !super::option_supported(OptionKind::Skill, equip)
             && let Some(grants) = &self.grants_skill
         {
-            return Err(invalid(entry, grants, "grants_skill", "requires equipment"));
+            return Err(invalid(
+                entry,
+                grants,
+                "grants_skill",
+                "requires equipment that grants skills",
+            ));
         }
         let durability = self.condition(entry, equip)?;
         let upgrade = self.upgrade(entry, equip)?;
@@ -178,6 +185,16 @@ impl PublishedItem {
         let mut item = record.definition(source, skills, classes)?;
         item.upgrade_profile = upgrade.map(|upgrade| profiles.profile(upgrade.profile));
         Ok(item)
+    }
+
+    pub(super) fn client_error(&self, source: &Source, error: &CatalogError) -> ContentError {
+        source.wrong(&self.client, format!("{error}; field client"))
+    }
+
+    pub(super) fn profile_name(&self) -> ProfileName {
+        self.upgrade
+            .as_ref()
+            .map_or(ProfileName::Standard, |upgrade| upgrade.get_ref().profile)
     }
 
     pub(super) fn replacement_error(
@@ -283,8 +300,13 @@ impl PublishedItem {
         if *value.get_ref() == 0 {
             return Err(invalid(entry, value, field, "must be positive"));
         }
-        if field == "life" && equip != Some(EquipKind::Raven) {
-            return Err(invalid(entry, value, field, "requires a companion"));
+        let compatible = match field {
+            "quantity" => matches!(equip, None | Some(EquipKind::Arrow)),
+            "durability" => !matches!(equip, Some(EquipKind::Arrow | EquipKind::Raven)),
+            _ => equip == Some(EquipKind::Raven),
+        };
+        if !compatible {
+            return Err(invalid(entry, value, field, "incompatible with this equipment type"));
         }
         Ok(value.clone())
     }
@@ -336,6 +358,7 @@ impl PublishedItem {
                         .map(|name| Spanned::new(value.span(), name.clone()))
                         .collect();
                     requirements::resolve_names(entry.1, classes, &names)
+                        .map_err(|error| class_error(entry.0.get_ref(), error))
                 }
                 Classes::Names(_) => Err(invalid(entry, value, "classes", "must name at least one class")),
             },
@@ -363,7 +386,16 @@ impl PublishedItem {
             .as_ref()
             .map_or(&[][..], |record| record.get_ref().as_slice());
         let mut options = Vec::new();
+        let mut seen = BTreeSet::new();
         for name in names {
+            if !seen.insert(name.get_ref()) {
+                return Err(invalid(
+                    entry,
+                    name,
+                    "options",
+                    &format!("duplicate option {:?}", name.get_ref()),
+                ));
+            }
             let option = named_option(name.get_ref(), equip).ok_or_else(|| {
                 invalid(
                     entry,
@@ -372,6 +404,13 @@ impl PublishedItem {
                     &format!("unsupported option {:?}", name.get_ref()),
                 )
             })?;
+            if option == OptionKind::Additional
+                && options
+                    .iter()
+                    .any(|name: &Spanned<String>| name.get_ref() == option.key())
+            {
+                continue;
+            }
             options.push(Spanned::new(name.span(), option.key().to_owned()));
         }
         let span = self.options.as_ref().map_or_else(|| entry.0.span(), Spanned::span);
@@ -384,12 +423,22 @@ impl PublishedItem {
     }
 }
 
+fn class_error(key: &str, mut error: ContentError) -> ContentError {
+    if let FileError::Invalid { reason, .. } = &mut error.0 {
+        *reason = format!("item {key:?}: classes: {reason}");
+    }
+    error
+}
+
 fn named_option(name: &str, equip: Option<EquipKind>) -> Option<OptionKind> {
     match (name, equip) {
-        ("luck", _) => Some(OptionKind::Luck),
-        ("skill", _) => Some(OptionKind::Skill),
+        ("luck", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield | EquipKind::Wings)) => {
+            Some(OptionKind::Luck)
+        }
+        ("skill", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield)) => Some(OptionKind::Skill),
         ("additional_damage", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Wings))
-        | ("additional_defense", Some(EquipKind::Shield)) => Some(OptionKind::Additional),
+        | ("additional_blocking", Some(EquipKind::Shield))
+        | ("additional_life_recovery", Some(EquipKind::Wings)) => Some(OptionKind::Additional),
         ("excellent_weapon", Some(EquipKind::OneHand | EquipKind::Bow))
         | ("excellent_armor", Some(EquipKind::Shield)) => Some(OptionKind::Excellent),
         ("second_wings", Some(EquipKind::Wings)) => Some(OptionKind::WingSpecial),

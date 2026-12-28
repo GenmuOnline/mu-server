@@ -83,7 +83,7 @@ impl ContentError {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Source {
     path: PathBuf,
     text: String,

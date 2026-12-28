@@ -103,38 +103,43 @@ struct WeaponRecord {
     attack_speed: u16,
 }
 
-fn known<'a>(source: &Source, skills: &'a SkillCatalog, name: &Spanned<String>) -> Result<&'a SkillKind, ContentError> {
+fn known<'a>(
+    source: &Source,
+    skills: &'a SkillCatalog,
+    name: &Spanned<String>,
+    item: &str,
+    field: &str,
+) -> Result<&'a SkillKind, ContentError> {
     let key = name.get_ref();
     skills
         .get(key)
-        .ok_or_else(|| source.wrong(name, format!("unknown skill {key:?}")))
+        .ok_or_else(|| source.wrong(name, format!("item {item:?}: {field}: unknown skill {key:?}")))
 }
 
 pub(crate) fn load(
     files: &mut Reader,
     path: &Path,
     (classes, skills): (&[ClassData], &SkillCatalog),
-    previous: Option<(&ItemCatalog, &Path)>,
-) -> Result<ItemCatalog, ContentError> {
+    previous: Option<(&ItemCatalog, Option<&Source>)>,
+) -> Result<(ItemCatalog, Option<Source>), ContentError> {
     let source = files.open(path.to_owned())?;
     let file: ItemFile = source.parse()?;
     match (file.items, file.legacy, file.durability) {
         (Some(items), None, None) => {
-            let fallback = previous.map_or(path, |(_, original)| original);
             let sibling = path.with_file_name("upgrades.toml");
-            let upgrades = if sibling.try_exists().unwrap_or(true) {
-                sibling
-            } else {
-                fallback.with_file_name("upgrades.toml")
+            let profiles_source = match previous.and_then(|(_, profiles)| profiles) {
+                Some(active) if !sibling.try_exists().unwrap_or(true) => active.clone(),
+                _ => files.open(sibling)?,
             };
-            let profiles = files.open(upgrades)?.parse()?;
-            load_published(
+            let profiles = profiles_source.parse()?;
+            let catalog = load_published(
                 &source,
                 items,
                 (classes, skills),
-                &profiles,
+                (&profiles, &profiles_source),
                 previous.map(|(catalog, _)| catalog),
-            )
+            )?;
+            Ok((catalog, Some(profiles_source)))
         }
         (None, items, Some(rules)) => load_legacy(
             &source,
@@ -142,7 +147,8 @@ pub(crate) fn load(
             (classes, skills),
             rules,
             previous.map(|(catalog, _)| catalog),
-        ),
+        )
+        .map(|catalog| (catalog, None)),
         _ => Err(source.error_at(0, "expected [items] or legacy item and durability tables")),
     }
 }
@@ -151,19 +157,29 @@ fn load_published(
     source: &Source,
     items: BTreeMap<Spanned<String>, Spanned<published::PublishedItem>>,
     catalogs: (&[ClassData], &SkillCatalog),
-    profiles: &upgrades::UpgradeFile,
+    (profiles, profiles_source): (&upgrades::UpgradeFile, &Source),
     previous: Option<&ItemCatalog>,
 ) -> Result<ItemCatalog, ContentError> {
     let mut catalog = ItemCatalog::new(profiles.durability());
     for (key, entry) in &items {
         let item = entry.get_ref().definition((key, source), catalogs, profiles)?;
-        catalog.insert(item).map_err(|error| {
-            let field = match error.problem {
-                ItemProblem::AmbiguousClient => "client",
-                ItemProblem::DurabilityOutOfRange(_) => "durability",
-                _ => "key",
-            };
-            source.wrong(key, format!("{error}; field {field}"))
+        let excellent_bonus = if item.options.contains(&OptionKind::Excellent) {
+            item.upgrade_profile
+                .map_or(profiles.durability().excellent_bonus, |profile| {
+                    profile.excellent_durability_bonus
+                })
+        } else {
+            0
+        };
+        catalog.insert(item).map_err(|error| match error.problem {
+            ItemProblem::AmbiguousClient => entry.get_ref().client_error(source, &error),
+            ItemProblem::DurabilityOutOfRange(maximum) => profiles.overflow_error(
+                profiles_source,
+                entry.get_ref().profile_name(),
+                maximum - u16::from(excellent_bonus),
+                &error,
+            ),
+            _ => source.wrong(key, format!("{error}; field key")),
         })?;
     }
     if let Some(previous) = previous {
@@ -237,7 +253,10 @@ impl ItemRecord {
         let name = self.key.get_ref();
         let size = *self.size.get_ref();
         if size.into_iter().any(|edge| edge == 0 || edge > INVENTORY_EDGE) {
-            return Err(source.wrong(&self.size, format!("item size {size:?} cannot fit the inventory")));
+            return Err(source.wrong(
+                &self.size,
+                format!("item {name:?}: size {size:?} cannot fit the inventory"),
+            ));
         }
         let client = self.client(source)?;
         let equip = self.equip.map(EquipKind::from);
@@ -279,10 +298,14 @@ impl ItemRecord {
             return Err(source.wrong(granted, reason));
         }
         if options.contains(&OptionKind::Skill) != self.grants_skill.is_some() {
-            let reason = format!("item {name:?} needs both the skill option and a skill, or neither");
+            let reason =
+                format!("item {name:?}: options and grants_skill: needs both the skill option and a skill, or neither");
             return Err(source.wrong(&self.key, reason));
         }
-        let granted = self.grants_skill.as_ref().map(|skill| known(source, skills, skill));
+        let granted = self
+            .grants_skill
+            .as_ref()
+            .map(|skill| known(source, skills, skill, name, "grants_skill"));
         Ok(granted.transpose()?.map(|skill| ItemSkill::Grants(skill.key.clone())))
     }
 
@@ -294,7 +317,7 @@ impl ItemRecord {
         taught: &Spanned<String>,
     ) -> Result<ItemSkill, ContentError> {
         let name = self.key.get_ref();
-        let refused = |reason: &str| Err(source.wrong(taught, format!("item {name:?}: {reason}")));
+        let refused = |reason: &str| Err(source.wrong(taught, format!("item {name:?}: teaches_skill: {reason}")));
         if self.equip.is_some() {
             return refused("teaches_skill is not for equipment");
         }
@@ -304,7 +327,7 @@ impl ItemRecord {
         if self.requirements.is_some() {
             return refused("teaches_skill takes its requirements from the skill, so the item has none");
         }
-        let skill = known(source, skills, taught)?;
+        let skill = known(source, skills, taught, name, "teaches_skill")?;
         // An evolved skill counts for its base class, whose characters can still be promoted.
         if !classes
             .iter()
@@ -322,7 +345,13 @@ impl ItemRecord {
             || level.unwrap_or(0) >= CLIENT_LEVELS
             || self.max_level >= CLIENT_LEVELS
         {
-            return Err(source.wrong(&self.client, "item identity or upgrade level exceeds the client format"));
+            return Err(source.wrong(
+                &self.client,
+                format!(
+                    "item {:?}: client or upgrade level exceeds the client format",
+                    self.key.get_ref()
+                ),
+            ));
         }
         Ok(ClientItem { group, number, level })
     }
@@ -333,7 +362,13 @@ impl ItemRecord {
             .map(|entry| {
                 let WeaponRecord { damage, attack_speed } = *entry.get_ref();
                 if damage[0] > damage[1] {
-                    return Err(source.wrong(entry, "minimum damage exceeds maximum damage"));
+                    return Err(source.wrong(
+                        entry,
+                        format!(
+                            "item {:?}: weapon.damage: minimum damage exceeds maximum damage",
+                            self.key.get_ref()
+                        ),
+                    ));
                 }
                 Ok(Weapon { damage, attack_speed })
             })
@@ -346,10 +381,24 @@ impl ItemRecord {
             return Ok(options);
         };
         for name in entry.get_ref() {
-            let option = OptionKind::from_key(name.get_ref())
-                .ok_or_else(|| source.wrong(name, format!("unknown item option {:?}", name.get_ref())))?;
+            let option = OptionKind::from_key(name.get_ref()).ok_or_else(|| {
+                source.wrong(
+                    name,
+                    format!(
+                        "item {:?}: options: unknown item option {:?}",
+                        self.key.get_ref(),
+                        name.get_ref()
+                    ),
+                )
+            })?;
             if !option_supported(option, equip) || !options.insert(option) {
-                return Err(source.wrong(entry, format!("unsupported or duplicate item option {option:?}")));
+                return Err(source.wrong(
+                    entry,
+                    format!(
+                        "item {:?}: options: unsupported or duplicate item option {option:?}",
+                        self.key.get_ref()
+                    ),
+                ));
             }
         }
         Ok(options)

@@ -159,9 +159,9 @@ async fn shield_scene(pool: &PgPool, label: &str, setup: &[&'static str]) -> (Ge
     let generation = Generation::copy(label);
     let items = include_str!("../../../../../generations/season-1/content/items.toml");
     let (before, shield) = items.split_once(r#"[items.small_shield]"#).unwrap();
-    let options = r#"options = ["luck", "additional_defense", "excellent_armor"]"#;
+    let options = r#"options = ["luck", "additional_blocking", "excellent_armor"]"#;
     assert!(shield.contains(options));
-    let giving = r#"options = ["luck", "additional_defense", "excellent_armor"]
+    let giving = r#"options = ["luck", "additional_blocking", "excellent_armor"]
 grants_skill = "defense""#;
     let shield = shield.replacen(options, giving, 1);
     let items = format!(r#"{before}[items.small_shield]{shield}"#);

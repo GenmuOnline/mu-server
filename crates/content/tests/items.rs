@@ -313,9 +313,9 @@ fn rejects_durability_that_would_overflow_the_client() {
     let error = generation.reload_items(&file).unwrap_err().to_string();
 
     assert!(
-        error.contains("items.toml:123:")
+        error.contains("upgrades.toml:1:")
             && error.contains("apple")
-            && error.contains("durability")
+            && error.contains("normal_bonus")
             && error.contains("255"),
         "{error}"
     );
@@ -469,6 +469,103 @@ fn plain_kris(level: u8, durability: u8) -> ItemInstance {
 }
 
 #[test]
+fn published_invalid_fields_name_the_key_and_leave_the_active_catalog_in_place() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let mut generation = load_season(None);
+    for (before, after, key, field) in [
+        ("durability = 30", "quantity = 30", "wizard_ring", "quantity"),
+        (
+            "quantity = 255\nequip = \"right_hand\"",
+            "durability = 255\nequip = \"right_hand\"",
+            "arrow",
+            "durability",
+        ),
+        ("size = [1, 2]", "size = [0, 2]", "kris", "size"),
+        ("damage = [6, 11]", "damage = [11, 6]", "kris", "weapon.damage"),
+        ("group = 0, number = 0", "group = 16, number = 0", "kris", "client"),
+        (
+            "[items.apple]\nclient = { group = 14, number = 0 }\nsize = [1, 1]\nquantity = 255",
+            "[items.apple]\nclient = { group = 14, number = 0 }\nsize = [1, 1]\nquantity = 256",
+            "apple",
+            "quantity",
+        ),
+    ] {
+        assert!(seed.contains(before), "{before}");
+        let candidate = seed
+            .replacen(before, after, 1)
+            .replacen("durability = 18", "durability = 19", 1);
+        let file = catalog_file(&folder, &candidate).unwrap();
+        let error = generation.reload_items(&file).unwrap_err().to_string();
+        assert!(
+            error.contains("items.toml:") && error.contains(key) && error.contains(field),
+            "{error}"
+        );
+        assert_eq!(generation.items().get("small_axe").unwrap().durability, 18);
+    }
+}
+
+#[test]
+fn published_wing_alternatives_share_one_runtime_option() {
+    let folder = TestDirectory::new().unwrap();
+    let wings = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let mut generation = load_season(None);
+    assert!(wings.contains("\"additional_life_recovery\", \"additional_damage\", \"second_wings\""));
+    let file = catalog_file(&folder, &wings).unwrap();
+    generation.reload_items(&file).unwrap();
+    assert_eq!(
+        generation.items().get("wings_of_dragon").unwrap().options,
+        [OptionKind::Luck, OptionKind::Additional, OptionKind::WingSpecial].into()
+    );
+    for invalid in [
+        wings.replace(
+            "\"additional_life_recovery\", \"additional_damage\"",
+            "\"additional_damage\", \"additional_damage\"",
+        ),
+        wings.replace(
+            "\"additional_life_recovery\", \"additional_damage\", \"second_wings\"",
+            "\"additional_blocking\", \"second_wings\"",
+        ),
+    ] {
+        let file = catalog_file(&folder, &invalid).unwrap();
+        let error = generation.reload_items(&file).unwrap_err().to_string();
+        assert!(
+            error.contains("items.toml:") && error.contains("wings_of_dragon") && error.contains("options"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn a_second_item_reload_without_a_sidecar_keeps_the_active_upgrade_profile() {
+    let first = TestDirectory::new().unwrap();
+    let second = TestDirectory::new().unwrap();
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let mut generation = load_season(None);
+    change_upgrade_curve(&first, |rules| {
+        rules.replacen("required_levels_per_upgrade = 5", "required_levels_per_upgrade = 6", 1)
+    })
+    .unwrap();
+    generation.reload_items(&catalog_file(&first, &seed).unwrap()).unwrap();
+    let profile = generation
+        .items()
+        .get("wings_of_dragon")
+        .unwrap()
+        .upgrade_profile
+        .unwrap();
+    assert_eq!(profile.required_levels_per_upgrade, 6);
+    drop(first);
+
+    let file = catalog_file(&second, &seed.replacen("durability = 18", "durability = 19", 1)).unwrap();
+    generation.reload_items(&file).unwrap();
+    assert_eq!(generation.items().get("small_axe").unwrap().durability, 19);
+    assert_eq!(
+        generation.items().get("wings_of_dragon").unwrap().upgrade_profile,
+        Some(profile)
+    );
+}
+
+#[test]
 fn published_items_match_the_baseline() {
     let generation = load_season(None);
     let mut baseline = generation.clone();
@@ -486,18 +583,63 @@ fn published_items_match_the_baseline() {
         original_fields.upgrade_profile = None;
         assert_eq!(&original_fields, expected, "{}", expected.key.0);
         for level in 0..=expected.max_level {
-            let item = ItemInstance {
+            compare_upgrade_options(published, previous, expected, level);
+        }
+    }
+}
+
+fn compare_upgrade_options(
+    published: &game::items::ItemCatalog,
+    previous: &game::items::ItemCatalog,
+    expected: &game::items::ItemDefinition,
+    level: u8,
+) {
+    let additional = if expected.options.contains(&OptionKind::Additional) {
+        7
+    } else {
+        0
+    };
+    let excellent_allowed = expected.options.contains(&OptionKind::Excellent);
+    for grade in 0..=additional {
+        for excellent in [false, true]
+            .into_iter()
+            .filter(|enabled| !enabled || excellent_allowed)
+        {
+            let mut item = ItemInstance {
                 definition: expected.key.clone(),
                 ..plain_kris(level, 1)
             };
-            assert_eq!(
-                actual.attributes(&item, published.durability_rules()).unwrap(),
-                expected.attributes(&item, previous.durability_rules()).unwrap(),
-                "{} +{level}",
-                expected.key.0
-            );
+            if grade != 0 {
+                item.options.insert(OptionKind::Additional, grade);
+            }
+            if excellent {
+                item.options.insert(OptionKind::Excellent, 63);
+            }
+            let attribute = |catalog: &game::items::ItemCatalog| {
+                catalog
+                    .validate_instance(&item)?
+                    .attributes(&item, catalog.durability_rules())
+            };
+            let actual = attribute(published);
+            let baseline = attribute(previous);
+            assert!(baseline.is_ok(), "{item:?}: {baseline:?}");
+            assert_eq!(actual, baseline, "{item:?}");
         }
     }
+}
+
+#[test]
+fn legacy_grants_skill_requires_the_explicit_skill_option() {
+    let folder = TestDirectory::new().unwrap();
+    let seed = include_str!("fixtures/items-before-upgrade-profiles.toml");
+    let candidate = seed.replace("\"skill\", \"luck\"", "\"luck\"");
+    assert_ne!(candidate, seed);
+    let file = catalog_file(&folder, &candidate).unwrap();
+    let error = load_season(None).reload_items(&file).unwrap_err().to_string();
+    assert!(
+        error.contains("short_bow") && error.contains("needs both the skill option and a skill"),
+        "{error}"
+    );
 }
 
 #[test]
