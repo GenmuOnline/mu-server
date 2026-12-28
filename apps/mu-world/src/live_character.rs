@@ -56,22 +56,29 @@ struct Grants {
     entitlements: Vec<Entitlement>,
 }
 
-/// The place of one read among those of its account, taken before it asks.
+/// The order and monotonic start of one account read.
 #[derive(Clone, Copy)]
-pub(crate) struct VipRead(u64);
+pub(crate) struct VipRead {
+    sequence: u64,
+    started_at: Instant,
+}
 
 impl AccountVip {
     pub(crate) fn start_read(&self) -> VipRead {
-        VipRead(self.reads.fetch_add(1, Ordering::Relaxed) + 1)
+        VipRead {
+            sequence: self.reads.fetch_add(1, Ordering::Relaxed) + 1,
+            started_at: Instant::now(),
+        }
     }
 
     /// Ignores a read that answers after a later one, which may have seen less.
     pub(crate) fn apply(&self, read: VipRead, windows: Vec<VipWindow>) {
+        let returned_at = Instant::now();
         let mut grants = self.grants();
-        if read.0 > grants.read {
+        if read.sequence > grants.read {
             *grants = Grants {
-                read: read.0,
-                entitlements: entitlements(windows),
+                read: read.sequence,
+                entitlements: entitlements(windows, read.started_at, returned_at),
             };
         }
     }
@@ -82,7 +89,7 @@ impl AccountVip {
 
     /// The grants found by `since` or by a later read.
     fn read_since(&self, since: VipRead) -> Option<MutexGuard<'_, Grants>> {
-        Some(self.grants()).filter(|grants| grants.read >= since.0)
+        Some(self.grants()).filter(|grants| grants.read >= since.sequence)
     }
 
     /// The bonuses of the packages active now, none if the grants were never read.
@@ -206,14 +213,14 @@ impl LiveCharacter {
     }
 }
 
-fn entitlements(windows: Vec<VipWindow>) -> Vec<Entitlement> {
-    let now = Instant::now();
+fn entitlements(windows: Vec<VipWindow>, started_at: Instant, returned_at: Instant) -> Vec<Entitlement> {
     windows
         .into_iter()
         .filter_map(|window| {
             Some(Entitlement {
-                from: now.checked_add(window.starts_in)?,
-                until: now.checked_add(window.ends_in),
+                // The database sampled between these instants, so neither end grants latency as a bonus.
+                from: returned_at.checked_add(window.starts_in)?,
+                until: started_at.checked_add(window.ends_in),
                 package: window.package,
                 overlap: window.overlap,
             })
@@ -297,15 +304,39 @@ mod tests {
         assert!(vip.read_since(failed).is_some());
     }
 
+    #[tokio::test]
+    async fn a_delayed_read_cannot_extend_a_grant_past_its_expiry() {
+        let vip = AccountVip::default();
+        let read = vip.start_read();
+        let remaining = Duration::from_millis(30);
+        let answer = VipWindow {
+            ends_in: remaining,
+            ..window("gold", 0, 0)
+        };
+
+        tokio::time::sleep(remaining + Duration::from_millis(20)).await;
+        let returned_at = Instant::now();
+        vip.apply(read, vec![answer]);
+
+        let grants = vip.grants();
+        assert!(
+            grants
+                .entitlements
+                .iter()
+                .all(|grant| grant.until.is_some_and(|until| until <= returned_at))
+        );
+        assert!(!grants.entitlements.iter().any(|grant| grant.active_at(Instant::now())));
+    }
+
     #[test]
     fn a_grant_counts_only_between_its_start_and_its_end() {
-        let now = Instant::now();
-        let grants = entitlements(vec![
-            window("running", 0, 60),
-            window("later", 60, 120),
-            window("over", 0, 0),
-        ]);
-        let later = Instant::now();
+        let started_at = Instant::now();
+        let returned_at = started_at + Duration::from_secs(20);
+        let grants = entitlements(
+            vec![window("running", 0, 60), window("later", 60, 120), window("over", 0, 0)],
+            started_at,
+            returned_at,
+        );
 
         let active = |at: Instant| {
             grants
@@ -315,7 +346,10 @@ mod tests {
                 .collect::<Vec<_>>()
         };
 
-        assert_eq!(active(later), ["running"]);
-        assert_eq!(active(now + Duration::from_secs(90)), ["later"]);
+        assert_eq!(active(returned_at), ["running"]);
+        assert!(active(started_at + Duration::from_secs(60)).is_empty());
+        assert_eq!(active(returned_at + Duration::from_secs(60)), ["later"]);
+        assert_eq!(active(started_at + Duration::from_secs(90)), ["later"]);
+        assert!(active(started_at + Duration::from_secs(120)).is_empty());
     }
 }
