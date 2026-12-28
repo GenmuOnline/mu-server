@@ -1,3 +1,7 @@
+#[path = "../src/test_monsters.rs"]
+#[allow(dead_code, reason = "the fixture is also shared with library tests")]
+mod test_monsters;
+
 use std::net::SocketAddr;
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
@@ -1240,7 +1244,15 @@ fn open_world() -> World {
         start_tolerance_cells: 1,
         longest_path_steps: 14,
     };
-    World::new([(MapNumber(0), rules)].into())
+    World::new(
+        [(MapNumber(0), rules)].into(),
+        game::HitRules {
+            lucky_hit_percent: 3,
+            lucky_damage_percent: 20,
+            excellent_extra_percent: 20,
+        },
+        test_monsters::engagement_rules(),
+    )
 }
 
 /// A point birth with a fixed facing asks for no roll.
@@ -1252,8 +1264,8 @@ impl Dice for NoRolls {
     }
 }
 
-fn world_with_a_monster_at(cell: Cell) -> World {
-    let kind = MonsterKind {
+fn wandering_bull() -> MonsterKind {
+    MonsterKind {
         key: "bull_fighter".into(),
         number: 0,
         attribute: Attribute(2),
@@ -1278,7 +1290,10 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         max_item_level: 0,
         skill: 0,
         resistances: [0; 4],
-    };
+    }
+}
+
+fn world_with_a_monster_at(cell: Cell) -> World {
     let spawn = Spawn {
         id: None,
         monster: "bull_fighter".into(),
@@ -1292,7 +1307,18 @@ fn world_with_a_monster_at(cell: Cell) -> World {
         respawn: None,
     };
     let mut world = open_world();
-    assert_eq!(world.set_monsters(&[kind], &[spawn], &mut NoRolls), Ok(Vec::new()));
+    assert_eq!(
+        world.set_monsters(
+            &[wandering_bull()],
+            &[spawn],
+            &mut NoRolls,
+            game::MonsterLimits {
+                birth_attempts: std::num::NonZeroU16::MIN.saturating_add(99),
+                pending_messages: std::num::NonZeroU8::MIN.saturating_add(9),
+            }
+        ),
+        Ok(Vec::new())
+    );
     world.set_monster_rules(MonsterRules {
         summon: SummonRules {
             leash_cells: NonZeroU8::MIN.saturating_add(13),

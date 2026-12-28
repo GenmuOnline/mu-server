@@ -10,8 +10,6 @@ use crate::items::{CatalogError, ItemCatalog, ItemDefinition, ItemInstance, Item
 const HUNDRED: NonZeroU32 = NonZeroU32::MIN.saturating_add(99);
 const TIERS: NonZeroU32 = NonZeroU32::MIN.saturating_add(2);
 const EXCELLENT_BITS: NonZeroU32 = NonZeroU32::MIN.saturating_add(5);
-// The mask table of the original binary, one face of a hundred per attempt.
-const EXCELLENT_MASK_BELOW: [u32; 6] = [100, 32, 32, 0, 0, 0];
 
 /// How durable a dropped item is; there is no default, so a stack never drops full by omission.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -285,7 +283,7 @@ fn build(picked: &Picked<'_>, numbers: &MonsterDropNumbers, dice: &mut dyn Dice)
 
 fn roll_options(excellent: bool, numbers: &MonsterDropNumbers, dice: &mut dyn Dice) -> BTreeMap<OptionKind, u8> {
     let additional = roll_additional(numbers, dice);
-    let mask = excellent.then(|| roll_excellent_mask(dice));
+    let mask = excellent.then(|| roll_excellent_mask(numbers.excellent_mask_below, dice));
     let odds = if excellent {
         numbers.excellent_options
     } else {
@@ -311,10 +309,10 @@ fn roll_additional(numbers: &MonsterDropNumbers, dice: &mut dyn Dice) -> Option<
     (face < tier.below).then_some(tier.grade)
 }
 
-fn roll_excellent_mask(dice: &mut dyn Dice) -> u8 {
+fn roll_excellent_mask(thresholds: [u8; 6], dice: &mut dyn Dice) -> u8 {
     let mut mask = 0;
-    for below in EXCELLENT_MASK_BELOW {
-        if dice.roll(HUNDRED) >= below {
+    for below in thresholds {
+        if dice.roll(HUNDRED) >= u32::from(below) {
             break;
         }
         mask |= 1 << dice.roll(EXCELLENT_BITS);

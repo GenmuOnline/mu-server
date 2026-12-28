@@ -71,7 +71,7 @@ async fn create_and_select(address: SocketAddr) -> Result<(Wire, Vec<Packet>), B
     Ok((client, packets))
 }
 
-pub(super) async fn select_knight(client: &mut Wire) -> Result<Vec<Packet>, protocol::PacketError> {
+pub(crate) async fn select_knight(client: &mut Wire) -> Result<Vec<Packet>, protocol::PacketError> {
     send(client, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
     let packets = vec![receive(client).await, receive(client).await];
     assert_eq!(&packets[0].as_bytes()[2..4], &[0xf3, 3]);

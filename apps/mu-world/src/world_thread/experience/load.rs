@@ -116,7 +116,11 @@ fn crowded_world(heroes: usize) -> (World, Vec<PlayerId>) {
         start_tolerance_cells: 3,
         longest_path_steps: 14,
     };
-    let mut world = World::new(BTreeMap::from([(MapNumber(0), map)]));
+    let mut world = World::new(
+        BTreeMap::from([(MapNumber(0), map)]),
+        crate::test_monsters::HIT_RULES,
+        crate::test_monsters::engagement_rules(),
+    );
     // The default rebirth takes three seconds, more than this rate leaves alive.
     world.set_lifecycle_rules(LifecycleRules {
         state_pulse: Duration::from_millis(100),
@@ -143,7 +147,12 @@ fn crowded_world(heroes: usize) -> (World, Vec<PlayerId>) {
     };
     super::tests::await_experience(&mut world);
     let mut dice = SystemDice::from_system().expect("dice");
-    assert!(world.set_monsters(&[kind], &[spawn], &mut dice).is_ok(), "spawn");
+    assert!(
+        world
+            .set_monsters(&[kind], &[spawn], &mut dice, crate::test_monsters::monster_limits())
+            .is_ok(),
+        "spawn"
+    );
     let players = (0..heroes)
         .map(|_| {
             let arrival = Arrival {

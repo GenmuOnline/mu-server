@@ -257,7 +257,12 @@ async fn caster() -> (Arena, super::Hero) {
         arena
             .sim
             .world
-            .set_monsters(&[goblin()], &[], &mut arena.sim.dice)
+            .set_monsters(
+                &[goblin()],
+                &[],
+                &mut arena.sim.dice,
+                crate::test_monsters::monster_limits()
+            )
             .is_ok()
     );
     arena.sim.attacks.rules = Some(rules());

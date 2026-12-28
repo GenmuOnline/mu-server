@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use super::super::PROGRESSION;
+use super::super::{ENGAGEMENT, PROGRESSION};
 use super::{
     Config, LootAccess, MANIFEST, PROFILE, RATES, Scratch, append, example_config, generation_copy, loot, missing_rule,
     policy, refuses, with_settings, zen,
@@ -42,7 +42,7 @@ fn a_profile_cannot_hide_an_unreachable_generation_priority() {
         "generation.toml",
         &format!("{MANIFEST}[loot]\npriority_seconds = {}", i64::MAX),
     );
-    rejects_unreachable_period(&world, &scratch.0.join("generation.toml"), 4, "loot.priority_seconds");
+    rejects_unreachable_period(&world, &scratch.0.join("generation.toml"), 5, "loot.priority_seconds");
 }
 
 #[test]
@@ -507,7 +507,7 @@ fn each_later_layer_replaces_only_the_zen_period_it_declares() {
     let world = generation_copy(&scratch);
     scratch.write(
         "generation.toml",
-        &format!("{MANIFEST}{PROGRESSION}[loot.zen]\npriority_seconds = 5\nlifetime_seconds = 40"),
+        &format!("{MANIFEST}{ENGAGEMENT}{PROGRESSION}[loot.zen]\npriority_seconds = 5\nlifetime_seconds = 40"),
     );
     let profile = example_config().world.generation.join(PROFILE);
     let profile = std::fs::read_to_string(profile).expect("repack profile");
