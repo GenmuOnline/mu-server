@@ -60,7 +60,7 @@ pub enum ProfileProblem {
     Class(String),
     #[error("the game profile has no [{0}] table")]
     AttackRules(&'static str),
-    #[error("the [death] table is required when the world loads monsters")]
+    #[error("the [death] table is required when the world loads monsters or enables PvP")]
     DeathRules,
     #[error("class {0:?} has no [class.combat] table")]
     Combat(String),
@@ -163,7 +163,7 @@ impl Config {
         self.check_generation(&generation, path)?;
         check_combat_data(&generation, path)?;
         check_attack_rules(&generation, path)?;
-        self.check_monster_death_rules(&generation)?;
+        self.check_death_rules(&generation)?;
         Ok(Content {
             generation,
             muna,
@@ -171,8 +171,8 @@ impl Config {
         })
     }
 
-    pub(crate) fn check_monster_death_rules(&self, generation: &Generation) -> Result<(), GenerationError> {
-        if generation.monsters.is_empty() || generation.game_rules().death.is_some() {
+    pub(crate) fn check_death_rules(&self, generation: &Generation) -> Result<(), GenerationError> {
+        if generation.game_rules().death.is_some() || (generation.monsters.is_empty() && !self.world.pvp) {
             return Ok(());
         }
         Err(GenerationError::Incompatible {
