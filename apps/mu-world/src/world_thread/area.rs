@@ -7,7 +7,7 @@ use game::skills::SkillKey;
 use game::{AreaBlow, AreaCast, AreaList, AreaOutcome, AttackJudges, Caster, Cell, Fact, PlayerId, Target, World};
 use tokio::sync::oneshot;
 
-use super::arming::{Arming, unless_held, wears_a_bow};
+use super::arming::{Arming, unless_held};
 use super::attack::{Actor, Struck, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
 use super::{Moved, Simulation, experience, versus::Fighters};
@@ -146,11 +146,16 @@ fn announce(
 
 /// The ammunition is spent, so the held skill has its effect.
 pub(super) fn release(world: &mut World, actor: Actor<'_>, facts: &mut Vec<Fact>) {
-    let Some(combat) = actor.combat.filter(|combat| wears_a_bow(combat)) else {
+    let Some(combat) = actor.combat else {
         return;
     };
     let vitals = actor.purse.unwrap_or_else(|| combat.vitals());
-    let result = world.release(actor.player, (vitals, actor.now), (actor.dice, actor.combatants), facts);
+    let result = world.release(
+        actor.player,
+        (vitals, actor.now, combat.attributes().reach),
+        (actor.dice, actor.combatants),
+        facts,
+    );
     let Some(released) = result.inspect_err(report_cast).ok().flatten() else {
         return;
     };

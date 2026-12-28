@@ -320,7 +320,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     };
     let attacker = attacker(combat.life(), &attributes, reach);
     if let Some(hold) = swing.hold {
-        match world.hold_swing(order, &attacker, judges, facts) {
+        match world.hold_swing(order, (&attacker, swing.weapon), judges, facts) {
             Ok(()) => {
                 let _ = hold.send(());
             }
