@@ -1,12 +1,116 @@
 use crate::world_thread::cast::CastRequest;
-use crate::world_thread::{AreaOrder, AreaRequest, Arming, LooseRequest, ToWorld};
+use crate::world_thread::{AreaOrder, AreaRequest, Arming, AttackRequest, LooseRequest, ToWorld};
 use game::ammunition::{NoAmmunition, Shot};
 use game::skills::{AreaLimits, ClientSkill, SkillAction, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
-use game::{Cell, Spawn, SpawnFacing};
+use game::{Cell, Spawn, SpawnFacing, WeaponReach};
 
 use super::*;
 
 const BOW_SKILL: &str = "fixture_bow_skill";
+
+#[sqlx::test]
+async fn a_paid_basic_shot_keeps_its_last_arrow_after_banked_wear(pool: PgPool) {
+    let mut arena = monster_arena(6, 1).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    let target = monster_indices(&arena, hero.player)[0];
+    queue_basic_shot(&mut arena, hero.player, &inventory, target);
+    bank_bow_wear(&mut arena, hero.player, &inventory);
+
+    // F19 and F40: at 9/20 the bow reaches 29, plus two for the arrow and minus six for defense.
+    arena.sim.dice.script([(180, 3), (12, 0), (14, 13), (26, 1)]);
+    arena.sim.turn(Duration::from_millis(20));
+    assert_monster_damage(&mut hero, target, 25).await;
+    assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 8);
+}
+
+#[sqlx::test]
+async fn a_paid_basic_shot_keeps_its_last_arrow_after_the_preceding_blow_wears_the_bow(pool: PgPool) {
+    let mut arena = monster_arena(6, 2).await;
+    arena.sim.limits.messages_per_player_per_turn = NonZeroUsize::MIN.saturating_add(1);
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    equip_arrows(&mut arena, hero.player, &inventory, 2, 2);
+    let targets = monster_indices(&arena, hero.player);
+    for &target in &targets {
+        queue_basic_shot(&mut arena, hero.player, &inventory, target);
+    }
+
+    arena.sim.dice.script([
+        (180, 3),
+        (12, 0),
+        (15, 14),
+        (26, 1),
+        (180, 3),
+        (12, 0),
+        (14, 13),
+        (26, 1),
+    ]);
+    arena.sim.turn(Duration::from_millis(20));
+    assert_monster_damage(&mut hero, targets[0], 26).await;
+    assert_monster_damage(&mut hero, targets[1], 25).await;
+    assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 8);
+}
+
+#[sqlx::test]
+async fn a_paid_basic_shot_cannot_use_a_different_short_bow(pool: PgPool) {
+    let mut arena = monster_arena(6, 1).await;
+    let (hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    let target = monster_indices(&arena, hero.player)[0];
+    queue_basic_shot(&mut arena, hero.player, &inventory, target);
+    replace_bow(&mut arena, hero.player, &inventory);
+    equip_arrows(&mut arena, hero.player, &inventory, 2, 1);
+
+    arena.sim.dice.script([]);
+    arena.sim.turn(Duration::from_millis(20));
+    assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 10);
+}
+
+#[sqlx::test]
+async fn a_paid_basic_shot_keeps_its_ordinary_arrow_after_an_equipment_change(pool: PgPool) {
+    let mut arena = monster_arena(6, 1).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
+    equip_arrows(&mut arena, hero.player, &inventory, 0, 2);
+    let target = monster_indices(&arena, hero.player)[0];
+    queue_basic_shot(&mut arena, hero.player, &inventory, target);
+    equip_arrows(&mut arena, hero.player, &inventory, 2, 1);
+
+    arena.sim.dice.script([(180, 3), (12, 0), (14, 13), (26, 1)]);
+    arena.sim.turn(Duration::from_millis(20));
+    assert_monster_damage(&mut hero, target, 24).await;
+}
+
+fn bank_bow_wear(arena: &mut Arena, player: PlayerId, inventory: &SharedInventory) {
+    let held = inventory.state.lock().unwrap().wear.hold();
+    let weapons = crate::world_thread::attack::WeaponWear::of(arena.sim.combat_of(player).unwrap());
+    let blow = crate::world_thread::attack::Struck {
+        weapons,
+        defense: 6,
+        stroke: game::durability::Stroke::Physical,
+    };
+    arena.sim.wear_before_telling(player, [blow], &mut [], None);
+    assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 10);
+    drop(held);
+}
+
+fn queue_basic_shot(arena: &mut Arena, player: PlayerId, inventory: &SharedInventory, target: u16) {
+    let remaining = inventory.state.lock().unwrap().slots[&0].instance.durability - 1;
+    let emptied = spend_fixture_arrow(arena, player, inventory, remaining);
+    arena.sim.handle(ToWorld::Attack(AttackRequest {
+        player,
+        player_index: 1,
+        target,
+        action: 0x78,
+        facing: Direction::East,
+        received: std::time::Instant::now(),
+        aimed: arena
+            .sim
+            .world
+            .living_monster_in_view(player, target)
+            .map(game::Target::Monster),
+        weapon: WeaponReach::Bow,
+        emptied,
+        hold: None,
+    }));
+}
 
 #[sqlx::test]
 async fn the_paid_last_arrow_keeps_its_bonus_after_the_bow_wears_in_a_list(pool: PgPool) {
@@ -620,7 +724,22 @@ fn queue_paid_cast(
     }
     arena.sim.turn(Duration::from_millis(now));
     assert_eq!(admitted.try_recv(), Ok(()));
-    let emptied = if remaining == 0 {
+    let emptied = spend_fixture_arrow(arena, player, inventory, remaining);
+    arena.sim.handle(ToWorld::Loose(LooseRequest {
+        player,
+        player_index: 1,
+        emptied,
+        announced,
+    }));
+}
+
+fn spend_fixture_arrow(
+    arena: &Arena,
+    player: PlayerId,
+    inventory: &SharedInventory,
+    remaining: u8,
+) -> Option<EquipmentChange> {
+    if remaining == 0 {
         inventory
             .state
             .lock()
@@ -646,13 +765,7 @@ fn queue_paid_cast(
             .instance
             .durability = remaining;
         None
-    };
-    arena.sim.handle(ToWorld::Loose(LooseRequest {
-        player,
-        player_index: 1,
-        emptied,
-        announced,
-    }));
+    }
 }
 
 fn send_targeted(arena: &mut Arena, player: PlayerId, skill: SkillKey, target: u16, arming: Arming) {
