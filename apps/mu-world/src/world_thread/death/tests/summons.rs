@@ -554,20 +554,29 @@ async fn reports_directed_summon_result(attack_rating: u32, damage_type: u8) {
     cast_at_summon(&mut arena, attacker.player, index, attack_rating);
     arena.sim.turn(Duration::from_millis(1020));
 
-    let ordered = if damage_type == 4 {
-        [result, cast]
-    } else {
-        [cast, result]
-    };
-    let mut cursor = start[1];
-    for packet in ordered {
-        attacker.expects_after(&mut cursor, &packet).await;
-    }
+    assert_summon_cast_order(&mut attacker, start[1], result, cast, damage_type).await;
     let attacker_id = attacker.player;
     assert_summon_cast_reports(&arena, &mut owner, start[0], cast, attacker_id).await;
     assert_summon_cast_reports(&arena, &mut attacker, start[1], cast, attacker_id).await;
     assert_summon_cast_reports(&arena, &mut witness, start[2], cast, attacker_id).await;
     assert!(arena.sim.world.summon_of(owner_id).is_some());
+}
+
+async fn assert_summon_cast_order(
+    attacker: &mut super::Hero,
+    mut cursor: usize,
+    result: [u8; 8],
+    cast: [u8; 8],
+    damage_type: u8,
+) {
+    let ordered = if damage_type == 4 {
+        [result, cast]
+    } else {
+        [cast, result]
+    };
+    for packet in ordered {
+        attacker.expects_after(&mut cursor, &packet).await;
+    }
 }
 
 async fn assert_summon_cast_reports(
