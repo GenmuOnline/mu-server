@@ -515,7 +515,7 @@ async fn a_pvp_death_respawns_with_its_balances_while_the_same_item_waits_for_th
     use protocol::profiles::custom_1_02_09::game::{ObjectDied, Respawn};
 
     let generation = Generation::copy("pvp-death-item");
-    let item = prepare_pvp_death(&pool, &generation).await;
+    let items = prepare_pvp_death(&pool, &generation).await;
     let running = start(&pool, "pvp-death-item", "", |config| {
         generation.apply(config.replace("pvp = false", "pvp = true"))
     })
@@ -526,8 +526,8 @@ async fn a_pvp_death_respawns_with_its_balances_while_the_same_item_waits_for_th
     victim.select("Watcher").await;
     next(&mut attacker.client, 0x12).await;
     let mut floor_block = pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM items WHERE id = $1::uuid FOR UPDATE")
-        .bind(&item)
+    sqlx::query("SELECT id FROM items WHERE id::text = ANY($1) FOR UPDATE")
+        .bind(&items)
         .execute(&mut *floor_block)
         .await
         .unwrap();
@@ -547,21 +547,23 @@ async fn a_pvp_death_respawns_with_its_balances_while_the_same_item_waits_for_th
 
     assert_eq!((respawn.experience, respawn.zen), (9_000, 1_000));
     floor_block.commit().await.unwrap();
-    assert_pvp_death_transfer(&pool, &item).await;
+    assert_pvp_death_transfer(&pool, &items).await;
 }
 
-async fn prepare_pvp_death(pool: &PgPool, generation: &Generation) -> String {
+async fn prepare_pvp_death(pool: &PgPool, generation: &Generation) -> Vec<String> {
     seed(pool, "Player", "Knight", OPEN_CELL).await;
     seed(pool, "Second", "Watcher", WATCHER_CELL).await;
     sqlx::query("UPDATE characters SET level = 6, experience = 9000, agility = 0, strength = 140, current_health = CASE WHEN name = 'Watcher' THEN 1 ELSE 100 END, zen = 1000")
         .execute(pool).await.unwrap();
     sqlx::query("INSERT INTO vaults (account_id, position, zen) SELECT account_id, 0, 50000 FROM characters WHERE name = 'Watcher'")
         .execute(pool).await.unwrap();
-    let item = sqlx::query_scalar(
+    let items = sqlx::query_scalar(
         "INSERT INTO items (character_id, location, slot, definition, level, durability)
-         SELECT id, 'inventory', 0, 'kris', 0, 20 FROM characters WHERE name = 'Watcher' RETURNING id::text",
+         SELECT characters.id, 'inventory', backpack.position, 'apple', 0, 1
+         FROM characters CROSS JOIN generate_series(0, 63) AS backpack(position)
+         WHERE name = 'Watcher' RETURNING id::text",
     )
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await
     .unwrap();
     let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml")
@@ -573,31 +575,33 @@ async fn prepare_pvp_death(pool: &PgPool, generation: &Generation) -> String {
             "[death.ranks.hero]\nmain_vault_zen = [{ from_level = 1, percent = 10 }]",
         );
     generation.write("profiles/repack-1.02i.toml", &profile);
-    item
+    assert_eq!(items.len(), 64);
+    items
 }
 
-async fn assert_pvp_death_transfer(pool: &PgPool, item: &str) {
-    tokio::time::timeout(WAIT, async {
+async fn assert_pvp_death_transfer(pool: &PgPool, items: &[String]) {
+    let landed = tokio::time::timeout(WAIT, async {
         loop {
-            let location: String = sqlx::query_scalar("SELECT location FROM items WHERE id = $1::uuid")
-                .bind(item)
-                .fetch_one(pool)
+            let floor: Vec<String> = sqlx::query_scalar("SELECT id::text FROM items WHERE location = 'ground'")
+                .fetch_all(pool)
                 .await
                 .unwrap();
-            if location == "ground" {
-                break;
+            if !floor.is_empty() {
+                break floor;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("the original item reaches the floor");
+    assert_eq!(landed.len(), 1);
+    assert!(items.contains(&landed[0]));
     let (moves, xp, carried, vault): (i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM item_history_entries WHERE item_id = $1::uuid AND kind = 'moved'),
+        "SELECT (SELECT count(*) FROM item_history_entries WHERE item_id::text = ANY($1) AND kind = 'moved'),
                 c.experience, c.zen, v.zen
          FROM characters c JOIN vaults v ON v.account_id = c.account_id WHERE c.name = 'Watcher'",
     )
-    .bind(item)
+    .bind(items)
     .fetch_one(pool)
     .await
     .unwrap();
