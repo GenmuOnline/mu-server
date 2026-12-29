@@ -203,7 +203,12 @@ impl Simulation {
                 else {
                     return;
                 };
-                death.inbox.defer_pvp_item_choice(facts.serial, drop);
+                let Some(gear) = self.gear.get(&player) else {
+                    return;
+                };
+                if !death.inbox.capture_pvp_item_choice(facts.serial, drop, &gear.inventory) {
+                    return;
+                }
             }
         }
         self.capture_death_item(player, facts, &death.inbox);

@@ -1,6 +1,6 @@
 //! What a death leaves behind for the session to charge, shared with the simulation.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -43,10 +43,9 @@ pub(crate) fn reputation_of(stored: &str) -> Reputation {
     }
 }
 
-#[derive(Clone, Copy)]
 enum DeathItemChoice {
     Monster,
-    PaidPvp(ItemDrop),
+    PaidPvp { drop: ItemDrop, eligible: BTreeSet<ItemId> },
     Chosen(ItemId),
 }
 
@@ -91,17 +90,27 @@ impl DeathInbox {
     }
 
     pub(crate) fn owes_item(&self, item: ItemId) -> bool {
-        self.items_owed()
-            .values()
-            .any(|owed| matches!(owed, DeathItemChoice::Chosen(id) if *id == item))
+        is_reserved(&self.items_owed(), item)
     }
 
     pub(crate) fn defer_item_choice(&self, serial: u64) {
         self.items_owed().entry(serial).or_insert(DeathItemChoice::Monster);
     }
 
-    pub(crate) fn defer_pvp_item_choice(&self, serial: u64, drop: ItemDrop) {
-        self.items_owed().insert(serial, DeathItemChoice::PaidPvp(drop));
+    pub(crate) fn capture_pvp_item_choice(&self, serial: u64, drop: ItemDrop, inventory: &SharedInventory) -> bool {
+        // The inventory operation can keep its economy hold while this projection is read.
+        let Ok(state) = inventory.state.lock() else {
+            return false;
+        };
+        let mut owed = self.items_owed();
+        let eligible = state
+            .slots
+            .values()
+            .map(|item| item.id)
+            .filter(|&id| !is_reserved(&owed, id))
+            .collect();
+        owed.insert(serial, DeathItemChoice::PaidPvp { drop, eligible });
+        true
     }
 
     pub(crate) fn item_choice_is_pending(&self, serial: u64) -> bool {
@@ -111,7 +120,7 @@ impl DeathInbox {
     pub(crate) fn item_choice(&self, serial: u64) -> Option<Option<ItemId>> {
         self.items_owed().get(&serial).map(|choice| match choice {
             DeathItemChoice::Chosen(id) => Some(*id),
-            DeathItemChoice::Monster | DeathItemChoice::PaidPvp(_) => None,
+            DeathItemChoice::Monster | DeathItemChoice::PaidPvp { .. } => None,
         })
     }
 
@@ -264,12 +273,18 @@ impl DeathHandle {
         owed: &BTreeMap<u64, DeathItemChoice>,
         dice: &mut dyn Dice,
     ) -> Option<ItemId> {
-        let penalty = self.rules.penalty(self.reputation);
-        let (equipped, backpack) = droppable(state, owed);
-        let choice = match owed.get(&serial) {
-            Some(DeathItemChoice::PaidPvp(drop)) => drop.choose_slot(&equipped, &backpack, dice),
+        let paid = match owed.get(&serial) {
+            Some(DeathItemChoice::PaidPvp { drop, eligible }) => Some((drop, eligible)),
             Some(DeathItemChoice::Chosen(id)) => return Some(*id),
-            Some(DeathItemChoice::Monster) | None => penalty.roll_dropped_item(&equipped, &backpack, dice),
+            Some(DeathItemChoice::Monster) | None => None,
+        };
+        let (equipped, backpack) = droppable(state, owed, paid.map(|(_, eligible)| eligible));
+        let choice = match paid {
+            Some((drop, _)) => drop.choose_slot(&equipped, &backpack, dice),
+            None => self
+                .rules
+                .penalty(self.reputation)
+                .roll_dropped_item(&equipped, &backpack, dice),
         };
         let slot = match choice? {
             CharacterSlot::Equipment(index) => storage::ItemSlot::Equipment(index),
@@ -289,8 +304,17 @@ impl DeathHandle {
     }
 }
 
+fn is_reserved(owed: &BTreeMap<u64, DeathItemChoice>, item: ItemId) -> bool {
+    owed.values()
+        .any(|choice| matches!(choice, DeathItemChoice::Chosen(id) if *id == item))
+}
+
 /// Equipment indices and backpack indices of the items a death may leave.
-fn droppable(state: &CharacterInventory, owed: &BTreeMap<u64, DeathItemChoice>) -> (Vec<u8>, Vec<u8>) {
+fn droppable(
+    state: &CharacterInventory,
+    owed: &BTreeMap<u64, DeathItemChoice>,
+    eligible: Option<&BTreeSet<ItemId>>,
+) -> (Vec<u8>, Vec<u8>) {
     let (mut equipped, mut backpack) = (Vec::new(), Vec::new());
     for (&slot, item) in &state.slots {
         let Ok(definition) = state.catalog.validate_instance(&item.instance) else {
@@ -298,9 +322,8 @@ fn droppable(state: &CharacterInventory, owed: &BTreeMap<u64, DeathItemChoice>) 
         };
         // The same item the client may not drop by hand.
         if (definition.client.group == 14 && definition.client.number == 11)
-            || owed
-                .values()
-                .any(|choice| matches!(choice, DeathItemChoice::Chosen(id) if *id == item.id))
+            || is_reserved(owed, item.id)
+            || eligible.is_some_and(|items| !items.contains(&item.id))
         {
             continue;
         }

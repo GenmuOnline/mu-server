@@ -1033,7 +1033,7 @@ La muerte informa la clave de la criatura, sin clave del matador, `AttackResult`
 - [x] Quien muere por otro jugador conserva XP y Zen de mochila y baúl. Reaparece como en la tarea 12, aunque siga pendiente la caída del ítem.
 - [x] El dado inicial exige cero sobre 64, 32, 16, 8, 4 y 2 para grados efectivos 1 a 6. El común que carga con `hero_system = true` usa 32. El común de grado efectivo 3 usa 16.
 - [x] Con `pk_item_drop = false`, el grado 4 o mayor del matador al caer la víctima veta la caída después del dado inicial y antes del sorteo de casilla.
-- [x] Desde advertido se prueba primero el equipo, con hasta 24 intentos sobre las 12 casillas. Si ninguno sirve se prueba la mochila, con hasta 64 intentos. La baja fija la regla y la celda aunque la elección de casilla espere una escritura de inventario.
+- [x] Desde advertido se prueba primero el equipo, con hasta 24 intentos sobre las 12 casillas. Si ninguno sirve se prueba la mochila, con hasta 64 intentos. La baja fija la regla, la celda y las identidades presentes. Si una escritura demora la elección de casilla, solo pueden salir ítems de ese conjunto que sigan disponibles.
 - [x] Reutilizar la reserva por identidad y el reintento de #232. Si la transferencia se confirma, el mismo ítem pasa una vez al piso con la transferencia de la etapa 3.
 
 ### 31. Defenderse sin quedar como asesino

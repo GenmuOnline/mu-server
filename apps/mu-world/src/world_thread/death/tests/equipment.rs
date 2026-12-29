@@ -1197,20 +1197,17 @@ async fn an_automatic_area_skill_reads_wear_between_its_targets(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_pvp_death_chooses_later_with_the_chance_already_paid(pool: PgPool) {
+async fn a_pvp_death_cannot_choose_an_item_acquired_after_respawn(pool: PgPool) {
     let mut arena = Arena::new().await;
     let (mut victim, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
     let attacker = arena.hero("Attacker", 2).await;
-    Arc::make_mut(&mut victim.handle.rules).pvp_item_drop = Some(game::PvpItemDrop {
-        maps: [MapNumber(0)].into(),
-        pk_item_drop: false,
-    });
-    arena.enable_death_item_loss(&mut victim);
-    arena.sim.world.set_versus_rules(Some(game::VersusRules {
-        minimum_level: NonZeroU16::MIN,
-        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
-    }));
-    inventory.state.lock().unwrap().ground_pending = Some(crate::character_inventory::GroundRequestKind::Drop);
+    enable_pvp_death_choice(&mut arena, &mut victim);
+    {
+        let mut state = inventory.state.lock().unwrap();
+        state.ground_pending = Some(crate::character_inventory::GroundRequestKind::Drop);
+        let original = state.slots.remove(&1).unwrap();
+        state.slots.insert(14, original);
+    }
     arena.sim.dice.script([(32, 0)]);
 
     assert_eq!(
@@ -1223,20 +1220,49 @@ async fn a_pvp_death_chooses_later_with_the_chance_already_paid(pool: PgPool) {
     assert!(victim.handle.inbox.item_choice_is_pending(facts.serial));
     assert!(!victim.handle.inbox.owes_zen());
 
-    inventory.state.lock().unwrap().ground_pending = None;
+    arena.sim.turn(Duration::from_secs(10));
+    assert!(!arena.sim.is_dead(victim.player));
+    let claimed = ItemId::from_u128(1);
+    let acquired = ItemId::from_u128(2);
+    {
+        let mut state = inventory.state.lock().unwrap();
+        state.ground_pending = None;
+        let instance = state.slots[&14].instance.clone();
+        state
+            .slots
+            .insert(12, crate::character_inventory::CharacterItem { id: acquired, instance });
+    }
     arena.sim.clients.get_mut(&attacker.player).unwrap().death =
         Some(attacker.handle.clone().ranked(game::Reputation::Warned));
-    arena.sim.dice.script([(12, 1)]);
-    let (reply, mut choice) = oneshot::channel();
-    arena
-        .sim
-        .handle_death_message(crate::world_thread::ToWorld::ChooseDeathItem {
-            player: victim.player,
-            serial: facts.serial,
-            reply,
-        });
-
-    let claimed = ItemId::from_u128(1);
-    assert_eq!(choice.try_recv().unwrap(), Some(Some(claimed)));
+    arena.sim.dice.script([(64, 0), (64, 2)]);
+    for _ in 0..2 {
+        let (reply, mut choice) = oneshot::channel();
+        arena
+            .sim
+            .handle_death_message(crate::world_thread::ToWorld::ChooseDeathItem {
+                player: victim.player,
+                serial: facts.serial,
+                reply,
+            });
+        assert_eq!(choice.try_recv().unwrap(), Some(Some(claimed)));
+    }
     assert!(victim.handle.inbox.owes_item(claimed));
+    assert!(!victim.handle.inbox.owes_item(acquired));
+    assert_eq!(inventory.state.lock().unwrap().slots[&12].id, acquired);
+}
+
+fn enable_pvp_death_choice(arena: &mut Arena, victim: &mut Hero) {
+    Arc::make_mut(&mut victim.handle.rules).pvp_item_drop = Some(game::PvpItemDrop {
+        maps: [MapNumber(0)].into(),
+        pk_item_drop: false,
+    });
+    arena.enable_death_item_loss(victim);
+    for rank in &mut Arc::make_mut(&mut victim.handle.rules).ranks {
+        rank.item_drop.as_mut().unwrap().backpack_attempts = 2;
+    }
+    arena.sim.clients.get_mut(&victim.player).unwrap().death = Some(victim.handle.clone());
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::MIN,
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
 }

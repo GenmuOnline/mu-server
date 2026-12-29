@@ -1190,6 +1190,7 @@ async fn a_pvp_death_transfers_its_item_without_pricing_or_charging_zen() {
     let mut ledger = Ledger::new();
 
     assert!(round(&session, &mut ledger, &wallet).await);
+    assert!(round(&session, &mut ledger, &wallet).await);
     assert_eq!(*wallet.dropped.borrow(), [item(14)]);
     assert!(wallet.sent.borrow().is_empty());
     assert!(!session.handle.inbox.owes_zen());
