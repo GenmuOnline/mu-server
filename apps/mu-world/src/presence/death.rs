@@ -263,13 +263,11 @@ async fn attempt<W: Wallet>(
     }
     let own = charge.command.as_ref().map(W::id).or(charge.reload);
     wallet.settle_earlier_write(own).await;
-    if charge.facts.cause == DeathCause::Monster {
-        if !charge_zen(session, charge, wallet).await {
-            return Owed::Zen;
-        }
-        // Waiting for the floor never keeps the character down.
-        session.handle.inbox.zen_settled(charge.facts.serial);
+    if charge.facts.cause == DeathCause::Monster && !charge_zen(session, charge, wallet).await {
+        return Owed::Zen;
     }
+    // The serial only releases a respawn if this death owed Zen.
+    session.handle.inbox.zen_settled(charge.facts.serial);
     if item_turn && leave_item(charge, wallet).await {
         session.handle.inbox.item_settled(charge.facts.serial);
         return Owed::Nothing;
