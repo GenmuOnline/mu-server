@@ -7,7 +7,7 @@
 | Sentido | servidor a cliente |
 | Cabecera y código | `C1 17` |
 | Estado | deducido |
-| Se manda cuando | Muere un monstruo que el jugador tiene en su vista. La forma del paquete está verificada. El uso del mismo paquete para informar la muerte en PvP al jugador y sus observadores queda inferido. |
+| Se manda cuando | Muere un monstruo o una invocación que el jugador tiene en su vista. Para una invocación, el dueño recibe antes su porcentaje de vida en cero, según el intercambio inferido P48. La forma del paquete está verificada. El uso del mismo paquete para informar la muerte en PvP al jugador y sus observadores queda inferido. |
 | Qué provoca | El cliente muestra la muerte del objeto de esa clave. |
 | Evidencia | `GameServer GCDiePlayerSend 0x425bb0, protocol.cpp:6695-6704`, `main.exe 0x4d0a30, L04:714-717`, `docs/specs/evidencia/etapa-4.md P06-P07` |
 
