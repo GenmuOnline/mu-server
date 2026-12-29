@@ -124,10 +124,16 @@ fn a_foreign_summon_is_bound_to_its_original_life_and_owner() {
     let mut fight = ForeignSummon::new();
     assert!(matches!(fight.order.target, Target::Summon(target) if target.owner == fight.arena.elf));
     assert!(fight.arena.world.dismiss(fight.arena.elf, &mut fight.arena.facts));
+    reuse_summon_number(&mut fight);
+
+    assert_eq!(fight.swing(&elf(), &Opponent), Err(AttackRefusal::TargetDead));
+}
+
+fn reuse_summon_number(fight: &mut ForeignSummon) {
     let replacement = (0..4799)
         .find_map(|_| {
             fight.arena.mana = 1000;
-            let Ok(SummonOutcome::Arrived { summon, .. }) = fight.arena.cast(fight.witness, GOBLIN) else {
+            let Ok(SummonOutcome::Arrived { summon, .. }) = fight.arena.cast(fight.witness, GOBLIN + 1) else {
                 panic!("the witness summons a new Goblin");
             };
             if fight.arena.seen(summon).expect("visible Goblin").index == fight.index {
@@ -139,8 +145,7 @@ fn a_foreign_summon_is_bound_to_its_original_life_and_owner() {
         })
         .expect("the original number is reused");
     assert_eq!(fight.arena.world.summoner(replacement), Some(fight.witness));
-
-    assert_eq!(fight.swing(&elf(), &Opponent), Err(AttackRefusal::TargetDead));
+    assert_eq!(fight.arena.world.summon_level_at(fight.index), Some(6));
 }
 
 #[test]
@@ -228,7 +233,7 @@ fn a_lethal_blow_announces_the_summon_to_three_observers_without_a_monster_rewar
         fact,
         Fact::MonsterKilled(_) | Fact::AttackResult { .. } | Fact::MonstersDisappeared { .. }
     )));
-    assert_eq!(fight.arena.world.summon_level_at(index), None);
+    assert_eq!(fight.arena.world.summon_level_at(index), Some(3));
     assert_eq!(fight.arena.world.summon_of(owner), None);
     assert!(fight.arena.seen(fight.summon).is_none());
 }
@@ -278,7 +283,7 @@ fn a_held_shot_never_rebinds_a_dismissed_summon() {
         .hold_swing(fight.order, (&elf(), bow), judges, &mut fight.arena.facts)
         .expect("held arrow");
     assert!(fight.arena.world.dismiss(fight.arena.elf, &mut fight.arena.facts));
-    fight.arena.call();
+    reuse_summon_number(&mut fight);
 
     assert_eq!(
         fight.arena.world.release(
@@ -289,6 +294,100 @@ fn a_held_shot_never_rebinds_a_dismissed_summon() {
         ),
         Err(CastRefusal::Attack(AttackRefusal::TargetDead))
     );
+}
+
+fn hold_directed_summon_shot(fight: &mut ForeignSummon) {
+    let skill = SkillKind {
+        action: SkillAction::Damage(SkillDamage::Bow {
+            percent: 100,
+            element: None,
+        }),
+        ..hitting(SkillTarget::Enemy)
+    };
+    let key = skill.key.clone();
+    let mut skills = SkillCatalog::default();
+    skills.insert(skill).expect("one skill");
+    let caster = Caster {
+        attacker: &elf(),
+        wizardry: None,
+        energy: 0,
+        vitals: Vitals::new(200, 1000, 0),
+        book: &fight.arena.book,
+        skills: &skills,
+        limits: LIMITS,
+        shot: Ok(Some(Shot { slot: 0, remaining: 0 })),
+    };
+    let cast = Cast {
+        player: fight.order.player,
+        skill: &key,
+        target: fight.order.target,
+        now: fight.order.now,
+    };
+    let judges = AttackJudges {
+        combatants: &Opponent,
+        dice: &mut Lowest,
+        pace: &mut Timing(Pace::OnTime),
+    };
+    assert!(
+        fight
+            .arena
+            .world
+            .hold_cast(cast, &caster, judges, &mut fight.arena.facts)
+            .expect("held arrow")
+            .is_none()
+    );
+}
+
+fn assert_directed_release_refused(fight: &mut ForeignSummon, refusal: AttackRefusal) {
+    assert_eq!(
+        fight.arena.world.release(
+            fight.order.player,
+            (Vitals::new(200, 1000, 0), millis(100), game::WeaponReach::Bow),
+            (&mut Lowest, &Opponent),
+            &mut fight.arena.facts,
+        ),
+        Err(CastRefusal::Attack(refusal))
+    );
+    assert!(fight.arena.life_reports().is_empty());
+}
+
+#[test]
+fn a_held_directed_shot_checks_the_summons_current_map() {
+    let mut fight = ForeignSummon::new();
+    hold_directed_summon_shot(&mut fight);
+    fight
+        .arena
+        .world
+        .relocate(
+            fight.arena.elf,
+            Location {
+                map: ELSEWHERE,
+                cell: HOME,
+                facing: Direction::North,
+            },
+            &mut fight.arena.facts,
+        )
+        .expect("owner and summon move to another map");
+
+    assert_directed_release_refused(&mut fight, AttackRefusal::OutOfView);
+}
+
+#[test]
+fn a_held_directed_shot_checks_the_attackers_current_safe_cell() {
+    let mut fight = ForeignSummon::with_map_and_goblin(&[(cell(95, 102), SAFE)], |_| {});
+    hold_directed_summon_shot(&mut fight);
+    let route = game::Path {
+        from: cell(96, 102),
+        steps: vec![Direction::West],
+        facing: Direction::West,
+    };
+    fight
+        .arena
+        .world
+        .walk(fight.order.player, route, Duration::ZERO, &mut fight.arena.facts);
+    fight.arena.run(100);
+
+    assert_directed_release_refused(&mut fight, AttackRefusal::SafeZone);
 }
 
 #[test]
@@ -381,6 +480,56 @@ fn a_summon_attacked_from_afar_retaliates_as_a_summon() {
             .any(|fact| matches!(fact, Fact::SummonPlayerStrike { summon, target }
         if *summon == fight.summon && target.player == fight.order.player))
     );
+}
+
+#[test]
+fn a_provoking_hit_interrupts_a_summons_pursuit_without_rolling_again() {
+    assert!(summon_pursues_after_hit(1));
+    assert!(!summon_pursues_after_hit(0));
+}
+
+fn summon_pursues_after_hit(interruption_roll: u32) -> bool {
+    struct ReactionDice;
+    impl Dice for ReactionDice {
+        fn roll(&mut self, sides: NonZeroU32) -> u32 {
+            assert_ne!(sides.get(), 26, "the hit already rolled the interruption");
+            0
+        }
+    }
+
+    let mut fight = ForeignSummon::with_map_and_goblin(&[], |kind| {
+        kind.defense = 2;
+        kind.evasion = 2;
+    });
+    let mut attacker = Attacker {
+        level: 6,
+        attack_rating: 67,
+        ..elf()
+    };
+    attacker.damage.left = DamageRange { min: 4, max: 7 };
+    let mut dice = GoblinRolls(vec![(26, interruption_roll), (4, 3), (1, 0), (67, 1)]);
+    assert!(matches!(
+        fight.swing_with(&attacker, &Opponent, &mut dice),
+        Ok(Hit::Damaged { amount: 5, .. })
+    ));
+    assert!(dice.0.is_empty());
+
+    for tick in (100..=4000).step_by(100) {
+        fight.arena.facts.clear();
+        fight
+            .arena
+            .world
+            .advance(millis(tick), &mut ReactionDice, &mut fight.arena.facts);
+        if fight
+            .arena
+            .facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { key, .. } if *key == fight.index))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[test]
@@ -484,6 +633,15 @@ fn only_the_attacker_and_the_summons_own_cells_control_safety() {
 }
 
 #[test]
+fn an_unheld_basic_attack_cannot_reach_a_visible_foreign_summon_with_a_short_weapon() {
+    let mut fight = ForeignSummon::new();
+    let attacker = Attacker { reach: 18, ..elf() };
+
+    assert_eq!(fight.swing(&attacker, &Opponent), Err(AttackRefusal::OutOfRange));
+    assert!(fight.arena.life_reports().is_empty());
+}
+
+#[test]
 fn a_bound_summon_on_another_map_is_out_of_view() {
     let mut fight = ForeignSummon::new();
     fight
@@ -577,67 +735,77 @@ fn energy_ball_uses_the_summons_physical_defense_in_the_damage_formula() {
 
 #[test]
 fn an_explicit_evil_spirit_list_accepts_a_summon_and_skips_the_life_already_killed() {
-    for (face, damage) in [(0, 67), (53, 120)] {
-        let mut fight = ForeignSummon::with_map_and_goblin(&[], |kind| {
-            kind.defense = 2;
-            kind.evasion = 2;
-        });
-        let skill = magic(SkillTarget::Listed { radius: 8 }, 45, 90);
-        let key = skill.key.clone();
-        let mut skills = SkillCatalog::default();
-        skills.insert(skill).expect("evil spirit");
-        let attacker = Attacker {
-            attack_rating: 67,
-            level: 6,
-            ..elf()
-        };
-        let caster = Caster {
-            attacker: &attacker,
-            wizardry: Some(wizardry(24, 55)),
-            energy: 220,
-            vitals: Vitals::new(200, 1000, 0),
-            book: &fight.arena.book,
-            skills: &skills,
-            limits: LIMITS,
-            shot: Ok(None),
-        };
-        let cast = AreaCast {
-            player: fight.order.player,
-            skill: &key,
-            cell: HOME,
-            heading: 0,
-            now: fight.order.now,
-        };
-        let judges = AttackJudges {
-            dice: &mut Lowest,
-            pace: &mut Timing(Pace::OnTime),
-            combatants: &Opponent,
-        };
-        let announced = fight
-            .arena
-            .world
-            .cast_area(cast, &caster, judges, &mut fight.arena.facts)
-            .expect("evil spirit");
-        assert_eq!(announced.mana, Amount::from_units(910));
-        let targets = [Some(fight.order.target); 2];
-        let list = game::AreaList {
-            player: fight.order.player,
-            skill: &key,
-            targets: &targets,
-            now: fight.order.now,
-        };
-        let mut dice = GoblinRolls(vec![(26, 1), (54, face), (1, 0), (67, 1)]);
-
-        let blows = fight
-            .arena
-            .world
-            .area_hits(list, &caster, (&mut dice, &Opponent), &mut fight.arena.facts)
-            .expect("list resolves");
-
-        assert_eq!(blows.len(), 1);
-        assert!(matches!(blows[0].attack.hit, Hit::Damaged { amount, .. } if amount == damage));
-        assert!(dice.0.is_empty());
+    for (face, damage, mode) in [
+        (0, 67, AutomaticAreaTargets::MonstersOnly),
+        (53, 120, AutomaticAreaTargets::MonstersAndPlayers),
+    ] {
+        assert_explicit_evil_spirit_hits_summon(mode, face, damage);
     }
+}
+
+fn assert_explicit_evil_spirit_hits_summon(mode: AutomaticAreaTargets, face: u32, damage: u32) {
+    let mut fight = ForeignSummon::with_map_and_goblin(&[], |kind| {
+        kind.defense = 2;
+        kind.evasion = 2;
+    });
+    fight.arena.world.set_versus_rules(Some(VersusRules {
+        minimum_level: NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: mode,
+    }));
+    let skill = magic(SkillTarget::Listed { radius: 8 }, 45, 90);
+    let key = skill.key.clone();
+    let mut skills = SkillCatalog::default();
+    skills.insert(skill).expect("evil spirit");
+    let attacker = Attacker {
+        attack_rating: 67,
+        level: 6,
+        ..elf()
+    };
+    let caster = Caster {
+        attacker: &attacker,
+        wizardry: Some(wizardry(24, 55)),
+        energy: 220,
+        vitals: Vitals::new(200, 1000, 0),
+        book: &fight.arena.book,
+        skills: &skills,
+        limits: LIMITS,
+        shot: Ok(None),
+    };
+    let cast = AreaCast {
+        player: fight.order.player,
+        skill: &key,
+        cell: HOME,
+        heading: 0,
+        now: fight.order.now,
+    };
+    let judges = AttackJudges {
+        dice: &mut Lowest,
+        pace: &mut Timing(Pace::OnTime),
+        combatants: &Opponent,
+    };
+    let announced = fight
+        .arena
+        .world
+        .cast_area(cast, &caster, judges, &mut fight.arena.facts)
+        .expect("evil spirit");
+    assert_eq!(announced.mana, Amount::from_units(910));
+    let list = game::AreaList {
+        player: fight.order.player,
+        skill: &key,
+        targets: &[Some(fight.order.target); 2],
+        now: fight.order.now,
+    };
+    let mut dice = GoblinRolls(vec![(26, 1), (54, face), (1, 0), (67, 1)]);
+
+    let blows = fight
+        .arena
+        .world
+        .area_hits(list, &caster, (&mut dice, &Opponent), &mut fight.arena.facts)
+        .expect("list resolves");
+
+    assert_eq!(blows.len(), 1);
+    assert!(matches!(blows[0].attack.hit, Hit::Damaged { amount, .. } if amount == damage));
+    assert!(dice.0.is_empty());
 }
 
 #[test]
@@ -687,6 +855,78 @@ fn automatic_area_requires_the_mode_that_includes_players_to_choose_a_summon() {
 
         assert_eq!(!fight.arena.life_reports().is_empty(), included);
     }
+}
+
+#[test]
+fn a_held_automatic_area_keeps_the_summons_eligibility_from_admission() {
+    let mut fight = ForeignSummon::new();
+    fight.arena.world.set_versus_rules(Some(VersusRules {
+        minimum_level: NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: AutomaticAreaTargets::MonstersAndPlayers,
+    }));
+    hold_automatic_summon_shot(&mut fight);
+    fight.arena.world.set_versus_rules(None);
+
+    let release = fight
+        .arena
+        .world
+        .release(
+            fight.order.player,
+            (Vitals::new(200, 1000, 0), millis(100), game::WeaponReach::Bow),
+            (&mut Lowest, &SameParty),
+            &mut fight.arena.facts,
+        )
+        .expect("released area")
+        .expect("paid area");
+
+    assert_eq!(
+        release.blows.iter().map(|blow| blow.index).collect::<Vec<_>>(),
+        [fight.index]
+    );
+    assert_eq!(fight.arena.life_reports(), [96]);
+}
+
+fn hold_automatic_summon_shot(fight: &mut ForeignSummon) {
+    let skill = SkillKind {
+        action: SkillAction::Damage(SkillDamage::Bow {
+            percent: 100,
+            element: None,
+        }),
+        ..hitting(SkillTarget::Around { radius: 3 })
+    };
+    let key = skill.key.clone();
+    let mut skills = SkillCatalog::default();
+    skills.insert(skill).expect("one skill");
+    let caster = Caster {
+        attacker: &elf(),
+        wizardry: None,
+        energy: 0,
+        vitals: Vitals::new(200, 1000, 0),
+        book: &fight.arena.book,
+        skills: &skills,
+        limits: LIMITS,
+        shot: Ok(Some(Shot { slot: 0, remaining: 0 })),
+    };
+    let cast = AreaCast {
+        player: fight.order.player,
+        skill: &key,
+        cell: HOME,
+        heading: 0,
+        now: fight.order.now,
+    };
+    let judges = AttackJudges {
+        combatants: &Opponent,
+        dice: &mut Lowest,
+        pace: &mut Timing(Pace::OnTime),
+    };
+    assert!(
+        fight
+            .arena
+            .world
+            .hold_area(cast, &caster, judges, &mut fight.arena.facts)
+            .expect("held arrow")
+            .is_none()
+    );
 }
 
 #[test]
@@ -869,4 +1109,65 @@ fn a_bound_summon_dies_for_queued_attacks_as_soon_as_its_owner_leaves_or_falls()
 
         assert_eq!(fight.swing(&elf(), &Opponent), Err(AttackRefusal::TargetDead));
     }
+}
+
+#[test]
+fn an_assailant_who_joins_the_owners_party_before_the_reaction_is_not_pursued() {
+    let mut fight = ForeignSummon::new();
+    assert!(fight.swing(&elf(), &Opponent).is_ok());
+    fight.arena.run(100);
+    fight.arena.facts.clear();
+
+    fight
+        .arena
+        .world
+        .release_unavailable_summon_targets(millis(200), &SameParty);
+    fight.arena.run(4_000);
+
+    assert!(
+        !fight
+            .arena
+            .facts
+            .iter()
+            .any(|fact| matches!(fact, Fact::SummonPlayerStrike { .. } | Fact::MonsterWalking { .. }))
+    );
+}
+
+#[test]
+fn a_summons_owner_beyond_its_view_gets_life_updates_without_the_death() {
+    let mut fight = ForeignSummon::new();
+    let owner = fight.arena.elf;
+    fight
+        .arena
+        .world
+        .relocate(
+            owner,
+            Location {
+                map: MAP,
+                cell: cell(125, 125),
+                facing: Direction::East,
+            },
+            &mut fight.arena.facts,
+        )
+        .expect("owner leaves view");
+    assert!(fight.arena.world.monster_sightings(owner).is_empty());
+    fight.arena.facts.clear();
+
+    assert!(matches!(
+        fight.swing(&elf(), &Opponent),
+        Ok(Hit::Damaged { amount: 2, .. })
+    ));
+    let mut strong = elf();
+    strong.damage.left = DamageRange { min: 60, max: 60 };
+    assert!(fight.swing(&strong, &Opponent).is_ok());
+
+    assert_eq!(fight.arena.life_reports(), [96, 0]);
+    assert!(fight.arena.facts.contains(&Fact::MonsterDied {
+        to: fight.witness,
+        key: fight.index
+    }));
+    assert!(!fight.arena.facts.contains(&Fact::MonsterDied {
+        to: owner,
+        key: fight.index
+    }));
 }

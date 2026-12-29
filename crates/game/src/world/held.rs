@@ -92,10 +92,11 @@ impl World {
         &mut self,
         mut held: HeldSwing,
         (vitals, now): (Vitals, Duration),
-        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
+        (dice, combatants, paid_attacker): (&mut dyn Dice, &dyn Combatants, Option<&Attacker>),
         facts: &mut Vec<Fact>,
     ) -> Result<Released, AttackRefusal> {
         held.order.now = now;
+        held.attacker = paid_attacker.cloned().unwrap_or(held.attacker);
         held.attacker.life = vitals.life.to_single();
         let (index, defense, attack) = match held.order.target {
             Target::Summon(target) => {
@@ -150,7 +151,7 @@ impl World {
         (pace, combatants): (&mut dyn SwingPace, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Option<(AreaOutcome, Option<AreaHits>)>, CastRefusal> {
-        let announced = self.admit_area(cast, caster, pace)?;
+        let mut announced = self.admit_area(cast, caster, pace)?;
         if !announced.charge.spends_ammunition() {
             return Ok(Some(self.start_paid_area(
                 cast,
@@ -159,6 +160,7 @@ impl World {
                 (combatants, facts),
             )));
         }
+        self.admit_area_summons(cast, &mut announced, caster.attacker, combatants);
         let held = Held {
             attacker: caster.attacker.clone(),
             cost: caster.cost(cast.skill)?,
@@ -220,12 +222,20 @@ impl World {
         Ok(Some(released))
     }
 
+    /// Drops the admitted shot when the paid projectile no longer belongs to its weapon.
+    pub fn cancel_held_shot(&mut self, player: PlayerId) {
+        if let Some(player) = self.player_mut(player) {
+            player.held = None;
+            player.held_swing = None;
+        }
+    }
+
     /// Releases a paid shot, leaving any automatic area blows for the host to settle in order.
     pub fn begin_release(
         &mut self,
         player: PlayerId,
         (vitals, now, weapon): (Vitals, Duration, WeaponReach),
-        (dice, combatants, skill_attacker): (&mut dyn Dice, &dyn Combatants, Option<&Attacker>),
+        (dice, combatants, paid_attacker): (&mut dyn Dice, &dyn Combatants, Option<&Attacker>),
         facts: &mut Vec<Fact>,
     ) -> Result<Option<(Released, Option<AreaHits>)>, CastRefusal> {
         if !self.can_fight(player) {
@@ -236,7 +246,7 @@ impl World {
                 return Ok(None);
             }
             return self
-                .release_swing(held, (vitals, now), (dice, combatants), facts)
+                .release_swing(held, (vitals, now), (dice, combatants, paid_attacker), facts)
                 .map(|released| Some((released, None)))
                 .map_err(Into::into);
         }
@@ -247,7 +257,7 @@ impl World {
             return Ok(None);
         }
         let paid = vitals.pay(held.cost.0, held.cost.1)?;
-        held.attacker = skill_attacker.cloned().unwrap_or(held.attacker);
+        held.attacker = paid_attacker.cloned().unwrap_or(held.attacker);
         held.attacker.life = paid.life.to_single();
         let (blows, hits) = match held.order {
             Order::Area {

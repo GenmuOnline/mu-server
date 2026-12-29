@@ -89,10 +89,6 @@ impl Loaded {
         }
     }
 
-    pub(super) fn gear_changed(self, combat: &PlayerCombat) -> bool {
-        self.revision != combat.revision()
-    }
-
     #[cfg(test)]
     pub(super) fn with_revision(mut self, revision: u64) -> Self {
         self.revision = revision;
@@ -207,6 +203,16 @@ pub(super) enum Quiver {
 }
 
 impl Quiver {
+    pub(super) fn confirmed(paid: PaidProjectile, held: Loaded, mut worn: Loaded) -> Option<Loaded> {
+        if held.attributes.reach != worn.attributes.reach
+            || worn.projectile_weapon().is_none_or(|(id, _)| id != paid.weapon)
+        {
+            return None;
+        }
+        worn.attributes = worn.attributes.with_paid_ammunition_grade(paid.grade);
+        Some(worn)
+    }
+
     pub(super) fn worn(paid: Loaded, mut worn: Loaded) -> Self {
         if paid.attributes.reach.ammunition().is_none() {
             return Self::Loaded(paid);
@@ -298,9 +304,8 @@ impl Attacks {
         self.held.insert(player, loaded);
     }
 
-    pub(super) fn released_gear(&mut self, player: PlayerId) -> (Option<Loaded>, WeaponWear) {
-        let held = self.held.remove(&player);
-        (held, held.map(|loaded| loaded.weapons).unwrap_or_default())
+    pub(super) fn released_gear(&mut self, player: PlayerId) -> Option<Loaded> {
+        self.held.remove(&player)
     }
 
     /// A list uses the projectile paid for the current cast's window.

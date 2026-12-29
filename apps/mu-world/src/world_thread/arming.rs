@@ -4,8 +4,8 @@ use game::ammunition::{NoAmmunition, Shot};
 use game::{CastRefusal, PlayerId};
 use tokio::sync::oneshot;
 
-use super::EquipmentChange;
 use super::cast::report_cast;
+use super::{EquipmentChange, PaidProjectile};
 use crate::combat::PlayerCombat;
 
 /// What the hands held when the session sent a skill.
@@ -36,6 +36,8 @@ pub struct LooseRequest {
     pub player_index: u16,
     /// The hand whose last ammunition was spent; it changes even if the skill is dropped.
     pub emptied: Option<EquipmentChange>,
+    /// The weapon and ammunition grade confirmed by storage.
+    pub projectile: PaidProjectile,
     /// An area announcement tells what it cost before it is shown.
     pub announced: bool,
 }

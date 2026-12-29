@@ -97,12 +97,22 @@ impl Hunt {
         }
     }
 
-    pub(super) fn drop_unavailable_opponent(&mut self, owner: PlayerId, combatants: &dyn crate::Combatants) {
+    pub(super) fn drop_unavailable_opponents(&mut self, now: Duration, eligible: impl Fn(PlayerId) -> bool) {
         if let Some(Quarry::Opponent(target)) = self.mind.target()
-            && (combatants.same_party(owner, target.player) || combatants.defense(target.player).is_none())
+            && !eligible(target.player)
         {
             self.mind.lose_target();
         }
+        self.unanswered.retain(|pending| {
+            let Message::Reaction {
+                attacker: Quarry::Opponent(target),
+                ..
+            } = pending.message
+            else {
+                return true;
+            };
+            now <= pending.due || eligible(target.player)
+        });
     }
 
     pub(super) fn kind(&self) -> &MonsterKind {

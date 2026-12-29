@@ -463,21 +463,11 @@ impl Recovery {
     ) -> Vec<Vitals> {
         let mut applications = Vec::new();
         let divisor = rules.kill_bonus_divisor.get();
-        let mut due = Vec::new();
-        self.kills.retain(|kill| {
-            let elapsed = match kill.level {
-                KillLevel::Recorded(_) => now > kill.due,
-                KillLevel::SummonIndex(_) => now >= kill.due,
-            };
-            if elapsed {
-                due.push(kill.level);
-            }
-            !elapsed
-        });
-        for kill in due {
-            let level = match kill {
+        while let Some(kill) = self.kills.front().copied().filter(|kill| now > kill.due) {
+            self.kills.pop_front();
+            let level = match kill.level {
                 KillLevel::Recorded(level) => Some(level),
-                KillLevel::SummonIndex(index) => summon_level(index).filter(|level| *level > 0),
+                KillLevel::SummonIndex(index) => summon_level(index),
             };
             let Some(level) = level.and_then(|level| u8::try_from(level).ok()) else {
                 continue;

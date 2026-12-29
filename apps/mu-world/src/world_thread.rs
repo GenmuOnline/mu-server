@@ -1959,12 +1959,13 @@ impl Simulation {
             player,
             player_index,
             emptied,
+            projectile,
             announced,
         } = request;
         if let Some(change) = emptied {
             self.change_equipment(player, change);
         }
-        self.queue_movement(player, Movement::Loose { announced }, Some(player_index));
+        self.queue_movement(player, Movement::Loose { announced, projectile }, Some(player_index));
     }
 
     fn handle_skill_message(&mut self, message: ToWorld) {
@@ -2231,7 +2232,7 @@ impl Simulation {
         self.respawn_due();
         self.wear_due_gear();
         self.world
-            .release_unavailable_summon_targets(&versus::Fighters::new(&self.clients, self.parties.as_ref()));
+            .release_unavailable_summon_targets(self.now, &versus::Fighters::new(&self.clients, self.parties.as_ref()));
         let mut facts = Vec::new();
         let mut lost_npcs = Vec::new();
         let mut deaths = self.advance_world(&mut facts);
@@ -2363,7 +2364,7 @@ impl Simulation {
                 self.tell_movement_facts(facts, (player, paid, false));
             }
             Movement::Area(queued) => self.settle_area(player, queued, moved),
-            Movement::Loose { announced } => self.settle_release(player, announced, moved),
+            Movement::Loose { announced, projectile } => self.settle_release(player, (announced, projectile), moved),
             _ => {}
         }
     }

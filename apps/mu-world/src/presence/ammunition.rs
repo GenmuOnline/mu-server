@@ -82,7 +82,7 @@ impl PresenceSession {
         ) -> T
         + Send
         + 'static,
-        loose: impl FnOnce(Option<EquipmentChange>) -> T + Send + 'static,
+        loose: impl FnOnce(PaidProjectile, Option<EquipmentChange>) -> T + Send + 'static,
     ) -> Option<T> {
         let wait = self.presence.0.limits.database_timeout;
         let session = tokio::time::timeout(wait, self.link.playing.clone().lock_owned())
@@ -113,8 +113,8 @@ impl PresenceSession {
             if !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
                 return Some(sent);
             }
-            let (spend, _) = presence.load_shot(played, token, index, aimed).await?;
-            settle_shot(spend, played, &unit, &outbox, loose)
+            let (spend, projectile) = presence.load_shot(played, token, index, aimed).await?;
+            settle_shot(spend, played, &unit, &outbox, |emptied| loose(projectile, emptied))
         });
         task?.await.ok()?
     }
@@ -126,7 +126,7 @@ impl PresenceSession {
         &self,
         index: u16,
         send: impl FnOnce(Arming) -> Result<(), WorldGone> + Send + 'static,
-        loose: impl FnOnce(Option<EquipmentChange>) -> Result<(), WorldGone> + Send + 'static,
+        loose: impl FnOnce(PaidProjectile, Option<EquipmentChange>) -> Result<(), WorldGone> + Send + 'static,
     ) -> Option<Result<(), WorldGone>> {
         let wait = self.presence.0.limits.database_timeout;
         let session = tokio::time::timeout(wait, self.link.playing.clone().lock_owned())
@@ -160,8 +160,8 @@ impl PresenceSession {
             if sent.is_err() || !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
                 return Some(sent);
             }
-            let (spend, _) = presence.load_shot(played, token, index, aimed).await?;
-            settle_shot(spend, played, &unit, &outbox, loose)
+            let (spend, projectile) = presence.load_shot(played, token, index, aimed).await?;
+            settle_shot(spend, played, &unit, &outbox, |emptied| loose(projectile, emptied))
         });
         task?.await.ok()?
     }

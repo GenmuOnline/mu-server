@@ -15,7 +15,7 @@ use crate::combat::PlayerCombat;
 use crate::world_thread::Connection;
 use crate::world_thread::experience::kills_in;
 
-fn generation() -> Generation {
+pub(super) fn generation() -> Generation {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     content::load_for_world(&path, "repack-1.02i", None, None)
         .expect("the recovery profile")
@@ -57,7 +57,7 @@ fn with_equipment(
     CombatAttributes::of(&class, stats, &equipment, catalog.durability_rules()).expect("equipped character")
 }
 
-fn equip_for_recovery(
+pub(super) fn equip_for_recovery(
     arena: &mut Arena,
     player: PlayerId,
     attributes: CombatAttributes,

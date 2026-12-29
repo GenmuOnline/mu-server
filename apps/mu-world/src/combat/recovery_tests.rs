@@ -209,7 +209,7 @@ fn kill_recovery_reports_life_and_equipped_mana_even_at_the_cap() {
 }
 
 #[test]
-fn a_reused_summon_number_reports_life_before_mana_at_the_deadline() {
+fn a_reused_summon_number_reports_life_before_mana_after_the_deadline() {
     let mut attributes = with_maxima(80.0, 80.0, 20);
     attributes.equipment_recovery.life_per_kill = 1;
     attributes.equipment_recovery.mana_per_kill = 1;
@@ -225,7 +225,7 @@ fn a_reused_summon_number_reports_life_before_mana_at_the_deadline() {
             .is_empty()
     );
     let packets = combat
-        .advance_with_summons(after(2), false, summon_level)
+        .advance_with_summons(ENTRY + Duration::from_millis(2001), false, summon_level)
         .expect("due recovery");
 
     assert_eq!(

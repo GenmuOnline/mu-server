@@ -172,7 +172,7 @@ impl World {
                 player: attacker,
                 life: player.life,
             };
-            self.queue_reaction((target.life.monster, Quarry::Opponent(opponent)), false, now);
+            self.queue_reaction((target.life.monster, Quarry::Opponent(opponent)), outcome.provokes, now);
         }
         facts.push(Fact::AttackResult {
             to: attacker,

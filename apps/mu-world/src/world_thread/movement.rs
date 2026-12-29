@@ -6,6 +6,7 @@ use game::{Direction, Fact, Path, PlayerId, World};
 use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::PaidProjectile;
 use super::area::{AreaRequest, QueuedArea};
 use super::arming::LooseRequest;
 use super::attack::{self, Actor, AttackRequest, Swing};
@@ -29,6 +30,7 @@ pub(super) enum Movement {
     /// The held skill whose ammunition is spent.
     Loose {
         announced: bool,
+        projectile: PaidProjectile,
     },
 }
 

@@ -60,11 +60,12 @@ impl PlayingService {
                 ..attack
             }))
         };
-        let loose = move |emptied| {
+        let loose = move |projectile, emptied| {
             after.send(ToWorld::Loose(LooseRequest {
                 player,
                 player_index: index,
                 emptied,
+                projectile,
                 announced: false,
             }))
         };
@@ -168,11 +169,12 @@ impl PlayingService {
         send: impl FnOnce(&WorldHandle, Arming) -> Result<(), WorldGone> + Send + 'static,
     ) -> Flow {
         let (world, after) = (self.world.clone(), self.world.clone());
-        let loose = move |emptied| {
+        let loose = move |projectile, emptied| {
             after.send(ToWorld::Loose(LooseRequest {
                 player,
                 player_index: index,
                 emptied,
+                projectile,
                 announced,
             }))
         };

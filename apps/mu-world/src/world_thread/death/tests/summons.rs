@@ -76,7 +76,7 @@ async fn a_summoned_goblin_damages_a_player_in_the_world_turn() {
     panic!("the summoned goblin did not land a blow");
 }
 
-async fn summon_opponent() -> (Arena, PlayerId, super::Hero, super::Hero) {
+pub(super) async fn summon_opponent() -> (Arena, PlayerId, super::Hero, super::Hero) {
     let (mut arena, owner, hero) = summoner().await;
     let victim = arena.hero("Bobby", 2).await;
     arena.sim.world.set_monster_rules(super::strikes::rules());
@@ -165,7 +165,7 @@ async fn shows_summon_swing(change: impl FnOnce(&mut Arena, PlayerId, PlayerId))
     observer.seen[start..].windows(swing.len()).any(|bytes| bytes == swing)
 }
 
-async fn fence_summon_turn(arena: &Arena, observer: &mut super::Hero, fence: u8) {
+pub(super) async fn fence_summon_turn(arena: &Arena, observer: &mut super::Hero, fence: u8) {
     let barrier = protocol::Packet::short(0xfb, &[fence]).expect("turn marker");
     let connection = arena.sim.clients[&observer.player]
         .connection()
@@ -225,13 +225,17 @@ fn detach(arena: &mut Arena, player: PlayerId) {
 
 /// Both messages are handled with no turn between them; the socket keeps the new connection open.
 async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
+    reconnect_at(arena, player, 1).await
+}
+
+async fn reconnect_at(arena: &mut Arena, player: PlayerId, player_index: u16) -> TcpStream {
     let socket = TcpStream::connect(arena.address).await.expect("connect");
     let outbox = arena.outboxes.recv().await.expect("outbox");
     detach(arena, player);
     let (attached, mut returned) = oneshot::channel();
     arena.sim.handle(ToWorld::Reattach {
         player,
-        player_index: 1,
+        player_index,
         outbox,
         session: None,
         introduce: Box::new(|_, _| true),
@@ -243,7 +247,12 @@ async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
 
 /// A hero with a goblin already out, and the connection that keeps the hero.
 pub(super) async fn summoner() -> (Arena, PlayerId, super::Hero) {
-    let (mut arena, hero) = caster().await;
+    summoner_with_defense(0).await
+}
+
+pub(super) async fn summoner_with_defense(defense: u32) -> (Arena, PlayerId, super::Hero) {
+    let kind = MonsterKind { defense, ..goblin() };
+    let (mut arena, hero) = caster_with_goblin(kind).await;
     let player = hero.player;
     cast(&mut arena, player);
     arena.sim.turn(Duration::from_secs(1));
@@ -253,13 +262,17 @@ pub(super) async fn summoner() -> (Arena, PlayerId, super::Hero) {
 
 /// A hero who holds the summon skill.
 async fn caster() -> (Arena, super::Hero) {
+    caster_with_goblin(goblin()).await
+}
+
+async fn caster_with_goblin(kind: MonsterKind) -> (Arena, super::Hero) {
     let mut arena = Arena::new().await;
     assert!(
         arena
             .sim
             .world
             .set_monsters(
-                &[goblin()],
+                &[kind],
                 &[],
                 &mut arena.sim.dice,
                 crate::test_monsters::monster_limits()
@@ -411,6 +424,11 @@ async fn a_player_killing_a_summon_shows_the_death_to_three_clients() {
 }
 
 fn strike_summon(arena: &mut Arena, killer: PlayerId, index: u16) {
+    queue_summon_strike(arena, killer, index);
+    arena.sim.turn(Duration::from_millis(1020));
+}
+
+pub(super) fn queue_summon_strike(arena: &mut Arena, killer: PlayerId, index: u16) {
     use crate::world_thread::AttackRequest;
     let combat = arena
         .sim
@@ -437,5 +455,180 @@ fn strike_summon(arena: &mut Arena, killer: PlayerId, index: u16) {
         emptied: None,
     };
     arena.sim.handle(ToWorld::Attack(request));
+}
+
+#[tokio::test]
+async fn killing_a_goblin_recovers_on_the_first_tick_after_the_deadline_with_its_number_free() {
+    let (mut arena, owner, mut killer, _) = summon_opponent().await;
+    let index = arena.sim.world.monster_sightings(owner)[0].index;
+    prepare_summon_recovery(&mut arena, killer.player, 1);
+    strike_summon(&mut arena, killer.player, index);
+    assert!(arena.sim.world.summon_of(owner).is_none());
+    assert_eq!(arena.sim.world.summon_level_at(index), Some(3));
+    for tick in [3019, 3020] {
+        arena.sim.turn(Duration::from_millis(tick));
+        assert_eq!(arena.sim.combat_of(killer.player).unwrap().life(), 40.0);
+    }
+    fence_summon_turn(&arena, &mut killer, 0xed).await;
+    let mut cursor = killer.seen.len();
+
+    arena.sim.turn(Duration::from_millis(3021));
+
+    killer
+        .expects_after(&mut cursor, &[0xc1, 7, 0x26, 0xff, 0, 43, 0])
+        .await;
+    killer.expects_after(&mut cursor, &[0xc1, 8, 0x27, 0xff, 0, 6]).await;
+}
+
+fn prepare_summon_recovery(arena: &mut Arena, player: PlayerId, mana_per_kill: u32) {
+    let mut attributes = knight();
+    attributes.level = 6;
+    attributes.equipment_recovery.mana_per_kill = mana_per_kill;
+    super::recovery::equip_for_recovery(arena, player, attributes, (40.0, 4.0), &super::recovery::generation());
+}
+
+#[tokio::test]
+async fn leaving_discards_the_pending_recovery_from_a_summon_kill() {
+    let (mut arena, owner, killer, _) = summon_opponent().await;
+    prepare_summon_recovery(&mut arena, killer.player, 0);
+    let index = arena.sim.world.monster_sightings(owner)[0].index;
+    strike_summon(&mut arena, killer.player, index);
+
+    arena.sim.stop_for_exit(killer.player).expect("starts leaving");
+    arena.sim.turn(Duration::from_millis(3021));
+
+    let saved = arena.sim.save_snapshot(killer.player, true).unwrap().condition.unwrap();
+    assert_eq!((saved.health, saved.mana), (40.0, 4.0));
+}
+
+#[tokio::test]
+async fn death_discards_the_pending_recovery_from_a_summon_kill() {
+    let (mut arena, owner, killer, _) = summon_opponent().await;
+    prepare_summon_recovery(&mut arena, killer.player, 0);
+    let index = arena.sim.world.monster_sightings(owner)[0].index;
+    strike_summon(&mut arena, killer.player, index);
+
+    arena.hit(killer.player, 500);
+    arena.sim.turn(Duration::from_millis(3021));
+
+    assert!(arena.sim.is_dead(killer.player));
+    assert_eq!(arena.sim.combat_of(killer.player).unwrap().life(), 0.0);
+}
+
+#[tokio::test]
+async fn rejoining_during_grace_preserves_pending_recovery_from_a_summon_kill() {
+    let (mut arena, owner, mut killer, _) = summon_opponent().await;
+    prepare_summon_recovery(&mut arena, killer.player, 0);
+    let index = arena.sim.world.monster_sightings(owner)[0].index;
+    strike_summon(&mut arena, killer.player, index);
+
+    killer.socket = reconnect_at(&mut arena, killer.player, 2).await;
+    arena.sim.turn(Duration::from_millis(3020));
+    assert_eq!(arena.sim.combat_of(killer.player).unwrap().life(), 40.0);
+    arena.sim.turn(Duration::from_millis(3021));
+    killer.expects(&[0xc1, 7, 0x26, 0xff, 0, 43, 0]).await;
+}
+
+#[tokio::test]
+async fn a_directed_miss_reports_d7_before_the_cast_only_to_the_attacker() {
+    reports_directed_summon_result(0, 4).await;
+}
+
+#[tokio::test]
+async fn a_normal_zero_reports_d7_only_to_the_attacker_and_no_summon_life() {
+    reports_directed_summon_result(100, 0).await;
+}
+
+async fn reports_directed_summon_result(attack_rating: u32, damage_type: u8) {
+    let (mut arena, owner_id, mut attacker, mut owner) = summon_opponent().await;
+    let mut witness = arena.hero("Witness", 3).await;
+    let index = arena.sim.world.monster_sightings(owner_id)[0].index;
+    let [high, low] = index.to_be_bytes();
+    let result = [0xc1, 8, 0xd7, high, low, 0, 0, damage_type];
+    let cast = [0xc3, 8, 0x19, 17, 0, 2, high | 0x80, low];
+
+    for hero in [&mut owner, &mut attacker, &mut witness] {
+        fence_summon_turn(&arena, hero, 0xea).await;
+    }
+    let start = [owner.seen.len(), attacker.seen.len(), witness.seen.len()];
+    cast_at_summon(&mut arena, attacker.player, index, attack_rating);
     arena.sim.turn(Duration::from_millis(1020));
+
+    let ordered = if damage_type == 4 {
+        [result, cast]
+    } else {
+        [cast, result]
+    };
+    let mut cursor = start[1];
+    for packet in ordered {
+        attacker.expects_after(&mut cursor, &packet).await;
+    }
+    let attacker_id = attacker.player;
+    assert_summon_cast_reports(&arena, &mut owner, start[0], cast, attacker_id).await;
+    assert_summon_cast_reports(&arena, &mut attacker, start[1], cast, attacker_id).await;
+    assert_summon_cast_reports(&arena, &mut witness, start[2], cast, attacker_id).await;
+    assert!(arena.sim.world.summon_of(owner_id).is_some());
+}
+
+async fn assert_summon_cast_reports(
+    arena: &Arena,
+    hero: &mut super::Hero,
+    start: usize,
+    cast: [u8; 8],
+    attacker: PlayerId,
+) {
+    fence_summon_turn(arena, hero, 0xeb).await;
+    let packets = &hero.seen[start..];
+    assert!(packets.windows(cast.len()).any(|packet| packet == cast));
+    assert!(!packets.windows(4).any(|packet| packet == [0xc1, 5, 0xf3, 0x20]));
+    if hero.player != attacker {
+        assert!(!packets.windows(3).any(|packet| packet == [0xc1, 8, 0xd7]));
+    }
+}
+
+fn cast_at_summon(arena: &mut Arena, player: PlayerId, index: u16, attack_rating: u32) {
+    use game::skills::{Quantity, SkillDamage, Terms};
+
+    let key = SkillKey("test_directed_skill".into());
+    let mut skills = catalog();
+    skills
+        .insert(SkillKind {
+            key: key.clone(),
+            client: ClientSkill { number: 17 },
+            classes: vec![ClassRequirement {
+                key: ClassKey("dark_knight".into()),
+                promoted: false,
+            }],
+            requires: Default::default(),
+            mana: 0,
+            ag: 0,
+            range: 6,
+            target: SkillTarget::Enemy,
+            action: SkillAction::Damage(SkillDamage::Weapon {
+                percent: Quantity {
+                    terms: Terms {
+                        base: Some(1),
+                        ..Terms::default()
+                    },
+                    ..Quantity::default()
+                },
+                element: None,
+            }),
+        })
+        .expect("directed skill");
+    let skills = Arc::new(skills);
+    let mut book = SkillBook::new(20, BTreeSet::from([key.clone()]));
+    assert!(book.learn(&key, 0).is_some());
+    let combat = &mut arena.sim.clients.get_mut(&player).expect("attacker").combat;
+    let mut attributes = *combat.as_ref().expect("combat").attributes();
+    attributes.attack_rating = attack_rating;
+    *combat = Some(PlayerCombat::entering(attributes, 110.0, 20.0).with_skills(book, skills.clone()));
+    arena.sim.attacks.rules.as_mut().expect("attack rules").skills = skills;
+    arena.sim.handle(ToWorld::Cast(CastRequest {
+        player,
+        player_index: 2,
+        skill: Some(key),
+        target: index,
+        received: Instant::now(),
+    }));
 }

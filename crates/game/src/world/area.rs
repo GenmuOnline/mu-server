@@ -13,7 +13,7 @@ use crate::durability::Stroke;
 use crate::recovery::Amount;
 use crate::skills::{AreaLimits, SkillAction, SkillDamage, SkillKey, SkillTarget};
 use crate::{AttackOutcome, Attacker, Cell, Dice, Fact, Pace, SkillForce, resolve_skill_hit};
-use crate::{AutomaticAreaTargets, Combatants, PlayerCombatTarget, Target};
+use crate::{AutomaticAreaTargets, Combatants, PlayerCombatTarget, SummonTarget, Target};
 
 const TENTHS_PER_CELL: u8 = 10;
 
@@ -102,6 +102,8 @@ pub(super) struct Announced {
     listed: bool,
     force: SkillForce,
     pub(super) charge: Charge,
+    // A held automatic shot fixes summon eligibility before spending its arrow.
+    eligible_summons: Option<Vec<SummonTarget>>,
 }
 
 /// Everything the blows of one announcement or list share.
@@ -124,12 +126,14 @@ pub struct AreaHits {
 enum SweepTarget {
     Chosen(Target, CastAim),
     Listed(Target),
+    PaidSummon(SummonTarget),
 }
 
 impl SweepTarget {
     fn target(&self) -> Target {
         match *self {
             Self::Chosen(target, _) | Self::Listed(target) => target,
+            Self::PaidSummon(target) => Target::Summon(target),
         }
     }
 }
@@ -180,6 +184,7 @@ impl World {
             listed,
             force,
             charge,
+            eligible_summons,
         } = announced;
         let loaded = charge.projectile != Projectile::Missing;
         if let Some(player) = self.player_mut(cast.player) {
@@ -197,15 +202,7 @@ impl World {
                 force,
                 attacker: attacker.clone(),
             };
-            let targets = self
-                .automatic_targets(cast.player)
-                .into_iter()
-                .flatten()
-                .filter_map(|target| {
-                    self.area_target(&sweep, target, combatants)
-                        .map(|aim| SweepTarget::Chosen(target, aim))
-                })
-                .collect::<Vec<_>>();
+            let targets = self.chosen_area_targets(&sweep, combatants, eligible_summons.as_deref());
             Some(AreaHits {
                 skill: cast.skill.clone(),
                 sweep,
@@ -342,7 +339,38 @@ impl World {
             listed,
             force,
             charge,
+            eligible_summons: None,
         })
+    }
+
+    pub(super) fn admit_area_summons(
+        &mut self,
+        cast: AreaCast<'_>,
+        announcement: &mut Announced,
+        attacker: &Attacker,
+        combatants: &dyn Combatants,
+    ) {
+        if announcement.listed {
+            return;
+        }
+        let sweep = Sweep {
+            player: cast.player,
+            now: cast.now,
+            center: cast.cell,
+            radius: announcement.radius,
+            force: announcement.force,
+            attacker: attacker.clone(),
+        };
+        announcement.eligible_summons = Some(
+            self.automatic_targets(cast.player, false)
+                .into_iter()
+                .flatten()
+                .filter_map(|target| match target {
+                    Target::Summon(summon) => self.area_target(&sweep, target, combatants).map(|_| summon),
+                    _ => None,
+                })
+                .collect(),
+        );
     }
 
     /// How the blows of a list hit, when the caster still holds a skill that can deal them.
@@ -385,7 +413,26 @@ impl World {
         Some((window.center, window.radius))
     }
 
-    fn automatic_targets(&self, player: PlayerId) -> Vec<Option<Target>> {
+    fn chosen_area_targets(
+        &mut self,
+        sweep: &Sweep,
+        combatants: &dyn Combatants,
+        eligible_summons: Option<&[SummonTarget]>,
+    ) -> Vec<SweepTarget> {
+        self.automatic_targets(sweep.player, eligible_summons.is_some())
+            .into_iter()
+            .flatten()
+            .filter_map(|target| {
+                if let (Target::Summon(summon), Some(eligible)) = (target, eligible_summons) {
+                    return eligible.contains(&summon).then_some(SweepTarget::PaidSummon(summon));
+                }
+                self.area_target(sweep, target, combatants)
+                    .map(|aim| SweepTarget::Chosen(target, aim))
+            })
+            .collect()
+    }
+
+    fn automatic_targets(&self, player: PlayerId, admitted_summons: bool) -> Vec<Option<Target>> {
         let Some(map) = self.player_maps.get(player).and_then(|number| self.maps.get(number)) else {
             return Vec::new();
         };
@@ -409,7 +456,7 @@ impl World {
             .into_iter()
             .map(|index| {
                 self.target_at(player, index)
-                    .filter(|target| include_players || !matches!(target, Target::Summon(_)))
+                    .filter(|target| include_players || admitted_summons || !matches!(target, Target::Summon(_)))
             })
             .chain(players.into_iter().map(|player| {
                 let record = map.players.get(player)?;
@@ -448,6 +495,13 @@ impl World {
         let aim = match entry {
             SweepTarget::Chosen(_, aim) if !matches!(target, Target::Summon(_)) => Some(aim),
             SweepTarget::Chosen(..) | SweepTarget::Listed(_) => self.area_target(sweep, target, combatants),
+            SweepTarget::PaidSummon(summon) => {
+                let reach = sweep.radius.saturating_mul(TENTHS_PER_CELL);
+                self.visible_summon(sweep.player, summon)
+                    .ok()
+                    .filter(|(cell, _)| cell.within_tenths(sweep.center, reach))
+                    .map(|(_, aim)| CastAim::Monster(aim))
+            }
         };
         let Some(aim) = aim else {
             return Ok(None);
