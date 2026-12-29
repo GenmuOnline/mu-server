@@ -102,12 +102,14 @@ impl Arena {
             skills: Vec::new(),
         };
         let armed = self.sim.empty_hand(player, change).expect("in the world");
-        self.sim.attacks.keep_loaded(player, Some(armed));
+        self.sim
+            .attacks
+            .keep_loaded(player, 1, crate::world_thread::attack::Quiver::Loaded(armed));
     }
 
     fn paid_values(&self, player: PlayerId) -> CombatAttributes {
         let combat = self.sim.clients[&player].combat.as_ref().expect("combat");
-        self.sim.attacks.loaded(player, combat).expect("paid values")
+        self.sim.attacks.loaded(player, Some(1), combat).expect("paid values")
     }
 }
 

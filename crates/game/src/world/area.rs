@@ -84,7 +84,7 @@ pub(super) struct AreaWindow {
 }
 
 impl AreaWindow {
-    fn new(skill: SkillKey, center: Cell, radius: u8, opened: Duration) -> Self {
+    pub(super) fn new(skill: SkillKey, center: Cell, radius: u8, opened: Duration) -> Self {
         Self {
             skill,
             center,
@@ -135,6 +135,13 @@ impl SweepTarget {
 }
 
 impl World {
+    /// The identity of the cast that accepts lists for this player.
+    pub fn area_window(&self, player: PlayerId) -> Option<u64> {
+        let map = self.maps.get(self.player_maps.get(player)?)?;
+        let player = map.players.get(player)?;
+        player.area.as_ref().map(|_| player.area_revision)
+    }
+
     /// Pays an area skill once and shows it; a skill the server aims also hits the chosen targets now.
     pub fn cast_area(
         &mut self,
@@ -176,7 +183,8 @@ impl World {
         } = announced;
         let loaded = charge.projectile != Projectile::Missing;
         if let Some(player) = self.player_mut(cast.player) {
-            player.area = (listed && loaded).then(|| AreaWindow::new(cast.skill.clone(), cast.cell, radius, cast.now));
+            let window = (listed && loaded).then(|| AreaWindow::new(cast.skill.clone(), cast.cell, radius, cast.now));
+            player.set_area(window);
         }
         self.end_guard(cast.player);
         self.show_area_cast(cast, facts);
@@ -549,21 +557,6 @@ pub(super) fn stroke_of(force: SkillForce) -> Stroke {
 }
 
 impl Map {
-    /// A skill cast on an opponent centres its lists on that target; without a radius it takes none.
-    pub(super) fn open_on_target(
-        &mut self,
-        player: PlayerId,
-        center: Option<Cell>,
-        (skill, radius): (&SkillKey, Option<u8>),
-        now: Duration,
-    ) {
-        let window = radius.zip(center);
-        let window = window.map(|(radius, center)| AreaWindow::new(skill.clone(), center, radius, now));
-        if let Some(player) = self.players.get_mut(player) {
-            player.area = window;
-        }
-    }
-
     /// Nobody announces from a safe zone, nor on a cell farther than the skill gets.
     pub(super) fn check_announced(&self, player: PlayerId, cell: Cell, reach: u8) -> Result<(), AttackRefusal> {
         let player = self.players.get(player).ok_or(AttackRefusal::AttackerDead)?;

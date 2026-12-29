@@ -8,7 +8,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::area::{AreaRequest, QueuedArea};
 use super::arming::LooseRequest;
-use super::attack::{self, Actor, AttackRequest, Loaded, Swing};
+use super::attack::{self, Actor, AttackRequest, Swing};
 use super::cast::{self, CastRequest, QueuedCast};
 use super::teleport::Jump;
 use super::{ToWorld, WorldGone};
@@ -29,7 +29,6 @@ pub(super) enum Movement {
     /// The held skill whose ammunition is spent.
     Loose {
         announced: bool,
-        loaded: Option<Loaded>,
     },
 }
 

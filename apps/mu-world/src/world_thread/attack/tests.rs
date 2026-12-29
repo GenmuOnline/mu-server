@@ -578,7 +578,7 @@ fn a_paid_player_shot_is_discarded_after_changing_from_bow_to_crossbow() {
         .begin_release(
             duel.player,
             (switched.vitals(), Duration::from_secs(2), switched.attributes().reach),
-            (&mut dice, &DefendedOpponent),
+            (&mut dice, &DefendedOpponent, None),
             &mut facts,
         )
         .expect("the change discards the shot");

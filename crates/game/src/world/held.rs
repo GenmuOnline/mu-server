@@ -194,7 +194,7 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<Option<Released>, CastRefusal> {
         let Some((mut released, hits)) =
-            self.begin_release(player, (vitals, now, weapon), (dice, combatants), facts)?
+            self.begin_release(player, (vitals, now, weapon), (dice, combatants, None), facts)?
         else {
             return Ok(None);
         };
@@ -209,7 +209,7 @@ impl World {
         &mut self,
         player: PlayerId,
         (vitals, now, weapon): (Vitals, Duration, WeaponReach),
-        (dice, combatants): (&mut dyn Dice, &dyn Combatants),
+        (dice, combatants, skill_attacker): (&mut dyn Dice, &dyn Combatants, Option<&Attacker>),
         facts: &mut Vec<Fact>,
     ) -> Result<Option<(Released, Option<AreaHits>)>, CastRefusal> {
         if !self.can_fight(player) {
@@ -231,6 +231,7 @@ impl World {
             return Ok(None);
         }
         let paid = vitals.pay(held.cost.0, held.cost.1)?;
+        held.attacker = skill_attacker.cloned().unwrap_or(held.attacker);
         held.attacker.life = paid.life.to_single();
         let (blows, hits) = match held.order {
             Order::Area {

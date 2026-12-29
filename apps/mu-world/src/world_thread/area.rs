@@ -9,7 +9,7 @@ use game::{
 };
 
 use super::arming::{Arming, unless_held};
-use super::attack::{Loaded, Struck, WeaponWear, attacker, report, wearing_blow};
+use super::attack::{Loaded, Quiver, Struck, WeaponWear, attacker, report, wearing_blow};
 use super::cast::{caster, report_cast};
 use super::{Moved, Simulation, experience, versus::Fighters};
 
@@ -96,7 +96,7 @@ impl Simulation {
                 self.finish_area_step(facts, (player, paid, true), moved);
                 if let Some(hits) = hits {
                     let weapons = self.combat_of(player).map(WeaponWear::of).unwrap_or_default();
-                    self.land_area_hits(player, hits, weapons, moved);
+                    self.land_area_hits(player, hits, (weapons, None), moved);
                 }
             }
             AreaOrder::Hits { skill: Some(skill), .. } => {
@@ -108,7 +108,8 @@ impl Simulation {
                 };
                 if let Some(hits) = self.begin_list(list, queued.arming) {
                     let weapons = self.combat_of(player).map(WeaponWear::of).unwrap_or_default();
-                    self.land_area_hits(player, hits, weapons, moved);
+                    let paid = self.list_attributes(player);
+                    self.land_area_hits(player, hits, (weapons, paid), moved);
                 }
             }
             AreaOrder::Announce { skill: None, .. } | AreaOrder::Hits { skill: None, .. } => {}
@@ -124,7 +125,6 @@ impl Simulation {
         let combat = self.clients.get(&cast.player)?.combat.as_ref()?;
         let rules = self.attacks.rules.clone()?;
         let attributes = combat.attributes();
-        let weapons = WeaponWear::of(combat);
         let player = cast.player;
         let attacker = attacker(combat.life(), attributes, rules.reach);
         let before = combat.vitals();
@@ -136,7 +136,7 @@ impl Simulation {
         let judges: (&mut dyn game::SwingPace, &dyn game::Combatants) = (&mut pace, &fighters);
         let (outcome, hits) = match arming.held {
             Some(held) => unless_held(held, self.world.begin_held_area(cast, &caster, judges, facts), || {
-                self.attacks.keep_held(player, weapons);
+                self.attacks.keep_held(player, Loaded::worn(combat));
             })?,
             None => self
                 .world
@@ -144,14 +144,13 @@ impl Simulation {
                 .inspect_err(report_cast)
                 .ok()?,
         };
-        self.attacks.keep_loaded(player, None);
         Some((paid(&outcome, before), hits))
     }
 
     fn begin_list(&mut self, list: AreaList<'_>, arming: Arming) -> Option<AreaHits> {
         let combat = self.clients.get(&list.player)?.combat.as_ref()?;
         let rules = self.attacks.rules.as_ref()?;
-        let attributes = self.attacks.loaded(list.player, combat)?;
+        let attributes = self.list_attributes(list.player)?;
         let attacker = attacker(combat.life(), &attributes, rules.reach);
         let caster = caster((combat, combat.vitals()), &attacker, rules, arming.shot);
         self.world
@@ -161,35 +160,43 @@ impl Simulation {
             .flatten()
     }
 
+    fn list_attributes(&self, player: PlayerId) -> Option<CombatAttributes> {
+        let combat = self.combat_of(player)?;
+        self.attacks.loaded(player, self.world.area_window(player), combat)
+    }
+
     /// The ammunition has been spent. Settle any targets of that paid cast in order.
-    pub(super) fn settle_release(
-        &mut self,
-        player: PlayerId,
-        announced: bool,
-        loaded: Option<Loaded>,
-        moved: &mut Moved,
-    ) {
+    pub(super) fn settle_release(&mut self, player: PlayerId, announced: bool, moved: &mut Moved) {
+        let (held, weapons) = self.attacks.released_gear(player);
         let Some(combat) = self.combat_of(player) else {
             return;
         };
         let before = combat.vitals();
         let weapon = combat.attributes().reach;
-        let ammunition = Loaded::or_worn(loaded, combat);
-        let weapons = self.attacks.released_weapons(player);
+        let window = self.world.area_window(player);
+        let payment = held.map(|paid| Quiver::worn(paid, Loaded::worn(combat)));
+        let ammunition = payment.and_then(|quiver| quiver.attributes(combat));
+        let caster = held
+            .filter(|paid| paid.gear_changed(combat))
+            .and(ammunition)
+            .zip(self.attacks.rules.as_ref())
+            .map(|(gear, rules)| attacker(combat.life(), &gear, rules.reach));
         let mut facts = Vec::new();
         let fighters = Fighters::new(&self.clients, self.parties.as_ref());
         let result = self.world.begin_release(
             player,
             (before, self.now, weapon),
-            (&mut self.dice, &fighters),
+            (&mut self.dice, &fighters, caster.as_ref()),
             &mut facts,
         );
         let Some((release, hits)) = result.inspect_err(report_cast).ok().flatten() else {
             self.finish_area_step(facts, (player, None, announced), moved);
             return;
         };
-        if announced && release.paid_skill {
-            self.attacks.keep_loaded(player, loaded);
+        if let Some(opened) = self.world.area_window(player).filter(|&opened| Some(opened) != window)
+            && let Some(payment) = payment
+        {
+            self.attacks.keep_loaded(player, opened, payment);
         }
         let paid = release.paid_skill.then_some(Vitals {
             mana: release.mana,
@@ -201,18 +208,21 @@ impl Simulation {
             player,
             release.blows.iter().filter_map(|blow| struck(blow, weapons)),
             &mut facts,
-            Some(&ammunition),
+            ammunition.as_ref(),
         );
         self.finish_area_step(facts, (player, paid, announced), moved);
         if let Some(hits) = hits {
-            self.land_area_hits(player, hits, weapons, moved);
+            self.land_area_hits(player, hits, (weapons, ammunition), moved);
         }
     }
 
-    fn land_area_hits(&mut self, player: PlayerId, mut hits: AreaHits, mut weapons: WeaponWear, moved: &mut Moved) {
-        let paid = self
-            .combat_of(player)
-            .and_then(|combat| self.attacks.loaded(player, combat));
+    fn land_area_hits(
+        &mut self,
+        player: PlayerId,
+        mut hits: AreaHits,
+        (mut weapons, paid): (WeaponWear, Option<CombatAttributes>),
+        moved: &mut Moved,
+    ) {
         loop {
             let mut facts = Vec::new();
             let fighters = Fighters::new(&self.clients, self.parties.as_ref());

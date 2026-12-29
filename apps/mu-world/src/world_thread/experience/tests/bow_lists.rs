@@ -34,9 +34,15 @@ fn elf() -> (Arena, Worker) {
     let generation = season_skills();
     let mut book = SkillBook::new(20, BTreeSet::from([penetration()]));
     assert!(book.learn(&penetration(), 0).is_some());
-    let combat = PlayerCombat::entering(archer(WeaponReach::Bow), 110.0, 20.0)
+    let mut combat = PlayerCombat::entering(archer(WeaponReach::Bow), 110.0, 20.0)
         .of_class("fairy_elf")
         .with_skills(book, generation.clone());
+    let bow = game::items::ClientItem {
+        group: 4,
+        number: 0,
+        level: None,
+    };
+    combat.set_weapon_items([None, Some((storage::ItemId::from_u128(1), bow))]);
     let client = arena.sim.clients.get_mut(&arena.hero).expect("the hero's client");
     client.combat = Some(combat);
     arena.sim.attacks.rules.as_mut().expect("attack rules").skills = generation;
@@ -157,13 +163,7 @@ fn a_reservation_keeps_a_spent_shot_ahead_of_its_list() {
     push(&mut arena, Movement::Area(queued));
     arena.turn(1_000);
     assert_eq!(accepted.try_recv(), Ok(()));
-    push(
-        &mut arena,
-        Movement::Loose {
-            announced: true,
-            loaded: None,
-        },
-    );
+    push(&mut arena, Movement::Loose { announced: true });
     let targets = list_all(&mut arena);
 
     arena.sim.stop_reserved_walk(arena.hero);

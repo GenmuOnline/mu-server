@@ -237,18 +237,20 @@ impl CombatAttributes {
 impl CombatAttributes {
     /// Reapplies the projectile of a paid skill to newly calculated, unaided gear.
     pub fn with_paid_ammunition(mut self, paid: &Self) -> Self {
-        let Some(bonus) = paid.ammunition_damage.filter(|_| paid.reach == self.reach) else {
+        if paid.reach != self.reach {
             return self;
-        };
+        }
         let damage = match self.reach {
             WeaponReach::Bow => &mut self.left_hand,
             WeaponReach::Crossbow => &mut self.right_hand,
             _ => return self,
         };
         let unloaded = self.ammunition_damage.map_or(*damage, |current| current.unloaded);
-        let ammunition = AmmunitionDamage { unloaded, ..bonus };
-        *damage = ammunition.loaded();
-        self.ammunition_damage = Some(ammunition);
+        let ammunition = paid
+            .ammunition_damage
+            .map(|bonus| AmmunitionDamage { unloaded, ..bonus });
+        *damage = ammunition.map_or(unloaded, AmmunitionDamage::loaded);
+        self.ammunition_damage = ammunition;
         self
     }
 

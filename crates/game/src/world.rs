@@ -352,6 +352,7 @@ impl World {
                 visibility: Visibility::Visible,
                 last_swing: None,
                 area: None,
+                area_revision: 0,
                 held: None,
                 held_swing: None,
                 buffs: Buffs::default(),
@@ -697,6 +698,7 @@ struct Player {
     visibility: Visibility,
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,
+    area_revision: u64,
     /// A skill accepted and waiting for its ammunition.
     held: Option<held::Held>,
     held_swing: Option<held::HeldSwing>,
@@ -712,6 +714,13 @@ enum Visibility {
 }
 
 impl Player {
+    fn set_area(&mut self, window: Option<area::AreaWindow>) {
+        if window.is_some() {
+            self.area_revision = self.area_revision.wrapping_add(1);
+        }
+        self.area = window;
+    }
+
     fn watches_monsters(&self) -> bool {
         self.connected && !self.is_hidden()
     }

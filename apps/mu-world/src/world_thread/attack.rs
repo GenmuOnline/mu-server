@@ -78,6 +78,10 @@ impl Loaded {
         }
     }
 
+    pub(super) fn gear_changed(self, combat: &PlayerCombat) -> bool {
+        self.revision != combat.revision()
+    }
+
     pub(super) fn with_revision(mut self, revision: u64) -> Self {
         self.revision = revision;
         self
@@ -175,9 +179,32 @@ impl AttackPace {
 
 /// A paid last projectile lives with its announcement until its bow is lost.
 #[derive(Clone, Copy)]
-enum Quiver {
+pub(super) enum Quiver {
     Loaded(Loaded),
     Invalid,
+}
+
+impl Quiver {
+    pub(super) fn worn(paid: Loaded, mut worn: Loaded) -> Self {
+        let hand = match paid.attributes.reach {
+            WeaponReach::Bow => 1,
+            WeaponReach::Crossbow => 0,
+            _ => return Self::Loaded(paid),
+        };
+        let weapon = paid.weapons.items[hand];
+        if paid.attributes.reach != worn.attributes.reach || weapon.is_none() || weapon != worn.weapons.items[hand] {
+            return Self::Invalid;
+        }
+        worn.attributes = worn.attributes.with_paid_ammunition(&paid.attributes);
+        Self::Loaded(worn)
+    }
+
+    pub(super) fn attributes(self, combat: &PlayerCombat) -> Option<CombatAttributes> {
+        match self {
+            Self::Loaded(loaded) => Some(Loaded::or_worn(Some(loaded), combat)),
+            Self::Invalid => None,
+        }
+    }
 }
 
 /// The attack rules and what each player has spent of them.
@@ -187,8 +214,8 @@ pub(super) struct Attacks {
     epoch: Instant,
     paces: BTreeMap<PlayerId, AttackPace>,
     /// What each emptied quiver was worth, for the lists it already paid.
-    quivers: BTreeMap<PlayerId, Quiver>,
-    held_weapons: BTreeMap<PlayerId, WeaponWear>,
+    quivers: BTreeMap<PlayerId, (u64, Quiver)>,
+    held: BTreeMap<PlayerId, Loaded>,
 }
 
 impl Attacks {
@@ -198,7 +225,7 @@ impl Attacks {
             epoch: Instant::now(),
             paces: BTreeMap::new(),
             quivers: BTreeMap::new(),
-            held_weapons: BTreeMap::new(),
+            held: BTreeMap::new(),
         }
     }
 
@@ -232,51 +259,39 @@ impl Attacks {
         }
         self.paces.remove(&player);
         self.quivers.remove(&player);
-        self.held_weapons.remove(&player);
+        self.held.remove(&player);
     }
 
-    pub(super) fn keep_loaded(&mut self, player: PlayerId, loaded: Option<Loaded>) {
-        if let Some(loaded) = loaded {
-            self.quivers.insert(player, Quiver::Loaded(loaded));
-        } else {
-            self.quivers.remove(&player);
+    pub(super) fn keep_loaded(&mut self, player: PlayerId, window: u64, quiver: Quiver) {
+        self.quivers.insert(player, (window, quiver));
+    }
+
+    pub(super) fn refit_loaded(&mut self, player: PlayerId, worn: Loaded) {
+        if let Some((_, quiver)) = self.quivers.get_mut(&player)
+            && let Quiver::Loaded(loaded) = *quiver
+        {
+            *quiver = Quiver::worn(loaded, worn);
         }
     }
 
-    pub(super) fn refit_loaded(&mut self, player: PlayerId, mut worn: Loaded) {
-        let Some(quiver) = self.quivers.get_mut(&player) else {
-            return;
-        };
-        let Quiver::Loaded(loaded) = *quiver else {
-            return;
-        };
-        let hand = match loaded.attributes.reach {
-            WeaponReach::Bow => 1,
-            WeaponReach::Crossbow => 0,
-            _ => return,
-        };
-        let weapon = loaded.weapons.items[hand];
-        if loaded.attributes.reach != worn.attributes.reach || weapon.is_none() || weapon != worn.weapons.items[hand] {
-            *quiver = Quiver::Invalid;
-            return;
-        }
-        worn.attributes = worn.attributes.with_paid_ammunition(&loaded.attributes);
-        *quiver = Quiver::Loaded(worn);
+    pub(super) fn keep_held(&mut self, player: PlayerId, loaded: Loaded) {
+        self.held.insert(player, loaded);
     }
 
-    pub(super) fn keep_held(&mut self, player: PlayerId, weapons: WeaponWear) {
-        self.held_weapons.insert(player, weapons);
+    pub(super) fn released_gear(&mut self, player: PlayerId) -> (Option<Loaded>, WeaponWear) {
+        let held = self.held.remove(&player);
+        (held, held.map(|loaded| loaded.weapons).unwrap_or_default())
     }
 
-    pub(super) fn released_weapons(&mut self, player: PlayerId) -> WeaponWear {
-        self.held_weapons.remove(&player).unwrap_or_default()
-    }
-
-    /// A list uses the worn gear with its paid projectile, if the same bow still holds the payment.
-    pub(super) fn loaded(&self, player: PlayerId, combat: &PlayerCombat) -> Option<CombatAttributes> {
-        match self.quivers.get(&player) {
-            Some(Quiver::Loaded(loaded)) => Some(Loaded::or_worn(Some(*loaded), combat)),
-            Some(Quiver::Invalid) => None,
+    /// A list uses the projectile paid for the current cast's window.
+    pub(super) fn loaded(
+        &self,
+        player: PlayerId,
+        window: Option<u64>,
+        combat: &PlayerCombat,
+    ) -> Option<CombatAttributes> {
+        match self.quivers.get(&player).filter(|(paid, _)| Some(*paid) == window) {
+            Some((_, quiver)) => quiver.attributes(combat),
             None => Some(*combat.attributes()),
         }
     }
@@ -413,7 +428,13 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     if let Some(hold) = swing.hold {
         match world.hold_swing(order, (&attacker, swing.weapon), judges, facts) {
             Ok(()) => {
-                actor.attacks.keep_held(actor.player, weapons);
+                actor.attacks.keep_held(
+                    actor.player,
+                    Loaded {
+                        weapons,
+                        ..Loaded::worn(combat)
+                    },
+                );
                 let _ = hold.send(());
             }
             Err(refusal) => report(&refusal),

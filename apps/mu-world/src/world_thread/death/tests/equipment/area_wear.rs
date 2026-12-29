@@ -247,6 +247,49 @@ async fn targeted_window_keeps_an_ordinary_payment_after_upgrading_the_equipped_
     ice_list(&mut arena, &mut hero, targets[2], 40, (14, 24)).await;
 }
 
+#[sqlx::test]
+async fn a_rejected_cast_and_an_unlisted_shot_leave_the_older_window_paid(pool: PgPool) {
+    let mut arena = monster_arena(6, 2).await;
+    let (mut hero, inventory) = bow_user(&mut arena, &pool, 20, SkillTarget::Listed { radius: 4 }).await;
+    queue_bow_release(&mut arena, hero.player, &inventory);
+    arena.sim.turn(Duration::from_millis(20));
+    let window = arena.sim.world.area_window(hero.player).expect("the paid list window");
+    equip_arrows(&mut arena, hero.player, &inventory, 0, 2);
+
+    let (held, mut admitted) = oneshot::channel();
+    send_targeted(
+        &mut arena,
+        hero.player,
+        SkillKey("ice_arrow".into()),
+        u16::MAX,
+        Arming {
+            shot: Ok(Some(Shot { slot: 0, remaining: 1 })),
+            held: Some(held),
+        },
+    );
+    arena.sim.turn(Duration::from_millis(30));
+    assert_eq!(admitted.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+    assert_eq!(arena.sim.world.area_window(hero.player), Some(window));
+
+    let targets = monster_indices(&arena, hero.player);
+    queue_paid_cast(
+        &mut arena,
+        hero.player,
+        &inventory,
+        40,
+        Some((SkillKey("unlisted_bow_skill".into()), targets[0])),
+    );
+    arena.sim.dice.script([(180, 3), (12, 0), (14, 13), (26, 1)]);
+    arena.sim.turn(Duration::from_millis(50));
+    assert_monster_damage(&mut hero, targets[0], 24).await;
+    assert_eq!(arena.sim.world.area_window(hero.player), Some(window));
+
+    arena.sim.dice.script([(180, 3), (12, 0), (15, 14), (26, 1)]);
+    queue_bow_list(&mut arena, hero.player, targets[1]);
+    arena.sim.turn(Duration::from_millis(60));
+    assert_monster_damage(&mut hero, targets[1], 26).await;
+}
+
 async fn ice_list(arena: &mut Arena, hero: &mut Hero, target: u16, now: u64, (sides, damage): (u32, u16)) {
     arena.sim.dice.script([(180, 3), (12, 0), (sides, sides - 1), (26, 1)]);
     queue_list(arena, hero.player, SkillKey("ice_arrow".into()), target);
@@ -426,6 +469,7 @@ fn bow_skill_rules(arena: &mut Arena, target: SkillTarget) -> (Arc<SkillCatalog>
             51,
             SkillTarget::EnemyThenListed { radius: 4 },
         ),
+        (SkillKey("unlisted_bow_skill".into()), 52, SkillTarget::Enemy),
     ];
     let mut skills = SkillCatalog::default();
     for (key, number, target) in &kinds {
@@ -537,23 +581,31 @@ fn queue_bow_release(arena: &mut Arena, player: PlayerId, inventory: &SharedInve
 }
 
 fn queue_paid_window(arena: &mut Arena, player: PlayerId, inventory: &SharedInventory, now: u64, target: Option<u16>) {
+    queue_paid_cast(
+        arena,
+        player,
+        inventory,
+        now,
+        target.map(|target| (SkillKey("ice_arrow".into()), target)),
+    );
+}
+
+fn queue_paid_cast(
+    arena: &mut Arena,
+    player: PlayerId,
+    inventory: &SharedInventory,
+    now: u64,
+    cast: Option<(SkillKey, u16)>,
+) {
     let (held, mut admitted) = oneshot::channel();
     let remaining = inventory.state.lock().unwrap().slots[&0].instance.durability - 1;
     let arming = Arming {
         shot: Ok(Some(Shot { slot: 0, remaining })),
         held: Some(held),
     };
-    if let Some(target) = target {
-        arena.sim.handle(ToWorld::ArmedCast {
-            request: CastRequest {
-                player,
-                player_index: 1,
-                skill: Some(SkillKey("ice_arrow".into())),
-                target,
-                received: std::time::Instant::now(),
-            },
-            arming,
-        });
+    let announced = cast.is_none();
+    if let Some((skill, target)) = cast {
+        send_targeted(arena, player, skill, target, arming);
     } else {
         queue_bow_area(
             arena,
@@ -599,8 +651,21 @@ fn queue_paid_window(arena: &mut Arena, player: PlayerId, inventory: &SharedInve
         player,
         player_index: 1,
         emptied,
-        announced: target.is_none(),
+        announced,
     }));
+}
+
+fn send_targeted(arena: &mut Arena, player: PlayerId, skill: SkillKey, target: u16, arming: Arming) {
+    arena.sim.handle(ToWorld::ArmedCast {
+        request: CastRequest {
+            player,
+            player_index: 1,
+            skill: Some(skill),
+            target,
+            received: std::time::Instant::now(),
+        },
+        arming,
+    });
 }
 
 fn queue_bow_area(arena: &mut Arena, player: PlayerId, order: AreaOrder, arming: Arming) {

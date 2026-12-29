@@ -14,7 +14,7 @@ use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::Mana;
 
 use super::arming::{Arming, unless_held, wears_a_bow};
-use super::attack::{Actor, AttackRules, Struck, WeaponWear, attacker, report, wearing_blow};
+use super::attack::{Actor, AttackRules, Loaded, Struck, WeaponWear, attacker, report, wearing_blow};
 use crate::combat::{PlayerCombat, ag_word, resource_word};
 
 // The `27` packet tells the current values apart from the maximums by this byte.
@@ -107,7 +107,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     };
     let outcome = match queued.arming.held {
         Some(held) => unless_held(held, world.hold_cast(cast, &caster, judges, facts), || {
-            actor.attacks.keep_held(actor.player, weapons);
+            actor.attacks.keep_held(actor.player, Loaded::worn(combat));
         }),
         None => world.cast(cast, &caster, judges, facts).inspect_err(report_cast).ok(),
     };
