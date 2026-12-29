@@ -223,6 +223,7 @@ pub(super) fn knight() -> CombatAttributes {
         equipment_recovery: Default::default(),
         zen_bonus_percent: 0,
         damage_bonus: 0,
+        ammunition_damage: None,
         resistances: [0; 4],
         substitutions: Default::default(),
         max_health: 110.0,
@@ -327,6 +328,7 @@ impl Arena {
             received: Instant::now(),
             aimed: None,
             weapon: game::WeaponReach::Hand,
+            projectile: None,
             hold: None,
             emptied: None,
         };

@@ -41,9 +41,14 @@ pub struct LooseRequest {
 }
 
 /// Asks the session for the ammunition of a skill the world holds, or passes on what already happened.
-pub(super) fn unless_held<T>(held: oneshot::Sender<()>, result: Result<Option<T>, CastRefusal>) -> Option<T> {
+pub(super) fn unless_held<T>(
+    held: oneshot::Sender<()>,
+    result: Result<Option<T>, CastRefusal>,
+    keep_weapon: impl FnOnce(),
+) -> Option<T> {
     let outcome = result.inspect_err(report_cast).ok()?;
     if outcome.is_none() {
+        keep_weapon();
         let _ = held.send(());
     }
     outcome

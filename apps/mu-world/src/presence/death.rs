@@ -1104,6 +1104,32 @@ impl Presence {
             return false;
         };
         let mut ledger = session.ledger.lock().await;
+        self.forfeit_with_ledger(played, (session, &mut ledger), token, reason)
+            .await
+    }
+
+    /// A blocked inventory writer may still be holding up a charge that owns the ledger.
+    pub(super) async fn try_forfeit_deaths(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        reason: Untrusted,
+    ) -> Option<bool> {
+        let session = played.death.as_ref()?;
+        let mut ledger = session.ledger.try_lock().ok()?;
+        Some(
+            self.forfeit_with_ledger(played, (session, &mut ledger), token, reason)
+                .await,
+        )
+    }
+
+    async fn forfeit_with_ledger(
+        &self,
+        played: &Played,
+        (session, ledger): (&DeathSession, &mut VecDeque<Charge>),
+        token: SessionToken,
+        reason: Untrusted,
+    ) -> bool {
         let wallet = SessionWallet {
             presence: self,
             played,
@@ -1112,7 +1138,7 @@ impl Presence {
             charging: Charging::Leaving,
             checkpoint: None,
         };
-        let owed = forfeit(session, &mut ledger, &wallet).await;
+        let owed = forfeit(session, ledger, &wallet).await;
         report_forfeit(played, reason, &owed);
         left_unpaid(session, &owed)
     }

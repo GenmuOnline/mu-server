@@ -113,6 +113,10 @@ impl Simulation {
         } else {
             None
         };
+        let applied = softened.and_then(|blow| self.apply_softened(victim, blow));
+        if applied.is_some() && softened.is_some_and(|blow| blow.amount > 0) {
+            self.wear_received_hit(victim, attacker_min_damage);
+        }
         self.send_facts(
             vec![
                 Fact::AttackResult {
@@ -124,11 +128,9 @@ impl Simulation {
             ],
             None,
         );
-        if let Some(blow) = softened {
-            self.take_blow(victim, blow, DeathCause::Player(attacker));
-            if blow.amount > 0 {
-                self.wear_received_hit(victim, attacker_min_damage);
-            }
+        if let Some(applied) = applied {
+            let outcome = self.confirm_hit(victim, applied, DeathCause::Player(attacker));
+            self.tell_blows_life(victim, outcome);
         }
     }
 }

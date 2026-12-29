@@ -194,15 +194,7 @@ impl World {
             charge,
             radius,
         } = admitted;
-        if let Some(radius) = radius {
-            let listed = (charge.projectile != Projectile::Missing).then_some(radius);
-            let (_, map) = self.map_of_player(cast.player)?;
-            let center = match aim {
-                CastAim::Monster(aim) => map.monsters.get(&aim.index).map(|monster| monster.cell),
-                CastAim::Player { center, .. } => Some(center),
-            };
-            map.open_on_target(cast.player, center, (cast.skill, listed), cast.now);
-        }
+        let window = self.target_window(cast, aim, radius, charge.projectile)?;
         self.end_guard(cast.player);
         self.point_summon(cast.player, cast.target);
         let stroke = stroke_of(force);
@@ -218,6 +210,7 @@ impl World {
                 pace: charge.pace,
                 ..AttackOutcome::missed(attacker)
             };
+            self.commit_target_window(cast.player, window);
             self.show_cast(cast, aim.index(), Some(&attack), facts);
             return Ok(outcome(attack));
         }
@@ -237,10 +230,43 @@ impl World {
             self.show_cast(cast, aim.index(), Some(&attack), facts);
         }
         self.settle_cast(cast, aim, (attacker, &attack), facts)?;
+        self.commit_target_window(cast.player, window);
         if missed {
             self.show_cast(cast, aim.index(), Some(&attack), facts);
         }
         Ok(outcome(attack))
+    }
+
+    // The outer option distinguishes a targeted cast that leaves the current window alone.
+    fn target_window(
+        &mut self,
+        cast: Cast<'_>,
+        aim: CastAim,
+        radius: Option<u8>,
+        projectile: Projectile,
+    ) -> Result<Option<Option<super::area::AreaWindow>>, AttackRefusal> {
+        let Some(radius) = radius else {
+            return Ok(None);
+        };
+        if projectile == Projectile::Missing {
+            return Ok(Some(None));
+        }
+        let (_, map) = self.map_of_player(cast.player)?;
+        let center = match aim {
+            CastAim::Monster(aim) => map.monsters.get(&aim.index).map(|monster| monster.cell),
+            CastAim::Player { center, .. } => Some(center),
+        };
+        Ok(Some(center.map(|cell| {
+            super::area::AreaWindow::new(cast.skill.clone(), cell, radius, cast.now)
+        })))
+    }
+
+    fn commit_target_window(&mut self, player: PlayerId, window: Option<Option<super::area::AreaWindow>>) {
+        if let Some(window) = window
+            && let Some(player) = self.player_mut(player)
+        {
+            player.set_area(window);
+        }
     }
 
     fn settle_cast(

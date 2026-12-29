@@ -46,13 +46,15 @@ impl PlayingService {
             received,
             aimed: None,
             weapon: WeaponReach::Hand,
+            projectile: None,
             hold: None,
             emptied: None,
         };
-        let swing = move |aimed, weapon, emptied, hold| {
+        let swing = move |aimed, (weapon, projectile), emptied, hold| {
             world.send(ToWorld::Attack(AttackRequest {
                 aimed,
                 weapon,
+                projectile,
                 emptied,
                 hold,
                 ..attack

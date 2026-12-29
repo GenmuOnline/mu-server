@@ -6,17 +6,20 @@ use std::time::{Duration, Instant};
 
 use game::{
     AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedRules,
-    AttackVerdict, Attacker, CombatAttributes, Combatants, DamageRange, Dice, Direction, Fact, Pace, PhysicalDamage,
-    PlayerId, ShareMode, SwingPace, Target, WeaponReach, World,
+    AttackVerdict, Attacker, CombatAttributes, Combatants, CountedHands, DamageRange, Dice, Direction, Fact, Pace,
+    PhysicalDamage, PlayerId, ShareMode, SwingPace, Target, WeaponReach, World,
 };
 
 use game::durability::Stroke;
+use game::items::ClientItem;
 use game::recovery::Vitals;
 use game::skills::{AreaLimits, SkillCatalog};
+use storage::ItemId;
 use tokio::sync::oneshot;
 
 use super::EquipmentChange;
 use crate::combat::PlayerCombat;
+use crate::wear::WeaponItems;
 
 #[cfg(test)]
 mod tests;
@@ -43,10 +46,19 @@ pub struct AttackRequest {
     pub aimed: Option<Target>,
     /// The weapon class on admission, with its projectile spent or awaiting payment.
     pub weapon: WeaponReach,
+    /// Present on a monster shot whose projectile was stored.
+    pub projectile: Option<PaidProjectile>,
     /// The session waits for admission before it pays for a shot at a player.
     pub hold: Option<oneshot::Sender<()>>,
     /// The hand whose last ammunition paid for this attack; it changes even if the swing is dropped.
     pub emptied: Option<EquipmentChange>,
+}
+
+/// The weapon and projectile grade recorded by the successful inventory spend.
+#[derive(Clone, Copy)]
+pub struct PaidProjectile {
+    pub weapon: ItemId,
+    pub grade: u8,
 }
 
 /// A request waiting for its turn, already bound to the life it named.
@@ -55,35 +67,70 @@ pub(super) struct Swing {
     action: u8,
     facing: Direction,
     pub(super) received: Instant,
-    loaded: Option<Loaded>,
+    projectile: Option<PaidProjectile>,
     weapon: WeaponReach,
     pub(super) hold: Option<oneshot::Sender<()>>,
 }
 
 /// The equipment with loaded weapons, without supports, good until the next change of equipment.
 #[derive(Clone, Copy)]
-struct Loaded {
+pub(super) struct Loaded {
     attributes: CombatAttributes,
+    weapons: WeaponWear,
     revision: u64,
 }
 
 impl Loaded {
-    fn or_worn(loaded: Option<Self>, combat: &PlayerCombat) -> CombatAttributes {
+    pub(super) fn worn(combat: &PlayerCombat) -> Self {
+        Self {
+            attributes: combat.gear(),
+            weapons: WeaponWear::of(combat),
+            revision: combat.revision(),
+        }
+    }
+
+    pub(super) fn gear_changed(self, combat: &PlayerCombat) -> bool {
+        self.revision != combat.revision()
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_revision(mut self, revision: u64) -> Self {
+        self.revision = revision;
+        self
+    }
+
+    pub(super) fn or_worn(loaded: Option<Self>, combat: &PlayerCombat) -> CombatAttributes {
         match loaded {
             Some(loaded) if loaded.revision == combat.revision() => combat.under_aid(loaded.attributes),
             _ => *combat.attributes(),
         }
     }
+
+    fn projectile_weapon(self) -> Option<(ItemId, ClientItem)> {
+        let hand = match self.attributes.reach {
+            WeaponReach::Bow => 1,
+            WeaponReach::Crossbow => 0,
+            _ => return None,
+        };
+        self.weapons.items[hand]
+    }
 }
 
 impl Swing {
-    /// Keeps the values that paid for this swing after `revision` emptied the hand.
-    pub(super) fn keep(&mut self, attributes: CombatAttributes, revision: u64) {
-        self.loaded = Some(Loaded { attributes, revision });
-    }
-
-    fn attributes(&self, combat: &PlayerCombat) -> CombatAttributes {
-        Loaded::or_worn(self.loaded, combat)
+    fn gear(&self, combat: &PlayerCombat) -> Option<(CombatAttributes, WeaponWear)> {
+        let worn = Loaded::worn(combat);
+        if worn.attributes.reach != self.weapon {
+            return None;
+        }
+        let attributes = match self.projectile {
+            Some(paid) if worn.projectile_weapon().is_some_and(|(id, _)| id == paid.weapon) => {
+                combat.under_aid(worn.attributes.with_paid_ammunition_grade(paid.grade))
+            }
+            Some(_) => return None,
+            None if self.weapon.ammunition().is_some() && self.hold.is_none() => return None,
+            None => *combat.attributes(),
+        };
+        Some((attributes, worn.weapons))
     }
 
     /// Binds the object number before another life can take its place.
@@ -95,7 +142,7 @@ impl Swing {
             action: request.action,
             facing: request.facing,
             received: request.received,
-            loaded: None,
+            projectile: request.projectile,
             weapon: request.weapon,
             hold: None,
         }
@@ -152,6 +199,34 @@ impl AttackPace {
     }
 }
 
+/// A paid last projectile lives with its announcement until its bow is lost.
+#[derive(Clone, Copy)]
+pub(super) enum Quiver {
+    Loaded(Loaded),
+    Invalid,
+}
+
+impl Quiver {
+    pub(super) fn worn(paid: Loaded, mut worn: Loaded) -> Self {
+        if paid.attributes.reach.ammunition().is_none() {
+            return Self::Loaded(paid);
+        }
+        let weapon = paid.projectile_weapon();
+        if paid.attributes.reach != worn.attributes.reach || weapon.is_none() || weapon != worn.projectile_weapon() {
+            return Self::Invalid;
+        }
+        worn.attributes = worn.attributes.with_paid_ammunition(&paid.attributes);
+        Self::Loaded(worn)
+    }
+
+    pub(super) fn attributes(self, combat: &PlayerCombat) -> Option<CombatAttributes> {
+        match self {
+            Self::Loaded(loaded) => Some(Loaded::or_worn(Some(loaded), combat)),
+            Self::Invalid => None,
+        }
+    }
+}
+
 /// The attack rules and what each player has spent of them.
 pub(super) struct Attacks {
     pub(super) rules: Option<AttackRules>,
@@ -159,7 +234,8 @@ pub(super) struct Attacks {
     epoch: Instant,
     paces: BTreeMap<PlayerId, AttackPace>,
     /// What each emptied quiver was worth, for the lists it already paid.
-    quivers: BTreeMap<PlayerId, Loaded>,
+    quivers: BTreeMap<PlayerId, (u64, Quiver)>,
+    held: BTreeMap<PlayerId, Loaded>,
 }
 
 impl Attacks {
@@ -169,6 +245,7 @@ impl Attacks {
             epoch: Instant::now(),
             paces: BTreeMap::new(),
             quivers: BTreeMap::new(),
+            held: BTreeMap::new(),
         }
     }
 
@@ -179,6 +256,11 @@ impl Attacks {
         pace.speed.get_or_insert(speed);
         let until = oldest.map_or(Duration::MAX, |time| time.saturating_duration_since(self.epoch));
         pace.catch_up(&rules.speed, until);
+    }
+
+    /// Remaining movements of this turn still have their original arrival times.
+    pub(super) fn before_weapon_wear(&mut self, player: PlayerId, speed: u32) {
+        self.before_refit(player, speed, Some(self.epoch));
     }
 
     pub(super) fn retime(&mut self, player: PlayerId, attributes: &CombatAttributes, at: Instant) {
@@ -197,15 +279,41 @@ impl Attacks {
         }
         self.paces.remove(&player);
         self.quivers.remove(&player);
+        self.held.remove(&player);
     }
 
-    pub(super) fn keep_loaded(&mut self, player: PlayerId, attributes: CombatAttributes, revision: u64) {
-        self.quivers.insert(player, Loaded { attributes, revision });
+    pub(super) fn keep_loaded(&mut self, player: PlayerId, window: u64, quiver: Quiver) {
+        self.quivers.insert(player, (window, quiver));
     }
 
-    /// The values from before the quiver emptied, until the equipment changes again.
-    pub(super) fn loaded(&self, player: PlayerId, combat: &PlayerCombat) -> CombatAttributes {
-        Loaded::or_worn(self.quivers.get(&player).copied(), combat)
+    pub(super) fn refit_loaded(&mut self, player: PlayerId, worn: Loaded) {
+        if let Some((_, quiver)) = self.quivers.get_mut(&player)
+            && let Quiver::Loaded(loaded) = *quiver
+        {
+            *quiver = Quiver::worn(loaded, worn);
+        }
+    }
+
+    pub(super) fn keep_held(&mut self, player: PlayerId, loaded: Loaded) {
+        self.held.insert(player, loaded);
+    }
+
+    pub(super) fn released_gear(&mut self, player: PlayerId) -> (Option<Loaded>, WeaponWear) {
+        let held = self.held.remove(&player);
+        (held, held.map(|loaded| loaded.weapons).unwrap_or_default())
+    }
+
+    /// A list uses the projectile paid for the current cast's window.
+    pub(super) fn loaded(
+        &self,
+        player: PlayerId,
+        window: Option<u64>,
+        combat: &PlayerCombat,
+    ) -> Option<CombatAttributes> {
+        match self.quivers.get(&player).filter(|(paid, _)| Some(*paid) == window) {
+            Some((_, quiver)) => quiver.attributes(combat),
+            None => Some(*combat.attributes()),
+        }
     }
 
     fn excess(&self, player: PlayerId) -> u64 {
@@ -266,6 +374,23 @@ impl Attacks {
 pub(super) struct Struck {
     pub defense: u32,
     pub stroke: Stroke,
+    pub weapons: WeaponWear,
+}
+
+/// The identities of the hands that supplied the attacker's equipment values.
+#[derive(Clone, Copy, Default)]
+pub(super) struct WeaponWear {
+    pub items: WeaponItems,
+    pub both_hands: bool,
+}
+
+impl WeaponWear {
+    pub(super) fn of(combat: &PlayerCombat) -> Self {
+        Self {
+            items: combat.weapon_items(),
+            both_hands: combat.attributes().counted_hands == CountedHands::Both,
+        }
+    }
 }
 
 /// Who acts in a turn and what the world thread lends to resolve it.
@@ -298,10 +423,9 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
         facing: swing.facing,
         now: actor.now,
     };
-    let attributes = swing.attributes(combat);
-    if attributes.reach != swing.weapon {
+    let Some((attributes, weapons)) = swing.gear(combat) else {
         return;
-    }
+    };
 
     let worn = attributes.attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, swing.received);
@@ -322,6 +446,13 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     if let Some(hold) = swing.hold {
         match world.hold_swing(order, (&attacker, swing.weapon), judges, facts) {
             Ok(()) => {
+                actor.attacks.keep_held(
+                    actor.player,
+                    Loaded {
+                        weapons,
+                        ..Loaded::worn(combat)
+                    },
+                );
                 let _ = hold.send(());
             }
             Err(refusal) => report(&refusal),
@@ -332,6 +463,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     actor.struck.extend(judged(result).and(defense).map(|defense| Struck {
         defense,
         stroke: Stroke::Physical,
+        weapons,
     }));
 }
 

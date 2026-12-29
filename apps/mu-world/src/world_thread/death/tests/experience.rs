@@ -111,6 +111,7 @@ async fn a_player_blow_kills_a_detached_character_without_reward_or_loss() {
         received: std::time::Instant::now(),
         aimed: None,
         weapon: game::WeaponReach::Hand,
+        projectile: None,
         hold: None,
         emptied: None,
     }));

@@ -63,12 +63,15 @@ pub(crate) enum TradeSubmission {
 
 impl PreparedTradeOperation {
     pub(crate) fn install(&self, receipt: TradeReceipt) -> Option<[Vec<protocol::Packet>; 2]> {
+        let prepared = self.prepare_install(&receipt)?;
+        self.publish(prepared, &receipt.outcome)
+    }
+
+    fn prepare_install(&self, receipt: &TradeReceipt) -> Option<[CharacterInventory; 2]> {
         if receipt.id != self.operation.id {
             return None;
         }
-        let TradeReceipt {
-            inventories, outcome, ..
-        } = receipt;
+        let inventories = &receipt.inventories;
         if inventories.len() != 2 || Arc::ptr_eq(&self.played[0].inventory.state, &self.played[1].inventory.state) {
             return None;
         }
@@ -81,22 +84,18 @@ impl PreparedTradeOperation {
                 .iter()
                 .find(|row| row.character == played.character.id)?
                 .clone();
-            let previous = played.inventory.state.lock().ok()?;
-            let mut state = CharacterInventory::load(previous.catalog.clone(), row).ok()?;
-            state.adopt_wear(&previous);
-            drop(previous);
-            state.restored_equipment(&played.character).ok()?;
-            let packets = receipt_packets(&state, &outcome)?;
-            Some((state, packets))
+            let catalog = played.inventory.state.lock().ok()?.catalog.clone();
+            CharacterInventory::load(catalog, row).ok()
         };
-        let (first, first_packets) = load(0)?;
-        let (second, second_packets) = load(1)?;
-        self.publish([first, second])?;
-        Some([first_packets, second_packets])
+        Some([load(0)?, load(1)?])
     }
 
     /// Installs both inventories or neither, and tells the world once what the reload changed.
-    fn publish(&self, [first, second]: [CharacterInventory; 2]) -> Option<()> {
+    fn publish(
+        &self,
+        [mut first, mut second]: [CharacterInventory; 2],
+        outcome: &InventoryOutcome,
+    ) -> Option<[Vec<protocol::Packet>; 2]> {
         let presence = super::Presence(self.links[0].2.upgrade()?);
         let state = |side: usize| self.played[side].inventory.state.lock().ok();
         let (mut a, mut b) = if self.players[0] < self.players[1] {
@@ -106,6 +105,12 @@ impl PreparedTradeOperation {
             let b = state(1)?;
             (state(0)?, b)
         };
+        first.adopt_wear(&a);
+        second.adopt_wear(&b);
+        let packets = [
+            receipt_packets(&self.played[0], &first, outcome)?,
+            receipt_packets(&self.played[1], &second, outcome)?,
+        ];
         let changes = [
             equipment_refresh(&self.played[0], &a, &first)?,
             equipment_refresh(&self.played[1], &b, &second)?,
@@ -120,7 +125,33 @@ impl PreparedTradeOperation {
                 presence.send_equipment(played.player, change)?;
             }
         }
-        Some(())
+        Some(packets)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn install_banking_weapon_wear_for_test(
+        &self,
+        receipt: TradeReceipt,
+    ) -> Option<[Vec<protocol::Packet>; 2]> {
+        let prepared = self.prepare_install(&receipt)?;
+        {
+            let inventory = &self.played[0].inventory;
+            let mut state = inventory.state.lock().ok()?;
+            let item = &state.slots[&0];
+            let (id, durability) = (item.id, item.instance.durability);
+            assert_eq!(durability, 12);
+            let limit = inventory.rules.as_ref()?.wear.normal_weapon_limit;
+            state.wear.bank(id, durability, limit.saturating_add(1), limit);
+        }
+        self.publish(prepared, &receipt.outcome)
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    /// The fixture submits directly, without the world trade dispatcher to release these gates.
+    pub(crate) fn release_fixture_trade(self) {
+        for played in &self.played {
+            assert!(played.inventory.trade.release(self.trade_id));
+        }
     }
 
     #[cfg(all(test, feature = "obfuscation"))]
@@ -156,7 +187,12 @@ impl PreparedTradeOperation {
     }
 }
 
-fn receipt_packets(state: &CharacterInventory, outcome: &InventoryOutcome) -> Option<Vec<protocol::Packet>> {
+fn receipt_packets(
+    played: &Played,
+    state: &CharacterInventory,
+    outcome: &InventoryOutcome,
+) -> Option<Vec<protocol::Packet>> {
+    state.restored_equipment(&played.character).ok()?;
     let zen = u32::try_from(state.zen).ok()?;
     let balance = protocol::profiles::custom_1_02_09::game::ZenBalance { zen }
         .write()

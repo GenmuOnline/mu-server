@@ -9,21 +9,29 @@ use crate::program::{read_stdout, type_into, wait_for_exit};
 use crate::support::{PASSWORD, WAIT, account};
 
 use crate::program::{Running, spawn};
-use crate::support::{Client, config_text, database_of, url_of, wait_for_listed, world_0};
+use crate::support::{Client, config_text, database_of, try_wait_for_listed, url_of, wait_for_listed, world_0};
 
 pub(super) const VERSION: &[u8; 5] = b"10209";
 
 pub(super) async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Running {
     let database = database_of(pool).await;
     let previous_run = world_0(&database).await.and_then(|world| world.run);
-    let running = spawn(name, Some(&url_of(pool)), |address| {
+    let mut running = spawn(name, Some(&url_of(pool)), |address| {
         let config = crate::support::delay_resources(amend(config_text(address)));
         format!("{config}\n{settings}")
     });
-    wait_for_listed(&database, |world| {
-        world.run != previous_run && world.port == running.address.port() && world.is_accepting_players
+    let port = running.address.port();
+    if let Err((elapsed, last_world)) = try_wait_for_listed(&database, |world| {
+        world.run != previous_run && world.port == port && world.is_accepting_players
     })
-    .await;
+    .await
+    {
+        let output = running.startup_output();
+        panic!(
+            "the world never reached the expected state in the list: {elapsed:?}\n\
+             expected port {port}, last observed world: {last_world:?}\n{output}"
+        );
+    }
     running
 }
 
@@ -32,6 +40,42 @@ pub(super) async fn greet(running: &Running) -> Client {
     let hello = client.receive().await;
     assert_eq!(&hello.as_bytes()[..5], &[0xc1, 12, 0xf1, 0, 1]);
     client
+}
+
+#[sqlx::test]
+async fn a_listing_timeout_reports_the_world_that_could_not_bind(pool: PgPool) {
+    let occupied = std::net::TcpListener::bind("127.0.0.1:0").expect("hold the port");
+    let address = occupied.local_addr().expect("held address");
+    let (expected, expected_port) = tokio::sync::oneshot::channel();
+    let startup = tokio::spawn(async move {
+        start(
+            &pool,
+            "bad-listener-diagnostics",
+            "[log]\nlevel = \"error\"",
+            |config| {
+                let listen = config
+                    .lines()
+                    .find_map(|line| line.strip_prefix("listen = "))
+                    .expect("configured listener");
+                let reserved: std::net::SocketAddr = listen.trim_matches('"').parse().expect("reserved address");
+                expected.send(reserved.port()).expect("test reads the port");
+                config.replace(listen, &format!("\"{address}\""))
+            },
+        )
+        .await
+    });
+    let Err(error) = startup.await else {
+        panic!("the occupied port cannot start a world");
+    };
+    let panic = error.into_panic().downcast::<String>().expect("startup report");
+    let expected_port = expected_port.await.expect("expected port");
+    assert!(panic.contains(&format!("expected port {expected_port}")), "{panic}");
+    assert!(panic.contains("last observed world"), "{panic}");
+    assert!(panic.contains(&format!("port: {}", address.port())), "{panic}");
+    assert!(panic.contains("is_accepting_players: false"), "{panic}");
+    assert!(panic.contains("child exited with code 1"), "{panic}");
+    assert!(panic.contains("stdout:"), "{panic}");
+    assert!(panic.contains("stderr:\nlisten error, port occupied"), "{panic}");
 }
 
 #[sqlx::test]

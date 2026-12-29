@@ -1,7 +1,8 @@
 //! The wear one blow adds to the equipment of whoever deals or receives it.
 
 use super::{
-    Stroke, WearError, WearRules, WielderHands, armor_factor, armor_hit, armor_points, weapon_hit, weapon_points,
+    HandWear, Stroke, WearError, WearRules, WielderHands, armor_factor, armor_hit, armor_points, weapon_hit,
+    weapon_points,
 };
 use crate::Dice;
 use crate::attributes::option_bonus;
@@ -68,16 +69,21 @@ pub fn weapon_blow_wear(
     let Some(item) = item_at(equipment, hand.slot) else {
         return Ok(None);
     };
+    weapon_item_wear(rules, catalog, item, hand, blow.target_defense)
+}
+
+/// Calculates wear on the identified weapon, using the hand chosen for the original blow.
+pub fn weapon_item_wear(
+    rules: &WearRules,
+    catalog: &DurabilityRules,
+    item: EquipmentItem<'_>,
+    hand: HandWear,
+    target_defense: u32,
+) -> Result<Option<HitWear>, HitWearError> {
     let values = item.definition.attributes(item.instance, catalog)?;
     let min_damage = values.damage.map_or(0, |[min, _]| min);
     let special = additional(item, values.max_durability, DAMAGE_PER_OPTION);
-    let points = weapon_points(
-        hand.family,
-        min_damage,
-        item.instance.level,
-        special,
-        blow.target_defense,
-    )?;
+    let points = weapon_points(hand.family, min_damage, item.instance.level, special, target_defense)?;
     Ok(points.filter(|&points| points > 0).map(|points| HitWear {
         slot: hand.slot,
         points,

@@ -67,7 +67,12 @@ impl Simulation {
     }
 
     pub(super) fn take_blow(&mut self, player: PlayerId, blow: Softened, cause: DeathCause) {
-        if let DamageOutcome::Hurt { life } = self.damage_softened(player, blow, cause) {
+        let outcome = self.damage_softened(player, blow, cause);
+        self.tell_blows_life(player, outcome);
+    }
+
+    pub(super) fn tell_blows_life(&self, player: PlayerId, outcome: DamageOutcome) {
+        if let DamageOutcome::Hurt { life } = outcome {
             let packet = Life {
                 slot: 0xff,
                 amount: life,

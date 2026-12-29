@@ -34,7 +34,7 @@ mod world;
 
 pub use attack_reach::{AttackReachRules, WeaponReach};
 pub use attack_speed::{AttackBudget, AttackSpeedError, AttackSpeedMode, AttackSpeedRules, AttackVerdict};
-pub use attributes::{ClassCombat, CombatAttributes, CombatRules, CountedHands};
+pub use attributes::{AmmunitionDamage, ClassCombat, CombatAttributes, CombatRules, CountedHands};
 pub use cell::{Cell, Direction};
 pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
@@ -67,10 +67,10 @@ pub use vault::{
 pub use view::{CastTarget, Fact, GroundSighting, Sighting, VisibilityUpdate};
 pub use walk::Path;
 pub use world::{
-    Aid, Aided, AreaBlow, AreaCast, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal, Bearer,
-    Cast, CastOutcome, CastRefusal, Caster, ClassKey, Combatants, EnterError, ExperienceAnswer, ExperienceWaiting,
-    Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, ListedArea, Location,
-    LootRefusal, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot,
+    Aid, Aided, AreaBlow, AreaCast, AreaHits, AreaList, AreaOutcome, Arrival, AttackJudges, AttackOrder, AttackRefusal,
+    Bearer, Cast, CastOutcome, CastRefusal, Caster, ClassKey, Combatants, EnterError, ExperienceAnswer,
+    ExperienceWaiting, Finisher, GroundDropReservation, GroundPickupReservation, Kill, KillId, KillRates, ListedArea,
+    Location, LootRefusal, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot,
     PlayerCombatTarget, PlayerDefense, PlayerId, PlayerTarget, Released, RelocateError, Settlement, ShareMode,
     SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder,
     SummonOutcome, SummonRefusal, SupportCast, SupportOrder, SupportRefusal, SwingPace, Target, TeleportOrder,

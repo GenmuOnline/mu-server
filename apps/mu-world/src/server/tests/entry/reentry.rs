@@ -658,7 +658,7 @@ async fn raise_both(pool: &sqlx::PgPool) -> Result<(), sqlx::Error> {
     Ok(())
 }
 
-async fn back_to_the_selection(client: &mut Wire) -> Result<(), protocol::PacketError> {
+pub(super) async fn back_to_the_selection(client: &mut Wire) -> Result<(), protocol::PacketError> {
     send(client, Packet::encrypted_short(0xf1, &[2, 1])?).await;
     while super::receive_code(client, 0xf1).await.body() != [2, 1] {}
     Ok(())

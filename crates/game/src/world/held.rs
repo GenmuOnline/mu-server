@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use super::area::Announced;
 use super::cast::{Admitted, CastAim, Charge};
-use super::{AreaBlow, AreaCast, AreaOutcome, AttackJudges, AttackOrder, AttackRefusal, Cast, CastRefusal, Caster};
-use super::{PlayerId, Target, World};
+use super::{
+    AreaBlow, AreaCast, AreaHits, AreaOutcome, AttackJudges, AttackOrder, AttackRefusal, Cast, CastRefusal, Caster,
+};
+use super::{PlayerId, SwingPace, Target, World};
 use crate::recovery::{Amount, Vitals};
 use crate::skills::SkillKey;
 use crate::{Attacker, Cell, Dice, Fact, Pace, WeaponReach};
@@ -116,15 +118,30 @@ impl World {
         judges: AttackJudges<'_>,
         facts: &mut Vec<Fact>,
     ) -> Result<Option<AreaOutcome>, CastRefusal> {
-        let announced = self.admit_area(cast, caster, judges.pace)?;
+        let Some((mut outcome, hits)) = self.begin_held_area(cast, caster, (judges.pace, judges.combatants), facts)?
+        else {
+            return Ok(None);
+        };
+        outcome.blows = self.finish_area_hits(hits, (judges.dice, judges.combatants), facts)?;
+        Ok(Some(outcome))
+    }
+
+    /// Admits a cast and returns its pending blows only when its ammunition has been settled.
+    pub fn begin_held_area(
+        &mut self,
+        cast: AreaCast<'_>,
+        caster: &Caster<'_>,
+        (pace, combatants): (&mut dyn SwingPace, &dyn Combatants),
+        facts: &mut Vec<Fact>,
+    ) -> Result<Option<(AreaOutcome, Option<AreaHits>)>, CastRefusal> {
+        let announced = self.admit_area(cast, caster, pace)?;
         if !announced.charge.spends_ammunition() {
-            let outcome = self.perform_area(
+            return Ok(Some(self.start_paid_area(
                 cast,
                 announced,
                 caster.attacker,
-                (judges.dice, judges.combatants, facts),
-            )?;
-            return Ok(Some(outcome));
+                (combatants, facts),
+            )));
         }
         let held = Held {
             attacker: caster.attacker.clone(),
@@ -176,6 +193,25 @@ impl World {
         (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Option<Released>, CastRefusal> {
+        let Some((mut released, hits)) =
+            self.begin_release(player, (vitals, now, weapon), (dice, combatants, None), facts)?
+        else {
+            return Ok(None);
+        };
+        released
+            .blows
+            .extend(self.finish_area_hits(hits, (dice, combatants), facts)?);
+        Ok(Some(released))
+    }
+
+    /// Releases a paid shot, leaving any automatic area blows for the host to settle in order.
+    pub fn begin_release(
+        &mut self,
+        player: PlayerId,
+        (vitals, now, weapon): (Vitals, Duration, WeaponReach),
+        (dice, combatants, skill_attacker): (&mut dyn Dice, &dyn Combatants, Option<&Attacker>),
+        facts: &mut Vec<Fact>,
+    ) -> Result<Option<(Released, Option<AreaHits>)>, CastRefusal> {
         if !self.can_fight(player) {
             return Ok(None);
         }
@@ -185,7 +221,7 @@ impl World {
             }
             return self
                 .release_swing(held, (vitals, now), (dice, combatants), facts)
-                .map(Some)
+                .map(|released| Some((released, None)))
                 .map_err(Into::into);
         }
         let Some(mut held) = self.player_mut(player).and_then(|player| player.held.take()) else {
@@ -195,8 +231,9 @@ impl World {
             return Ok(None);
         }
         let paid = vitals.pay(held.cost.0, held.cost.1)?;
+        held.attacker = skill_attacker.cloned().unwrap_or(held.attacker);
         held.attacker.life = paid.life.to_single();
-        let blows = match held.order {
+        let (blows, hits) = match held.order {
             Order::Area {
                 cell,
                 heading,
@@ -212,8 +249,8 @@ impl World {
                     heading,
                     now,
                 };
-                self.perform_area(cast, announced, &held.attacker, (dice, combatants, facts))?
-                    .blows
+                let (outcome, hits) = self.start_paid_area(cast, announced, &held.attacker, (combatants, facts));
+                (outcome.blows, hits)
             }
             Order::Target { target, mut admitted } => {
                 admitted.charge.paid = paid;
@@ -223,15 +260,18 @@ impl World {
                     target,
                     now,
                 };
-                vec![self.release_on_target((cast, held.range), admitted, &held.attacker, (dice, combatants, facts))?]
+                let blow =
+                    self.release_on_target((cast, held.range), admitted, &held.attacker, (dice, combatants, facts))?;
+                (vec![blow], None)
             }
         };
-        Ok(Some(Released {
+        let released = Released {
             mana: paid.mana,
             ag: paid.ag,
             blows,
             paid_skill: true,
-        }))
+        };
+        Ok(Some((released, hits)))
     }
 
     /// The target is read again, since it may have moved or died while the ammunition was spent.

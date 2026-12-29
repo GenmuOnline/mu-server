@@ -14,6 +14,8 @@ use crate::support::{
     wait_for_listed, world_0,
 };
 
+mod startup;
+
 const DATABASE_VARIABLE: &str = "MU_WORLD_BEHAVIOR_DATABASE_URL";
 const DIRECTORY_ATTEMPTS: usize = 64;
 const REGISTRY: &str = "[registry]\nrenew_seconds = 1\ntakeover_seconds = 3\n";

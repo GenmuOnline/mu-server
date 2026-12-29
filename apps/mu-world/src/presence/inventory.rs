@@ -388,6 +388,7 @@ pub(super) fn equipment_refresh(
     let attributes = combat_attributes(played, latest)?;
     // Rings, options and wear can change the values without changing the looks.
     if changes.is_empty()
+        && previous.weapon_items() == latest.weapon_items()
         && combat_attributes(played, previous)? == attributes
         && granted_skills(before) == granted_skills(after)
     {

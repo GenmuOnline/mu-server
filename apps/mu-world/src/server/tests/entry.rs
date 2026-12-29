@@ -227,6 +227,13 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query(
+        "UPDATE items SET durability = 12 WHERE location = 'equipment' AND slot = 0
+         AND character_id = (SELECT id FROM characters WHERE name = 'Knight')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     reentry::select_knight(&mut first).await.unwrap();
     reentry::expect_lumen(&mut first).await;
     let mut second = login(address, "Other", 1).await;
@@ -410,43 +417,45 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
         offers: [offer, game::trade::Offer { items: vec![], zen: 0 }],
         revision: 2,
     };
-    let op_id = server.presence.trade_operation_id_for_test().await;
-    let operation = peers
-        .prepare_operation(&plan, op_id, 2_000_000_000, WAIT)
-        .await
-        .unwrap();
-    let mut held = pool.begin().await.unwrap();
-    let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
-        .fetch_one(&mut *held)
-        .await
-        .unwrap();
-    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
-        .fetch_one(&mut *held)
-        .await
-        .unwrap();
-    let submission = peers.submit_once(&operation, WAIT);
-    tokio::pin!(submission);
-    tokio::select! {
-        _ = &mut submission => panic!("trade must wait for the owner lock"),
-        result = timeout(WAIT, async {
-            loop {
-                let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(pid).fetch_one(&pool).await.unwrap();
-                if waiting > 0 { break; }
-                tokio::task::yield_now().await;
-            }
-        }) => result.expect("the trade waits for PostgreSQL"),
+    {
+        let op_id = server.presence.trade_operation_id_for_test().await;
+        let operation = peers
+            .prepare_operation(&plan, op_id, 2_000_000_000, WAIT)
+            .await
+            .unwrap();
+        let mut held = pool.begin().await.unwrap();
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *held)
+            .await
+            .unwrap();
+        sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+            .fetch_one(&mut *held)
+            .await
+            .unwrap();
+        let submission = peers.submit_once(&operation, WAIT);
+        tokio::pin!(submission);
+        tokio::select! {
+            _ = &mut submission => panic!("trade must wait for the owner lock"),
+            result = timeout(WAIT, async {
+                loop {
+                    let waiting: i64 = sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))").bind(pid).fetch_one(&pool).await.unwrap();
+                    if waiting > 0 { break; }
+                    tokio::task::yield_now().await;
+                }
+            }) => result.expect("the trade waits for PostgreSQL"),
+        }
+        registry.send_modify(|state| state.is_accepting_players = false);
+        held.commit().await.unwrap();
+        let crate::presence::TradeSubmission::Resolved(receipt) = submission.await else {
+            panic!("a closed economy must produce a durable rejection");
+        };
+        assert!(!receipt.is_applied(), "the closed economy must not commit the trade");
+        let unchanged = server
+            .presence
+            .trade_inventories_for_test(&operation.participants)
+            .await;
+        assert!(operation.matches(&unchanged));
     }
-    registry.send_modify(|state| state.is_accepting_players = false);
-    held.commit().await.unwrap();
-    let crate::presence::TradeSubmission::Resolved(receipt) = submission.await else {
-        panic!("a closed economy must produce a durable rejection");
-    };
-    assert!(!receipt.is_applied(), "the closed economy must not commit the trade");
-    let unchanged = server
-        .presence
-        .trade_inventories_for_test(&operation.participants)
-        .await;
-    assert!(operation.matches(&unchanged));
     registry.send_modify(|state| state.is_accepting_players = true);
     let op_id = server.presence.trade_operation_id_for_test().await;
     let operation = peers
@@ -462,7 +471,7 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
         peers.submit_once(&operation, WAIT).await,
         crate::presence::TradeSubmission::Conflict
     ));
-    let packets = operation.install(receipt).unwrap();
+    let packets = operation.install_banking_weapon_wear_for_test(receipt).unwrap();
     assert_eq!(packets[0][1].code(), 0x3d);
     assert_eq!(packets[1][1].code(), 0x3d);
     let result = peers.recover_operation(&operation, WAIT).await;
@@ -481,10 +490,20 @@ async fn accepted_trade_reservation_releases_both_current_selections(pool: sqlx:
         .unwrap();
     assert!(receiver.items.iter().any(|item| item.id.as_u128() == id));
     assert_eq!(receiver.zen, 10);
+    operation.release_fixture_trade();
+
     drop(first);
     drop(second);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+    let durability: i32 = sqlx::query_scalar(
+        "SELECT durability FROM items WHERE location = 'equipment' AND slot = 0
+         AND character_id = (SELECT id FROM characters WHERE name = 'Knight')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(durability, 11);
 }
 
 async fn move_kris(client: &mut wire::Wire) -> u8 {

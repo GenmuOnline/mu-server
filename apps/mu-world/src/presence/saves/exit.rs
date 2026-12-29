@@ -111,8 +111,13 @@ impl Presence {
             return Ok(None);
         }
         self.wait_for_trade_exit(played).await;
-        if !played.progress.stale.is_completed() && !played.progress.inventory_expired.is_completed() {
-            self.flush_wear_locked(played, token, checkpoint).await?;
+        if !played.progress.stale.is_completed()
+            && !played.progress.inventory_expired.is_completed()
+            && let Err(wear) = self.save_exit_wear(played, token, checkpoint).await
+        {
+            return self
+                .wait_for_blocked_wear(played, token, &mut checkpoint.exit, wear)
+                .await;
         }
         // The death may change fields used to recover the last checkpoint.
         if played.owes_zen() && self.settle_position(played, token, checkpoint).await?.is_some() {
@@ -128,6 +133,58 @@ impl Presence {
             return Ok(None);
         }
         Ok(checkpoint.exit.frozen)
+    }
+
+    /// Keeps the write in order while the inventory is in doubt, but starts the death's wait.
+    async fn wait_for_blocked_wear(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        exit: &mut ExitState,
+        wear: StorageError,
+    ) -> Result<Option<Sample>, StorageError> {
+        if !played.owes_zen() || !exit.overdue(self.0.limits.receipt_resend) {
+            return Err(wear);
+        }
+        if !self.holds_session(played, token).await? {
+            return Ok(None);
+        }
+        if self.try_forfeit_deaths(played, token, Untrusted::GaveUp).await != Some(true) {
+            return Err(wear);
+        }
+        exit.debt = Debt::GivenUp;
+        Ok(None)
+    }
+
+    async fn save_exit_wear(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<(), StorageError> {
+        let poisoned = |_| StorageError::Failed("save exit wear: inventory lock poisoned".into());
+        if !played.inventory.state.lock().map_err(poisoned)?.wear.has_banked() {
+            self.flush_wear_locked(played, token, checkpoint).await?;
+            return Ok(());
+        }
+        let busy = || StorageError::Unavailable("save exit wear: inventory write in progress".into());
+        // Writers can need the checkpoint, so a busy inventory is retried without this checkpoint lock.
+        let _hold = played.inventory.try_hold().ok_or_else(busy)?;
+        if self.settle_position(played, token, checkpoint).await?.is_some()
+            || self.settle_gear(played, token, checkpoint).await?.refusal().is_some()
+        {
+            return Ok(());
+        }
+        self.reconcile_inventory(played).await.ok_or_else(busy)?;
+        {
+            let mut state = played.inventory.state.lock().map_err(poisoned)?;
+            if state.wear_is_frozen() {
+                return Err(busy());
+            }
+            state.settle_banked_wear();
+        }
+        self.flush_wear_locked(played, token, checkpoint).await?;
+        Ok(())
     }
 
     async fn wait_for_trade_exit(&self, played: &Played) {
@@ -220,6 +277,21 @@ impl Presence {
 
 #[cfg(all(test, feature = "obfuscation"))]
 impl Presence {
+    /// Runs one final settlement, optionally after the configured wait for an existing debt.
+    pub(crate) async fn settle_wear_exit_for_test(&self, expire_wait: bool) -> Result<bool, StorageError> {
+        let accounts = self.0.accounts.live();
+        let missing = || StorageError::Failed("exit wear test needs an active owner".into());
+        let account = accounts.first().ok_or_else(missing)?;
+        let token = account.owner.lock().await.as_ref().ok_or_else(missing)?.token;
+        let played = self.active_played_for_test().await;
+        let mut checkpoint = played.progress.checkpoint.lock().await;
+        if expire_wait && let Debt::Since(since) = &mut checkpoint.exit.debt {
+            *since -= self.0.limits.receipt_resend;
+        }
+        self.settle_exit(&played, token, &mut checkpoint).await?;
+        Ok(matches!(checkpoint.exit.debt, Debt::GivenUp))
+    }
+
     pub(crate) async fn wait_for_trade_exit_for_test(&self, name: &str) {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;

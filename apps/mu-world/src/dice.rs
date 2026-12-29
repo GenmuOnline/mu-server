@@ -9,6 +9,8 @@ pub(crate) struct SystemDice {
     source: StdRng,
     #[cfg(test)]
     script: Option<std::collections::VecDeque<(u32, u32)>>,
+    #[cfg(test)]
+    after_script: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl SystemDice {
@@ -21,12 +23,19 @@ impl SystemDice {
             source: self.source.fork(),
             #[cfg(test)]
             script: None,
+            #[cfg(test)]
+            after_script: None,
         }
     }
 
     #[cfg(test)]
     pub(crate) fn script(&mut self, rolls: impl IntoIterator<Item = (u32, u32)>) {
         self.script = Some(rolls.into_iter().collect());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn after_script(&mut self, after: impl FnOnce() + Send + 'static) {
+        self.after_script = Some(Box::new(after));
     }
 
     fn from_source<Source>(source: &mut Source) -> io::Result<Self>
@@ -39,6 +48,8 @@ impl SystemDice {
                 source,
                 #[cfg(test)]
                 script: None,
+                #[cfg(test)]
+                after_script: None,
             })
             .map_err(|error| io::Error::other(SystemDiceSeedError(error)))
     }
@@ -55,6 +66,11 @@ impl Dice for SystemDice {
             let (expected, roll) = script.pop_front().expect("an unexpected roll");
             assert_eq!(sides.get(), expected, "roll out of order");
             assert!(roll < sides.get(), "scripted roll must be below the number of sides");
+            if script.is_empty()
+                && let Some(after) = self.after_script.take()
+            {
+                after();
+            }
             return roll;
         }
         self.source.random_range(0..sides.get())

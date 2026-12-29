@@ -36,6 +36,7 @@ fn with_maximum_life(max_health: f32) -> CombatAttributes {
         equipment_recovery: Default::default(),
         zen_bonus_percent: 0,
         damage_bonus: 0,
+        ammunition_damage: None,
         resistances: [0; 4],
         substitutions: Default::default(),
         max_health,

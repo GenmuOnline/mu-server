@@ -12,6 +12,7 @@ use protocol::profiles::custom_1_02_09::game::{LevelUp, Life, Mana};
 use storage::CharacterCondition;
 
 use crate::profile::skills::{SkillPacketError, skill_addition, skill_change, skill_list};
+use crate::wear::WeaponItems;
 
 #[cfg(test)]
 mod recovery_tests;
@@ -51,6 +52,7 @@ pub struct PlayerCombat {
 #[derive(Debug, Clone)]
 struct Unaided {
     gear: CombatAttributes,
+    weapon_items: WeaponItems,
     aid: Buffs,
 }
 
@@ -91,6 +93,7 @@ impl PlayerCombat {
             attributes,
             unaided: Box::new(Unaided {
                 gear: attributes,
+                weapon_items: [None; 2],
                 aid: Buffs::default(),
             }),
             experience: None,
@@ -229,6 +232,17 @@ impl PlayerCombat {
 
     pub(crate) fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub(crate) fn weapon_items(&self) -> WeaponItems {
+        self.unaided.weapon_items
+    }
+
+    pub(crate) fn set_weapon_items(&mut self, items: WeaponItems) {
+        if self.unaided.weapon_items != items {
+            self.revision = self.revision.wrapping_add(1);
+            self.unaided.weapon_items = items;
+        }
     }
 
     /// Current life.

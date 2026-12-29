@@ -101,13 +101,17 @@ impl Arena {
             attributes: sturdier(),
             skills: Vec::new(),
         };
-        let (armed, revision) = self.sim.empty_hand(player, change).expect("in the world");
-        self.sim.attacks.keep_loaded(player, armed, revision);
+        let armed = crate::world_thread::attack::Loaded::worn(self.sim.combat_of(player).expect("in the world"));
+        self.sim.change_equipment(player, change);
+        let armed = armed.with_revision(self.sim.combat_of(player).expect("in the world").revision());
+        self.sim
+            .attacks
+            .keep_loaded(player, 1, crate::world_thread::attack::Quiver::Loaded(armed));
     }
 
     fn paid_values(&self, player: PlayerId) -> CombatAttributes {
         let combat = self.sim.clients[&player].combat.as_ref().expect("combat");
-        self.sim.attacks.loaded(player, combat)
+        self.sim.attacks.loaded(player, Some(1), combat).expect("paid values")
     }
 }
 

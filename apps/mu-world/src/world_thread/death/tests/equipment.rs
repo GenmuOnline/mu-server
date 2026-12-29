@@ -1,6 +1,8 @@
 //! A change of gear that was calculated before a level and applied after it.
 
-use std::num::{NonZeroU32, NonZeroUsize};
+mod area_wear;
+
+use std::num::{NonZeroU16, NonZeroU32, NonZeroUsize};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -608,7 +610,10 @@ async fn an_area_list_settles_armor_and_death_before_rolling_its_next_entry(pool
 }
 
 async fn equip_brittle_shield(arena: &mut Arena, pool: &PgPool, victim: PlayerId) {
-    let mut character = stored_elf(pool).await;
+    equip_shield_for_wear(arena, stored_elf(pool).await, victim);
+}
+
+fn equip_shield_for_wear(arena: &mut Arena, mut character: StoredCharacter, victim: PlayerId) {
     (character.level, character.agility) = (6, 0);
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
@@ -857,4 +862,288 @@ async fn a_summon_uses_its_own_minimum_for_armor_wear_against_a_player(pool: PgP
 fn assert_brittle_shield_broke(arena: &Arena, victim: PlayerId) {
     let combat = arena.sim.combat_of(victim).expect("victim");
     assert_eq!(combat.attributes().max_health, 100.0);
+}
+
+#[sqlx::test]
+async fn an_axe_broken_by_the_first_attack_is_bare_for_the_second_attack_of_the_turn(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let mut attacker = arena.hero("Alice", 1).await;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_axe(&mut arena, &pool, attacker.player).await;
+    enable_wear_pvp(&mut arena);
+    wear_target(&mut arena, victim.player);
+
+    arena.sim.attacks.rules = Some(super::summons::rules());
+    arena.sim.limits.messages_per_player_per_turn = NonZeroUsize::MIN.saturating_add(1);
+    // F19, F38–F40 and F119: the 1/18 Small Axe adds [1, 3] to [4, 7] until it breaks.
+    arena
+        .sim
+        .dice
+        .script([(67, 0), (6, 0), (4, 0), (67, 0), (4, 0), (4, 0)]);
+    queue_wear_attacks(&mut arena, attacker.player, 2);
+    arena.sim.turn(Duration::from_millis(20));
+
+    assert_eq!(arena.sim.combat_of(victim.player).unwrap().life(), 105.0);
+    let mut cursor = 0;
+    attacker.expects_after(&mut cursor, &[0xc1, 6, 0x2a, 0, 0, 0]).await;
+    attacker
+        .expects_after(&mut cursor, &[0xc1, 8, 0xd7, 0, 2, 0, 3, 0])
+        .await;
+    attacker
+        .expects_after(&mut cursor, &[0xc1, 8, 0xd7, 0, 2, 0, 2, 0])
+        .await;
+}
+
+#[sqlx::test]
+async fn a_shield_uses_the_minimum_after_the_attackers_axe_breaks(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let attacker = arena.hero("Alice", 1).await;
+    let victim = arena.hero("Bobby", 2).await;
+    let character = stored_elf(&pool).await;
+    equip_axe_for_wear(&mut arena, character.clone(), attacker.player);
+    equip_shield_for_wear(&mut arena, character, victim.player);
+    wear_target(&mut arena, victim.player);
+    enable_wear_pvp(&mut arena);
+    arena.sim.attacks.rules = Some(super::summons::rules());
+    arena.sim.dice.script([(67, 0), (6, 0), (4, 0), (7, 1)]);
+
+    queue_wear_attacks(&mut arena, attacker.player, 1);
+    arena.sim.turn(Duration::from_millis(20));
+
+    // F39: after the break, 4 divided by the shield's 1 × 5 is zero wear.
+    let combat = arena.sim.combat_of(victim.player).unwrap();
+    assert_eq!(combat.attributes().max_health, 104.0);
+    assert_eq!(combat.life(), 101.0);
+}
+
+#[sqlx::test]
+async fn a_bare_blow_cannot_wear_the_axe_equipped_after_its_rolls(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let mut attacker = arena.hero("Alice", 1).await;
+    let player = attacker.player;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_axe(&mut arena, &pool, player).await;
+    let armed = *arena.sim.combat_of(player).unwrap().attributes();
+    let gear = arena.sim.gear.remove(&player).unwrap();
+    let inventory = gear.inventory.state.clone();
+    let axe = inventory.lock().unwrap().slots.remove(&0).unwrap();
+    let bare = inventory
+        .lock()
+        .unwrap()
+        .combat_attributes(&gear.inventory.class, &gear.character)
+        .unwrap();
+    arena.sim.refit_player(player, bare);
+    arena.sim.track_gear(player, gear);
+    enable_wear_pvp(&mut arena);
+    wear_target(&mut arena, victim.player);
+    arena.sim.attacks.rules = Some(super::summons::rules());
+
+    let (notice, queued) = std::sync::mpsc::channel();
+    let imported = inventory.clone();
+    arena.sim.dice.script([(67, 0), (4, 0), (4, 0)]);
+    arena.sim.dice.after_script(move || {
+        imported.lock().unwrap().slots.insert(0, axe);
+        notice
+            .send(crate::world_thread::ToWorld::EquipmentChanged {
+                player,
+                change: EquipmentChange {
+                    equipment: crate::profile::EMPTY_APPEARANCE,
+                    changes: Vec::new(),
+                    attributes: armed,
+                    skills: Vec::new(),
+                },
+            })
+            .unwrap();
+    });
+
+    queue_wear_attacks(&mut arena, player, 1);
+    arena.sim.turn(Duration::from_millis(20));
+
+    attacker.expects(&[0xc1, 8, 0xd7, 0, 2, 0, 2, 0]).await;
+    assert_eq!(inventory.lock().unwrap().slots[&0].instance.durability, 1);
+    arena
+        .sim
+        .handle(queued.try_recv().expect("the equipment notice was left queued"));
+}
+
+#[sqlx::test]
+async fn a_blow_banked_during_an_inventory_write_wears_without_another_blow(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let mut attacker = arena.hero("Alice", 1).await;
+    let player = attacker.player;
+    let victim = arena.hero("Bobby", 2).await;
+    equip_brittle_axe(&mut arena, &pool, player).await;
+    enable_wear_pvp(&mut arena);
+    wear_target(&mut arena, victim.player);
+    arena.sim.attacks.rules = Some(super::summons::rules());
+    let inventory = arena.sim.gear[&player].inventory.clone();
+    let write = inventory.hold().await;
+    let held = inventory.state.lock().unwrap().wear.hold();
+    arena.sim.dice.script([(67, 0), (6, 0), (4, 0)]);
+
+    queue_wear_attacks(&mut arena, player, 1);
+    arena.sim.turn(Duration::from_millis(20));
+    attacker.expects(&[0xc1, 8, 0xd7, 0, 2, 0, 3, 0]).await;
+    assert_eq!(inventory.state.lock().unwrap().slots[&0].instance.durability, 1);
+    drop(held);
+    drop(write);
+
+    arena.sim.turn(Duration::from_millis(40));
+
+    assert_eq!(inventory.state.lock().unwrap().slots[&0].instance.durability, 0);
+    attacker.expects(&[0xc1, 6, 0x2a, 0, 0, 0]).await;
+}
+
+fn queue_wear_attacks(arena: &mut Arena, attacker: PlayerId, count: u8) {
+    let received = std::time::Instant::now();
+    for _ in 0..count {
+        arena.sim.handle(crate::world_thread::ToWorld::Attack(
+            crate::world_thread::AttackRequest {
+                player: attacker,
+                player_index: 1,
+                target: 2,
+                action: 0x78,
+                facing: Direction::North,
+                received,
+                aimed: None,
+                weapon: game::WeaponReach::Hand,
+                projectile: None,
+                hold: None,
+                emptied: None,
+            },
+        ));
+    }
+}
+
+async fn equip_brittle_axe(arena: &mut Arena, pool: &PgPool, player: PlayerId) {
+    equip_axe_for_wear(arena, stored_elf(pool).await, player);
+}
+
+fn equip_axe_for_wear(arena: &mut Arena, mut character: StoredCharacter, player: PlayerId) {
+    (character.level, character.strength, character.agility) = (6, 28, 20);
+    (character.vitality, character.energy) = (25, 10);
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .expect("season 1")
+        .generation;
+    let class = generation
+        .classes
+        .iter()
+        .find(|entry| entry.key.0 == "dark_knight")
+        .expect("knight class")
+        .class_combat()
+        .expect("combat rules");
+    let mut wear = generation.wear.clone().expect("wear rules");
+    wear.wear.normal_weapon_limit = 0;
+    let mut stored = bow_in_hand(&character);
+    let axe = &mut stored.items[0];
+    axe.slot = ItemSlot::Equipment(0);
+    axe.definition = "small_axe".into();
+    axe.durability = 1;
+    axe.options.clear();
+    let state = CharacterInventory::load(Arc::new(generation.items().clone()), stored).expect("axe");
+    let attributes = state.combat_attributes(&class, &character).expect("axe attributes");
+    arena
+        .sim
+        .clients
+        .get_mut(&player)
+        .unwrap()
+        .combat
+        .as_mut()
+        .unwrap()
+        .refit(attributes)
+        .unwrap();
+    let inventory = SharedInventory {
+        character: character.id,
+        state: Arc::new(Mutex::new(state)),
+        trade: Arc::default(),
+        class: Arc::new(class),
+        takes_command: false,
+        rules: Some(Arc::new(wear)),
+        economy: Arc::default(),
+        live: Arc::new(LiveCharacter::new(&character, Vec::new())),
+    };
+    arena.sim.track_gear(
+        player,
+        GearTracking {
+            inventory,
+            character: Arc::new(character),
+        },
+    );
+}
+
+fn wear_target(arena: &mut Arena, target: PlayerId) {
+    let combat = arena.sim.clients.get_mut(&target).unwrap().combat.as_mut().unwrap();
+    let mut defense = *combat.attributes();
+    (defense.level, defense.defense, defense.dodge) = (6, 2, 0);
+    combat.refit(defense).expect("the same defense for both attacks");
+}
+
+#[sqlx::test]
+async fn a_listed_skill_reads_the_axe_wear_before_its_second_blow(pool: PgPool) {
+    use crate::world_thread::ToWorld;
+    use crate::world_thread::area::{AreaOrder, AreaRequest};
+
+    let mut arena = Arena::new().await;
+    let attacker = arena.hero("Alice", 1).await;
+    let victim = arena.hero("Bobby", 2).await;
+    let skill = prepare_wear_attacker(
+        &mut arena,
+        attacker.player,
+        game::skills::SkillTarget::Listed { radius: 8 },
+    );
+    equip_brittle_axe(&mut arena, &pool, attacker.player).await;
+    wear_target(&mut arena, victim.player);
+    queue_area(&mut arena, attacker.player, skill.clone(), false);
+    arena.sim.turn(Duration::from_millis(20));
+
+    arena
+        .sim
+        .dice
+        .script([(67, 0), (6, 0), (4, 0), (67, 0), (4, 0), (4, 0)]);
+    arena.sim.handle(ToWorld::Area(AreaRequest {
+        player: attacker.player,
+        player_index: 1,
+        order: AreaOrder::Hits {
+            skill: Some(skill),
+            targets: vec![2, 2],
+        },
+        arming: crate::world_thread::arming::Arming::bare(),
+        received: std::time::Instant::now(),
+    }));
+    arena.sim.turn(Duration::from_millis(40));
+
+    // The first entry deals 3 with the axe and the second deals 2 without it (F38–F40).
+    assert_eq!(arena.sim.combat_of(victim.player).unwrap().life(), 105.0);
+}
+
+#[sqlx::test]
+async fn an_automatic_area_skill_reads_wear_between_its_targets(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let attacker = arena.hero("Alice", 1).await;
+    let first = arena.hero("Bobby", 2).await;
+    let second = arena.hero("Carol", 3).await;
+    let skill = prepare_wear_attacker(
+        &mut arena,
+        attacker.player,
+        game::skills::SkillTarget::Around { radius: 4 },
+    );
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::MIN.saturating_add(5),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersAndPlayers,
+    }));
+    equip_brittle_axe(&mut arena, &pool, attacker.player).await;
+    wear_target(&mut arena, first.player);
+    wear_target(&mut arena, second.player);
+
+    arena
+        .sim
+        .dice
+        .script([(67, 0), (6, 0), (4, 0), (67, 0), (4, 0), (4, 0)]);
+    queue_area(&mut arena, attacker.player, skill, false);
+    arena.sim.turn(Duration::from_millis(20));
+
+    let mut life = [first.player, second.player].map(|player| arena.sim.combat_of(player).unwrap().life());
+    life.sort_by(f32::total_cmp);
+    assert_eq!(life, [107.0, 108.0]);
 }

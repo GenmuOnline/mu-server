@@ -260,12 +260,22 @@ impl Hero {
     }
 
     async fn expects(&mut self, bytes: &[u8]) {
-        let found = |seen: &[u8]| seen.windows(bytes.len()).any(|window| window == bytes);
-        while !found(&self.seen) {
+        self.expects_after(&mut 0, bytes).await;
+    }
+
+    async fn expects_after(&mut self, cursor: &mut usize, bytes: &[u8]) {
+        loop {
+            if let Some(start) = self.seen[*cursor..]
+                .windows(bytes.len())
+                .position(|window| window == bytes)
+            {
+                *cursor += start + bytes.len();
+                return;
+            }
             let mut chunk = [0; 512];
             let read = timeout(Duration::from_secs(3), self.socket.read(&mut chunk))
                 .await
-                .unwrap_or_else(|_| panic!("no {bytes:x?} in {:x?}", self.seen))
+                .unwrap_or_else(|_| panic!("no {bytes:x?} after byte {cursor} in {:x?}", self.seen))
                 .expect("read");
             assert_ne!(read, 0, "connection closed");
             self.seen.extend_from_slice(&chunk[..read]);

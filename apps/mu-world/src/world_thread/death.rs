@@ -30,6 +30,12 @@ pub enum DamageOutcome {
     Killed,
 }
 
+/// The life change already applied, before any messages from the blow.
+pub(super) struct AppliedHit {
+    killed: bool,
+    paid: Result<Vec<Packet>, WriteError>,
+}
+
 /// The death of a player who has not come back yet.
 #[derive(Clone, Copy)]
 pub(super) struct Fallen {
@@ -84,25 +90,34 @@ impl Simulation {
 
     /// For a blow already softened, so that what was shown is what is taken.
     pub(super) fn damage_softened(&mut self, player: PlayerId, blow: Softened, cause: DeathCause) -> DamageOutcome {
-        let Some(client) = self.clients.get_mut(&player) else {
-            return DamageOutcome::Ignored;
-        };
-        let leaving = matches!(client.attachment, Attachment::Leaving(_));
-        let Some(combat) = client.combat.as_mut() else {
-            return DamageOutcome::Ignored;
-        };
-        if leaving || client.fallen.is_some() || client.death.is_none() {
-            return DamageOutcome::Ignored;
+        match self.apply_softened(player, blow) {
+            Some(applied) => self.confirm_hit(player, applied, cause),
+            None => DamageOutcome::Ignored,
         }
+    }
+
+    pub(super) fn apply_softened(&mut self, player: PlayerId, blow: Softened) -> Option<AppliedHit> {
+        let client = self.clients.get_mut(&player)?;
+        if matches!(client.attachment, Attachment::Leaving(_)) || client.fallen.is_some() || client.death.is_none() {
+            return None;
+        }
+        let combat = client.combat.as_mut()?;
         let paid = blow.mana.map_or_else(|| Ok(Vec::new()), |mana| combat.keep_mana(mana));
         let killed = combat.damage(blow.amount);
-        let life = resource_word(combat.life());
-        self.send_values(player, paid);
-        if killed {
+        Some(AppliedHit { killed, paid })
+    }
+
+    pub(super) fn confirm_hit(&mut self, player: PlayerId, applied: AppliedHit, cause: DeathCause) -> DamageOutcome {
+        self.send_values(player, applied.paid);
+        if applied.killed {
             self.kill(player, cause);
-            DamageOutcome::Killed
-        } else {
-            DamageOutcome::Hurt { life }
+            return DamageOutcome::Killed;
+        }
+        let Some(combat) = self.combat_of(player) else {
+            return DamageOutcome::Ignored;
+        };
+        DamageOutcome::Hurt {
+            life: resource_word(combat.life()),
         }
     }
 
