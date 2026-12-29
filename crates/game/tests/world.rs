@@ -1570,6 +1570,8 @@ fn apply_visibility_fact(views: &mut PlayerViews, fact: Fact) {
         | Fact::SummonLife { .. }
         | Fact::PlayerBlow { .. }
         | Fact::SummonPlayerStrike { .. }
+        | Fact::SummonAggression { .. }
+        | Fact::SummonKilled { .. }
         | Fact::SummonStrike { .. } => {}
     }
 }
