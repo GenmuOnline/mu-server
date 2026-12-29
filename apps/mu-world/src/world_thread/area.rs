@@ -166,37 +166,41 @@ impl Simulation {
     }
 
     /// The ammunition has been spent. Settle any targets of that paid cast in order.
-    pub(super) fn settle_release(&mut self, player: PlayerId, announced: bool, moved: &mut Moved) {
-        let (held, weapons) = self.attacks.released_gear(player);
-        let Some(combat) = self.combat_of(player) else {
+    pub(super) fn settle_release(
+        &mut self,
+        player: PlayerId,
+        (announced, projectile): (bool, super::PaidProjectile),
+        moved: &mut Moved,
+    ) {
+        let held = self.attacks.released_gear(player);
+        let Some((combat, rules)) = self.combat_of(player).zip(self.attacks.rules.as_ref()) else {
+            return;
+        };
+        let worn = Loaded::worn(combat);
+        let Some(loaded) = held.and_then(|held| Quiver::confirmed(projectile, held, worn)) else {
+            self.world.cancel_held_shot(player);
             return;
         };
         let before = combat.vitals();
         let weapon = combat.attributes().reach;
         let window = self.world.area_window(player);
-        let payment = held.map(|paid| Quiver::worn(paid, Loaded::worn(combat)));
-        let ammunition = payment.and_then(|quiver| quiver.attributes(combat));
-        let caster = held
-            .filter(|paid| paid.gear_changed(combat))
-            .and(ammunition)
-            .zip(self.attacks.rules.as_ref())
-            .map(|(gear, rules)| attacker(combat.life(), &gear, rules.reach));
+        let weapons = WeaponWear::of(combat);
+        let ammunition = Loaded::or_worn(Some(loaded), combat);
+        let caster = attacker(combat.life(), &ammunition, rules.reach);
         let mut facts = Vec::new();
         let fighters = Fighters::new(&self.clients, self.parties.as_ref());
         let result = self.world.begin_release(
             player,
             (before, self.now, weapon),
-            (&mut self.dice, &fighters, caster.as_ref()),
+            (&mut self.dice, &fighters, Some(&caster)),
             &mut facts,
         );
         let Some((release, hits)) = result.inspect_err(report_cast).ok().flatten() else {
             self.finish_area_step(facts, (player, None, announced), moved);
             return;
         };
-        if let Some(opened) = self.world.area_window(player).filter(|&opened| Some(opened) != window)
-            && let Some(payment) = payment
-        {
-            self.attacks.keep_loaded(player, opened, payment);
+        if let Some(opened) = self.world.area_window(player).filter(|&opened| Some(opened) != window) {
+            self.attacks.keep_loaded(player, opened, Quiver::Loaded(loaded));
         }
         let paid = release.paid_skill.then_some(Vitals {
             mana: release.mana,
@@ -208,11 +212,11 @@ impl Simulation {
             player,
             release.blows.iter().filter_map(|blow| struck(blow, weapons)),
             &mut facts,
-            ammunition.as_ref(),
+            Some(&ammunition),
         );
         self.finish_area_step(facts, (player, paid, announced), moved);
         if let Some(hits) = hits {
-            self.land_area_hits(player, hits, (weapons, ammunition), moved);
+            self.land_area_hits(player, hits, (weapons, Some(ammunition)), moved);
         }
     }
 

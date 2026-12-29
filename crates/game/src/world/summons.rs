@@ -98,6 +98,7 @@ pub struct SummonBlow {
 pub(super) struct Summoning {
     kinds: BTreeMap<String, Arc<MonsterKind>>,
     pub(super) by_owner: BTreeMap<PlayerId, MonsterId>,
+    levels: BTreeMap<u16, u16>,
     first: u16,
     next: u16,
 }
@@ -112,6 +113,7 @@ impl Summoning {
                 .map(|kind| (kind.key.clone(), Arc::new(kind.clone())))
                 .collect(),
             by_owner: BTreeMap::new(),
+            levels: BTreeMap::new(),
             first,
             next: first,
         }
@@ -258,6 +260,7 @@ impl World {
         };
         let summon = self.install(birth, cell);
         self.summoning.take(index);
+        self.summoning.levels.insert(index, kind.level);
         self.summoning.by_owner.insert(owner, summon);
         if let Some(map) = self.maps.get_mut(&map) {
             map.summons.insert(index, owner);
@@ -284,6 +287,11 @@ impl World {
     /// The object number of the monster life the target names, while it lives.
     pub fn monster_index(&self, target: MonsterTarget) -> Option<u16> {
         self.living(target).map(|monster| monster.index)
+    }
+
+    /// Last installed level of this summon number, even after the creature leaves.
+    pub fn summon_level_at(&self, index: u16) -> Option<u16> {
+        self.summoning.levels.get(&index).copied()
     }
 
     fn target_of(&self, monster: MonsterId) -> Option<MonsterTarget> {
@@ -364,11 +372,25 @@ impl World {
         player.is_some_and(|player| !player.fallen && player.connected)
     }
 
-    /// Releases allied or unavailable players before summons decide whether to swing.
-    pub fn release_unavailable_summon_targets(&mut self, combatants: &dyn Combatants) {
+    /// Releases ineligible opponents and rejects their due reactions before the decision pulse.
+    pub fn release_unavailable_summon_targets(&mut self, now: Duration, combatants: &dyn Combatants) {
         for (&owner, &summon) in &self.summoning.by_owner {
+            let owner_level = self
+                .progress(owner)
+                .map(|progress| progress.level)
+                .or_else(|| combatants.defense(owner).map(|defense| defense.level));
+            let minimum = self
+                .versus
+                .map(|rules| rules.minimum_level.get())
+                .filter(|&minimum| owner_level.is_some_and(|level| level >= minimum));
+            let eligible = |target| {
+                minimum
+                    .and_then(|minimum| combatants.defense(target).map(|defense| (defense.level, minimum)))
+                    .is_some_and(|(level, minimum)| level >= minimum)
+                    && !combatants.same_party(owner, target)
+            };
             if let Some(monster) = self.monsters.get_mut(summon) {
-                monster.hunt.drop_unavailable_opponent(owner, combatants);
+                monster.hunt.drop_unavailable_opponents(now, eligible);
             }
         }
     }
@@ -380,6 +402,7 @@ impl World {
             let quarry = match target {
                 Target::Monster(target) => Quarry::Monster(target.monster),
                 Target::Player(target) => Quarry::Opponent(target),
+                Target::Summon(_) => return,
             };
             monster.hunt.take(quarry);
         }
@@ -422,6 +445,7 @@ impl World {
         };
         if summon.life.hurt(amount) {
             self.bury_summon(owner, victim, facts);
+            facts.push(Fact::SummonLife { to: owner, percent: 0 });
             return;
         }
         let percent = percent(summon.life.left(), summon.life.max());
@@ -450,7 +474,7 @@ impl World {
     }
 
     /// A dead summon leaves no experience and no drop, and never comes back.
-    fn bury_summon(&mut self, owner: PlayerId, summon: MonsterId, facts: &mut Vec<Fact>) {
+    pub(super) fn bury_summon(&mut self, owner: PlayerId, summon: MonsterId, facts: &mut Vec<Fact>) {
         self.summoning.by_owner.remove(&owner);
         if let Some(monster) = self.monsters.remove(summon)
             && let Some(map) = self.maps.get_mut(&monster.map)
@@ -460,7 +484,6 @@ impl World {
                 map.kill_monster(sighting, facts);
             }
         }
-        facts.push(Fact::SummonLife { to: owner, percent: 0 });
     }
 
     /// Rolls a summon blow against an eligible player and returns the owner's credit.
@@ -550,7 +573,7 @@ impl World {
     }
 }
 
-fn percent(left: u32, max: NonZeroU32) -> u8 {
+pub(super) fn percent(left: u32, max: NonZeroU32) -> u8 {
     let percent = u64::from(left).saturating_mul(100) / u64::from(max.get());
     u8::try_from(percent).unwrap_or(100)
 }

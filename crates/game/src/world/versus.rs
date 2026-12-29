@@ -1,5 +1,5 @@
 use super::viewport::Subject;
-use super::{AttackRefusal, MonsterTarget, PlayerId, World};
+use super::{AttackRefusal, MonsterTarget, PlayerId, SummonTarget, World};
 use crate::{Cell, Defender, Fact, Hit, MapNumber, VersusRules};
 
 /// An opponent, bound to the life the attack originally named.
@@ -7,6 +7,8 @@ use crate::{Cell, Defender, Fact, Hit, MapNumber, VersusRules};
 pub enum Target {
     /// One life of a monster.
     Monster(MonsterTarget),
+    /// One life of a summon, with its original owner.
+    Summon(SummonTarget),
     /// One life of a player.
     Player(PlayerCombatTarget),
 }
@@ -22,11 +24,16 @@ pub struct PlayerCombatTarget {
 impl World {
     /// Binds an object number on the current map to the life it names.
     pub fn target_at(&self, observer: PlayerId, number: u16) -> Option<Target> {
-        if let Some(target) = self.monster_at(observer, number) {
-            return Some(Target::Monster(target));
-        }
         let map = self.maps.get(self.player_maps.get(observer)?)?;
         let view = &map.players.get(observer)?.view;
+        if let Some(life) = self.monster_at(observer, number) {
+            let Some(owner) = self.summoner(life.monster) else {
+                return Some(Target::Monster(life));
+            };
+            return view
+                .contains(Subject::Monster(number))
+                .then_some(Target::Summon(SummonTarget { life, owner }));
+        }
         view.entries().find_map(|subject| {
             let Subject::Player(player) = subject else {
                 return None;
@@ -114,14 +121,24 @@ impl World {
     ) -> Result<PlayerDefense, AttackRefusal> {
         let rules = self.versus.ok_or(AttackRefusal::PvpDisabled)?;
         let defense = combatants.defense(target.player).ok_or(AttackRefusal::TargetDead)?;
+        self.check_pvp_levels((attacker, level), (target.player, defense.level), (rules, combatants))?;
+        Ok(defense)
+    }
+
+    pub(super) fn check_pvp_levels(
+        &self,
+        (attacker, level): (PlayerId, u16),
+        (target, target_level): (PlayerId, u16),
+        (rules, combatants): (VersusRules, &dyn Combatants),
+    ) -> Result<(), AttackRefusal> {
         let level = self.progress(attacker).map_or(level, |progress| progress.level);
-        if level.min(defense.level) < rules.minimum_level.get() {
+        if level.min(target_level) < rules.minimum_level.get() {
             return Err(AttackRefusal::LevelTooLow);
         }
-        if combatants.same_party(attacker, target.player) {
+        if combatants.same_party(attacker, target) {
             return Err(AttackRefusal::SameParty);
         }
-        Ok(defense)
+        Ok(())
     }
 }
 

@@ -73,6 +73,6 @@ pub use world::{
     Location, LootRefusal, MapNumber, MapRules, MonsterId, MonsterSighting, MonsterTarget, OmittedBirth, PlacedLoot,
     PlayerCombatTarget, PlayerDefense, PlayerId, PlayerTarget, Released, RelocateError, Settlement, ShareMode,
     SpawnError, Stat, StatAdded, StatRefusal, Stats, Strike, StrikeOutcome, StrikeRefusal, SummonBlow, SummonOrder,
-    SummonOutcome, SummonRefusal, SupportCast, SupportOrder, SupportRefusal, SwingPace, Target, TeleportOrder,
-    TeleportRefusal, Victim, World,
+    SummonOutcome, SummonRefusal, SummonTarget, SupportCast, SupportOrder, SupportRefusal, SwingPace, Target,
+    TeleportOrder, TeleportRefusal, Victim, World,
 };

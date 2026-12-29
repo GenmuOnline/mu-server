@@ -614,6 +614,16 @@ fn bow_skill_rules(arena: &mut Arena, target: SkillTarget) -> (Arc<SkillCatalog>
 }
 
 async fn bow_user(arena: &mut Arena, pool: &PgPool, durability: u16, target: SkillTarget) -> (Hero, SharedInventory) {
+    bow_user_at_index(arena, pool, durability, target, 1).await
+}
+
+async fn bow_user_at_index(
+    arena: &mut Arena,
+    pool: &PgPool,
+    durability: u16,
+    target: SkillTarget,
+    index: u16,
+) -> (Hero, SharedInventory) {
     let character = stored_elf(pool).await;
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
     let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
@@ -641,10 +651,11 @@ async fn bow_user(arena: &mut Arena, pool: &PgPool, durability: u16, target: Ski
     let attributes = state.combat_attributes(&class, &character).unwrap();
     let (skills, book) = bow_skill_rules(arena, target);
     let hero = arena
-        .join_with(
+        .join_with_index(
             PlayerCombat::entering(attributes, 80.0, 30.0)
                 .of_class("fairy_elf")
                 .with_skills(book, skills),
+            index,
         )
         .await;
     let mut wear = generation.wear.clone().unwrap();
@@ -724,11 +735,19 @@ fn queue_paid_cast(
     }
     arena.sim.turn(Duration::from_millis(now));
     assert_eq!(admitted.try_recv(), Ok(()));
+    let projectile = {
+        let state = inventory.state.lock().unwrap();
+        PaidProjectile {
+            weapon: state.slots[&1].id,
+            grade: state.slots[&0].instance.level,
+        }
+    };
     let emptied = spend_fixture_arrow(arena, player, inventory, remaining);
     arena.sim.handle(ToWorld::Loose(LooseRequest {
         player,
         player_index: 1,
         emptied,
+        projectile,
         announced,
     }));
 }
@@ -796,4 +815,102 @@ async fn assert_monster_damage(hero: &mut Hero, target: u16, damage: u16) {
     let [damage_high, damage_low] = damage.to_be_bytes();
     hero.expects(&[0xc1, 8, 0xd7, target_high, target_low, damage_high, damage_low, 0])
         .await;
+}
+
+async fn held_shot_at_foreign_summon(pool: &PgPool) -> (Arena, Hero, SharedInventory, Hero, u16) {
+    let (mut arena, owner, summoner) = super::super::summons::summoner_with_defense(6).await;
+    let combat = arena
+        .sim
+        .clients
+        .get_mut(&owner)
+        .and_then(|client| client.combat.as_mut())
+        .unwrap();
+    let mut attributes = *combat.attributes();
+    attributes.level = 6;
+    let _ = combat.refit(attributes).unwrap();
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::new(6).unwrap(),
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    let (hero, inventory) = bow_user_at_index(&mut arena, pool, 10, SkillTarget::Listed { radius: 4 }, 2).await;
+    assert!(arena.sim.world.set_progress(
+        hero.player,
+        game::Progress {
+            level: 6,
+            experience: 0,
+            unspent_stat_points: 0,
+        }
+    ));
+    let target = arena.sim.world.monster_sightings(owner)[0].index;
+    assert!(matches!(
+        arena.sim.world.target_at(hero.player, target),
+        Some(game::Target::Summon(_))
+    ));
+    assert_eq!(
+        arena.sim.combat_of(hero.player).unwrap().attributes().reach,
+        WeaponReach::Bow
+    );
+    let (hold, mut admitted) = oneshot::channel();
+    let attack = AttackRequest {
+        player: hero.player,
+        player_index: 2,
+        target,
+        action: 0x78,
+        facing: game::Direction::West,
+        received: std::time::Instant::now(),
+        aimed: None,
+        weapon: WeaponReach::Bow,
+        projectile: None,
+        hold: Some(hold),
+        emptied: None,
+    };
+    arena.sim.handle(ToWorld::Attack(attack));
+    arena.sim.turn(Duration::from_millis(1020));
+    assert_eq!(admitted.try_recv(), Ok(()));
+    (arena, hero, inventory, summoner, target)
+}
+
+fn release_foreign_summon_shot(arena: &mut Arena, player: PlayerId, inventory: &SharedInventory) {
+    let emptied = spend_fixture_arrow(arena, player, inventory, 0);
+    arena.sim.handle(ToWorld::Loose(LooseRequest {
+        player,
+        player_index: 2,
+        emptied,
+        projectile: PaidProjectile {
+            weapon: ItemId::from_u128(1),
+            grade: 2,
+        },
+        announced: false,
+    }));
+}
+
+#[sqlx::test]
+async fn a_paid_foreign_summon_shot_does_not_switch_to_another_short_bow(pool: PgPool) {
+    let (mut arena, hero, inventory, owner, _) = held_shot_at_foreign_summon(&pool).await;
+    release_foreign_summon_shot(&mut arena, hero.player, &inventory);
+    replace_bow(&mut arena, hero.player, &inventory);
+
+    arena.sim.dice.script([]);
+    arena.sim.turn(Duration::from_millis(1040));
+
+    assert!(arena.sim.world.summon_of(owner.player).is_some());
+    let state = inventory.state.lock().unwrap();
+    assert!(!state.slots.contains_key(&0), "the paid arrow stays spent");
+    assert_eq!(state.slots[&1].instance.durability, 10);
+}
+
+#[sqlx::test]
+async fn a_paid_foreign_summon_shot_wears_the_bow_that_paid_for_it(pool: PgPool) {
+    let (mut arena, mut hero, inventory, owner, target) = held_shot_at_foreign_summon(&pool).await;
+    release_foreign_summon_shot(&mut arena, hero.player, &inventory);
+
+    arena.sim.dice.script([(180, 3), (12, 0), (15, 14), (26, 1)]);
+    arena.sim.turn(Duration::from_millis(1040));
+
+    let [high, low] = target.to_be_bytes();
+    hero.expects(&[0xc1, 5, 0x17, high, low]).await;
+    assert!(arena.sim.world.summon_of(owner.player).is_none());
+    let state = inventory.state.lock().unwrap();
+    assert!(!state.slots.contains_key(&0), "the paid arrow stays spent");
+    assert_eq!(state.slots[&1].instance.durability, 9);
 }

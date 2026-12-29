@@ -65,11 +65,19 @@ impl Simulation {
             {
                 self.send_facts(std::mem::take(&mut pending), None);
                 self.land_player_blow((attacker, index, attacker_min_damage), target.player, hit);
+            } else if let Fact::SummonKilled { attacker, index, .. } = fact {
+                self.queue_summon_recovery(attacker, index);
             } else {
                 pending.push(fact);
             }
         }
         self.tell_movement_facts(pending, (player, paid.filter(|_| !cost_first), false));
+    }
+
+    fn queue_summon_recovery(&mut self, attacker: PlayerId, index: u16) {
+        if let Some(combat) = self.clients.get_mut(&attacker).and_then(Client::combat_mut) {
+            combat.queue_summon_kill_recovery(self.now, index);
+        }
     }
 
     pub(super) fn tell_movement_facts(&self, facts: Vec<Fact>, payment: (PlayerId, Option<Vitals>, bool)) {

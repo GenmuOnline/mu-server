@@ -129,6 +129,7 @@ impl CastAim {
     pub(super) fn for_wear(self, world: &World, target: Target, force: SkillForce) -> u32 {
         match (self, target) {
             (Self::Monster(_), Target::Monster(monster)) => world.blow_defense(monster, force),
+            (Self::Monster(_), Target::Summon(summon)) => world.blow_defense(summon.life, force),
             (Self::Player { defense, .. }, _) => defense.defender.defense,
             _ => 0,
         }
@@ -277,8 +278,10 @@ impl World {
         facts: &mut Vec<Fact>,
     ) -> Result<(), AttackRefusal> {
         let index = aim.index();
-        let Target::Monster(target) = cast.target else {
-            if let Target::Player(target) = cast.target {
+        let target = match cast.target {
+            Target::Monster(target) => target,
+            Target::Summon(target) => return self.settle_summon((cast.player, cast.now), target, attack, facts),
+            Target::Player(target) => {
                 player_blow(
                     (cast.player, attacker.damage.minimum()),
                     target,
@@ -286,8 +289,8 @@ impl World {
                     attack.hit,
                     facts,
                 );
+                return Ok(());
             }
-            return Ok(());
         };
         let blow = Blow {
             player: cast.player,
@@ -315,6 +318,9 @@ impl World {
                 map.check_aim(number == at, cast.player, aim, reach)?;
                 Ok(CastAim::Monster(aim))
             }
+            Target::Summon(target) => self
+                .check_summon(cast.player, target, reach, Some((level, combatants)))
+                .map(CastAim::Monster),
             Target::Player(target) => {
                 let (index, defense) = self.check_opponent((cast.player, level), target, reach, combatants)?;
                 let (_, center) = self.where_is(target.player).ok_or(AttackRefusal::TargetDead)?;
@@ -356,7 +362,11 @@ impl World {
                     refusal,
                     AttackRefusal::PvpDisabled | AttackRefusal::LevelTooLow | AttackRefusal::SameParty
                 ) {
-                    self.show_cast(cast, 0, None, facts);
+                    let index = match cast.target {
+                        Target::Summon(target) => self.monster_index(target.life).unwrap_or_default(),
+                        _ => 0,
+                    };
+                    self.show_cast(cast, index, None, facts);
                 }
             })?;
         let rules = self.hits;
@@ -397,7 +407,7 @@ impl World {
                 who: cast.player,
                 skill: skill.clone(),
                 target: match cast.target {
-                    Target::Monster(_) => CastTarget::Monster(target),
+                    Target::Monster(_) | Target::Summon(_) => CastTarget::Monster(target),
                     Target::Player(player) => CastTarget::Player(player.player),
                 },
                 succeeded,

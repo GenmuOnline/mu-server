@@ -573,3 +573,59 @@ async fn enter_melee(fighter: &mut Player) -> (u16, u16) {
     fighter.client.expect_empty_skill_list().await;
     (entered.mana, entered.bp)
 }
+
+async fn seed_summon_archer(pool: &PgPool, beside: [u8; 2]) {
+    seed_archer(pool, Some(2)).await;
+    seed(pool, "Second", "Watcher", beside).await;
+    seed_goblin_owner(pool).await;
+    sqlx::query("UPDATE characters SET level = 6")
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+async fn archer_aiming_at_a_summon(pool: &PgPool, pvp: bool) -> (Running, Player, Player, [u8; 2]) {
+    let beside = [OPEN_CELL[0], OPEN_CELL[1] + 1];
+    seed_summon_archer(pool, beside).await;
+    let running = start(pool, "shoot-summon", "", |config| {
+        crate::support::delay_resources(config).replace("pvp = false", &format!("pvp = {pvp}"))
+    })
+    .await;
+    let mut archer = Player::login(&running, "Player", false).await;
+    enter_archer(&mut archer).await;
+    let mut owner = Player::login(&running, "Second", false).await;
+    owner
+        .enter_listing("Watcher", beside, &crate::summons::GOBLIN_ONLY)
+        .await;
+    crate::summons::cast_summon(&mut owner).await;
+    let appearance = next(&mut archer.client, 0x1f).await;
+    let target = crate::summons::key_of(&appearance);
+    (running, archer, owner, target)
+}
+
+#[sqlx::test]
+async fn a_shot_refused_by_the_summons_owner_pvp_rule_keeps_both_arrows(pool: PgPool) {
+    let (_running, mut archer, mut owner, target) = archer_aiming_at_a_summon(&pool, false).await;
+
+    attack(&mut archer, target).await;
+
+    let shown = next(&mut owner.client, 0x18).await;
+    assert_eq!(&shown.as_bytes()[3..5], &archer.key);
+    archer
+        .client
+        .expect_none_of(&[0x2a, 0x28, 0xd7], Duration::from_millis(150))
+        .await;
+    assert_eq!(stored_arrows(&pool).await, Some(2));
+}
+
+#[sqlx::test]
+async fn a_shot_admitted_against_a_foreign_summon_spends_one_arrow(pool: PgPool) {
+    let (_running, mut archer, _owner, target) = archer_aiming_at_a_summon(&pool, true).await;
+
+    attack(&mut archer, target).await;
+
+    assert_eq!(next_item(&mut archer).await, [0xc1, 6, 0x2a, ARROW_HAND, 1, 0]);
+    let result = next(&mut archer.client, 0xd7).await;
+    assert_eq!(&result.as_bytes()[3..5], &target);
+    assert_eq!(stored_arrows(&pool).await, Some(1));
+}

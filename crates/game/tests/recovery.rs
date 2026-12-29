@@ -570,3 +570,76 @@ fn a_full_kill_recovery_queue_keeps_what_was_already_waiting() {
     recovery.recover_monster_kills(Duration::from_millis(4002), maxima, gear, &rules);
     assert_eq!(recovery.vitals().life.units(), 107);
 }
+
+#[test]
+fn recovery_from_a_summon_reads_its_number_at_the_deadline() {
+    let mut recovery = hurt(40, 4, 10);
+    let rules = rules();
+    let maxima = maxima(100, 80, 20);
+    let gear = EquipmentRecovery::default();
+    recovery.queue_summon_kill(Duration::ZERO, 37, &rules);
+
+    let early = recovery.recover_kills(Duration::from_millis(2000), (maxima, gear), &rules, |_| {
+        panic!("the number is not checked before the deadline")
+    });
+    assert!(early.is_empty());
+    let applied = recovery.recover_kills(Duration::from_millis(2001), (maxima, gear), &rules, |index| {
+        (index == 37).then_some(3)
+    });
+    assert_eq!(applied, [Vitals::new(43, 4, 10)]);
+}
+
+#[test]
+fn a_missing_summon_number_recovers_nothing_even_with_excellent_gear() {
+    let mut recovery = hurt(40, 4, 10);
+    let rules = rules();
+    let gear = EquipmentRecovery {
+        life_per_kill: 1,
+        mana_per_kill: 1,
+        ..EquipmentRecovery::default()
+    };
+    recovery.queue_summon_kill(Duration::ZERO, 37, &rules);
+
+    assert!(
+        recovery
+            .recover_kills(Duration::from_millis(2001), (maxima(100, 80, 20), gear), &rules, |_| {
+                None
+            })
+            .is_empty()
+    );
+    assert_eq!(recovery.vitals(), Vitals::new(40, 4, 10));
+}
+
+#[test]
+fn summon_and_monster_recovery_share_the_strict_deadline_and_queue_order() {
+    let mut recovery = hurt(40, 4, 10);
+    let rules = rules();
+    let resources = (maxima(100, 80, 20), EquipmentRecovery::default());
+    recovery.queue_monster_kill(Duration::ZERO, 6, &rules);
+    recovery.queue_summon_kill(Duration::ZERO, 37, &rules);
+
+    let at_deadline = recovery.recover_kills(Duration::from_secs(2), resources, &rules, |_| Some(3));
+    assert!(at_deadline.is_empty());
+    let after = recovery.recover_kills(Duration::from_millis(2001), resources, &rules, |_| Some(3));
+    assert_eq!(after, [Vitals::new(46, 4, 10), Vitals::new(49, 4, 10)]);
+}
+
+#[test]
+fn a_zero_level_summon_grants_excellent_recovery_but_a_level_above_255_does_not() {
+    let mut recovery = hurt(40, 4, 10);
+    let rules = rules();
+    let gear = EquipmentRecovery {
+        life_per_kill: 1,
+        mana_per_kill: 1,
+        ..EquipmentRecovery::default()
+    };
+    recovery.queue_summon_kill(Duration::ZERO, 37, &rules);
+    recovery.queue_summon_kill(Duration::ZERO, 38, &rules);
+    let recovered = recovery.recover_kills(
+        Duration::from_millis(2001),
+        (maxima(80, 80, 20), gear),
+        &rules,
+        |index| Some(if index == 37 { 0 } else { 256 }),
+    );
+    assert_eq!(recovered, [Vitals::new(50, 14, 10)]);
+}

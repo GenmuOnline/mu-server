@@ -163,10 +163,14 @@ impl Arena {
     }
 
     async fn join_with(&mut self, combat: PlayerCombat) -> Hero {
+        self.join_with_index(combat, 1).await
+    }
+
+    async fn join_with_index(&mut self, combat: PlayerCombat, index: u16) -> Hero {
         let socket = TcpStream::connect(self.address).await.expect("connect");
         let outbox = self.outboxes.recv().await.expect("outbox");
         let handle = DeathHandle::new(super::rules(), Arc::new(|| Some(0)), 1);
-        let mut output = JoiningOutput::new(VisibleIndex::Unmanaged(1), outbox, [0xff; 17]);
+        let mut output = JoiningOutput::new(VisibleIndex::Unmanaged(index), outbox, [0xff; 17]);
         output.combat = Some(combat);
         let arrival = Arrival {
             name: "Elf".to_owned(),
@@ -857,6 +861,50 @@ async fn a_summon_uses_its_own_minimum_for_armor_wear_against_a_player(pool: PgP
 
     assert_brittle_shield_broke(&arena, victim.player);
     assert_eq!(arena.sim.combat_of(victim.player).expect("victim").life(), 100.0);
+}
+
+#[sqlx::test]
+async fn killing_a_summon_reaches_its_owner_out_of_view_without_wearing_their_shield(pool: PgPool) {
+    use super::summons::{fence_summon_turn, queue_summon_strike, summon_opponent};
+
+    let (mut arena, owner, mut attacker, mut owner_client) = summon_opponent().await;
+    equip_brittle_shield(&mut arena, &pool, owner).await;
+    let index = arena.sim.world.monster_sightings(owner)[0].index;
+    arena
+        .sim
+        .world
+        .relocate(
+            owner,
+            game::Location {
+                map: MapNumber(0),
+                cell: game::Cell { x: AT.x + 20, y: AT.y },
+                facing: Direction::East,
+            },
+            &mut Vec::new(),
+        )
+        .expect("owner steps out of view");
+    assert!(arena.sim.world.monster_sightings(owner).is_empty());
+    fence_summon_turn(&arena, &mut owner_client, 0xe8).await;
+    let mut cursor = owner_client.seen.len();
+    let baseline = cursor;
+
+    queue_summon_strike(&mut arena, attacker.player, index);
+    arena.sim.play_movements(Default::default(), &mut Vec::new());
+
+    let [high, low] = index.to_be_bytes();
+    let death = [0xc1, 5, 0x17, high, low];
+    attacker.expects(&death).await;
+    owner_client.expects_after(&mut cursor, &[0xc1, 5, 0xf3, 0x20, 0]).await;
+    fence_summon_turn(&arena, &mut owner_client, 0xe9).await;
+    assert!(
+        !owner_client.seen[baseline..]
+            .windows(death.len())
+            .any(|packet| packet == death)
+    );
+    let combat = arena.sim.combat_of(owner).expect("summon owner");
+    assert_eq!((combat.life(), combat.attributes().defense), (104.0, 4));
+    let gear = &arena.sim.gear[&owner];
+    assert_eq!(gear.inventory.state.lock().unwrap().slots[&1].instance.durability, 1);
 }
 
 fn assert_brittle_shield_broke(arena: &Arena, victim: PlayerId) {

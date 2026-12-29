@@ -973,7 +973,56 @@ Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra 
 
 ### 29b. Atacar una invocación ajena
 
-- [ ] Un jugador puede atacar y matar la invocación ajena según las reglas de PvP que rigen a su dueño. Contrastar la baja y lo que reciben ambos clientes.
+**Archivos.** `crates/game/src/world/{versus,combat,cast,area,held,hunting,kills,summons}.rs` y el nuevo `summon_target.rs`, con la comprobación del blanco y la aplicación del golpe. El hilo del mundo liga los blancos en ataque, habilidad, área y consumo, y aplica la recuperación al procesar la baja. El disparo usa la admisión antes del gasto de `presence/ammunition.rs`. Las pruebas de la criatura están en `crates/game/tests/summon_tests/foreign.rs`. Las de envío y consumo pasan por `world_thread/death/tests/summons.rs` y `tests/behavior/ammunition.rs`. En la implementación se amplían los textos de `protocols/custom-1.02.09/game/{attack,object-died}.toml` y se registra la diferencia en `docs/differences.md`. Esta tarea se implementa después de integrar los cambios que tocan los mismos archivos.
+
+**Interfaz.** `target_at` liga la clave visible a `Target::Summon(SummonTarget { life: MonsterTarget, owner: PlayerId })`. El vínculo guarda la vida de la criatura y la identidad del dueño. Lo usan el golpe básico, la habilidad dirigida, cada blanco de área y el disparo retenido. Al admitir el ataque se comprueba lo siguiente, en este orden.
+
+1. Sigue siendo la vida ligada y conserva su vínculo con el dueño (`TargetDead`).
+2. El atacante es ajeno a la invocación (`Untargetable` para la propia).
+3. Está en el mismo mapa y en su vista (`OutOfView`).
+4. Las celdas del atacante y de la criatura permiten combatir (`SafeZone`).
+5. Contra el dueño efectivo hay PvP habilitado, ambos alcanzan el mínimo configurado y pertenecen a grupos distintos o no comparten grupo (`PvpDisabled`, `LevelTooLow`, `SameParty`, en ese orden).
+6. La criatura está al alcance (`OutOfRange`).
+
+Se reutilizan esos rechazos. Cada entrada de una lista de área pasa por esas comprobaciones al resolverla. Como en la tarea 29, la admisión del disparo retenido fija la elegibilidad de PvP, nivel y grupo. Ante cualquiera de esas tres negativas se muestra el intento básico o dirigido y se conservan flechas, maná y AG. Al liberar un disparo retenido se repiten las comprobaciones de vida y dueño, invocación propia, mapa y vista, zona segura y alcance. La pertenencia al grupo, los niveles y la opción de PvP que admitieron el disparo siguen vigentes para ese disparo. Una negativa al liberarlo conserva el gasto de la flecha ya comprometida. El disparo conserva el grado de la flecha pagada. Solo se libera si sigue equipada la misma pieza que pagó la flecha. Usa sus atributos actuales y aplica el desgaste antes del siguiente golpe o entrada de área, como en #236 y #239.
+
+El acierto y el daño usan los atributos defensivos de la criatura y la fórmula contra monstruos. La armadura del dueño no interviene ni se desgasta. Reusar la baja de invocación sin activar XP ni botín. [Se omite el registro de contribución](../../differences.md), que U:5738 sí hace antes del retorno. La baja deja el punto de enganche de F68 para la tarea 33. La recuperación de F33 usa la cola, demora y bonos de equipo de #240. La baja de un monstruo común conserva su nivel registrado. La de una invocación consulta el último nivel registrado para su índice al vencer el plazo, aun si la criatura ya se retiró. Un nuevo ocupante reemplaza ese nivel. Una caída o la salida definitiva limpia ambas recuperaciones y la gracia de reconexión las conserva. El ataque de un jugador a una invocación ajena tampoco ordena a su propia invocación que la golpee.
+
+**Decisiones del 27 de diciembre de 2026.** Véanse [F130–F135 y P48](../evidencia/etapa-4.md#atacar-una-invocación-ajena).
+
+- **D1.** La criatura golpeada reacciona según F06. Se encola con demora de 100 ms y el atacante queda ligado como `Quarry::Opponent`. Se conserva la regla de la tarea 29 para soltar el blanco.
+- **D2.** La zona segura se evalúa en las celdas del atacante y de la invocación. Un dueño refugiado no protege a su criatura si está afuera.
+- **D3.** La invocación del personal oculto sigue visible y atacable. Conserva el nombre del dueño vacío para los demás, según [#233](https://github.com/GenmuOnline/mu-server/pull/233). Se comprueba la vista de la criatura.
+- **D4.** `monsters_only` excluye estas criaturas de las áreas automáticas. `monsters_and_players` incluye las elegibles. Las listas explícitas del cliente pueden nombrarlas.
+- **D5.** La invocación propia es inmune. La baja no da XP, Zen ni ítems. Tampoco cuenta como asesinato ni como muerte del dueño. Sigue prohibido que una invocación golpee a otra, una diferencia con el 1.02i. Se conservan las capas de configuración y no se agrega una clave.
+- **D6.** Un golpe con daño sobre la criatura cuenta como agresión al dueño según F132 y F65. Esta tarea deja el punto de enganche. La tarea 31 aplica el registro y los avisos de defensa propia.
+
+**Alcance de la reacción.** Se usa la demora configurada, de 100 ms en el perfil inicial. Se implementa la rama de F06 sin ataque ni camino activo. A alcance, el golpe de un jugador no cambia el blanco. Fuera de alcance, una criatura sin blanco puede adquirir al atacante vivo si hay paso, el atacante está fuera de zona segura y al despachar la reacción siguen permitiéndolo PvP, los niveles y el grupo. Una interrupción ya sorteada se despacha sin tirar de nuevo. El cambio de blanco con un ataque pendiente queda fuera, como en la [diferencia existente de F06](../../differences.md).
+
+**Paquetes.** Se usan los mensajes existentes. La tabla supone que cada observador tiene a la vista al emisor del eco o a la criatura cuando se anuncia su muerte. Los paquetes de acción y resultado quedan como `inferred` para este caso.
+
+| Resultado | Atacante | Dueño | Testigo |
+|---|---|---|---|
+| Golpe básico o habilidad dirigida | Eco de habilidad `19` cuando corresponde | Eco `18` o `19` | Eco `18` o `19` |
+| Fallo | `AttackResult` con clave de la criatura, daño 0 y tipo 4 antes del `19` si es dirigido | Solo el eco que corresponda | Solo el eco que corresponda |
+| Acierto normal con daño 0 | `AttackResult` (`D7`) de tipo 0 | Solo el eco que corresponda | Solo el eco que corresponda |
+| Daño positivo no mortal | `AttackResult` con la clave de la criatura | `SummonLife` con porcentaje entero | Solo el eco que corresponda |
+| Muerte | `ObjectDied` | `SummonLife` en cero antes de `ObjectDied` | `ObjectDied` |
+
+Un acierto normal con daño cero envía D7 de tipo 0 al atacante, sin porcentaje ni agresión, con reacción. En un fallo dirigido, D7 precede a 19 (R `ObjAttack.cpp:367–384,677–689,753–781`).
+
+La muerte informa la clave de la criatura, sin clave del matador, `AttackResult` mortal ni mensaje de XP. Como en la [decisión de animación](../evidencia/animacion-de-muerte.md#regla-para-la-tarea-9), se omite el retiro `14` de una criatura muerta. El dueño recibe el porcentaje aunque no esté en la lista inversa de observadores; su `ObjectDied` queda sujeto a la vista.
+
+- [ ] La clave de una criatura visible liga su vida y a su dueño. Un golpe encolado contra una criatura muerta, despedida o retirada al desconectar o morir su dueño falla con `TargetDead`, incluso si otra aparición reutiliza el número. El cambio de mapa de la misma criatura rechaza con `OutOfView` si deja la vista. Repetir con un disparo retenido.
+- [ ] Probar por separado la invocación propia, otro mapa o falta de vista, ambas celdas seguras y el alcance. El dueño en zona segura con criatura afuera no concede inmunidad. La criatura visible del GM oculto puede recibir el golpe sin revelar el nombre del dueño.
+- [ ] Con el perfil inicial, probar PvP apagado, atacante o dueño de nivel 5, ambos de nivel 6 y pertenencia al mismo grupo. Comprobar el eco y los recursos intactos cuando se rechaza un golpe básico o dirigido. El disparo permitido consume la munición y aplica el desgaste habitual del arma. Si el atacante y el dueño se agrupan mientras el disparo está retenido, el disparo todavía alcanza a la criatura. Si sale de alcance antes de liberar el disparo, la flecha sigue gastada.
+- [ ] Contra Goblin de vida 60, el dado bruto 0 falla y 1 acierta para el DK nivel 6. Con extremos de daño 2 y 5 llegan al dueño 96 % y 91 %. Energy Ball con energía 30 causa 4–9; Evil Spirit con energía 220 causa 67–120 por entrada válida. Se mantienen los valores y la durabilidad de la armadura del dueño.
+- [x] El área automática excluye la criatura con `monsters_only` y la admite con `monsters_and_players` si es elegible. Una lista explícita admite su clave en ambos casos y vuelve a comprobar cada vida al resolverla. La automática retenida conserva la elegibilidad de la vida que admitió. Una lista nombrada después del anuncio comprueba la elegibilidad al resolverla.
+- [x] Una invocación en reposo y a alcance no toma al jugador por el golpe recibido. Fuera de alcance y sin blanco puede tomarlo una vez cumplida la demora si F06 permite el paso. Un golpe con ataque en curso no activa la rama de cambio de blanco pendiente. La respuesta se resuelve como ataque de invocación contra jugador. Suelta al atacante si dejan de cumplirse las reglas de la tarea 29. Si se agrupan antes del vencimiento, no lo persigue. Si el golpe provocó una interrupción, se despacha sin otro sorteo.
+- [ ] Con atacante, dueño y testigo, comprobar el eco y los destinatarios de cada fila, incluido el orden del porcentaje cero y el `17` para el dueño. Cada observador recibe una muerte por criatura, sin retiro tardío ni reaparición. Comprobar que un acierto normal con daño cero deja la vida intacta, encola la reacción y responde solo al atacante con D7 de tipo 0 además del eco que corresponda. La baja no registra contribución, no da XP, Zen ni ítems, no cuenta como asesinato ni mata al dueño.
+- [x] Al matar un Goblin invocado de nivel 3, comprobar el punto de enganche con ese nivel y F33 con vida por debajo del máximo y un reloj controlado. Hasta +2000 ms inclusive no llega recuperación. En el primer turno posterior, si el último nivel del índice es 3, se suman 3 de vida sin bonos, con el tope habitual, y llega `26 FF` al matador. Se acepta un nivel de 0 a 255. Un índice desconocido no aplica recuperación. Con `MonsterDieGetLife` se suma un octavo del máximo por unidad. Con `MonsterDieGetMana` se recupera también un octavo del máximo de maná por unidad, hasta su tope, y llega `27 FF` después de `26 FF` (U:5695–5717). Comprobar reuso del índice, caída, salida y reconexión en gracia.
+- [ ] La tarea 33 probará que F68 suma 3 al progreso salvo en grado 3.
+- [ ] La invocación del atacante no recibe una orden para golpear a la ajena. Un fallo no entra en el punto de enganche de la agresión; el daño positivo, incluso mortal, lo hace contra el dueño. El comportamiento efectivo de defensa propia se verifica en la tarea 31.
 
 ### 30. Morir a manos de otro jugador
 
@@ -1016,7 +1065,7 @@ Si el PvP está apagado, falta nivel o el blanco es del mismo grupo, se muestra 
 **Interfaz.** `GameRules.versus` lleva los puntos por segundo jugado y los dos umbrales. El progreso viaja en `reputation_progress` con el guardado periódico y cada cambio de reputación se guarda en el momento.
 
 - [ ] Con el reloj controlado, un asesino con 4 asesinatos baja a 3 al pasar 3.600 puntos y sigue como asesino. Con 3 baja a 2 y a forajido al pasar 10.800.
-- [ ] Matar un monstruo de nivel 6 suma 6 puntos. Un segundo jugado suma lo que diga la evidencia para `PKTIME = 10`, cuya cuenta en `user.cpp:4527-4536` es irregular.
+- [ ] Matar un monstruo de nivel 6 suma 6 puntos. El Goblin invocado de la [tarea 29b](#29b-atacar-una-invocación-ajena) suma 3 al progreso salvo en grado 3. Un segundo jugado suma lo que diga la evidencia para `PKTIME = 10`, cuya cuenta en `user.cpp:4527-4536` es irregular.
 - [ ] Un héroe vuelve hacia común con la regla de la evidencia. Un común no acumula puntos.
 
 ### 34. Poner guardias y límites a forajidos y asesinos

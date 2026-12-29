@@ -97,12 +97,22 @@ impl Hunt {
         }
     }
 
-    pub(super) fn drop_unavailable_opponent(&mut self, owner: PlayerId, combatants: &dyn crate::Combatants) {
+    pub(super) fn drop_unavailable_opponents(&mut self, now: Duration, eligible: impl Fn(PlayerId) -> bool) {
         if let Some(Quarry::Opponent(target)) = self.mind.target()
-            && (combatants.same_party(owner, target.player) || combatants.defense(target.player).is_none())
+            && !eligible(target.player)
         {
             self.mind.lose_target();
         }
+        self.unanswered.retain(|pending| {
+            let Message::Reaction {
+                attacker: Quarry::Opponent(target),
+                ..
+            } = pending.message
+            else {
+                return true;
+            };
+            now <= pending.due || eligible(target.player)
+        });
     }
 
     pub(super) fn kind(&self) -> &MonsterKind {
@@ -539,6 +549,13 @@ impl Map {
         (attacker, summoned): (Quarry, bool),
         dice: &mut dyn crate::Dice,
     ) {
+        if let Quarry::Opponent(target) = attacker
+            && (monster.hunt.mind.target().is_some()
+                || !monster.routine.path.is_empty()
+                || !self.owner_can_pursue_opponent(key, target.player))
+        {
+            return;
+        }
         let mut seen = self.seen_by(key);
         // The original only asks that the attacker be alive, listed among the viewers or not.
         if seen.iter().all(|candidate| candidate.quarry != attacker) {

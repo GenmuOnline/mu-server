@@ -356,7 +356,13 @@ pub struct Recovery {
 #[derive(Clone, Copy, Debug)]
 struct KillRecovery {
     due: Duration,
-    level: u16,
+    level: KillLevel,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum KillLevel {
+    Recorded(u16),
+    SummonIndex(u16),
 }
 
 impl Recovery {
@@ -419,6 +425,15 @@ impl Recovery {
 
     /// Schedules recovery from a direct monster kill at the current world time.
     pub fn queue_monster_kill(&mut self, now: Duration, level: u16, rules: &RecoveryRules) {
+        self.queue_kill(now, KillLevel::Recorded(level), rules);
+    }
+
+    /// Schedules a summon kill whose object number supplies the level when recovery is due.
+    pub fn queue_summon_kill(&mut self, now: Duration, index: u16, rules: &RecoveryRules) {
+        self.queue_kill(now, KillLevel::SummonIndex(index), rules);
+    }
+
+    fn queue_kill(&mut self, now: Duration, level: KillLevel, rules: &RecoveryRules) {
         if self.vitals.life > Amount::default() && self.kills.len() < rules.kill_queue_capacity.get() {
             self.kills.push_back(KillRecovery {
                 due: now.saturating_add(rules.kill_delay),
@@ -435,11 +450,26 @@ impl Recovery {
         gear: EquipmentRecovery,
         rules: &RecoveryRules,
     ) -> Vec<Vitals> {
+        self.recover_kills(now, (maxima, gear), rules, |_| None)
+    }
+
+    /// Applies due recoveries, looking up a summon object number only when its turn is due.
+    pub fn recover_kills(
+        &mut self,
+        now: Duration,
+        (maxima, gear): (Maxima, EquipmentRecovery),
+        rules: &RecoveryRules,
+        summon_level: impl Fn(u16) -> Option<u16>,
+    ) -> Vec<Vitals> {
         let mut applications = Vec::new();
         let divisor = rules.kill_bonus_divisor.get();
         while let Some(kill) = self.kills.front().copied().filter(|kill| now > kill.due) {
             self.kills.pop_front();
-            let Ok(level) = u8::try_from(kill.level) else {
+            let level = match kill.level {
+                KillLevel::Recorded(level) => Some(level),
+                KillLevel::SummonIndex(index) => summon_level(index),
+            };
+            let Some(level) = level.and_then(|level| u8::try_from(level).ok()) else {
                 continue;
             };
             add(&mut self.vitals.life, Amount::from_units(u32::from(level)), maxima.life);

@@ -50,6 +50,21 @@ fn wear_zen_armor(arena: &mut Arena, percent: u32) {
             skills: Vec::new(),
         },
     });
+    arena.sim.set_weapon_items(arena.hero, bow_identity());
+}
+
+fn bow_identity() -> crate::wear::WeaponItems {
+    [
+        None,
+        Some((
+            storage::ItemId::from_u128(1),
+            game::items::ClientItem {
+                group: 4,
+                number: 0,
+                level: None,
+            },
+        )),
+    ]
 }
 
 /// Gives the leader a bow and a skill that shoots at one monster.
@@ -60,10 +75,11 @@ fn arm(arena: &mut Arena) {
     let catalog = Arc::new(catalog);
     let mut book = SkillBook::new(20, BTreeSet::from([key.clone()]));
     assert!(book.learn(&key, 0).is_some());
-    let combat = PlayerCombat::entering(archer(0), 110.0, 20.0)
+    let mut combat = PlayerCombat::entering(archer(0), 110.0, 20.0)
         .with_experience(0)
         .of_class(ELF.0)
         .with_skills(book, catalog.clone());
+    combat.set_weapon_items(bow_identity());
     let client = arena.sim.clients.get_mut(&arena.hero).expect("the hero's client");
     client.combat = Some(combat);
     arena.sim.attacks.rules.as_mut().expect("attack rules").skills = catalog;
@@ -109,7 +125,16 @@ fn a_held_shot_is_judged_with_the_finishers_level_when_it_kills() {
     arm(&mut band.arena);
     hold_shot(&mut band.arena);
     reach_level(&mut band.arena, 11);
-    push(&mut band.arena, Movement::Loose { announced: false });
+    push(
+        &mut band.arena,
+        Movement::Loose {
+            announced: false,
+            projectile: crate::world_thread::PaidProjectile {
+                weapon: storage::ItemId::from_u128(1),
+                grade: 0,
+            },
+        },
+    );
     band.arena.turn(1_100);
     reach_level(&mut band.arena, 20);
 
@@ -127,7 +152,16 @@ fn zen_of_a_shot_across_an_armor_change(announced: u32, landing: u32) -> Vec<u32
     wear_zen_armor(&mut band.arena, announced);
     hold_shot(&mut band.arena);
     wear_zen_armor(&mut band.arena, landing);
-    push(&mut band.arena, Movement::Loose { announced: false });
+    push(
+        &mut band.arena,
+        Movement::Loose {
+            announced: false,
+            projectile: crate::world_thread::PaidProjectile {
+                weapon: storage::ItemId::from_u128(1),
+                grade: 0,
+            },
+        },
+    );
     band.arena.turn(1_100);
     // Changing back while the experience is awaited no longer counts.
     wear_zen_armor(&mut band.arena, announced);

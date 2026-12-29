@@ -207,3 +207,32 @@ fn kill_recovery_reports_life_and_equipped_mana_even_at_the_cap() {
         ]
     );
 }
+
+#[test]
+fn a_reused_summon_number_reports_life_before_mana_after_the_deadline() {
+    let mut attributes = with_maxima(80.0, 80.0, 20);
+    attributes.equipment_recovery.life_per_kill = 1;
+    attributes.equipment_recovery.mana_per_kill = 1;
+    let mut combat = PlayerCombat::entering(attributes, 40.0, 20.0).recovering(rules(), &attributes, true);
+    combat.start_clock(ENTRY);
+    combat.queue_summon_kill_recovery(ENTRY, 19);
+    let summon_level = |number| (number == 19).then_some(3);
+
+    assert!(
+        combat
+            .advance_with_summons(ENTRY + Duration::from_millis(1999), false, summon_level)
+            .expect("early")
+            .is_empty()
+    );
+    let packets = combat
+        .advance_with_summons(ENTRY + Duration::from_millis(2001), false, summon_level)
+        .expect("due recovery");
+
+    assert_eq!(
+        bytes(&packets),
+        [
+            &[0xc1, 7, 0x26, 0xff, 0, 53, 0][..],
+            &[0xc1, 8, 0x27, 0xff, 0, 30, 0, 10],
+        ]
+    );
+}

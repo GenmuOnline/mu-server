@@ -26,7 +26,7 @@ Como en [GameServer](gameserver.md#cómo-se-leyó-esto), **cable** significa obs
 
 ## Paquetes
 
-**Deducido · recuento por marca principal.** Se cuentan 47 variantes por sentido y función. De ellas, 23 tienen muestra en C, 22 salen de las lecturas y 2 quedan como deducción. Las 129 filas F reúnen 114 reglas leídas y 15 deducciones o ejemplos. La captura por sí sola no demuestra ninguna fórmula completa.
+**Deducido · recuento por marca principal.** Se cuentan 47 variantes por sentido y función (P01–P47). De ellas, 23 tienen muestra en C, 22 salen de las lecturas y 2 quedan como deducción. P48 reúne mensajes existentes en un intercambio inferido. Las 135 filas F reúnen 119 reglas leídas y 16 deducciones o ejemplos. La captura por sí sola no demuestra ninguna fórmula completa.
 
 **Leído · [transporte](gameserver.md#el-transporte).** C→S es pedido y S→C envío del mundo. `C1` y `C2` van sin cifrado de bloques. En `C3` el primer largo es el lógico completo y el segundo el cifrado, en bytes. En ambos sentidos siguen vigentes las transformaciones de transporte descritas en GameServer, incluso para C1/C2. **Deducido.** Los largos físicos sin captura se deducen de `2 + 11 × techo((largo lógico − 1) / 8)`. **Leído.** El opcode de cable se lee después de quitar el transporte, antes de deshacer la traducción de FoxAnti. En «Fuente», `P` es R `protocol.cpp`, `H` es R `gs_protocol.h` y `U` es R `user.cpp`. Códigos en hexadecimal y largos en decimal.
 
@@ -79,6 +79,7 @@ Como en [GameServer](gameserver.md#cómo-se-leyó-esto), **cable** significa obs
 | P45 Recogida S→C | `CGItemGetRequest`, P:2122–2125,2187–2210, H:724 | 22, 8 con ítem | 22 C3, 11→24 con ítem | **Cable** #633. Los otros tres `22 FE` de C llevan saldo, 9→13 |
 | P46 Puntos por comando C→S | `CGChatRecv`, P:343–345,829–841, interceptado por M `features/addstat/mx_addstat_parse.c:16–26,81–96,101–115` | 00 | 00 C1, 24 en este caso | **Cable** #491 |
 | P47 Saldo tras el comando S→C | M `mx_addstat_apply`, `features/addstat/mx_addstat.c:19–23,67–74`, reutiliza la respuesta de `CGSellRequestRecv`, P:3324–3335, L04:1757–1758 | 33 | 33 C1, 8 | **Cable** #523 |
+| P48 Ataque a una invocación ajena C→S y S→C | P:630–641,1785–1795,6632–6662,6695–6715,6922–6937; R `ObjAttack.cpp:367–384,677–689,753–781`; U:5732–5738,5814–5841; F130–F135 | 15 (pedido y daño), 18, 19, F3 20, 17 | A4, A5, 18, 19, D7 (también para acierto con daño 0), F3 20, 17. Largos de P02, P03, P05, P06, P19, P20 y P42 | **Inferido** para este intercambio. **Leído** en las rutas de envío. C contiene golpes y muertes de monstruos, pero no una captura de ataque a una invocación ajena |
 
 ### Qué cambia entre el GameServer y el cliente
 
@@ -379,6 +380,38 @@ Los valores de daño de esta tabla se deducen antes de ejecutar las pruebas. Los
 | Nivel, zona y grupo | Ambos jugadores efectivos deben tener al menos nivel 6. Se veta al compañero de grupo. El plan protege ambos extremos en zona segura. | F64 y la tarea 29. |
 
 **Pendiente.** R `ObjAttack.cpp:731–769` distingue la interrupción de un monstruo de una marca de reacción del jugador. Para un jugador que recibe al menos 5 de daño, la marca tiene una tirada de 1 sobre 4 salvo si monta Uniria. Su efecto queda sin verificar.
+
+### Atacar una invocación ajena
+
+| Regla | Fuente y resultado | Marca |
+|---|---|---|
+| F130 Blanco invocado | R `ObjAttack.cpp:100–108,169–175,198–229`, I `ObjAttack.cpp:183–225`, M `mx_config.ini:17,175–176`. Rechaza la invocación propia y el piso seguro de la criatura. En mapas comunes, para decidir PvP toma al dueño como jugador efectivo. R comprueba ambos niveles >5 y `gNonPK`. I lee los dos límites de configuración y añade el veto al compañero del mismo grupo. R e I también vetan el mapa 9 y Blood Castle (R:223–229, I:218–225). M declara `NOPK=0` y los dos límites en 5. | **Leído** |
+| F131 Defensa | I `ObjAttack.cpp:343–379,396–435,717–739` y A:159436–159446. La puntería se enfrenta al esquive de la criatura. Su defensa entra tanto en el cálculo físico como en el mágico. La rama de desgaste de armadura comprueba el tipo del blanco, de modo que no desgasta la del dueño. | **Leído** |
+| F132 Agresión | A:159391–159435,159475–159500, R `ObjAttack.cpp:677–724`, I `ObjAttack.cpp:717–758`, [descompilación independiente a `9f83b4c`](https://github.com/EmaNLJN/mu-online-reverse-lab/blob/9f83b4c7e4e40aaa3b3f0876c9ddbf04a3fa163d/analysis/gameserver/decompile-all/00454990.c#L637-L660) y U:5266–5317 (F65). R, I y A coinciden en un atacante de tipo 1 y un blanco de tipo 2 con `m_RecallMon >= 0`. La descompilación independiente confirma la condición. Con daño ≥1, incluso mortal, la defensa propia se evalúa contra el dueño. Se excluyen reflejo, guerra y las excepciones de F65. Una marca nueva avisa a ambos. | **Leído** |
+| F133 Reacción | G `004061f0.c:17–115`, R `gObjMonster.cpp:1401–1529`, I `ObjUseSkill.cpp:592–600` y F06. La invocación arranca con atributo 100, dueño y sin blanco. El mensaje 0 exige un atacante vivo en estado 2. Sin ataque ni camino activo, dentro del alcance no adquiere al jugador. Fuera de alcance puede adquirirlo si no tiene blanco, el paso es viable y el atacante no está en piso seguro. Con ataque o camino activo entra en otra rama de F06, que exige camino inactivo para cambiar de blanco. R `ObjAttack.cpp:677–681` encola el mensaje con 100 ms de demora. | **Leído** |
+| F134 Baja | U:5732–5753,5778–5839, R `gObjMonster.cpp:1534–1541,3074–3081` y U:12939–12968. El daño positivo registra la contribución en U:5738. La baja vuelve antes del reparto de XP y el intento de botín sale antes de sortear ítems o Zen. El contador de asesinatos se consulta en la rama de víctima jugadora. El mensaje 1 se encola con 800 ms de demora, desvincula y elimina la criatura. Antes del retorno, U:5778–5781 consulta el progreso de reputación de F68 y encola la recuperación de F33 para el matador jugador. **Deducido** de U:3194–3208,3243–3245,4520–4541,5695–5717. Para Goblin nivel 3, F68 suma 3 cuando el grado es distinto de 3. La recuperación se programa a +2000 ms. U:2645 deja el nivel anterior al liberar el lugar y U:3244 lee por índice sin comprobar conexión. U:5697 acepta niveles de 0 a 255, inclusive. Si el nivel del lugar aún es 3, suma hasta 3 de vida sin bonos, limitada por el máximo. Un lugar reutilizado aporta el nivel nuevo. | **Leído** |
+| F135 Área automática | I `user.h:19–20`, `user.cpp:374,2285–2311`, `ObjUseSkill.cpp:583–600`, M original 10029260:34–56 y G 426db0:132–163 (F92–F93). La invocación se coloca en 4200–4799. El selector automático recorre lugares menores que 4150 y corta ante una clave mayor que 4149. Una lista explícita puede pasar una clave de invocación a la función de ataque; siguen vigentes sus comprobaciones. | **Deducido** |
+
+**Leído · P48.** P:6632–6662,6695–6715,6922–6937,1785–1795 y U:5732–5738,5814–5841 separan el eco, el resultado del daño, la vida privada y la muerte. M `features/transmit/mx_f34_attack.c:20–39` convierte `15` en `D7` y la marca `20` en tipo 4. X `4e2b10:245–258,1909–1911` distingue el retiro, la muerte, la acción y el porcentaje. X `4d0a30:15–21` busca al muerto por su clave. El emisor P:6695–6704 solo escribe esa clave.
+
+**Inferido · destinatarios con atacante, dueño y testigo en la vista correspondiente.** La tabla separa cada fase. En la fila mortal se supone que el golpe acertó. En las otras filas se indica lo que se agrega al eco.
+
+| Fase | Atacante | Dueño | Testigo |
+|---|---|---|---|
+| Golpe básico | Envía A4 | 18 | 18 |
+| Habilidad dirigida ordinaria | 19 | 19 | 19 |
+| Fallo | D7 con daño 0 y tipo 4 | — | — |
+| Acierto normal con daño 0 | D7 de tipo 0 | — | — |
+| Daño positivo no mortal | D7 | F3 20 | — |
+| Mortal | 17 | F3 20 en cero, luego 17 | 17 |
+
+**Leído · P48.** Un acierto normal con daño cero envía D7 de tipo 0 al atacante, sin porcentaje ni agresión, con reacción. En un fallo dirigido, D7 precede a 19 (R `ObjAttack.cpp:367–384,677–689,753–781`).
+
+**Deducido · P48.** La rama mortal envía `17` sin D7 mortal ni `16`. El porcentaje cero precede al `17` porque la vida se acota antes de U:5732–5738 (R `ObjAttack.cpp:658–662`). La eliminación lleva a un retiro posterior `14` por U:2645,9212–9215,10783–10839. El proyecto [omite ese retiro tras la muerte](animacion-de-muerte.md#regla-para-la-tarea-9). Falta observar el intercambio con los clientes originales.
+
+#### Valores esperados contra un Goblin invocado
+
+**Deducido · F14, F21–F28 y [catálogo de monstruos](../../../generations/season-1/content/monsters.toml) y [catálogo de habilidades](../../../generations/season-1/content/skills.toml).** Para tipo 26, nivel 3, vida 60, defensa 2 y esquive 2. Sin equipo ni modificadores, el DK nivel 6 tiene puntería 67. Con dado bruto 0 falla y con 1 acierta. El físico hace 2–5 de daño. Quedan 58 o 55 de vida y P42 trunca a 96 % o 91 %. Energy Ball con energía 30 hace 4–9 y Evil Spirit con energía 220 hace 67–120 por entrada válida. Evil Spirit es mortal con vida completa. Los rangos de daño salen de restar defensa 2 a los extremos previos al equipo y los efectos.
 
 ### Grupo
 

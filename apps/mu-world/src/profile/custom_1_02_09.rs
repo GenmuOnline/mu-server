@@ -76,6 +76,8 @@ pub(crate) fn packets(
         | Fact::LeveledUp { .. }
         | Fact::SummonLife { .. }
         | Fact::SummonPlayerStrike { .. }
+        | Fact::SummonAggression { .. }
+        | Fact::SummonKilled { .. }
         | Fact::SummonStrike { .. } => Vec::new(),
         Fact::ExperienceGained { .. } => experience_packets(&fact),
         Fact::SkillCast { .. } => cast_packets(&fact, skills, appearance, world),

@@ -125,7 +125,18 @@ fn arm(mut floor: Floor) -> Floor {
     let skills = catalog();
     let mut book = SkillBook::new(20, BTreeSet::from([bow_skill()]));
     assert!(book.learn(&bow_skill(), 0).is_some());
-    let combat = PlayerCombat::entering(attributes(), 110.0, 20.0).with_skills(book, Arc::clone(&skills));
+    let mut combat = PlayerCombat::entering(attributes(), 110.0, 20.0).with_skills(book, Arc::clone(&skills));
+    combat.set_weapon_items([
+        None,
+        Some((
+            storage::ItemId::from_u128(1),
+            game::items::ClientItem {
+                group: 4,
+                number: 0,
+                level: None,
+            },
+        )),
+    ]);
     floor.sim.clients.get_mut(&floor.player).expect("the hero").combat = Some(combat);
     floor.sim.attacks.rules = Some(rules(skills));
     floor
@@ -171,6 +182,10 @@ fn confirm(floor: &mut Floor) {
         player: floor.player,
         player_index: INDEX,
         emptied: None,
+        projectile: crate::world_thread::PaidProjectile {
+            weapon: storage::ItemId::from_u128(1),
+            grade: 0,
+        },
         announced: true,
     };
     assert!(floor.handle.send(ToWorld::Loose(request)).is_ok());
