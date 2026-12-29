@@ -205,7 +205,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Defensa propia | 30 s desde el último golpe del agresor. Hasta 5 a la vez | `user.cpp:5266-5345` |
 | Reputación por asesinatos | 1 advertido, 2 forajido, 3 o más asesino, con tope de 100. Matar a un asesino de nivel mayor que 20 resta uno, hasta −3 | `user.cpp:4048-4162` |
 | Limpieza de la reputación | Baja un asesinato cada 3.600 puntos con más de 3, y cada 10.800 con 3 o menos. Suman el tiempo jugado por `PKTIME`, que es 10 en la VM, y el nivel de cada monstruo muerto | `user.cpp:4520-4615`, `:5778`, `:9836` |
-| Ítem que tira quien muere por otro jugador | Según su reputación: 1 de cada 32 el héroe, 16 el común, 8 el advertido, 4 el forajido y 2 el asesino. Desde advertido se sortea primero una pieza equipada. Con `PKItemDrop = 0`, como en la VM, no cae nada si quien mata es advertido o peor | `user.cpp:4240-4326`, `commonserver.cfg:32` |
+| Ítem que tira quien muere por otro jugador | Según el grado efectivo de la víctima: 1 de cada 64, 32, 16, 8, 4 y 2 para grados 1 a 6. Con `ApplyHeroSystem = 1` el común guardado carga como grado 2. Desde advertido se prueba primero el equipo. Con `PKItemDrop = 0`, como en la VM, el grado 4 o mayor del matador veta la caída después del dado inicial y antes de sortear casilla | [F58–F60](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) |
 | Quien muere por otro jugador | No pierde XP ni Zen | `user.cpp:4327-4328` |
 | Guardias | Atacan a forajidos y asesinos a su vista y fuera de zona segura | `gObjMonster.cpp:761-800` |
 | Forajidos y asesinos ante un NPC | Al asesino no lo atiende, y al forajido según el tiempo que le falte limpiar. El asesino tampoco se traslada por comando | `NpcTalk.cpp:173-190`, `GMMng.cpp:400` |
@@ -1026,15 +1026,15 @@ La muerte informa la clave de la criatura, sin clave del matador, `AttackResult`
 
 ### 30. Morir a manos de otro jugador
 
-**Archivos.** `crates/game/src/death.rs`. `crates/content/src/profile.rs`. `apps/mu-world/src/world_thread/death.rs`.
+**Archivos.** `crates/game/src/death.rs`, `crates/content/src/profile/death.rs`, `apps/mu-world/src/{death.rs,world_thread/death.rs,presence/death.rs}`.
 
-**Interfaz.** `Fact::PlayerKilled { victim, killer }` distingue si mató un monstruo o un jugador. `GameRules.death` suma la probabilidad de tirar un ítem por reputación de la víctima, si puede caer una pieza equipada y la regla de `PKItemDrop`.
+**Interfaz.** `Fact::PlayerBlow` llega a `DeathCause::Player` con el matador efectivo, incluido el dueño si el golpe fue de su invocación. Se usa el grado efectivo ya cargado. `DeathRules` reutiliza la tabla de caída por grado de la víctima. El perfil del repack declara `pk_item_drop = false`, equivalente a `PKItemDrop = 0`. La opción habilita esta ruta en mapas comunes de un mundo PvP. Si falta, el perfil conserva el comportamiento anterior. Con `true` se levanta el veto por grado del matador.
 
-- [ ] Quien muere por otro jugador no pierde XP ni Zen, de la mochila ni del baúl. Reaparece como en la tarea 12.
-- [ ] Con el dado guionado, tira un ítem con 0 sobre 16 el común, sobre 8 el advertido, sobre 4 el forajido y sobre 2 el asesino. Con el perfil del repack el común usa 32.
-- [ ] Desde advertido se sortea primero una pieza equipada, con hasta 24 intentos sobre las 12 casillas, y después la mochila.
-- [ ] Con la regla del repack no cae nada si quien mata es advertido o peor.
-- [ ] El ítem pasa al piso con la transferencia de la etapa 3.
+- [ ] Quien muere por otro jugador conserva XP y Zen de mochila y baúl. Reaparece como en la tarea 12, aunque siga pendiente la caída del ítem.
+- [ ] El dado inicial exige cero sobre 64, 32, 16, 8, 4 y 2 para grados efectivos 1 a 6. El común que carga con `hero_system = true` usa 32. El común de grado efectivo 3 usa 16.
+- [ ] Con `pk_item_drop = false`, el grado 4 o mayor del matador al caer la víctima veta la caída después del dado inicial y antes del sorteo de casilla.
+- [ ] Desde advertido se prueba primero el equipo, con hasta 24 intentos sobre las 12 casillas. Si ninguno sirve se prueba la mochila, con hasta 64 intentos. La baja fija la regla y la celda aunque la elección de casilla espere una escritura de inventario.
+- [ ] Reutilizar la reserva por identidad y el reintento de #232. Si la transferencia se confirma, el mismo ítem pasa una vez al piso con la transferencia de la etapa 3.
 
 ### 31. Defenderse sin quedar como asesino
 
