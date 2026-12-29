@@ -509,3 +509,101 @@ async fn pvp_shield(pool: &PgPool, generation: &Generation) {
         &wear.replacen("armor_limit = 69", "armor_limit = 0", 1),
     );
 }
+
+#[sqlx::test]
+async fn a_pvp_death_respawns_with_its_balances_while_the_same_item_waits_for_the_floor(pool: PgPool) {
+    use protocol::profiles::custom_1_02_09::game::{ObjectDied, Respawn};
+
+    let generation = Generation::copy("pvp-death-item");
+    let items = prepare_pvp_death(&pool, &generation).await;
+    let running = start(&pool, "pvp-death-item", "", |config| {
+        generation.apply(config.replace("pvp = false", "pvp = true"))
+    })
+    .await;
+    let mut attacker = Player::login(&running, "Player", false).await;
+    let mut victim = Player::login(&running, "Second", false).await;
+    attacker.enter("Knight", OPEN_CELL).await;
+    victim.select("Watcher").await;
+    next(&mut attacker.client, 0x12).await;
+    let mut floor_block = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM items WHERE id::text = ANY($1) FOR UPDATE")
+        .bind(&items)
+        .execute(&mut *floor_block)
+        .await
+        .unwrap();
+
+    attacker.client.send(attack(0xd7, victim.key, ACTION, EAST)).await;
+    let death = next(&mut victim.client, 0x17).await;
+    assert!(ObjectDied::read(&death).unwrap().is_some());
+    let respawn = tokio::time::timeout(WAIT, async {
+        loop {
+            if let Some(respawn) = Respawn::read(&victim.client.receive().await).unwrap() {
+                break respawn;
+            }
+        }
+    })
+    .await
+    .expect("the pending item does not delay respawn");
+
+    assert_eq!((respawn.experience, respawn.zen), (9_000, 1_000));
+    floor_block.commit().await.unwrap();
+    assert_pvp_death_transfer(&pool, &items).await;
+}
+
+async fn prepare_pvp_death(pool: &PgPool, generation: &Generation) -> Vec<String> {
+    seed(pool, "Player", "Knight", OPEN_CELL).await;
+    seed(pool, "Second", "Watcher", WATCHER_CELL).await;
+    sqlx::query("UPDATE characters SET level = 6, experience = 9000, agility = 0, strength = 140, current_health = CASE WHEN name = 'Watcher' THEN 1 ELSE 100 END, zen = 1000")
+        .execute(pool).await.unwrap();
+    sqlx::query("INSERT INTO vaults (account_id, position, zen) SELECT account_id, 0, 50000 FROM characters WHERE name = 'Watcher'")
+        .execute(pool).await.unwrap();
+    let items = sqlx::query_scalar(
+        "INSERT INTO items (character_id, location, slot, definition, level, durability)
+         SELECT characters.id, 'inventory', backpack.position, 'apple', 0, 1
+         FROM characters CROSS JOIN generate_series(0, 63) AS backpack(position)
+         WHERE name = 'Watcher' RETURNING id::text",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    let profile = include_str!("../../../../generations/season-1/profiles/repack-1.02i.toml")
+        .replace("item_one_in = 32", "item_one_in = 1")
+        .replace("respawn_milliseconds = 5000", "respawn_milliseconds = 200")
+        .replace("respawn_pulse_milliseconds = 1000", "respawn_pulse_milliseconds = 100")
+        .replace(
+            "[death.ranks.hero]",
+            "[death.ranks.hero]\nmain_vault_zen = [{ from_level = 1, percent = 10 }]",
+        );
+    generation.write("profiles/repack-1.02i.toml", &profile);
+    assert_eq!(items.len(), 64);
+    items
+}
+
+async fn assert_pvp_death_transfer(pool: &PgPool, items: &[String]) {
+    let landed = tokio::time::timeout(WAIT, async {
+        loop {
+            let floor: Vec<String> = sqlx::query_scalar("SELECT id::text FROM items WHERE location = 'ground'")
+                .fetch_all(pool)
+                .await
+                .unwrap();
+            if !floor.is_empty() {
+                break floor;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the original item reaches the floor");
+    assert_eq!(landed.len(), 1);
+    assert!(items.contains(&landed[0]));
+    let (moves, xp, carried, vault): (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM item_history_entries WHERE item_id::text = ANY($1) AND kind = 'moved'),
+                c.experience, c.zen, v.zen
+         FROM characters c JOIN vaults v ON v.account_id = c.account_id WHERE c.name = 'Watcher'",
+    )
+    .bind(items)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!((moves, xp, carried, vault), (1, 9_000, 1_000, 50_000));
+}

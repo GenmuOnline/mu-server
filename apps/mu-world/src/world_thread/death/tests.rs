@@ -214,6 +214,7 @@ fn rules() -> Arc<DeathRules> {
         respawn_after: Duration::from_secs(3),
         respawn_pulse_milliseconds: NonZeroU32::new(1000).expect("pulse"),
         hero_system: false,
+        pvp_item_drop: None,
         respawn_attempts: 50,
         respawn_areas: BTreeMap::from([(MapNumber(0), RespawnArea::new(AREA[0], AREA[1]).expect("area"))]),
         ranks: std::array::from_fn(|_| rank.clone()),

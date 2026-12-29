@@ -218,6 +218,7 @@ fn rules() -> DeathRules {
         respawn_after: Duration::from_secs(5),
         respawn_pulse_milliseconds: NonZeroU32::MIN.saturating_add(999),
         hero_system: true,
+        pvp_item_drop: None,
         respawn_attempts: 50,
         respawn_areas: BTreeMap::from([(MapNumber(0), lorencia())]),
         ranks: std::array::from_fn(|index| if index == 2 { hero() } else { nothing() }),
@@ -271,6 +272,7 @@ fn loading_raises_the_three_best_ranks_to_hero_only_under_the_hero_system() {
     let on = rules();
     let off = DeathRules {
         hero_system: false,
+        pvp_item_drop: None,
         ..rules()
     };
     for (index, rank) in ranks.into_iter().enumerate() {

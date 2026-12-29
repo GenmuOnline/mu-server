@@ -99,7 +99,7 @@ impl<Command: Clone + PartialEq> Charge<Command> {
             settlement: PenaltySettlement::default(),
             command: None,
             first_sent: None,
-            closed: false,
+            closed: matches!(facts.cause, DeathCause::Player(_)),
             reload: None,
             item: if needs_item_choice {
                 ItemStage::Choosing
@@ -263,10 +263,10 @@ async fn attempt<W: Wallet>(
     }
     let own = charge.command.as_ref().map(W::id).or(charge.reload);
     wallet.settle_earlier_write(own).await;
-    if !charge_zen(session, charge, wallet).await {
+    if charge.facts.cause == DeathCause::Monster && !charge_zen(session, charge, wallet).await {
         return Owed::Zen;
     }
-    // Released before the item: waiting for the floor never keeps the character down.
+    // The serial only releases a respawn if this death owed Zen.
     session.handle.inbox.zen_settled(charge.facts.serial);
     if item_turn && leave_item(charge, wallet).await {
         session.handle.inbox.item_settled(charge.facts.serial);
@@ -499,9 +499,8 @@ fn planned_vaults(taken: &[(u16, u64)], read: &Vaults) -> Option<PlannedVaults> 
 
 fn take_deaths<Command: Clone + PartialEq>(session: &DeathSession, ledger: &mut VecDeque<Charge<Command>>) {
     while let Some(facts) = session.handle.inbox.pop() {
-        // Only monsters take Zen.
-        if facts.cause == DeathCause::Monster {
-            let deferred = session.handle.inbox.item_choice_is_pending(facts.serial);
+        let deferred = session.handle.inbox.item_choice_is_pending(facts.serial);
+        if facts.cause == DeathCause::Monster || deferred || facts.item.is_some() {
             ledger.push_back(Charge::new(facts, deferred));
         }
     }

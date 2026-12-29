@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::num::{NonZeroU8, NonZeroU32};
 use std::time::Duration;
 
-use game::{Cell, DeathRules, ItemDrop, LevelTier, LevelTiers, MapNumber, RankPenalty, RespawnArea};
+use game::{Cell, DeathRules, ItemDrop, LevelTier, LevelTiers, MapNumber, PvpItemDrop, RankPenalty, RespawnArea};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -20,9 +20,17 @@ pub(crate) struct DeathLayer {
     respawn_pulse_milliseconds: Option<NonZeroU32>,
     respawn_attempts: Option<NonZeroU8>,
     hero_system: Option<bool>,
+    pvp_item_drop: Option<PvpItemDropLayer>,
     respawn_areas: Option<Vec<Spanned<Table<AreaLayer>>>>,
     #[serde(default)]
     ranks: BTreeMap<String, Spanned<Table<RankLayer>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PvpItemDropLayer {
+    maps: Vec<u8>,
+    pk_item_drop: bool,
 }
 
 #[derive(Deserialize)]
@@ -60,6 +68,7 @@ pub(super) struct DeathDraft {
     hero_system: Option<bool>,
     respawn_areas: Option<BTreeMap<MapNumber, RespawnArea>>,
     ranks: [Option<RankPenalty>; 6],
+    pvp_item_drop: Option<PvpItemDrop>,
     declared: bool,
 }
 
@@ -72,6 +81,12 @@ impl DeathDraft {
         self.respawn_pulse_milliseconds = layer.respawn_pulse_milliseconds.or(self.respawn_pulse_milliseconds);
         self.respawn_attempts = layer.respawn_attempts.or(self.respawn_attempts);
         self.hero_system = layer.hero_system.or(self.hero_system);
+        if let Some(rule) = layer.pvp_item_drop {
+            self.pvp_item_drop = Some(PvpItemDrop {
+                maps: rule.maps.into_iter().map(MapNumber).collect(),
+                pk_item_drop: rule.pk_item_drop,
+            });
+        }
         if let Some(areas) = layer.respawn_areas {
             self.respawn_areas = Some(read_areas(source, areas)?);
         }
@@ -107,6 +122,7 @@ impl DeathDraft {
             respawn_pulse_milliseconds: self
                 .respawn_pulse_milliseconds
                 .ok_or_else(|| missing(profile, "death.respawn_pulse_milliseconds"))?,
+            pvp_item_drop: self.pvp_item_drop,
             hero_system: self.hero_system.ok_or_else(|| missing(profile, "death.hero_system"))?,
             respawn_attempts: self
                 .respawn_attempts

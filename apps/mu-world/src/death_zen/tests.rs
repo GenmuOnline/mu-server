@@ -743,6 +743,7 @@ fn rules(zen: &[(u16, u8)]) -> DeathRules {
         respawn_after: Duration::from_secs(5),
         respawn_pulse_milliseconds: 1_000.try_into().unwrap(),
         hero_system: true,
+        pvp_item_drop: None,
         respawn_attempts: 50,
         respawn_areas: BTreeMap::new(),
         ranks: std::array::from_fn(|_| rank.clone()),

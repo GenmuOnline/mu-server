@@ -156,9 +156,7 @@ impl Simulation {
             item: None,
         };
         self.cancel_trade(player);
-        if death.risks_item(cause) {
-            self.capture_death_item(player, &mut facts, &death.inbox);
-        }
+        self.prepare_death_item(player, &mut facts, &death);
         self.close_windows(player);
         self.stop_reserved_walk(player);
         death.inbox.push(facts);
@@ -187,6 +185,35 @@ impl Simulation {
         Some((client.fallen?.destination, client.combat.as_ref()?.respawn_condition()))
     }
 
+    fn prepare_death_item(&mut self, player: PlayerId, facts: &mut DeathFacts, death: &DeathHandle) {
+        match facts.cause {
+            DeathCause::Monster if !death.risks_monster_item() => return,
+            DeathCause::Monster => {}
+            DeathCause::Player(killer) => {
+                let Some(killer) = self.clients.get(&killer).and_then(|client| client.death.as_ref()) else {
+                    return;
+                };
+                if !self.world.pvp_enabled() {
+                    return;
+                }
+                let Some(drop) =
+                    death
+                        .rules
+                        .roll_pvp_item(facts.map, death.reputation(), killer.reputation(), &mut self.dice)
+                else {
+                    return;
+                };
+                let Some(gear) = self.gear.get(&player) else {
+                    return;
+                };
+                if !death.inbox.capture_pvp_item_choice(facts.serial, drop, &gear.inventory) {
+                    return;
+                }
+            }
+        }
+        self.capture_death_item(player, facts, &death.inbox);
+    }
+
     fn capture_death_item(&mut self, player: PlayerId, facts: &mut DeathFacts, inbox: &DeathInbox) {
         if let Some(item) = self.choose_death_item(player, facts.serial) {
             facts.item = item;
@@ -198,6 +225,7 @@ impl Simulation {
     fn choose_death_item(&mut self, player: PlayerId, serial: u64) -> Option<Option<storage::ItemId>> {
         let death = self.clients.get(&player)?.death.as_ref()?;
         let Some(gear) = self.gear.get(&player) else {
+            death.inbox.item_settled(serial);
             return Some(None);
         };
         death.choose_item(serial, &gear.inventory, &mut self.dice)
