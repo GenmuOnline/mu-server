@@ -129,7 +129,7 @@ impl Simulation {
             } => reply_if_present(reply, self.readiness(player, player_index)),
             ConsumeRequest::Sight { player, number, reply } => {
                 let target = match self.world.target_at(player, number) {
-                    Some(Target::Player(target)) => Some(Target::Player(target)),
+                    sighted @ Some(Target::Player(_) | Target::Summon(_)) => sighted,
                     Some(Target::Monster(_)) => self.world.living_monster_in_view(player, number).map(Target::Monster),
                     None => None,
                 };
@@ -245,7 +245,9 @@ impl Simulation {
     pub(super) fn recover_players(&mut self) {
         let world = &self.world;
         for (&player, client) in &mut self.clients {
-            recover(client, self.now, world.is_in_a_safe_zone(player));
+            recover(client, self.now, world.is_in_a_safe_zone(player), |index| {
+                world.summon_level_at(index)
+            });
         }
     }
 }
@@ -275,11 +277,11 @@ fn send_list(client: &mut Client, skills: Result<Packet, SkillPacketError>) {
     }
 }
 
-fn recover(client: &mut Client, now: std::time::Duration, safe_zone: bool) {
+fn recover(client: &mut Client, now: std::time::Duration, safe_zone: bool, summon_level: impl Fn(u16) -> Option<u16>) {
     let Some(combat) = client.combat.as_mut() else {
         return;
     };
-    match combat.advance(now, safe_zone) {
+    match combat.advance_with_summons(now, safe_zone, summon_level) {
         Ok(packets) if packets.is_empty() => {}
         Ok(packets) => {
             if let Some(connection) = client.connection() {

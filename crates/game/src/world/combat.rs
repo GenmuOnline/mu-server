@@ -123,8 +123,10 @@ impl World {
         if !attacker.alive || !self.can_fight(order.player) {
             return Err(AttackRefusal::AttackerDead);
         }
-        let Target::Monster(target) = order.target else {
-            return self.attack_opponent(order, attacker, judges, facts);
+        let target = match order.target {
+            Target::Monster(target) => target,
+            Target::Player(_) => return self.attack_opponent(order, attacker, judges, facts),
+            Target::Summon(target) => return self.attack_summon((order, target), attacker, judges, facts),
         };
         let aim = self.admit_swing((order, target), attacker, judges.pace, facts)?;
         self.point_summon(order.player, order.target);
@@ -272,7 +274,11 @@ impl World {
             return;
         };
         let summoned = matches!(by, Quarry::Monster(attacker) if self.summoner(attacker).is_some());
-        let can_be_chosen = !matches!(by, Quarry::Player(player) if self.is_hidden(player));
+        let can_be_chosen = match by {
+            Quarry::Player(player) => !self.is_hidden(player),
+            Quarry::Opponent(target) => !self.is_hidden(target.player),
+            Quarry::Monster(_) => true,
+        };
         if let Some(monster) = self.monsters.get_mut(struck) {
             let due = now.saturating_add(delay);
             let capacity = limits.pending_messages;
@@ -318,13 +324,16 @@ impl World {
         if self.summoner(target.monster).is_some() {
             return Err(AttackRefusal::Untargetable);
         }
-        let aim = Aim {
+        Ok((monster.map, Self::monster_aim(monster)))
+    }
+
+    pub(super) fn monster_aim(monster: &super::monsters::Monster) -> Aim {
+        Aim {
             index: monster.index,
             species: monster.number,
             defender: monster.defender,
             pace: Pace::default(),
-        };
-        Ok((monster.map, aim))
+        }
     }
 
     pub(super) fn map_of_player(&mut self, player: PlayerId) -> Result<(MapNumber, &mut Map), AttackRefusal> {
@@ -378,7 +387,7 @@ impl Map {
             return Err(AttackRefusal::OutOfView);
         }
         let target = self.monsters.get(&aim.index).ok_or(AttackRefusal::TargetDead)?.cell;
-        if UNTARGETABLE.contains(&aim.species) {
+        if UNTARGETABLE.contains(&aim.species) && !self.summons.contains_key(&aim.index) {
             return Err(AttackRefusal::Untargetable);
         }
         if crosses_safe_zone(&self.rules.terrain, player.cell, target) {
@@ -388,7 +397,7 @@ impl Map {
     }
 
     /// Turns the attacker, notes when, and shows it to whoever sees them.
-    fn swing(&mut self, order: AttackOrder, facts: &mut Vec<Fact>) {
+    pub(super) fn swing(&mut self, order: AttackOrder, facts: &mut Vec<Fact>) {
         let Some(player) = self.players.get_mut(order.player) else {
             return;
         };

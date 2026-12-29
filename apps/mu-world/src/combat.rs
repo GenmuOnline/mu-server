@@ -371,8 +371,18 @@ impl PlayerCombat {
         Ok([shown.current_life()?, shown.current_mana()?])
     }
 
-    /// Applies the due recovery pulses and reports each kill recovery to the client.
+    #[cfg(test)]
     pub(crate) fn advance(&mut self, now: Duration, safe_zone: bool) -> Result<Vec<Packet>, WriteError> {
+        self.advance_with_summons(now, safe_zone, |_| None)
+    }
+
+    /// Applies the due recovery pulses and reports each kill recovery to the client.
+    pub(crate) fn advance_with_summons(
+        &mut self,
+        now: Duration,
+        safe_zone: bool,
+        summon_level: impl Fn(u16) -> Option<u16>,
+    ) -> Result<Vec<Packet>, WriteError> {
         let before = Shown::of(self);
         let maxima = self.maxima();
         let gear = self.attributes.equipment_recovery;
@@ -387,7 +397,7 @@ impl PlayerCombat {
             return Ok(Vec::new());
         };
         let after_pulses = recovery.advance(now, maxima, surroundings, rules);
-        let applications = recovery.recover_monster_kills(now, maxima, gear, rules);
+        let applications = recovery.recover_kills(now, (maxima, gear), rules, summon_level);
 
         let mut packets = before.with_vitals(after_pulses).changes_since(before)?;
         for vitals in applications {
@@ -403,6 +413,12 @@ impl PlayerCombat {
     pub(crate) fn queue_kill_recovery(&mut self, now: Duration, level: u16) {
         if let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) {
             recovery.queue_monster_kill(now, level, rules);
+        }
+    }
+
+    pub(crate) fn queue_summon_kill_recovery(&mut self, now: Duration, index: u16) {
+        if let (Resources::Recovering(recovery), Some(rules)) = (&mut self.resources, &self.rules) {
+            recovery.queue_summon_kill(now, index, rules);
         }
     }
 

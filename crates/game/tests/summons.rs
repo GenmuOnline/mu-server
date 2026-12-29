@@ -874,7 +874,7 @@ fn a_stale_target_never_reaches_the_next_summon() {
 }
 
 #[test]
-fn nobody_attacks_a_summon() {
+fn a_summon_cannot_be_attacked_through_a_monster_target() {
     let mut arena = Arena::empty();
     let other = enter(&mut arena.world, "Other", MAP, cell(99, 102), &mut arena.facts);
     let summon = arena.call();
@@ -1620,3 +1620,6 @@ fn a_summon_drops_a_player_who_enters_safety_or_leaves_the_owners_view() {
 }
 
 mod hit_rules;
+
+#[path = "summon_tests/foreign.rs"]
+mod foreign;

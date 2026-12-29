@@ -437,6 +437,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
     // Read first: a killing blow removes the monster.
     let defense = match target {
         Target::Monster(monster) => world.monster_defense(monster),
+        Target::Summon(target) => world.monster_defense(target.life),
         Target::Player(player) => actor
             .combatants
             .defense(player.player)

@@ -7,7 +7,8 @@ use game::durability::Stroke;
 use game::recovery::Vitals;
 use game::skills::SkillKey;
 use game::{
-    AttackJudges, Attacker, Cast, CastOutcome, CastRefusal, Caster, Fact, PlayerId, PlayerTarget, Target, World,
+    AttackJudges, Attacker, Cast, CastOutcome, CastRefusal, Caster, Combatants, Fact, PlayerId, PlayerTarget, Target,
+    World,
 };
 use protocol::Packet;
 use protocol::profiles::WriteError;
@@ -89,17 +90,7 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
     };
     let worn = attributes.attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, queued.received);
-    // Read first: a killing blow removes the monster.
-    let defenses = match target {
-        Target::Monster(target) => (world.monster_defense(target), world.monster_magic_defense(target)),
-        Target::Player(target) => {
-            let defense = actor
-                .combatants
-                .defense(target.player)
-                .map(|value| value.defender.defense);
-            (defense, defense)
-        }
-    };
+    let defenses = target_defenses(world, target, actor.combatants);
     let judges = AttackJudges {
         combatants: actor.combatants,
         dice: actor.dice,
@@ -120,6 +111,19 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, queued: QueuedCast, f
         ..caster.vitals
     });
     actor.struck.extend(struck(&outcome, defenses, weapons));
+}
+
+// A killing blow removes the creature before wear is applied.
+fn target_defenses(world: &World, target: Target, combatants: &dyn Combatants) -> (Option<u32>, Option<u32>) {
+    let creature = match target {
+        Target::Monster(target) => target,
+        Target::Summon(target) => target.life,
+        Target::Player(target) => {
+            let defense = combatants.defense(target.player).map(|value| value.defender.defense);
+            return (defense, defense);
+        }
+    };
+    (world.monster_defense(creature), world.monster_magic_defense(creature))
 }
 
 pub(super) fn report_cast(refusal: &CastRefusal) {

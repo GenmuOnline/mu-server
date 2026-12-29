@@ -286,6 +286,16 @@ impl World {
         self.living(target).map(|monster| monster.index)
     }
 
+    /// Current level at a summon object number, which can be reused by a later summon.
+    pub fn summon_level_at(&self, index: u16) -> Option<u16> {
+        self.summoning
+            .by_owner
+            .values()
+            .filter_map(|&id| self.monsters.get(id))
+            .find(|monster| monster.index == index && !monster.life.is_dead())
+            .map(|monster| monster.level)
+    }
+
     fn target_of(&self, monster: MonsterId) -> Option<MonsterTarget> {
         let generation = self.monsters.get(monster)?.life.generation();
         Some(MonsterTarget { monster, generation })
@@ -380,6 +390,7 @@ impl World {
             let quarry = match target {
                 Target::Monster(target) => Quarry::Monster(target.monster),
                 Target::Player(target) => Quarry::Opponent(target),
+                Target::Summon(_) => return,
             };
             monster.hunt.take(quarry);
         }
@@ -422,6 +433,7 @@ impl World {
         };
         if summon.life.hurt(amount) {
             self.bury_summon(owner, victim, facts);
+            facts.push(Fact::SummonLife { to: owner, percent: 0 });
             return;
         }
         let percent = percent(summon.life.left(), summon.life.max());
@@ -450,7 +462,7 @@ impl World {
     }
 
     /// A dead summon leaves no experience and no drop, and never comes back.
-    fn bury_summon(&mut self, owner: PlayerId, summon: MonsterId, facts: &mut Vec<Fact>) {
+    pub(super) fn bury_summon(&mut self, owner: PlayerId, summon: MonsterId, facts: &mut Vec<Fact>) {
         self.summoning.by_owner.remove(&owner);
         if let Some(monster) = self.monsters.remove(summon)
             && let Some(map) = self.maps.get_mut(&monster.map)
@@ -460,7 +472,6 @@ impl World {
                 map.kill_monster(sighting, facts);
             }
         }
-        facts.push(Fact::SummonLife { to: owner, percent: 0 });
     }
 
     /// Rolls a summon blow against an eligible player and returns the owner's credit.
@@ -550,7 +561,7 @@ impl World {
     }
 }
 
-fn percent(left: u32, max: NonZeroU32) -> u8 {
+pub(super) fn percent(left: u32, max: NonZeroU32) -> u8 {
     let percent = u64::from(left).saturating_mul(100) / u64::from(max.get());
     u8::try_from(percent).unwrap_or(100)
 }

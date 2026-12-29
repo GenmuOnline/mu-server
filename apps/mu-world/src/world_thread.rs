@@ -2328,7 +2328,11 @@ impl Simulation {
             collect_npc_losses(&facts, lost_npcs);
             let payment = (player, paid, false);
             purse = paid.map(|left| (player, left)).or(purse);
-            if struck.is_empty() && !facts.iter().any(|fact| matches!(fact, Fact::PlayerBlow { .. })) {
+            if struck.is_empty()
+                && !facts
+                    .iter()
+                    .any(|fact| matches!(fact, Fact::PlayerBlow { .. } | Fact::SummonKilled { .. }))
+            {
                 tell(&mut deliveries, &self.world, facts, payment);
                 continue;
             }

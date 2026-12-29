@@ -407,7 +407,10 @@ impl World {
         monsters.sort_unstable();
         monsters
             .into_iter()
-            .map(|index| self.monster_at(player, index).map(Target::Monster))
+            .map(|index| {
+                self.target_at(player, index)
+                    .filter(|target| include_players || !matches!(target, Target::Summon(_)))
+            })
             .chain(players.into_iter().map(|player| {
                 let record = map.players.get(player)?;
                 (!record.fallen).then_some(Target::Player(PlayerCombatTarget {
@@ -443,8 +446,8 @@ impl World {
     ) -> Result<Option<AreaBlow>, AttackRefusal> {
         let target = entry.target();
         let aim = match entry {
-            SweepTarget::Chosen(_, aim) => Some(aim),
-            SweepTarget::Listed(_) => self.area_target(sweep, target, combatants),
+            SweepTarget::Chosen(_, aim) if !matches!(target, Target::Summon(_)) => Some(aim),
+            SweepTarget::Chosen(..) | SweepTarget::Listed(_) => self.area_target(sweep, target, combatants),
         };
         let Some(aim) = aim else {
             return Ok(None);
@@ -492,6 +495,7 @@ impl World {
                 };
                 self.settle(blow, attack, facts)
             }
+            Target::Summon(target) => self.settle_summon((sweep.player, sweep.now), target, attack, facts),
             Target::Player(target) => {
                 player_blow(
                     (sweep.player, attacker.damage.minimum()),
@@ -514,6 +518,12 @@ impl World {
                     return None;
                 }
                 let cell = map.visible_target(sweep.player, aim).ok()?;
+                (cell, CastAim::Monster(aim))
+            }
+            Target::Summon(target) => {
+                let (cell, aim) = self.visible_summon(sweep.player, target).ok()?;
+                self.summon_eligibility((sweep.player, sweep.attacker.level), target, combatants)
+                    .ok()?;
                 (cell, CastAim::Monster(aim))
             }
             Target::Player(target) => {

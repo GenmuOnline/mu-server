@@ -539,6 +539,13 @@ impl Map {
         (attacker, summoned): (Quarry, bool),
         dice: &mut dyn crate::Dice,
     ) {
+        if let Quarry::Opponent(target) = attacker
+            && (monster.hunt.mind.target().is_some()
+                || !monster.routine.path.is_empty()
+                || !self.owner_can_pursue_opponent(key, target.player))
+        {
+            return;
+        }
         let mut seen = self.seen_by(key);
         // The original only asks that the attacker be alive, listed among the viewers or not.
         if seen.iter().all(|candidate| candidate.quarry != attacker) {

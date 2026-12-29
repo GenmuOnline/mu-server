@@ -59,7 +59,7 @@ enum Order {
 }
 
 impl World {
-    /// Accepts and shows a shot aimed at a player before the ammunition is spent.
+    /// Accepts and shows a PvP shot before the ammunition is spent.
     pub fn hold_swing(
         &mut self,
         order: AttackOrder,
@@ -70,7 +70,13 @@ impl World {
         if !attacker.alive || !self.can_fight(order.player) {
             return Err(AttackRefusal::AttackerDead);
         }
-        let (_, pace) = self.admit_player_swing(order, attacker, &mut judges, facts)?;
+        let pace = match order.target {
+            Target::Summon(target) => {
+                self.admit_summon_swing((order, target), attacker, &mut judges, facts)?
+                    .pace
+            }
+            _ => self.admit_player_swing(order, attacker, &mut judges, facts)?.1,
+        };
         let player = self.player_mut(order.player).ok_or(AttackRefusal::AttackerDead)?;
         player.held = None;
         player.held_swing = Some(HeldSwing {
@@ -89,21 +95,31 @@ impl World {
         (dice, combatants): (&mut dyn Dice, &dyn Combatants),
         facts: &mut Vec<Fact>,
     ) -> Result<Released, AttackRefusal> {
-        let Target::Player(target) = held.order.target else {
-            return Err(AttackRefusal::TargetDead);
-        };
-        let (index, _, defense) = self.release_opponent(held.order.player, target, held.attacker.reach, combatants)?;
         held.order.now = now;
         held.attacker.life = vitals.life.to_single();
-        let attack =
-            self.resolve_player_swing(held.order, &held.attacker, (index, defense, held.pace), (dice, facts))?;
+        let (index, defense, attack) = match held.order.target {
+            Target::Summon(target) => {
+                let mut aim = self.check_summon(held.order.player, target, held.attacker.reach, None)?;
+                aim.pace = held.pace;
+                let attack = self.resolve_summon_swing((held.order, target), &held.attacker, aim, (dice, facts))?;
+                (aim.index, aim.defender.defense, attack)
+            }
+            Target::Player(target) => {
+                let (index, _, defense) =
+                    self.release_opponent(held.order.player, target, held.attacker.reach, combatants)?;
+                let attack =
+                    self.resolve_player_swing(held.order, &held.attacker, (index, defense, held.pace), (dice, facts))?;
+                (index, defense.defender.defense, attack)
+            }
+            Target::Monster(_) => return Err(AttackRefusal::TargetDead),
+        };
         Ok(Released {
             mana: vitals.mana,
             ag: vitals.ag,
             blows: vec![AreaBlow {
                 index,
                 attack,
-                defense: defense.defender.defense,
+                defense,
                 stroke: crate::durability::Stroke::Physical,
             }],
             paid_skill: false,
@@ -285,6 +301,7 @@ impl World {
         let reach = range.saturating_mul(TENTHS_PER_CELL);
         let aim = match cast.target {
             Target::Monster(_) => self.aim_cast(cast, attacker.level, reach, combatants)?,
+            Target::Summon(target) => CastAim::Monster(self.check_summon(cast.player, target, reach, None)?),
             Target::Player(target) => {
                 let (index, center, defense) = self.release_opponent(cast.player, target, reach, combatants)?;
                 CastAim::Player {

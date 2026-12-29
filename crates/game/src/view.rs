@@ -161,6 +161,22 @@ pub enum Fact {
     },
     /// A monster died. It addresses no player: the game resolves its rewards.
     MonsterKilled(crate::Kill),
+    /// A positive player blow against a summon counts as aggression toward its owner.
+    SummonAggression {
+        /// The player who landed the blow.
+        attacker: PlayerId,
+        /// The player whose summon was hit.
+        owner: PlayerId,
+    },
+    /// A player killed a foreign summon without a monster reward.
+    SummonKilled {
+        /// The player who landed the killing blow.
+        attacker: PlayerId,
+        /// The number used to look up the recovery level when it is due.
+        index: u16,
+        /// The creature's level when it died, for reputation.
+        level: u16,
+    },
     /// A monster in the recipient's view died.
     MonsterDied {
         /// Recipient of the change.
