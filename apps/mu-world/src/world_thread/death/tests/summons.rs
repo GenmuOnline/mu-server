@@ -368,37 +368,11 @@ fn goblin() -> MonsterKind {
 
 #[tokio::test]
 async fn a_player_killing_a_summon_shows_the_death_to_three_clients() {
-    use crate::world_thread::AttackRequest;
     let (mut arena, summoner, mut killer, mut owner) = summon_opponent().await;
     let mut witness = arena.hero("Witness", 3).await;
     let index = arena.sim.world.monster_sightings(summoner)[0].index;
     let [high, low] = index.to_be_bytes();
-    let combat = arena
-        .sim
-        .clients
-        .get_mut(&killer.player)
-        .expect("killer")
-        .combat
-        .as_mut()
-        .expect("combat");
-    let mut attributes = *combat.attributes();
-    attributes.attack_rating = 100;
-    combat.refit(attributes).expect("ready to attack");
-    let request = AttackRequest {
-        player: killer.player,
-        player_index: 2,
-        target: index,
-        action: 0x78,
-        facing: game::Direction::East,
-        received: Instant::now(),
-        aimed: None,
-        weapon: game::WeaponReach::Hand,
-        projectile: None,
-        hold: None,
-        emptied: None,
-    };
-    arena.sim.handle(ToWorld::Attack(request));
-    arena.sim.turn(Duration::from_millis(1020));
+    strike_summon(&mut arena, killer.player, index);
 
     let died = [0xc1, 5, 0x17, high, low];
     owner.expects_after(&mut 0, &[0xc1, 5, 0xf3, 0x20, 0]).await;
@@ -434,4 +408,34 @@ async fn a_player_killing_a_summon_shows_the_death_to_three_clients() {
     );
     assert!(arena.sim.world.summon_of(summoner).is_none());
     assert!(!arena.sim.is_dead(summoner));
+}
+
+fn strike_summon(arena: &mut Arena, killer: PlayerId, index: u16) {
+    use crate::world_thread::AttackRequest;
+    let combat = arena
+        .sim
+        .clients
+        .get_mut(&killer)
+        .expect("killer")
+        .combat
+        .as_mut()
+        .expect("combat");
+    let mut attributes = *combat.attributes();
+    attributes.attack_rating = 100;
+    combat.refit(attributes).expect("ready to attack");
+    let request = AttackRequest {
+        player: killer,
+        player_index: 2,
+        target: index,
+        action: 0x78,
+        facing: game::Direction::East,
+        received: Instant::now(),
+        aimed: None,
+        weapon: game::WeaponReach::Hand,
+        projectile: None,
+        hold: None,
+        emptied: None,
+    };
+    arena.sim.handle(ToWorld::Attack(request));
+    arena.sim.turn(Duration::from_millis(1020));
 }

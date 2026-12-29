@@ -574,8 +574,7 @@ async fn enter_melee(fighter: &mut Player) -> (u16, u16) {
     (entered.mana, entered.bp)
 }
 
-async fn archer_aiming_at_a_summon(pool: &PgPool, pvp: bool) -> (Running, Player, Player, [u8; 2]) {
-    let beside = [OPEN_CELL[0], OPEN_CELL[1] + 1];
+async fn seed_summon_archer(pool: &PgPool, beside: [u8; 2]) {
     seed_archer(pool, Some(2)).await;
     seed(pool, "Second", "Watcher", beside).await;
     seed_goblin_owner(pool).await;
@@ -583,6 +582,11 @@ async fn archer_aiming_at_a_summon(pool: &PgPool, pvp: bool) -> (Running, Player
         .execute(pool)
         .await
         .unwrap();
+}
+
+async fn archer_aiming_at_a_summon(pool: &PgPool, pvp: bool) -> (Running, Player, Player, [u8; 2]) {
+    let beside = [OPEN_CELL[0], OPEN_CELL[1] + 1];
+    seed_summon_archer(pool, beside).await;
     let running = start(pool, "shoot-summon", "", |config| {
         crate::support::delay_resources(config).replace("pvp = false", &format!("pvp = {pvp}"))
     })
