@@ -16,8 +16,7 @@ pub(super) const VERSION: &[u8; 5] = b"10209";
 pub(super) async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl FnOnce(String) -> String) -> Running {
     let database = database_of(pool).await;
     let previous_run = world_0(&database).await.and_then(|world| world.run);
-    let database_url = url_of(pool);
-    let mut running = spawn(name, Some(&database_url), |address| {
+    let mut running = spawn(name, Some(&url_of(pool)), |address| {
         let config = crate::support::delay_resources(amend(config_text(address)));
         format!("{config}\n{settings}")
     });
@@ -27,7 +26,7 @@ pub(super) async fn start(pool: &PgPool, name: &str, settings: &str, amend: impl
     })
     .await
     {
-        let output = running.startup_output(&database_url, &pool.connect_options());
+        let output = running.startup_output();
         panic!(
             "the world never reached the expected state in the list: {elapsed:?}\n\
              expected port {port}, last observed world: {last_world:?}\n{output}"
@@ -76,8 +75,7 @@ async fn a_listing_timeout_reports_the_world_that_could_not_bind(pool: PgPool) {
     assert!(panic.contains("is_accepting_players: false"), "{panic}");
     assert!(panic.contains("child exited with code 1"), "{panic}");
     assert!(panic.contains("stdout:"), "{panic}");
-    assert!(panic.contains("stderr:"), "{panic}");
-    assert!(panic.contains(&format!("cannot listen on {address}")), "{panic}");
+    assert!(panic.contains("stderr:\nlisten error, port occupied"), "{panic}");
 }
 
 #[sqlx::test]

@@ -1,102 +1,92 @@
-use std::cmp::Reverse;
 use std::io::{self, Read};
-use std::sync::LazyLock;
-
-use regex::Regex;
-use sqlx::ConnectOptions;
-use sqlx::postgres::PgConnectOptions;
 
 use super::Running;
 
 const OUTPUT_READ_BYTES: u64 = 64 * 1024;
-const OUTPUT_REPORT_BYTES: usize = 8 * 1024;
-static POSTGRES_URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i:postgres(?:ql)?://)[^\s"'<>]+"#).expect("PostgreSQL URL pattern"));
 
 impl Running {
-    pub(crate) fn startup_output(&mut self, database_url: &str, options: &PgConnectOptions) -> String {
+    pub(crate) fn startup_output(&mut self) -> String {
         let state = match self.child.try_wait() {
-            Ok(Some(status)) => {
-                let summary = status
-                    .code()
-                    .map_or_else(|| status.to_string(), |code| format!("code {code}"));
-                format!("child exited with {summary}")
-            }
+            Ok(Some(status)) => status.code().map_or_else(
+                || "child exited without an exit code".to_owned(),
+                |code| format!("child exited with code {code}"),
+            ),
             Ok(None) => {
                 // Once the child is reaped, reading its pipes cannot wait for a live writer.
-                if let Err(error) = self.child.kill().and_then(|()| self.child.wait()) {
-                    return format!("child was still running at timeout. Could not reap it for output: {error}");
+                if self.child.kill().and_then(|()| self.child.wait()).is_err() {
+                    return "child was still running at timeout. Could not reap it for output".to_owned();
                 }
                 "child was still running at timeout".to_owned()
             }
-            Err(error) => return format!("could not check child exit status at timeout: {error}"),
+            Err(_) => return "could not check child exit status at timeout".to_owned(),
         };
-        let credentials = credentials(database_url, options);
-        let stdout = report(self.child.stdout.take(), &credentials);
-        let stderr = report(self.child.stderr.take(), &credentials);
+        let stdout = report(self.child.stdout.take());
+        let stderr = report(self.child.stderr.take());
         format!("{state}\nstdout:\n{stdout}\nstderr:\n{stderr}")
     }
 }
 
-fn credentials(database_url: &str, options: &PgConnectOptions) -> Vec<String> {
-    let mut values = vec![database_url.to_owned(), options.get_username().to_owned()];
-    let mut url = options.to_url_lossy();
-    if let Some(encoded) = url.password().map(str::to_owned) {
-        url.set_query(Some(&format!("password={encoded}")));
-        if let Some((_, decoded)) = url.query_pairs().next() {
-            values.push(decoded.into_owned());
-        }
-        values.push(encoded);
+fn report(pipe: Option<impl Read>) -> String {
+    match pipe.map(preview) {
+        Some(Ok(signals)) => signals,
+        Some(Err(_)) => "(cannot read output)".to_owned(),
+        None => "(unavailable)".to_owned(),
     }
-    values.retain(|value| !value.is_empty());
-    values.sort_by_key(|value| Reverse(value.len()));
-    values
 }
 
-fn report(pipe: Option<impl Read>, credentials: &[String]) -> String {
-    let Some(pipe) = pipe else {
-        return "(unavailable)".to_owned();
-    };
-    preview(pipe, credentials).unwrap_or_else(|error| format!("(cannot read output: {error})"))
-}
-
-fn preview(pipe: impl Read, credentials: &[String]) -> io::Result<String> {
+fn preview(pipe: impl Read) -> io::Result<String> {
     let mut bytes = Vec::new();
     let mut pipe = pipe.take(OUTPUT_READ_BYTES + 1);
     pipe.read_to_end(&mut bytes)?;
-    if pipe.limit() == 0 {
-        return Ok("(output exceeded capture limit)".to_owned());
+    let exceeded = pipe.limit() == 0;
+    if exceeded {
+        bytes.pop();
     }
-    let redacted = credentials
-        .iter()
-        .fold(String::from_utf8_lossy(&bytes).into_owned(), |text, value| {
-            text.replace(value, "[redacted]")
-        });
-    let safe = POSTGRES_URL.replace_all(&redacted, "[database URL]");
-    let start = safe.len().saturating_sub(OUTPUT_REPORT_BYTES);
-    if start == 0 {
-        return Ok(safe.into_owned());
+    let output = String::from_utf8_lossy(&bytes);
+    let listen_error = output.contains("cannot listen");
+    let port_occupied = listen_error
+        && [
+            "Address already in use",
+            "os error 98)",
+            "os error 48)",
+            "os error 10048)",
+        ]
+        .into_iter()
+        .any(|marker| output.contains(marker));
+    let signals: Vec<_> = [
+        (output.contains("world announced"), "world announced"),
+        (output.contains("listening for game clients"), "listener opened"),
+        (listen_error, "listen error"),
+        (port_occupied, "port occupied"),
+        (exceeded, "capture limit exceeded"),
+    ]
+    .into_iter()
+    .filter_map(|(seen, signal)| seen.then_some(signal))
+    .collect();
+    if signals.is_empty() {
+        return Ok("no recognized startup signals".to_owned());
     }
-    Ok(format!(
-        "[earlier output omitted]\n{}",
-        &safe[safe.ceil_char_boundary(start)..]
-    ))
+    Ok(signals.join(", "))
 }
 
 #[test]
-fn output_preview_masks_database_credentials_before_shortening_the_report() {
-    let url = "postgres://fixture-user:sample'value@127.0.0.1/world";
-    let options = url.parse().expect("fixture connection options");
-    let data = format!(
-        "{}\n{url}\nfixture-user sample'value sample%27value\nlistener refused the address",
-        "x".repeat(OUTPUT_REPORT_BYTES)
+fn output_preview_ignores_unrecognized_text_even_with_credentials() {
+    let data = b"unknown error with postgres://unrelated-role:arbitrary-secret@127.0.0.1/world and a separate token";
+    let output = preview(&data[..]).expect("output preview");
+    assert_eq!(output, "no recognized startup signals");
+}
+
+#[test]
+fn output_preview_reports_the_capture_limit_and_signals_seen_before_it() {
+    let mut data = b"world announced\n".to_vec();
+    data.resize(usize::try_from(OUTPUT_READ_BYTES).expect("capture size"), b'x');
+    assert_eq!(preview(data.as_slice()).expect("at limit"), "world announced");
+
+    data.extend_from_slice(b"listening for game clients");
+    assert_eq!(
+        preview(data.as_slice()).expect("past limit"),
+        "world announced, capture limit exceeded"
     );
-    let output = preview(data.as_bytes(), &credentials(url, &options)).expect("output preview");
-    assert!(output.starts_with("[earlier output omitted]\n"));
-    assert!(output.ends_with("listener refused the address"));
-    for secret in [url, "fixture-user", "sample'value", "sample%27value", "'value"] {
-        assert!(!output.contains(secret), "{output}");
-    }
 }
 
 #[cfg(unix)]
@@ -111,7 +101,11 @@ fn startup_output_snapshots_a_child_that_is_still_running() {
     let child = Command::new("sh")
         .args([
             "-c",
-            "printf 'booting\\n'; printf 'waiting for registration\\n' >&2; : > ready; read -r line",
+            concat!(
+                "printf '%s\\n' 'world announced' 'postgres://unrelated-role:fake-secret@127.0.0.1/world'; ",
+                "printf '%s\\n' 'listening for game clients' 'sample-token=arbitrary-value' >&2; ",
+                ": > ready; read -r line"
+            ),
         ])
         .current_dir(&scratch)
         .stdin(Stdio::piped())
@@ -132,10 +126,10 @@ fn startup_output_snapshots_a_child_that_is_still_running() {
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    let url = "postgres://fixture-user:sample%40value@127.0.0.1/world";
-    let output = running.startup_output(url, &url.parse().expect("fixture connection options"));
-    assert!(output.starts_with("child was still running at timeout"), "{output}");
-    assert!(output.contains("stdout:\nbooting\n"), "{output}");
-    assert!(output.contains("stderr:\nwaiting for registration"), "{output}");
+    let output = running.startup_output();
+    assert_eq!(
+        output,
+        "child was still running at timeout\nstdout:\nworld announced\nstderr:\nlistener opened"
+    );
     assert!(running.child.try_wait().expect("child status").is_some());
 }
