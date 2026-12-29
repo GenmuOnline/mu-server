@@ -53,19 +53,29 @@ text_encoding = "windows-1252"
 }
 
 pub(super) async fn wait_for_listed(database: &Database, matches: impl Fn(&ListedWorld) -> bool) -> ListedWorld {
+    try_wait_for_listed(database, matches)
+        .await
+        .map_err(|(elapsed, _)| elapsed)
+        .expect("the world never reached the expected state in the list")
+}
+
+pub(super) async fn try_wait_for_listed(
+    database: &Database,
+    matches: impl Fn(&ListedWorld) -> bool,
+) -> Result<ListedWorld, (tokio::time::error::Elapsed, Option<ListedWorld>)> {
+    let mut last_world = None;
     tokio::time::timeout(WAIT, async {
         loop {
-            if let Some(world) = world_0(database).await
-                && world.seconds_since_seen.is_some()
-                && matches(&world)
-            {
-                return world;
+            match world_0(database).await {
+                Some(world) if world.seconds_since_seen.is_some() && matches(&world) => return world,
+                Some(world) => last_world = Some(world),
+                None => {}
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("the world never reached the expected state in the list")
+    .map_err(|elapsed| (elapsed, last_world))
 }
 
 pub(super) async fn open_session(database: &Database) {
