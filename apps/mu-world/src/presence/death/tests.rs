@@ -221,6 +221,7 @@ fn session_over(zen: LevelTiers, main_vault_zen: LevelTiers) -> DeathSession {
         respawn_after: Duration::from_secs(3),
         respawn_pulse_milliseconds: NonZeroU32::MIN,
         hero_system: false,
+        pvp_item_drop: None,
         respawn_attempts: 1,
         respawn_areas: Default::default(),
         ranks: std::array::from_fn(|_| rank.clone()),
@@ -1174,4 +1175,22 @@ async fn a_cancelled_give_up_still_holds_the_fallen() {
     assert!(round(&session, &mut ledger, &wallet).await);
     assert_eq!((wallet.recoveries.get(), wallet.sent.borrow().len()), (2, 1));
     assert_eq!(respawn_balance(&session), None);
+}
+
+#[tokio::test]
+async fn a_pvp_death_transfers_its_item_without_pricing_or_charging_zen() {
+    let session = session();
+    die_with_item(
+        &session,
+        1,
+        DeathCause::Player(game::PlayerId::default()),
+        Some(item(14)),
+    );
+    let wallet = Scripted::new(1000, &[]);
+    let mut ledger = Ledger::new();
+
+    assert!(round(&session, &mut ledger, &wallet).await);
+    assert_eq!(*wallet.dropped.borrow(), [item(14)]);
+    assert!(wallet.sent.borrow().is_empty());
+    assert!(!session.handle.inbox.owes_zen());
 }

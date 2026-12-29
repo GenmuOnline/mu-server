@@ -1195,3 +1195,48 @@ async fn an_automatic_area_skill_reads_wear_between_its_targets(pool: PgPool) {
     life.sort_by(f32::total_cmp);
     assert_eq!(life, [107.0, 108.0]);
 }
+
+#[sqlx::test]
+async fn a_pvp_death_chooses_later_with_the_chance_already_paid(pool: PgPool) {
+    let mut arena = Arena::new().await;
+    let (mut victim, _, inventory) = elf_about_to_wear_a_bow(&mut arena, &pool).await;
+    let attacker = arena.hero("Attacker", 2).await;
+    Arc::make_mut(&mut victim.handle.rules).pvp_item_drop = Some(game::PvpItemDrop {
+        maps: [MapNumber(0)].into(),
+        pk_item_drop: false,
+    });
+    arena.enable_death_item_loss(&mut victim);
+    arena.sim.world.set_versus_rules(Some(game::VersusRules {
+        minimum_level: NonZeroU16::MIN,
+        automatic_area_targets: game::AutomaticAreaTargets::MonstersOnly,
+    }));
+    inventory.state.lock().unwrap().ground_pending = Some(crate::character_inventory::GroundRequestKind::Drop);
+    arena.sim.dice.script([(32, 0)]);
+
+    assert_eq!(
+        arena
+            .sim
+            .damage_player(victim.player, 500, crate::death::DeathCause::Player(attacker.player)),
+        DamageOutcome::Killed
+    );
+    let facts = victim.handle.inbox.pop().unwrap();
+    assert!(victim.handle.inbox.item_choice_is_pending(facts.serial));
+    assert!(!victim.handle.inbox.owes_zen());
+
+    inventory.state.lock().unwrap().ground_pending = None;
+    arena.sim.clients.get_mut(&attacker.player).unwrap().death =
+        Some(attacker.handle.clone().ranked(game::Reputation::Warned));
+    arena.sim.dice.script([(12, 1)]);
+    let (reply, mut choice) = oneshot::channel();
+    arena
+        .sim
+        .handle_death_message(crate::world_thread::ToWorld::ChooseDeathItem {
+            player: victim.player,
+            serial: facts.serial,
+            reply,
+        });
+
+    let claimed = ItemId::from_u128(1);
+    assert_eq!(choice.try_recv().unwrap(), Some(Some(claimed)));
+    assert!(victim.handle.inbox.owes_item(claimed));
+}

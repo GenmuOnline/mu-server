@@ -276,3 +276,54 @@ fn every_enabled_map_needs_a_respawn_area() {
     .unwrap_err();
     assert!(error.to_string().contains("respawn area for map 3"), "{error}");
 }
+
+#[test]
+fn a_pvp_death_rolls_the_victim_divisor_before_vetoing_a_warned_killer() {
+    let rules = repack();
+    for (victim, divisor) in [
+        (Reputation::GreatHero, 64),
+        (rules.rank_on_load(Reputation::Commoner), 32),
+        (Reputation::Commoner, 16),
+        (Reputation::Warned, 8),
+        (Reputation::Outlaw, 4),
+        (Reputation::Murderer, 2),
+    ] {
+        let mut dice = Scripted(vec![(divisor, 0)]);
+        assert!(
+            rules
+                .roll_pvp_item(MapNumber(0), victim, Reputation::Warned, &mut dice)
+                .is_none()
+        );
+        assert!(dice.0.is_empty());
+
+        let mut dice = Scripted(vec![(divisor, 0)]);
+        let drop = rules
+            .roll_pvp_item(MapNumber(3), victim, Reputation::Commoner, &mut dice)
+            .expect("a common killer allows the item");
+        assert_eq!(drop.one_in.get(), divisor);
+        assert!(dice.0.is_empty());
+    }
+}
+
+#[test]
+fn pvp_item_loss_is_only_enabled_on_the_profiles_common_maps() {
+    let mut dice = Scripted(vec![]);
+    assert!(
+        repack()
+            .roll_pvp_item(MapNumber(9), Reputation::Hero, Reputation::Commoner, &mut dice)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_world_can_allow_item_drops_even_when_the_killer_is_warned() {
+    let settings = "[death.pvp_item_drop]\npk_item_drop = true\nmaps = [0, 3]\n";
+    let generation = with_settings("allow-pk-item-drop", settings).expect("world death override");
+    let rules = generation.game_rules().death.as_ref().expect("death rules");
+    let mut dice = Scripted(vec![(32, 0)]);
+    assert!(
+        rules
+            .roll_pvp_item(MapNumber(0), Reputation::Hero, Reputation::Warned, &mut dice)
+            .is_some()
+    );
+}

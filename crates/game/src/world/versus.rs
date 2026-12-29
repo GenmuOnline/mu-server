@@ -78,6 +78,11 @@ impl Combatants for () {
 }
 
 impl World {
+    /// Whether this world admits combat between players.
+    pub fn pvp_enabled(&self) -> bool {
+        self.versus.is_some()
+    }
+
     /// Installs the rules of an enabled world, or disables player combat.
     pub fn set_versus_rules(&mut self, rules: Option<VersusRules>) {
         self.versus = rules;

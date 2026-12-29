@@ -1028,13 +1028,13 @@ La muerte informa la clave de la criatura, sin clave del matador, `AttackResult`
 
 **Archivos.** `crates/game/src/death.rs`, `crates/content/src/profile/death.rs`, `apps/mu-world/src/{death.rs,world_thread/death.rs,presence/death.rs}`.
 
-**Interfaz.** `Fact::PlayerBlow` llega a `DeathCause::Player` con el matador efectivo, incluido el dueño si el golpe fue de su invocación. Se usa el grado efectivo ya cargado. `DeathRules` reutiliza la tabla de caída por grado de la víctima. El perfil del repack declara `pk_item_drop = false`, equivalente a `PKItemDrop = 0`. La opción habilita esta ruta en mapas comunes de un mundo PvP. Si falta, el perfil conserva el comportamiento anterior. Con `true` se levanta el veto por grado del matador.
+**Interfaz.** `Fact::PlayerBlow` llega a `DeathCause::Player` con el matador efectivo, incluido el dueño si el golpe fue de su invocación. Se usa el grado efectivo ya cargado. `DeathRules` reutiliza la tabla de caída por grado de la víctima. El perfil del repack declara `[death.pvp_item_drop]` con `pk_item_drop = false`, equivalente a `PKItemDrop = 0`, y los mapas comunes 0 y 3. La tabla habilita esta ruta en esos mapas cuando el mundo tiene PvP. Si falta, el perfil conserva el comportamiento anterior. Con `true` se levanta el veto por grado del matador.
 
-- [ ] Quien muere por otro jugador conserva XP y Zen de mochila y baúl. Reaparece como en la tarea 12, aunque siga pendiente la caída del ítem.
-- [ ] El dado inicial exige cero sobre 64, 32, 16, 8, 4 y 2 para grados efectivos 1 a 6. El común que carga con `hero_system = true` usa 32. El común de grado efectivo 3 usa 16.
-- [ ] Con `pk_item_drop = false`, el grado 4 o mayor del matador al caer la víctima veta la caída después del dado inicial y antes del sorteo de casilla.
-- [ ] Desde advertido se prueba primero el equipo, con hasta 24 intentos sobre las 12 casillas. Si ninguno sirve se prueba la mochila, con hasta 64 intentos. La baja fija la regla y la celda aunque la elección de casilla espere una escritura de inventario.
-- [ ] Reutilizar la reserva por identidad y el reintento de #232. Si la transferencia se confirma, el mismo ítem pasa una vez al piso con la transferencia de la etapa 3.
+- [x] Quien muere por otro jugador conserva XP y Zen de mochila y baúl. Reaparece como en la tarea 12, aunque siga pendiente la caída del ítem.
+- [x] El dado inicial exige cero sobre 64, 32, 16, 8, 4 y 2 para grados efectivos 1 a 6. El común que carga con `hero_system = true` usa 32. El común de grado efectivo 3 usa 16.
+- [x] Con `pk_item_drop = false`, el grado 4 o mayor del matador al caer la víctima veta la caída después del dado inicial y antes del sorteo de casilla.
+- [x] Desde advertido se prueba primero el equipo, con hasta 24 intentos sobre las 12 casillas. Si ninguno sirve se prueba la mochila, con hasta 64 intentos. La baja fija la regla y la celda aunque la elección de casilla espere una escritura de inventario.
+- [x] Reutilizar la reserva por identidad y el reintento de #232. Si la transferencia se confirma, el mismo ítem pasa una vez al piso con la transferencia de la etapa 3.
 
 ### 31. Defenderse sin quedar como asesino
 

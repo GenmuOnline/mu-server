@@ -44,8 +44,8 @@ pub use combat::{
 };
 pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
-    DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, RankPenalty,
-    Reputation, RespawnArea,
+    DeathRules, ExperienceBand, ItemDrop, LevelTier, LevelTiers, PenaltyReply, PenaltySettlement, PvpItemDrop,
+    RankPenalty, Reputation, RespawnArea,
 };
 pub use decimal::ExactDecimal;
 pub use dice::Dice;

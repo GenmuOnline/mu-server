@@ -129,6 +129,10 @@ respawn_areas = [
 ]
 # Each rank sets zen for the backpack. Optional main_vault_zen uses the same tiers and defaults to zero.
 
+[death.pvp_item_drop]
+maps = [0, 3]
+pk_item_drop = false
+
 [death.ranks.great_hero]
 experience = [{ from_level = 6, percent = 2 }, { from_level = 221, percent = 1 }]
 zen = [{ from_level = 1, percent = 1 }, { from_level = 100, percent = 2 }, { from_level = 200, percent = 0 }, { from_level = 201, percent = 3 }]

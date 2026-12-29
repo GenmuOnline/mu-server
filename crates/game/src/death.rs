@@ -2,7 +2,7 @@
 
 mod settlement;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -127,13 +127,28 @@ impl RankPenalty {
     /// Picks the slot whose item stays on the floor, given the slots that hold a droppable item.
     pub fn roll_dropped_item(&self, equipped: &[u8], backpack: &[u8], dice: &mut dyn Dice) -> Option<CharacterSlot> {
         let drop = self.item_drop?;
-        if dice.roll(drop.one_in) != 0 {
-            return None;
-        }
-        let worn = first_hit(drop.equipment_attempts, EQUIPMENT_SLOTS, equipped, dice);
-        worn.map(CharacterSlot::Equipment)
-            .or_else(|| first_hit(drop.backpack_attempts, BACKPACK_SLOTS, backpack, dice).map(CharacterSlot::Backpack))
+        (dice.roll(drop.one_in) == 0)
+            .then(|| drop.choose_slot(equipped, backpack, dice))
+            .flatten()
     }
+}
+
+impl ItemDrop {
+    /// Chooses a slot after the death has passed the chance roll.
+    pub fn choose_slot(self, equipped: &[u8], backpack: &[u8], dice: &mut dyn Dice) -> Option<CharacterSlot> {
+        let worn = first_hit(self.equipment_attempts, EQUIPMENT_SLOTS, equipped, dice);
+        worn.map(CharacterSlot::Equipment)
+            .or_else(|| first_hit(self.backpack_attempts, BACKPACK_SLOTS, backpack, dice).map(CharacterSlot::Backpack))
+    }
+}
+
+/// Which ordinary maps allow a player death to drop an item.
+#[derive(Clone, Debug)]
+pub struct PvpItemDrop {
+    /// Maps that use the PvP death item rule.
+    pub maps: BTreeSet<MapNumber>,
+    /// Whether a killer who is warned or worse may cause a drop.
+    pub pk_item_drop: bool,
 }
 
 // The original divides first, so balances under 100 lose nothing.
@@ -188,6 +203,8 @@ pub struct DeathRules {
     pub respawn_pulse_milliseconds: NonZeroU32,
     /// Whether loading a character raises the three best ranks to hero.
     pub hero_system: bool,
+    /// Item losses in PvP, when the profile enables them.
+    pub pvp_item_drop: Option<PvpItemDrop>,
     /// Cells drawn before giving up on finding a walkable one.
     pub respawn_attempts: u8,
     /// Where each map brings its characters back.
@@ -208,6 +225,22 @@ impl DeathRules {
             Reputation::Outlaw => outlaw,
             Reputation::Murderer => murderer,
         }
+    }
+
+    /// Rolls the chance at death, then applies the killer's veto before any slot rolls.
+    pub fn roll_pvp_item(
+        &self,
+        map: MapNumber,
+        victim: Reputation,
+        killer: Reputation,
+        dice: &mut dyn Dice,
+    ) -> Option<ItemDrop> {
+        let rule = self.pvp_item_drop.as_ref().filter(|rule| rule.maps.contains(&map))?;
+        let drop = self.penalty(victim).item_drop?;
+        let won = dice.roll(drop.one_in) == 0;
+        let vetoed =
+            !rule.pk_item_drop && matches!(killer, Reputation::Warned | Reputation::Outlaw | Reputation::Murderer);
+        (won && !vetoed).then_some(drop)
     }
 
     /// The rank a stored one becomes when the character is loaded, never at death.
