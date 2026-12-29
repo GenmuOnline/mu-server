@@ -1007,6 +1007,7 @@ fn queue_wear_attacks(arena: &mut Arena, attacker: PlayerId, count: u8) {
                 received,
                 aimed: None,
                 weapon: game::WeaponReach::Hand,
+                projectile: None,
                 hold: None,
                 emptied: None,
             },

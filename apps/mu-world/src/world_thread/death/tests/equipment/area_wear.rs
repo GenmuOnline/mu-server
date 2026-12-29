@@ -1,5 +1,5 @@
 use crate::world_thread::cast::CastRequest;
-use crate::world_thread::{AreaOrder, AreaRequest, Arming, AttackRequest, LooseRequest, ToWorld};
+use crate::world_thread::{AreaOrder, AreaRequest, Arming, AttackRequest, LooseRequest, PaidProjectile, ToWorld};
 use game::ammunition::{NoAmmunition, Shot};
 use game::skills::{AreaLimits, ClientSkill, SkillAction, SkillCatalog, SkillDamage, SkillKey, SkillKind, SkillTarget};
 use game::{Cell, Spawn, SpawnFacing, WeaponReach};
@@ -92,7 +92,15 @@ fn bank_bow_wear(arena: &mut Arena, player: PlayerId, inventory: &SharedInventor
 }
 
 fn queue_basic_shot(arena: &mut Arena, player: PlayerId, inventory: &SharedInventory, target: u16) {
-    let remaining = inventory.state.lock().unwrap().slots[&0].instance.durability - 1;
+    let (remaining, projectile) = {
+        let state = inventory.state.lock().unwrap();
+        let arrow = &state.slots[&0].instance;
+        let payment = PaidProjectile {
+            weapon: state.slots[&1].id,
+            grade: arrow.level,
+        };
+        (arrow.durability - 1, payment)
+    };
     let emptied = spend_fixture_arrow(arena, player, inventory, remaining);
     arena.sim.handle(ToWorld::Attack(AttackRequest {
         player,
@@ -107,6 +115,7 @@ fn queue_basic_shot(arena: &mut Arena, player: PlayerId, inventory: &SharedInven
             .living_monster_in_view(player, target)
             .map(game::Target::Monster),
         weapon: WeaponReach::Bow,
+        projectile: Some(projectile),
         emptied,
         hold: None,
     }));
@@ -249,16 +258,7 @@ async fn banked_wear_before_releasing_the_last_arrow_changes_the_first_list(pool
     let mut arena = monster_arena(6, 1).await;
     let (mut hero, inventory) = bow_user(&mut arena, &pool, 10, SkillTarget::Listed { radius: 4 }).await;
     queue_bow_release(&mut arena, hero.player, &inventory);
-    let held = inventory.state.lock().unwrap().wear.hold();
-    let weapons = crate::world_thread::attack::WeaponWear::of(arena.sim.combat_of(hero.player).unwrap());
-    let blow = crate::world_thread::attack::Struck {
-        weapons,
-        defense: 6,
-        stroke: game::durability::Stroke::Physical,
-    };
-    arena.sim.wear_before_telling(hero.player, [blow], &mut [], None);
-    assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 10);
-    drop(held);
+    bank_bow_wear(&mut arena, hero.player, &inventory);
     arena.sim.turn(Duration::from_millis(20));
 
     assert_eq!(inventory.state.lock().unwrap().slots[&1].instance.durability, 9);

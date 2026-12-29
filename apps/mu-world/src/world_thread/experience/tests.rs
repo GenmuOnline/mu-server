@@ -328,6 +328,7 @@ impl Arena {
             received: Instant::now(),
             aimed: None,
             weapon: game::WeaponReach::Hand,
+            projectile: None,
             hold: None,
             emptied: None,
         };

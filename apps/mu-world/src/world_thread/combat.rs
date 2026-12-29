@@ -64,19 +64,6 @@ impl Simulation {
         }
     }
 
-    /// Applies the change at once, and returns the loaded equipment for the shots already paid.
-    pub(super) fn empty_hand(&mut self, player: PlayerId, change: EquipmentChange) -> Option<Loaded> {
-        let armed = self.combat_of(player).map(Loaded::worn);
-        self.change_equipment(player, change);
-        let armed = armed?.with_revision(self.combat_of(player)?.revision());
-        for queued in self.pending.get_mut(&player).into_iter().flatten() {
-            if let Movement::Attack(queued) = queued {
-                queued.keep(armed);
-            }
-        }
-        Some(armed)
-    }
-
     pub(super) fn combat_of(&self, player: PlayerId) -> Option<&PlayerCombat> {
         self.clients.get(&player)?.combat.as_ref()
     }

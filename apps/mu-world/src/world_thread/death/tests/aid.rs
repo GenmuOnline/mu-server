@@ -101,7 +101,9 @@ impl Arena {
             attributes: sturdier(),
             skills: Vec::new(),
         };
-        let armed = self.sim.empty_hand(player, change).expect("in the world");
+        let armed = crate::world_thread::attack::Loaded::worn(self.sim.combat_of(player).expect("in the world"));
+        self.sim.change_equipment(player, change);
+        let armed = armed.with_revision(self.sim.combat_of(player).expect("in the world").revision());
         self.sim
             .attacks
             .keep_loaded(player, 1, crate::world_thread::attack::Quiver::Loaded(armed));

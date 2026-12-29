@@ -236,19 +236,22 @@ impl CombatAttributes {
 
 impl CombatAttributes {
     /// Reapplies the projectile of a paid skill to newly calculated, unaided gear.
-    pub fn with_paid_ammunition(mut self, paid: &Self) -> Self {
+    pub fn with_paid_ammunition(self, paid: &Self) -> Self {
         if paid.reach != self.reach {
             return self;
         }
+        self.with_paid_ammunition_grade(paid.ammunition_damage.map_or(0, |bonus| bonus.grade))
+    }
+
+    /// Uses the spent projectile's grade even if another stack is now equipped.
+    pub fn with_paid_ammunition_grade(mut self, grade: u8) -> Self {
         let damage = match self.reach {
             WeaponReach::Bow => &mut self.left_hand,
             WeaponReach::Crossbow => &mut self.right_hand,
             _ => return self,
         };
         let unloaded = self.ammunition_damage.map_or(*damage, |current| current.unloaded);
-        let ammunition = paid
-            .ammunition_damage
-            .map(|bonus| AmmunitionDamage { unloaded, ..bonus });
+        let ammunition = matches!(grade, 1 | 2).then_some(AmmunitionDamage { unloaded, grade });
         *damage = ammunition.map_or(unloaded, AmmunitionDamage::loaded);
         self.ammunition_damage = ammunition;
         self

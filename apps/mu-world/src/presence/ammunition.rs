@@ -12,7 +12,7 @@ use super::inventory::{combat_attributes, equipment_change};
 use super::{Played, Playing, Presence, PresenceSession};
 use crate::character_inventory::CharacterInventory;
 use crate::profile::items::shown_equipment;
-use crate::world_thread::{Arming, EquipmentChange, WorldGone};
+use crate::world_thread::{Arming, EquipmentChange, PaidProjectile, WorldGone};
 
 /// The mark the original puts on ammunition spent by shooting it.
 const SHOT: u8 = 0;
@@ -74,7 +74,12 @@ impl PresenceSession {
         &self,
         index: u16,
         target: u16,
-        swing: impl FnOnce(Option<Target>, WeaponReach, Option<EquipmentChange>, Option<oneshot::Sender<()>>) -> T
+        swing: impl FnOnce(
+            Option<Target>,
+            (WeaponReach, Option<PaidProjectile>),
+            Option<EquipmentChange>,
+            Option<oneshot::Sender<()>>,
+        ) -> T
         + Send
         + 'static,
         loose: impl FnOnce(Option<EquipmentChange>) -> T + Send + 'static,
@@ -91,7 +96,7 @@ impl PresenceSession {
                 return None;
             };
             let aimed = match aim(&*played.inventory.state.lock().ok()?) {
-                Aim::Melee(weapon) => return Some(swing(None, weapon, None, None)),
+                Aim::Melee(weapon) => return Some(swing(None, (weapon, None), None, None)),
                 Aim::Held => return None,
                 Aim::Ranged(aimed) => aimed,
             };
@@ -99,16 +104,16 @@ impl PresenceSession {
             let weapon = aimed.weapon;
             let sighted = presence.sight(played, target).await?;
             if matches!(sighted, Target::Monster(_)) {
-                let spend = presence.load_shot(played, token, index, aimed).await;
-                let fire = move |emptied| swing(Some(sighted), weapon, emptied, None);
+                let (spend, projectile) = presence.load_shot(played, token, index, aimed).await?;
+                let fire = move |emptied| swing(Some(sighted), (weapon, Some(projectile)), emptied, None);
                 return settle_shot(spend, played, &unit, &outbox, fire);
             }
             let (held, accepted) = oneshot::channel();
-            let sent = swing(Some(sighted), weapon, None, Some(held));
+            let sent = swing(Some(sighted), (weapon, None), None, Some(held));
             if !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
                 return Some(sent);
             }
-            let spend = presence.load_shot(played, token, index, aimed).await;
+            let (spend, _) = presence.load_shot(played, token, index, aimed).await?;
             settle_shot(spend, played, &unit, &outbox, loose)
         });
         task?.await.ok()?
@@ -155,7 +160,7 @@ impl PresenceSession {
             if sent.is_err() || !matches!(tokio::time::timeout(wait, accepted).await, Ok(Ok(()))) {
                 return Some(sent);
             }
-            let spend = presence.load_shot(played, token, index, aimed).await;
+            let (spend, _) = presence.load_shot(played, token, index, aimed).await?;
             settle_shot(spend, played, &unit, &outbox, loose)
         });
         task?.await.ok()?
@@ -211,23 +216,24 @@ impl Presence {
         tokio::time::timeout(self.0.limits.database_timeout, asked).await.ok()?
     }
 
-    async fn load_shot(&self, played: &Played, token: SessionToken, index: u16, aimed: AimedShot) -> Spend {
+    async fn load_shot(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        index: u16,
+        aimed: AimedShot,
+    ) -> Option<(Spend, PaidProjectile)> {
         let ready = self.readiness(played, index).await;
         if !self.economy_open() || !ready.is_some_and(|ready| ready.alive && !ready.busy) {
-            return Spend::Refused;
+            return None;
         }
         // Kept until the outcome is installed, so no death charge takes this write for abandoned.
-        let Some(_hold) = played.inventory.try_hold() else {
-            return Spend::Refused;
-        };
+        let _hold = played.inventory.try_hold()?;
         // Unsaved wear would make the rows differ from memory, and the spend would end the connection.
-        let Some(_wear) = self.flush_wear(played, token).await else {
-            return Spend::Refused;
-        };
-        let Some(operation) = self.reserve_shot(played, aimed).await else {
-            return Spend::Refused;
-        };
-        self.spend(played, token, operation, &aimed.unit()).await
+        let _wear = self.flush_wear(played, token).await?;
+        let (operation, projectile) = self.reserve_shot(played, aimed).await?;
+        let spend = self.spend(played, token, operation, &aimed.unit()).await;
+        Some((spend, projectile))
     }
 
     #[cfg(all(test, feature = "obfuscation"))]
@@ -238,16 +244,22 @@ impl Presence {
         Some(self.reserve_shot(played, aimed).await.is_some())
     }
 
-    async fn reserve_shot(&self, played: &Played, aimed: AimedShot) -> Option<InventoryOperation> {
+    async fn reserve_shot(&self, played: &Played, aimed: AimedShot) -> Option<(InventoryOperation, PaidProjectile)> {
         let id = self.spend_id().await?;
         let mut state = played.inventory.state.lock().ok()?;
         if inventory_reserved(played, &state) || !matches!(aim(&state), Aim::Ranged(current) if current == aimed) {
             return None;
         }
         let unit = aimed.unit();
-        let operation = spend_operation(id, played, state.slots.get(&unit.slot)?, &unit)?;
+        let stack = state.slots.get(&unit.slot)?;
+        let weapon_slot = if unit.slot == RIGHT_HAND { LEFT_HAND } else { RIGHT_HAND };
+        let projectile = PaidProjectile {
+            weapon: state.slots.get(&weapon_slot)?.id,
+            grade: stack.instance.level,
+        };
+        let operation = spend_operation(id, played, stack, &unit)?;
         state.pending = Some(operation.clone());
-        Some(operation)
+        Some((operation, projectile))
     }
 }
 
@@ -283,7 +295,7 @@ impl Presence {
         };
         aimed.send(()).map_err(|_| "test missed the aim")?;
         recheck.await.map_err(|_| "test did not finish changing equipment")?;
-        let Some(operation) = self.reserve_shot(&played, planned).await else {
+        let Some((operation, _)) = self.reserve_shot(&played, planned).await else {
             return Ok(false);
         };
         match self.spend(&played, token, operation, &planned.unit()).await {

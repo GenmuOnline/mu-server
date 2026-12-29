@@ -48,9 +48,9 @@ pub use crate::death::{DeathCause, DeathHandle};
 use area::QueuedArea;
 pub use area::{AreaOrder, AreaRequest};
 pub use arming::{Arming, LooseRequest};
-pub use attack::AttackRequest;
 pub(crate) use attack::AttackRules;
 use attack::{Actor, Attacks, Swing};
+pub use attack::{AttackRequest, PaidProjectile};
 pub use cast::CastRequest;
 use cast::{QueuedCast, mana_left};
 pub use combat::{EquipmentChange, Reentry};
@@ -1904,10 +1904,8 @@ impl Simulation {
     fn queue_attack(&mut self, mut request: AttackRequest) {
         let mut swing = Swing::admit(&self.world, &request);
         swing.hold = request.hold.take();
-        if let Some(change) = request.emptied.take()
-            && let Some(armed) = self.empty_hand(request.player, change)
-        {
-            swing.keep(armed);
+        if let Some(change) = request.emptied.take() {
+            self.change_equipment(request.player, change);
         }
         self.queue_movement(request.player, Movement::Attack(swing), Some(request.player_index));
     }
@@ -1964,7 +1962,7 @@ impl Simulation {
             announced,
         } = request;
         if let Some(change) = emptied {
-            self.empty_hand(player, change);
+            self.change_equipment(player, change);
         }
         self.queue_movement(player, Movement::Loose { announced }, Some(player_index));
     }

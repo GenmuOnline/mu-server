@@ -212,6 +212,7 @@ mod tests {
             received: Instant::now(),
             aimed: None,
             weapon: game::WeaponReach::Hand,
+            projectile: None,
             hold: None,
             emptied: Some(EquipmentChange {
                 equipment: [0; 17],

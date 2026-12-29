@@ -11,7 +11,9 @@ use game::{
     PlayerId, Raise, ShareMode, Spawn, SpawnFacing, Strike, Support, SupportCast, Terrain, WeaponReach, World,
 };
 
-use super::{Actor, AttackRequest, AttackRules, Attacks, Loaded, Struck, Swing, resolve};
+use storage::ItemId;
+
+use super::{Actor, AttackRequest, AttackRules, Attacks, PaidProjectile, Struck, Swing, resolve};
 use crate::combat::PlayerCombat;
 
 const MAP: MapNumber = MapNumber(0);
@@ -243,6 +245,7 @@ impl Duel {
             received: self.attacks.epoch + Duration::from_millis(milliseconds),
             aimed: None,
             weapon: WeaponReach::Hand,
+            projectile: None,
             hold: None,
             emptied: None,
         };
@@ -727,9 +730,8 @@ fn a_bow_reaches_six_cells() {
         reach: WeaponReach::Bow,
         ..knight()
     };
-    let mut swing = duel.admit(duel.monster);
-    swing.weapon = WeaponReach::Bow;
-    let facts = duel.resolve(swing, Some(&combat(bow)), one_point());
+    let swing = pay_arrow(duel.admit(duel.monster), 0);
+    let facts = duel.resolve(swing, Some(&bow_combat(bow)), one_point());
 
     assert_eq!(facts, duel.landed());
 }
@@ -871,35 +873,43 @@ fn a_blow_that_only_the_level_floor_saves_wears_nothing() {
     assert_eq!(struck, None);
 }
 
-/// Values that hit for fifty, where an unarmed knight hits for one.
+/// Values that hit for fifty with a +2 arrow, where an unarmed knight hits for one.
 fn loaded() -> CombatAttributes {
     CombatAttributes {
         right_hand: [20, 23],
-        left_hand: [30, 33],
+        left_hand: [28, 31],
         counted_hands: CountedHands::Both,
         reach: WeaponReach::Bow,
         ..knight()
     }
 }
 
-/// What the world does when a shot empties the hand: change the values, then mark the swings.
-fn empty_hand(combat: &mut PlayerCombat, swings: &mut [&mut Swing]) {
-    let armed = Loaded::worn(combat);
-    combat.refit(knight()).expect("packets");
-    for swing in swings {
-        swing.keep(armed.with_revision(combat.revision()));
-    }
+fn bow_combat(attributes: CombatAttributes) -> PlayerCombat {
+    let mut combat = combat(attributes);
+    let bow = ClientItem {
+        group: 4,
+        number: 0,
+        level: None,
+    };
+    combat.set_weapon_items([None, Some((ItemId::from_u128(1), bow))]);
+    combat
+}
+
+fn pay_arrow(mut swing: Swing, grade: u8) -> Swing {
+    swing.weapon = WeaponReach::Bow;
+    swing.projectile = Some(PaidProjectile {
+        weapon: ItemId::from_u128(1),
+        grade,
+    });
+    swing
 }
 
 #[test]
 fn the_shots_paid_before_the_hand_emptied_keep_its_values() {
     let mut duel = duel();
-    let mut earlier = duel.admit(duel.monster);
-    let mut last = duel.admit(duel.monster);
-    let mut character = combat(loaded());
-    earlier.weapon = WeaponReach::Bow;
-    last.weapon = WeaponReach::Bow;
-    empty_hand(&mut character, &mut [&mut earlier, &mut last]);
+    let earlier = pay_arrow(duel.admit(duel.monster), 2);
+    let last = pay_arrow(duel.admit(duel.monster), 2);
+    let character = bow_combat(loaded());
 
     for swing in [earlier, last] {
         let dice = Scripted::new([(42, 3), (4, 3), (4, 3), (26, 1)]);
@@ -943,10 +953,8 @@ fn an_unarmed_swing_cannot_use_a_bow_equipped_before_its_turn() {
 #[test]
 fn an_arrow_cannot_pay_for_a_crossbow_equipped_before_the_shot() {
     let mut duel = duel();
-    let mut swing = duel.admit(duel.monster);
-    let mut character = combat(loaded());
-    swing.weapon = WeaponReach::Bow;
-    empty_hand(&mut character, &mut [&mut swing]);
+    let swing = pay_arrow(duel.admit(duel.monster), 2);
+    let mut character = bow_combat(loaded());
     character
         .refit(CombatAttributes {
             reach: WeaponReach::Crossbow,
@@ -962,10 +970,8 @@ fn an_arrow_cannot_pay_for_a_crossbow_equipped_before_the_shot() {
 #[test]
 fn a_shot_with_compatible_ammunition_uses_the_current_equipment() {
     let mut duel = duel();
-    let mut swing = duel.admit(duel.monster);
-    let mut character = combat(loaded());
-    swing.weapon = WeaponReach::Bow;
-    empty_hand(&mut character, &mut [&mut swing]);
+    let swing = pay_arrow(duel.admit(duel.monster), 0);
+    let mut character = bow_combat(loaded());
     character
         .refit(CombatAttributes {
             reach: WeaponReach::Bow,
@@ -1022,11 +1028,15 @@ fn a_life_that_ended_while_the_arrow_was_paid_is_not_replaced_by_the_next() {
         received: duel.attacks.epoch,
         aimed: aimed.map(game::Target::Monster),
         weapon: WeaponReach::Bow,
+        projectile: Some(PaidProjectile {
+            weapon: ItemId::from_u128(1),
+            grade: 0,
+        }),
         hold: None,
         emptied: None,
     };
     let swing = Swing::admit(&duel.world, &request);
-    let facts = duel.resolve(swing, Some(&combat(loaded())), Scripted::new([]));
+    let facts = duel.resolve(swing, Some(&bow_combat(loaded())), Scripted::new([]));
 
     assert_eq!(facts, []);
 }

@@ -11,8 +11,10 @@ use game::{
 };
 
 use game::durability::Stroke;
+use game::items::ClientItem;
 use game::recovery::Vitals;
 use game::skills::{AreaLimits, SkillCatalog};
+use storage::ItemId;
 use tokio::sync::oneshot;
 
 use super::EquipmentChange;
@@ -44,10 +46,19 @@ pub struct AttackRequest {
     pub aimed: Option<Target>,
     /// The weapon class on admission, with its projectile spent or awaiting payment.
     pub weapon: WeaponReach,
+    /// Present on a monster shot whose projectile was stored.
+    pub projectile: Option<PaidProjectile>,
     /// The session waits for admission before it pays for a shot at a player.
     pub hold: Option<oneshot::Sender<()>>,
     /// The hand whose last ammunition paid for this attack; it changes even if the swing is dropped.
     pub emptied: Option<EquipmentChange>,
+}
+
+/// The weapon and projectile grade recorded by the successful inventory spend.
+#[derive(Clone, Copy)]
+pub struct PaidProjectile {
+    pub weapon: ItemId,
+    pub grade: u8,
 }
 
 /// A request waiting for its turn, already bound to the life it named.
@@ -56,7 +67,7 @@ pub(super) struct Swing {
     action: u8,
     facing: Direction,
     pub(super) received: Instant,
-    loaded: Option<Loaded>,
+    projectile: Option<PaidProjectile>,
     weapon: WeaponReach,
     pub(super) hold: Option<oneshot::Sender<()>>,
 }
@@ -82,6 +93,7 @@ impl Loaded {
         self.revision != combat.revision()
     }
 
+    #[cfg(test)]
     pub(super) fn with_revision(mut self, revision: u64) -> Self {
         self.revision = revision;
         self
@@ -93,22 +105,32 @@ impl Loaded {
             _ => *combat.attributes(),
         }
     }
+
+    fn projectile_weapon(self) -> Option<(ItemId, ClientItem)> {
+        let hand = match self.attributes.reach {
+            WeaponReach::Bow => 1,
+            WeaponReach::Crossbow => 0,
+            _ => return None,
+        };
+        self.weapons.items[hand]
+    }
 }
 
 impl Swing {
-    /// Keeps the values that paid for this swing after `revision` emptied the hand.
-    pub(super) fn keep(&mut self, loaded: Loaded) {
-        self.loaded = Some(loaded);
-    }
-
-    fn attributes(&self, combat: &PlayerCombat) -> CombatAttributes {
-        Loaded::or_worn(self.loaded, combat)
-    }
-
-    fn weapons(&self, combat: &PlayerCombat) -> WeaponWear {
-        self.loaded
-            .filter(|loaded| loaded.revision == combat.revision())
-            .map_or_else(|| WeaponWear::of(combat), |loaded| loaded.weapons)
+    fn gear(&self, combat: &PlayerCombat) -> Option<(CombatAttributes, WeaponWear)> {
+        let worn = Loaded::worn(combat);
+        if worn.attributes.reach != self.weapon {
+            return None;
+        }
+        let attributes = match self.projectile {
+            Some(paid) if worn.projectile_weapon().is_some_and(|(id, _)| id == paid.weapon) => {
+                combat.under_aid(worn.attributes.with_paid_ammunition_grade(paid.grade))
+            }
+            Some(_) => return None,
+            None if self.weapon.ammunition().is_some() && self.hold.is_none() => return None,
+            None => *combat.attributes(),
+        };
+        Some((attributes, worn.weapons))
     }
 
     /// Binds the object number before another life can take its place.
@@ -120,7 +142,7 @@ impl Swing {
             action: request.action,
             facing: request.facing,
             received: request.received,
-            loaded: None,
+            projectile: request.projectile,
             weapon: request.weapon,
             hold: None,
         }
@@ -186,13 +208,11 @@ pub(super) enum Quiver {
 
 impl Quiver {
     pub(super) fn worn(paid: Loaded, mut worn: Loaded) -> Self {
-        let hand = match paid.attributes.reach {
-            WeaponReach::Bow => 1,
-            WeaponReach::Crossbow => 0,
-            _ => return Self::Loaded(paid),
-        };
-        let weapon = paid.weapons.items[hand];
-        if paid.attributes.reach != worn.attributes.reach || weapon.is_none() || weapon != worn.weapons.items[hand] {
+        if paid.attributes.reach.ammunition().is_none() {
+            return Self::Loaded(paid);
+        }
+        let weapon = paid.projectile_weapon();
+        if paid.attributes.reach != worn.attributes.reach || weapon.is_none() || weapon != worn.projectile_weapon() {
             return Self::Invalid;
         }
         worn.attributes = worn.attributes.with_paid_ammunition(&paid.attributes);
@@ -403,11 +423,9 @@ pub(super) fn resolve(world: &mut World, actor: Actor<'_>, swing: Swing, facts: 
         facing: swing.facing,
         now: actor.now,
     };
-    let attributes = swing.attributes(combat);
-    let weapons = swing.weapons(combat);
-    if attributes.reach != swing.weapon {
+    let Some((attributes, weapons)) = swing.gear(combat) else {
         return;
-    }
+    };
 
     let worn = attributes.attack_interval_speed;
     let mut paced = actor.attacks.paced(actor.player, speed, worn, swing.received);

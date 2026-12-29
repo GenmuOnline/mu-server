@@ -115,6 +115,7 @@ fn aim_summon(arena: &mut Arena, owner: PlayerId) {
         received: Instant::now(),
         aimed: None,
         weapon: game::WeaponReach::Hand,
+        projectile: None,
         hold: None,
         emptied: None,
     }));
