@@ -83,6 +83,8 @@ pub struct GameRules {
     pub party: Option<game::party::PartyRules>,
     /// Required for worlds, including worlds with PvP disabled.
     pub versus: Option<game::VersusRules>,
+    /// Absent when no layer declares `[versus.self_defense]`.
+    pub self_defense: Option<game::SelfDefenseRules>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
@@ -566,6 +568,7 @@ impl GameRuleLayers {
             area_skills: self.area_skills.resolve(profile)?,
             party: self.party.resolve(profile)?,
             versus: self.versus.resolve(profile)?,
+            self_defense: self.versus.self_defense(profile)?,
             recovery: self.recovery.resolve(profile)?,
             death: self.death.resolve(profile)?,
             progression: self.progression.resolve(profile, classes)?,

@@ -6,6 +6,7 @@ pub(crate) mod buffs;
 mod damage;
 mod hit;
 mod magic;
+mod self_defense;
 mod substitution;
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,7 @@ pub(crate) use damage::resolve_monster_hit;
 pub use damage::{Boost, DamageError, DamageRange, DamageSource, PhysicalDamage, Spellcasting};
 pub use hit::{Accuracy, roll_accuracy};
 pub use magic::Wizardry;
+pub use self_defense::{SelfDefense, SelfDefenseRules};
 pub use substitution::{Ailment, Ailments, Resistances, Spell, Substitutions};
 pub use versus::{AutomaticAreaTargets, VersusRules};
 
