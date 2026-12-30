@@ -48,7 +48,7 @@ impl Session {
 
     async fn lock_after_check<'a, T>(&self, lock: &'a Mutex<T>, ownership: &Ownership) -> Option<MutexGuard<'a, T>> {
         // An options write can hold this lock when we discover a conflict. Only the final exit can take over cleanup.
-        if matches!(ownership, Ownership::Lost)
+        if matches!(ownership, Ownership::Lost | Ownership::Stale)
             && let Some(played) = &self.played
         {
             return played.progress.stopped.run_until_cancelled(lock.lock()).await;
@@ -79,6 +79,7 @@ impl Session {
 enum Ownership {
     Current,
     Lost,
+    Stale,
     Unresolved,
 }
 
@@ -86,7 +87,8 @@ impl From<Option<SaveResult>> for Ownership {
     fn from(outcome: Option<SaveResult>) -> Self {
         match outcome {
             Some(SaveResult::Saved(_)) => Self::Current,
-            Some(SaveResult::NotPlaying | SaveResult::Stale) => Self::Lost,
+            Some(SaveResult::NotPlaying) => Self::Lost,
+            Some(SaveResult::Stale) => Self::Stale,
             None => Self::Unresolved,
         }
     }
@@ -124,7 +126,7 @@ impl Presence {
         };
         let Some(session) = session else { return Ok(true) };
         let ownership = self.reconcile_session(account.id, &session).await?;
-        Ok(self.apply_ownership(account, &session, ownership).await)
+        self.apply_ownership(account, &session, ownership).await
     }
 
     pub(super) async fn periodic_save(
@@ -148,39 +150,49 @@ impl Presence {
             token,
             played: Some(played),
         };
-        Ok(self.apply_ownership(&account, &session, ownership).await)
+        self.apply_ownership(&account, &session, ownership).await
     }
 
-    async fn apply_ownership(&self, account: &Account, session: &Session, ownership: Ownership) -> bool {
+    async fn apply_ownership(
+        &self,
+        account: &Account,
+        session: &Session,
+        ownership: Ownership,
+    ) -> Result<bool, StorageError> {
         let Some(mut current) = session.lock_after_check(&account.owner, &ownership).await else {
-            return false;
+            return Ok(false);
         };
         let Some(owner) = current.as_ref().filter(|owner| owner.token == session.token) else {
-            return false;
+            return Ok(false);
         };
         let guard = match &owner.state {
             OwnerState::Online(link) => {
                 let Some(playing) = session.lock_after_check(&link.playing, &ownership).await else {
-                    return false;
+                    return Ok(false);
                 };
                 if !session.matches(playing.as_ref().map(Playing::played)) {
-                    return false;
+                    return Ok(false);
                 }
                 Some(playing)
             }
             OwnerState::Detached(detached) if session.matches(Some(&detached.played)) => None,
-            OwnerState::Detached(_) => return false,
+            OwnerState::Detached(_) => return Ok(false),
         };
         match ownership {
-            Ownership::Current => return true,
-            Ownership::Unresolved => return false,
+            Ownership::Current => return Ok(true),
+            Ownership::Unresolved => return Ok(false),
             Ownership::Lost => {}
+            Ownership::Stale => {
+                if let Some(played) = &session.played {
+                    self.retire_stale_reputation(played, session.token).await?;
+                }
+            }
         }
         // Losing the selection can leave this token in the database. A replacement has a different token.
         self.close(session.token).await;
         drop(guard);
         self.discard(current.take()).await;
-        true
+        Ok(true)
     }
 
     async fn reconcile_session(&self, account: AccountId, session: &Session) -> Result<Ownership, StorageError> {
@@ -205,6 +217,34 @@ impl Presence {
             )
             .await?;
         Ok(outcome.into())
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) async fn periodic_reputation_for_test(&self, name: &str) -> Result<bool, StorageError> {
+        let played = self.played_for_reputation_test(name).await;
+        let account = self
+            .0
+            .accounts
+            .live()
+            .into_iter()
+            .find(|account| account.id == played.account)
+            .ok_or_else(|| StorageError::Failed("test account is absent".into()))?;
+        let session = Session::selected(&account)
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| StorageError::Failed("test account has no session".into()))?;
+        played.stale_position();
+        self.periodic_save(
+            &Arc::downgrade(&account),
+            session.token,
+            played,
+            SaveTiming {
+                idle: IdlePosition::Verify,
+                deadline: None,
+            },
+        )
+        .await
     }
 
     pub(super) async fn verify_idle_position(

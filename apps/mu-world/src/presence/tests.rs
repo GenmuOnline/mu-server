@@ -86,13 +86,12 @@ impl super::Presence {
             .unwrap()
     }
 
-    pub(crate) async fn stale_reputation_stay_for_test(&self, name: &str) -> CancellationToken {
+    pub(crate) async fn stale_reputation_stay_for_test(&self, name: &str) {
         let played = self.played_for_reputation_test(name).await;
         played.stale_position();
-        played.progress.stopped.clone()
     }
 
-    async fn played_for_reputation_test(&self, name: &str) -> Arc<super::Played> {
+    pub(super) async fn played_for_reputation_test(&self, name: &str) -> Arc<super::Played> {
         for account in self.0.accounts.live() {
             let owner = account.owner.lock().await;
             let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {

@@ -529,7 +529,7 @@ impl Presence {
             )
             .await?;
         if played.progress.stale.is_completed() {
-            return self.finish_stale_position(played, token).await;
+            self.retire_stale_reputation(played, token).await?;
         }
         Ok(played.position_saved(outcome))
     }

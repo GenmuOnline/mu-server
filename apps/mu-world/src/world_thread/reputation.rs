@@ -1,7 +1,7 @@
 use game::{PlayerId, Reputation};
 use protocol::profiles::custom_1_02_09::game::ReputationChanged;
 
-use super::{Client, Simulation};
+use super::{Client, Connection, Simulation};
 use crate::death::DeathCause;
 
 impl Simulation {
@@ -34,17 +34,23 @@ impl Simulation {
             return;
         };
         self.world.set_reputation(player, rank);
-        let notice = ReputationChanged {
-            key: client.index.number(),
-            rank: rank.grade(),
-        };
-        let Ok(packet) = notice.write() else {
-            return;
-        };
-        for recipient in std::iter::once(player).chain(self.world.player_observers(player)) {
-            if let Some(connection) = self.clients.get(&recipient).and_then(Client::connection) {
-                let _ = connection.outbox.push(packet.clone());
+        if let Some(connection) = client.connection() {
+            send_rank(connection, connection.index, rank);
+        }
+        for observer in self.world.player_observers(player) {
+            if let Some(connection) = self.clients.get(&observer).and_then(Client::connection) {
+                send_rank(connection, client.index.number(), rank);
             }
         }
+    }
+}
+
+fn send_rank(connection: &Connection, key: u16, rank: Reputation) {
+    let notice = ReputationChanged {
+        key,
+        rank: rank.grade(),
+    };
+    if let Ok(packet) = notice.write() {
+        let _ = connection.outbox.push(packet);
     }
 }

@@ -16,6 +16,8 @@ pub(crate) struct ReputationLedger {
     pending: Mutex<Pending>,
     pub(crate) writing: tokio::sync::Mutex<Option<StoredReputation>>,
     pub(crate) arrived: Notify,
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) retiring: Notify,
 }
 
 impl ReputationLedger {
@@ -44,6 +46,8 @@ impl ReputationLedger {
             }),
             writing: tokio::sync::Mutex::new(None),
             arrived: Notify::new(),
+            #[cfg(all(test, feature = "obfuscation"))]
+            retiring: Notify::new(),
         }
     }
 

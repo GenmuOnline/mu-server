@@ -594,7 +594,7 @@ impl Presence {
             }
         };
         if !played.progress.stopped.is_cancelled()
-            && !played.progress.stale.is_completed()
+            && !(played.progress.stale.is_completed() && played.reputation_ledger().is_some())
             && (cut.retains_player() || matches!(cut, Cut::Replaced { .. }))
             && let Some(detached) = self.retain(playing, origin, cut_at).await
         {

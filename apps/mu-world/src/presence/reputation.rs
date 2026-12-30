@@ -138,6 +138,8 @@ impl Presence {
         let Some(ledger) = played.reputation_ledger() else {
             return Ok(());
         };
+        #[cfg(all(test, feature = "obfuscation"))]
+        ledger.retiring.notify_one();
         let mut attempt = ledger.writing.lock().await;
         if let Some(attempted) = attempt.as_ref() {
             let recovery = self
@@ -151,6 +153,11 @@ impl Presence {
                 ?attempted, ?current_matches,
                 "resolved a pending reputation write before retiring the stale stay"
             );
+            if current_matches == Some(true)
+                && let Some((_, next)) = ledger.next()
+            {
+                self.confirm_reputation(played, ledger, attempted.clone(), next);
+            }
             *attempt = None;
         }
         ledger.retire();
@@ -159,7 +166,7 @@ impl Presence {
 }
 
 impl Played {
-    fn reputation_ledger(&self) -> Option<&ReputationLedger> {
+    pub(super) fn reputation_ledger(&self) -> Option<&ReputationLedger> {
         self.death.as_ref()?.handle.reputation_ledger.as_deref()
     }
 }
