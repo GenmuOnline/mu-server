@@ -2311,6 +2311,31 @@ impl RepairResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReputationChanged {
+    pub key: u16,
+    pub rank: u8,
+}
+
+impl ReputationChanged {
+    pub fn write(&self) -> Result<Packet, WriteError> {
+        let mut writer = Writer::new("ReputationChanged", Kind::C1, 7, 0xf3, Some(0x08));
+        writer.u16_be(4, self.key);
+        writer.u8(6, self.rank);
+        writer.finish()
+    }
+
+    pub fn read(packet: &Packet) -> Result<Option<Self>, ReadError> {
+        if !wire::is(packet, Kind::C1, 0xf3, Some(0x08)) {
+            return Ok(None);
+        }
+        let reader = Reader::new(packet, "ReputationChanged", 7)?;
+        let key = reader.u16_be(4);
+        let rank = reader.u8(6);
+        Ok(Some(Self { key, rank }))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Respawn {
     pub x: u8,
     pub y: u8,

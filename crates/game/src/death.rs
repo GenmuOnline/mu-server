@@ -1,5 +1,6 @@
 //! What dying costs a character and where they come back, without I/O.
 
+mod reputation;
 mod settlement;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -7,6 +8,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use crate::{Cell, CharacterSlot, Dice, MapNumber, Terrain, experience_to_leave};
+pub use reputation::ReputationState;
 pub use settlement::{PenaltyReply, PenaltySettlement};
 
 const EQUIPMENT_SLOTS: NonZeroU32 = NonZeroU32::MIN.saturating_add(11);

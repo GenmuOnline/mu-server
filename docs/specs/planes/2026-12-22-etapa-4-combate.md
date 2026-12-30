@@ -1055,9 +1055,11 @@ La muerte informa la clave de la criatura, sin clave del matador, `AttackResult`
 
 ### 32. Contar asesinatos y mostrar la reputación
 
-**Archivos.** `crates/game/src/versus/reputation.rs`. `protocols/custom-1.02.09/game/reputation-changed.toml` y el campo de reputación de `players-appear.toml`. `crates/storage/src/characters/reputation.rs` y `.sqlx/`.
+**Archivos.** `crates/game/src/death/reputation.rs`. `protocols/custom-1.02.09/game/reputation-changed.toml` y el campo de reputación de `players-appear.toml`. `crates/storage/src/characters/reputation.rs` y `.sqlx/`.
 
-**Interfaz.** `Reputation` es el enum de los seis valores que ya guarda la base. `reputation::after_kill(killer, victim) -> Option<ReputationChange>`. `Database::save_reputation` guarda el hito en el momento.
+**Interfaz.** La baja ordinaria toma el grado confirmado y el nivel de la víctima. El matador de grado 1–3 fija la cuenta en 1 si mata a grado 1–4. El de grado 4–6 suma uno hasta 100. La baja de un forajido no cambia nada. Solo un matador de grado 1–3 resta uno al matar a un asesino de nivel superior a 20, con piso −3. Una cuenta de −1 o −2 conserva el grado y el progreso. Las cuentas −3, 0, 1, 2 y 3–100 fijan los grados 1, 3, 4, 5 y 6, respectivamente, y reinician el progreso. La carga aplica F58 cuando el perfil habilita el sistema de héroes. El aviso de cambio de grado usa F3 08. La aparición conserva la dirección en el nibble alto y lleva el grado en el bajo.
+
+**Confirmación.** Cada personaje liquida sus bajas en el orden recibido. Cada escritura guarda grado, cuenta y progreso juntos. La sesión y el mundo publican el grado confirmado. Una baja `Retaliation` no entra al contador. Un perfil sin `[versus.self_defense]` clasifica sus bajas PvP como ordinarias porque no concede marcas. El progreso por tiempo o monstruos queda para la tarea 33.
 
 - [ ] Un común que mata a un común queda advertido con 1 asesinato. Con el segundo, forajido. Con el tercero, asesino. El contador no pasa de 100.
 - [ ] Matar a un asesino de nivel mayor que 20 resta uno y con −3 se llega al grado más alto. Matar a un forajido no suma ni resta.

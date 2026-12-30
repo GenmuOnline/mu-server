@@ -22,6 +22,22 @@ pub struct PlayerCombatTarget {
 }
 
 impl World {
+    /// Installs the reputation confirmed by the host.
+    pub fn set_reputation(&mut self, player: PlayerId, rank: crate::Reputation) {
+        if let Some(player) = self.player_mut(player) {
+            player.reputation = Some(rank);
+        }
+    }
+
+    /// The rank to show in appearances.
+    pub fn reputation(&self, player: PlayerId) -> Option<crate::Reputation> {
+        self.maps
+            .get(self.player_maps.get(player)?)?
+            .players
+            .get(player)?
+            .reputation
+    }
+
     /// Binds an object number on the current map to the life it names.
     pub fn target_at(&self, observer: PlayerId, number: u16) -> Option<Target> {
         let map = self.maps.get(self.player_maps.get(observer)?)?;

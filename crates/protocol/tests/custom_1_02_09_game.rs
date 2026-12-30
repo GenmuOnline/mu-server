@@ -15,11 +15,12 @@ use protocol::profiles::custom_1_02_09::game::{
     NpcsAppear, NpcsAppearNpc, ObjectDied, ObjectPosition, ObjectsDisappear, ObjectsDisappearObject, PartyAnswer,
     PartyEnded, PartyInvitation, PartyLeave, PartyLife, PartyLifeMember, PartyList, PartyListMember, PartyListRequest,
     PartyRequest, PartyResult, PickUpItem, Ping, PingReply, PlayersAppear, PlayersAppearPlayer, QuestState,
-    QuestStateRequest, RepairItem, RepairResult, Respawn, SaveClientSettings, SelectCharacter, SellItem,
-    SellItemResult, ShopTax, SkillAttack, SkillCancelled, SkillShown, SummonLife, SummonsAppear, SummonsAppearSummon,
-    TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm, TradeConfirmation, TradeInvitation,
-    TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult, TradeZenOffer, TradeZenResult, UseItem,
-    VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest, VaultZenResult, Walk, read,
+    QuestStateRequest, RepairItem, RepairResult, ReputationChanged, Respawn, SaveClientSettings, SelectCharacter,
+    SellItem, SellItemResult, ShopTax, SkillAttack, SkillCancelled, SkillShown, SummonLife, SummonsAppear,
+    SummonsAppearSummon, TalkToNpc, Teleport, TradeAnswer, TradeAnswerResult, TradeCancel, TradeConfirm,
+    TradeConfirmation, TradeInvitation, TradeInvite, TradeItemAdd, TradeItemRemove, TradePeerZen, TradeResult,
+    TradeZenOffer, TradeZenResult, UseItem, VaultClosed, VaultPinAction, VaultPinResult, VaultZenRequest,
+    VaultZenResult, Walk, read,
 };
 
 fn packet_of(bytes: &[u8]) -> Option<Packet> {
@@ -2552,6 +2553,24 @@ fn repair_result_example_1_writes_as_its_bytes() {
     assert_eq!(
         value.write().unwrap().as_bytes(),
         [0xc1, 0x08, 0x34, 0x00, 0x78, 0x56, 0x34, 0x12]
+    );
+}
+
+#[test]
+fn reputation_changed_example_1_reads_as_its_value() {
+    let packet = packet_of(&[0xc1, 0x07, 0xf3, 0x08, 0x02, 0xee, 0x04]).unwrap();
+    assert_eq!(
+        ReputationChanged::read(&packet),
+        Ok(Some(ReputationChanged { key: 750, rank: 4 }))
+    );
+}
+
+#[test]
+fn reputation_changed_example_1_writes_as_its_bytes() {
+    let value = ReputationChanged { key: 750, rank: 4 };
+    assert_eq!(
+        value.write().unwrap().as_bytes(),
+        [0xc1, 0x07, 0xf3, 0x08, 0x02, 0xee, 0x04]
     );
 }
 
