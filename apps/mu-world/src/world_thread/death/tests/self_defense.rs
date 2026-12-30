@@ -159,29 +159,34 @@ fn notice_count(hero: &Hero, text: &[u8]) -> usize {
 
 #[tokio::test]
 async fn hitting_a_hidden_owners_summon_keeps_the_owner_private_even_on_exit() {
-    let (mut arena, owner, mut attacker, mut owner_client) =
-        summon_opponent_with_life(NonZeroU32::new(100).unwrap()).await;
-    enable(&mut arena);
-    let index = arena.sim.world.monster_sightings(owner)[0].index;
-    assert!(arena.sim.world.set_hidden(owner, true, &mut Vec::new()));
-    queue_bare_attack(&mut arena, attacker.player, index);
-    arena.sim.play_movements(Default::default(), &mut Vec::new());
-    assert!(protected(&arena, &owner_client, &attacker));
-    fence_summon_turn(&arena, &mut owner_client, 0x65).await;
-    assert_eq!(
-        notice_count(&owner_client, b"Bobby is marked as the aggressor against Alice.\0"),
-        1
-    );
+    for reveal_before_exit in [false, true] {
+        let (mut arena, owner, mut attacker, mut owner_client) =
+            summon_opponent_with_life(NonZeroU32::new(100).unwrap()).await;
+        enable(&mut arena);
+        let index = arena.sim.world.monster_sightings(owner)[0].index;
+        assert!(arena.sim.world.set_hidden(owner, true, &mut Vec::new()));
+        queue_bare_attack(&mut arena, attacker.player, index);
+        arena.sim.play_movements(Default::default(), &mut Vec::new());
+        assert!(protected(&arena, &owner_client, &attacker));
+        fence_summon_turn(&arena, &mut owner_client, 0x65).await;
+        assert_eq!(
+            notice_count(&owner_client, b"Bobby is marked as the aggressor against Alice.\0"),
+            1
+        );
 
-    arena.sim.leave(owner);
-    fence_summon_turn(&arena, &mut attacker, 0x65).await;
-    assert_eq!(notice_count(&attacker, PRIVATE_START), 1);
-    assert_eq!(notice_count(&attacker, PRIVATE_END), 1);
-    assert_eq!(
-        notice_count(&attacker, b"Bobby is marked as the aggressor against Alice.\0"),
-        0
-    );
-    assert!(!protected(&arena, &owner_client, &attacker));
+        if reveal_before_exit {
+            assert!(arena.sim.world.set_hidden(owner, false, &mut Vec::new()));
+        }
+        arena.sim.leave(owner);
+        fence_summon_turn(&arena, &mut attacker, 0x65).await;
+        assert_eq!(notice_count(&attacker, PRIVATE_START), 1);
+        assert_eq!(notice_count(&attacker, PRIVATE_END), 1);
+        assert_eq!(
+            notice_count(&attacker, b"Bobby is marked as the aggressor against Alice.\0"),
+            0
+        );
+        assert!(!protected(&arena, &owner_client, &attacker));
+    }
 }
 
 #[tokio::test]
@@ -384,4 +389,69 @@ async fn expiry_skips_a_detached_connection() {
     let ended = b"The self-defense mark against Alice has ended.\0";
     assert_eq!(notice_count(&a, ended), 0);
     assert_eq!(notice_count(&b, ended), 1);
+}
+
+#[tokio::test]
+async fn revealing_the_aggressor_does_not_name_the_anonymous_blow_at_retirement() {
+    for respawn in [false, true] {
+        let (mut arena, a, mut b) = duel().await;
+        assert!(arena.sim.world.set_hidden(a.player, true, &mut Vec::new()));
+        strike(&mut arena, a.player, b.player, 1, BlowOrigin::Player);
+        assert!(arena.sim.world.set_hidden(a.player, false, &mut Vec::new()));
+        if respawn {
+            arena.hit(a.player, 500);
+            arena.sim.turn(Duration::from_secs(4));
+        } else {
+            arena.sim.turn(Duration::from_secs(31));
+        }
+        fence_summon_turn(&arena, &mut b, 0x6a).await;
+        assert_eq!(notice_count(&b, PRIVATE_START), 1);
+        assert_eq!(notice_count(&b, PRIVATE_END), 1);
+        assert_eq!(notice_count(&b, b"The self-defense mark against Alice has ended.\0"), 0);
+    }
+}
+
+#[tokio::test]
+async fn a_hidden_renewal_stays_private_until_retirement_and_a_new_mark_starts_fresh() {
+    let (mut arena, mut a, mut b) = duel().await;
+    strike(&mut arena, a.player, b.player, 1, BlowOrigin::Player);
+    arena.sim.turn(Duration::from_secs(1));
+    assert!(arena.sim.world.set_hidden(a.player, true, &mut Vec::new()));
+    strike(&mut arena, a.player, b.player, 1, BlowOrigin::Player);
+    arena.sim.turn(Duration::from_secs(2));
+    assert!(arena.sim.world.set_hidden(a.player, false, &mut Vec::new()));
+    strike(&mut arena, a.player, b.player, 1, BlowOrigin::Player);
+    arena.sim.turn(Duration::from_secs(33));
+    fence_summon_turn(&arena, &mut a, 0x6b).await;
+    fence_summon_turn(&arena, &mut b, 0x6b).await;
+
+    let started = b"Alice is marked as the aggressor against Bobby.\0";
+    let ended = b"The self-defense mark against Alice has ended.\0";
+    assert_eq!(notice_count(&b, started), 1);
+    assert_eq!(notice_count(&b, PRIVATE_START), 0);
+    assert_eq!(notice_count(&b, PRIVATE_END), 1);
+    assert_eq!(notice_count(&b, ended), 0);
+    assert_eq!(notice_count(&a, ended), 1);
+
+    strike(&mut arena, a.player, b.player, 1, BlowOrigin::Player);
+    arena.sim.turn(Duration::from_secs(64));
+    fence_summon_turn(&arena, &mut b, 0x6c).await;
+    assert_eq!(notice_count(&b, started), 2);
+    assert_eq!(notice_count(&b, ended), 1);
+    assert_eq!(notice_count(&b, PRIVATE_END), 1);
+}
+
+#[tokio::test]
+async fn hiding_after_the_last_blow_still_keeps_the_retirement_notice_private() {
+    let (mut arena, a, mut b) = duel().await;
+    strike(&mut arena, a.player, b.player, 1, BlowOrigin::Player);
+    assert!(arena.sim.world.set_hidden(a.player, true, &mut Vec::new()));
+    arena.sim.turn(Duration::from_secs(31));
+    fence_summon_turn(&arena, &mut b, 0x6d).await;
+    assert_eq!(
+        notice_count(&b, b"Alice is marked as the aggressor against Bobby.\0"),
+        1
+    );
+    assert_eq!(notice_count(&b, PRIVATE_END), 1);
+    assert_eq!(notice_count(&b, b"The self-defense mark against Alice has ended.\0"), 0);
 }

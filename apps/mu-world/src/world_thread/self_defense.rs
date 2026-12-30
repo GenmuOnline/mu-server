@@ -1,4 +1,4 @@
-use game::{PlayerId, Reputation};
+use game::{Aggression, PlayerId, Reputation};
 use protocol::profiles::custom_1_02_09::game::Notice;
 
 use super::Simulation;
@@ -23,18 +23,23 @@ impl AggressionNotice {
 
 impl Simulation {
     pub(super) fn record_aggression(&mut self, aggressor: PlayerId, victim: PlayerId) {
+        let Some(marks) = &mut self.self_defense else {
+            return;
+        };
         let Some(death) = self.clients.get(&victim).and_then(|client| client.death.as_ref()) else {
             return;
         };
         if matches!(death.reputation(), Reputation::Outlaw | Reputation::Murderer) {
             return;
         }
-        if self
-            .self_defense
-            .as_mut()
-            .is_some_and(|marks| marks.record(aggressor, victim, self.now))
-        {
-            self.aggression_notice(aggressor, victim, AggressionNotice::Recorded);
+        let aggression = Aggression {
+            aggressor,
+            victim,
+            aggressor_hidden: self.world.is_hidden(aggressor),
+            victim_hidden: self.world.is_hidden(victim),
+        };
+        if marks.record(aggression, self.now) {
+            self.aggression_notice(aggression, AggressionNotice::Recorded);
         }
     }
 
@@ -73,23 +78,32 @@ impl Simulation {
         }
     }
 
-    fn notice_ended_aggression(&self, removed: Vec<(PlayerId, PlayerId)>) {
-        for (aggressor, victim) in removed {
-            self.aggression_notice(aggressor, victim, AggressionNotice::Ended);
+    fn notice_ended_aggression(&self, removed: Vec<Aggression>) {
+        for aggression in removed {
+            self.aggression_notice(aggression, AggressionNotice::Ended);
         }
     }
 
-    fn aggression_notice(&self, aggressor: PlayerId, victim: PlayerId, notice: AggressionNotice) {
+    fn aggression_notice(&self, aggression: Aggression, notice: AggressionNotice) {
+        let Aggression {
+            aggressor,
+            victim,
+            aggressor_hidden,
+            victim_hidden,
+        } = aggression;
         let Some((aggressor_client, victim_client)) = self.clients.get(&aggressor).zip(self.clients.get(&victim))
         else {
             return;
         };
-        for (recipient, counterpart) in [(aggressor_client, victim), (victim_client, aggressor)] {
+        for (recipient, counterpart, was_hidden) in [
+            (aggressor_client, victim, victim_hidden),
+            (victim_client, aggressor, aggressor_hidden),
+        ] {
             let Some(connection) = recipient.connection() else {
                 continue;
             };
             let text = notice.text(
-                self.world.is_hidden(counterpart),
+                was_hidden || self.world.is_hidden(counterpart),
                 &aggressor_client.name,
                 &victim_client.name,
             );

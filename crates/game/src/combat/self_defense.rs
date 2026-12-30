@@ -18,8 +18,21 @@ pub struct SelfDefenseRules {
     pub capacity: NonZeroUsize,
 }
 
+/// The participants in a mark and their concealment during its eligible blows.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Aggression {
+    /// The character who dealt the eligible damage.
+    pub aggressor: PlayerId,
+    /// The character with the right to retaliate.
+    pub victim: PlayerId,
+    /// Whether the aggressor was hidden during any blow recorded in this mark.
+    pub aggressor_hidden: bool,
+    /// Whether the victim was hidden during any blow recorded in this mark.
+    pub victim_hidden: bool,
+}
+
 struct Mark {
-    victim: PlayerId,
+    aggression: Aggression,
     deadline: Duration,
 }
 
@@ -44,29 +57,32 @@ impl SelfDefense {
     pub fn protects(&self, killer: PlayerId, fallen: PlayerId) -> bool {
         self.aggressors
             .get(&fallen)
-            .is_some_and(|marks| marks.iter().any(|mark| mark.victim == killer))
+            .is_some_and(|marks| marks.iter().any(|mark| mark.aggression.victim == killer))
     }
 
     /// Records an eligible direct blow, returning true only for a new mark.
-    pub fn record(&mut self, aggressor: PlayerId, victim: PlayerId, now: Duration) -> bool {
+    pub fn record(&mut self, aggression: Aggression, now: Duration) -> bool {
+        let Aggression { aggressor, victim, .. } = aggression;
         if aggressor == victim || self.protects(aggressor, victim) {
             return false;
         }
         let marks = self.aggressors.entry(aggressor).or_default();
         let deadline = now.saturating_add(self.rules.duration);
-        if let Some(mark) = marks.iter_mut().find(|mark| mark.victim == victim) {
+        if let Some(mark) = marks.iter_mut().find(|mark| mark.aggression.victim == victim) {
             mark.deadline = deadline;
+            mark.aggression.aggressor_hidden |= aggression.aggressor_hidden;
+            mark.aggression.victim_hidden |= aggression.victim_hidden;
             return false;
         }
         if marks.len() == self.rules.capacity.get() {
             return false;
         }
-        marks.push(Mark { victim, deadline });
+        marks.push(Mark { aggression, deadline });
         true
     }
 
-    /// Removes overdue marks once per period and returns their (aggressor, victim) pairs.
-    pub fn sweep(&mut self, now: Duration) -> Vec<(PlayerId, PlayerId)> {
+    /// Removes overdue marks once per period and returns their participants and concealment.
+    pub fn sweep(&mut self, now: Duration) -> Vec<Aggression> {
         let period = now.as_millis() / u128::from(self.rules.sweep_milliseconds.get());
         if period <= self.swept_period {
             return Vec::new();
@@ -76,28 +92,26 @@ impl SelfDefense {
     }
 
     /// Respawning ends only the rights granted by the character's own aggression.
-    pub fn clear_outgoing(&mut self, aggressor: PlayerId) -> Vec<(PlayerId, PlayerId)> {
+    pub fn clear_outgoing(&mut self, aggressor: PlayerId) -> Vec<Aggression> {
         self.aggressors
             .remove(&aggressor)
             .into_iter()
             .flatten()
-            .map(|mark| (aggressor, mark.victim))
+            .map(|mark| mark.aggression)
             .collect()
     }
 
     /// A character leaving the world ends every mark naming that identity.
-    pub fn remove_player(&mut self, player: PlayerId) -> Vec<(PlayerId, PlayerId)> {
+    pub fn remove_player(&mut self, player: PlayerId) -> Vec<Aggression> {
         let mut removed = self.clear_outgoing(player);
-        removed.extend(self.remove_matching(|mark| mark.victim == player));
+        removed.extend(self.remove_matching(|mark| mark.aggression.victim == player));
         removed
     }
 
-    fn remove_matching(&mut self, matches: impl Fn(&Mark) -> bool) -> Vec<(PlayerId, PlayerId)> {
+    fn remove_matching(&mut self, matches: impl Fn(&Mark) -> bool) -> Vec<Aggression> {
         let mut removed = Vec::new();
-        self.aggressors.retain(|&aggressor, marks| {
-            for mark in marks.extract_if(.., |mark| matches(mark)) {
-                removed.push((aggressor, mark.victim));
-            }
+        self.aggressors.retain(|_, marks| {
+            removed.extend(marks.extract_if(.., |mark| matches(mark)).map(|mark| mark.aggression));
             !marks.is_empty()
         });
         removed

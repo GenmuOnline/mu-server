@@ -38,9 +38,9 @@ pub use attributes::{AmmunitionDamage, ClassCombat, CombatAttributes, CombatRule
 pub use cell::{Cell, Direction};
 pub use combat::buffs::{Barrier, Buffs, CriticalIncrease, Fortitude, Halving, Raise, Support};
 pub use combat::{
-    Accuracy, Ailment, Ailments, AttackOutcome, Attacker, AutomaticAreaTargets, Boost, DamageError, DamageRange,
-    DamageSource, Defender, Hit, HitRules, Pace, PhysicalDamage, Resistances, SelfDefense, SelfDefenseRules, Spell,
-    Spellcasting, Substitutions, VersusRules, Wizardry, resolve_hit, roll_accuracy,
+    Accuracy, Aggression, Ailment, Ailments, AttackOutcome, Attacker, AutomaticAreaTargets, Boost, DamageError,
+    DamageRange, DamageSource, Defender, Hit, HitRules, Pace, PhysicalDamage, Resistances, SelfDefense,
+    SelfDefenseRules, Spell, Spellcasting, Substitutions, VersusRules, Wizardry, resolve_hit, roll_accuracy,
 };
 pub(crate) use combat::{SkillForce, provokes, resolve_monster_hit, resolve_skill_hit};
 pub use death::{
