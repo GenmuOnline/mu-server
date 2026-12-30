@@ -35,30 +35,32 @@ jobs:
             echo "schema=$(touched '^docs/specs/sql/|^crates/storage/migrations/|^\.github/workflows/')"
           } | tee -a "$GITHUB_OUTPUT"
 
-  rust:
+  rust-workspace:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:18
+        image: docker.io/library/postgres:18
         env:
+          POSTGRES_DB: mu
           POSTGRES_PASSWORD: ci
         ports: ["5432:5432"]
         options: >-
-          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 3s --health-retries 10
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d mu" --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/mu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
       - run: cargo fmt --check
       - run: cargo run -p protocol-gen --locked -- --check
       - name: .sqlx matches the queries
         run: |
           cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls
-          sqlx database create
           sqlx migrate run --source crates/storage/migrations
           cargo sqlx prepare --check --workspace -- --all-targets
       - name: storage builds offline and picks up changed inputs
@@ -66,11 +68,52 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: cargo test -p protocol --features client --locked
+
+  rust-no-default-features:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: docker.io/library/postgres:18
+        env:
+          POSTGRES_DB: mu
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d mu" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/mu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
       - run: cargo build -p mu-login --no-default-features --locked
       - run: cargo test -p mu-login --no-default-features --lib --locked
       - run: cargo test -p mu-login --no-default-features --locked --test behavior -- program::a_full_world_ 'refresh::'
       - run: cargo test -p mu-login --no-default-features --features panel --locked --test behavior -- 'console::'
       - run: cargo test -p mu-world --no-default-features --locked
+
+  # The main ruleset requires this check. Report failures even when a dependency is cancelled.
+  rust:
+    needs: [changes, rust-workspace, rust-no-default-features]
+    if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require both Rust jobs to pass
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          WORKSPACE_RESULT: ${{ needs.rust-workspace.result }}
+          NO_DEFAULT_FEATURES_RESULT: ${{ needs.rust-no-default-features.result }}
+        run: |
+          printf 'changes=%s\nrust-workspace=%s\nrust-no-default-features=%s\n' \
+            "$CHANGES_RESULT" "$WORKSPACE_RESULT" "$NO_DEFAULT_FEATURES_RESULT"
+          [[ "$CHANGES_RESULT" == success && "$WORKSPACE_RESULT" == success && "$NO_DEFAULT_FEATURES_RESULT" == success ]]
 
   licenses:
     needs: changes
@@ -94,3 +137,5 @@ jobs:
         with:
           node-version: 24
       - run: docs/specs/sql/check_schema.sh
+        env:
+          MU_SCHEMA_POSTGRES_IMAGE: docker.io/library/postgres:18
