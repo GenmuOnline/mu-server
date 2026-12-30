@@ -1018,7 +1018,10 @@ fn a_world_without_pvp_still_requires_versus_rules() {
     )
     .unwrap();
     let (before, versus) = profile.split_once("\n[versus]").expect("the versus table");
-    let (_, after) = versus.split_once("\n[").expect("the next profile table");
+    let (_, self_defense) = versus
+        .split_once("\n[versus.self_defense]")
+        .expect("the self-defense table");
+    let (_, after) = self_defense.split_once("\n[").expect("the next profile table");
     scratch.write("profiles/repack-1.02i.toml", &format!("{before}\n[{after}"));
     config.world.generation = scratch.0.clone();
     let error = config.load_generation().expect_err("missing versus rules").to_string();

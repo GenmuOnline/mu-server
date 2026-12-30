@@ -875,3 +875,43 @@ fn versus_rules_inherit_each_field_from_the_preceding_layer() {
     assert_eq!(rules.minimum_level.get(), 7);
     assert_eq!(rules.automatic_area_targets, MonstersAndPlayers);
 }
+
+#[test]
+fn self_defense_timing_and_capacity_inherit_through_world_settings() {
+    let scratch = Scratch::new("self-defense-layers");
+    let world = generation_copy(&scratch);
+    let config = world.load_generation().expect("bundled profile");
+    let rules = config.game_rules().self_defense.expect("self-defense rules");
+    assert_eq!(
+        (
+            rules.duration.as_millis(),
+            rules.sweep_milliseconds.get(),
+            rules.capacity.get()
+        ),
+        (30_000, 1_000, 5)
+    );
+    let world = with_settings(world, &scratch, "versus.self_defense.capacity = 8");
+    let config = world.load_generation().expect("world overrides");
+    let rules = config.game_rules().self_defense.expect("self-defense rules");
+    assert_eq!(
+        (
+            rules.duration.as_millis(),
+            rules.sweep_milliseconds.get(),
+            rules.capacity.get()
+        ),
+        (30_000, 1_000, 8)
+    );
+}
+
+#[test]
+fn an_incomplete_self_defense_section_reports_the_missing_key() {
+    let scratch = Scratch::new("incomplete-self-defense");
+    let world = generation_copy(&scratch);
+    let profile = std::fs::read_to_string(scratch.0.join(PROFILE)).expect("profile");
+    scratch.write(PROFILE, &profile.replace("sweep_milliseconds = 1000\n", ""));
+    let error = world.load_generation().expect_err("missing sweep period").to_string();
+    assert!(
+        error.contains(PROFILE) && error.contains("versus.self_defense.sweep_milliseconds"),
+        "{error}"
+    );
+}

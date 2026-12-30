@@ -128,6 +128,7 @@ impl Simulation {
         let Some(death) = self.clients.get(&player).and_then(|client| client.death.clone()) else {
             return;
         };
+        let cause = self.classify_death(player, cause);
         let destination = self.respawn_destination(position, &death.rules);
         self.next_death += 1;
         let serial = self.next_death;
@@ -189,7 +190,7 @@ impl Simulation {
         match facts.cause {
             DeathCause::Monster if !death.risks_monster_item() => return,
             DeathCause::Monster => {}
-            DeathCause::Player(killer) => {
+            DeathCause::Player(killer) | DeathCause::Retaliation(killer) => {
                 let Some(killer) = self.clients.get(&killer).and_then(|client| client.death.as_ref()) else {
                     return;
                 };
@@ -326,6 +327,7 @@ impl Simulation {
         }
         self.world.set_fallen(player, false);
         if let Some(zen) = zen {
+            self.clear_respawned_aggression(player);
             self.send_respawn(player, respawn_packet(destination, &combat, zen));
         }
         if let Some(client) = self.clients.get_mut(&player) {

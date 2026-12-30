@@ -33,6 +33,7 @@ mod movement;
 mod party;
 pub(crate) mod reload;
 mod relocation;
+mod self_defense;
 pub(crate) mod shop;
 mod snapshot;
 mod staff_roles;
@@ -818,6 +819,7 @@ pub(crate) struct Features {
     pub(crate) monster_loot: Option<MonsterLoot>,
     /// Absent when the game profile declares no `[party]`.
     pub(crate) party: Option<PartyRules>,
+    pub(crate) self_defense: Option<game::SelfDefenseRules>,
 }
 
 pub(crate) fn spawn_world_with(
@@ -890,6 +892,7 @@ fn simulation(
         trade_reservations: BTreeMap::new(),
         trade_invitations: BTreeMap::new(),
         parties: features.party.map(Parties::new),
+        self_defense: features.self_defense.map(game::SelfDefense::new),
         party_epoch: Instant::now(),
         next_ground_hold: 0,
         next_death: 0,
@@ -1234,6 +1237,7 @@ struct Simulation {
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
     trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     parties: Option<Parties>,
+    self_defense: Option<game::SelfDefense>,
     /// Where the time of the parties starts, read from the clock as each request is handled.
     party_epoch: Instant,
     next_ground_hold: u64,
@@ -2195,6 +2199,7 @@ impl Simulation {
         self.world.leave(player, &mut facts);
         self.send_facts(facts, None);
         self.movements.disconnect(player);
+        self.forget_self_defense(player);
         self.clients.remove(&player);
         self.attacks.forget(player);
         self.pending.remove(&player);
@@ -2229,6 +2234,7 @@ impl Simulation {
         self.expire_aid(self.now);
         self.settle_experience();
         self.recover_players();
+        self.sweep_self_defense();
         self.respawn_due();
         self.wear_due_gear();
         self.world
@@ -2330,9 +2336,12 @@ impl Simulation {
             let payment = (player, paid, false);
             purse = paid.map(|left| (player, left)).or(purse);
             if struck.is_empty()
-                && !facts
-                    .iter()
-                    .any(|fact| matches!(fact, Fact::PlayerBlow { .. } | Fact::SummonKilled { .. }))
+                && !facts.iter().any(|fact| {
+                    matches!(
+                        fact,
+                        Fact::PlayerBlow { .. } | Fact::SummonKilled { .. } | Fact::SummonAggression { .. }
+                    )
+                })
             {
                 tell(&mut deliveries, &self.world, facts, payment);
                 continue;

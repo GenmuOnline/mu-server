@@ -72,6 +72,7 @@ impl Simulation {
                 config.limits.monster_experience.pending_capacity,
             ),
             party: generation.game_rules().party,
+            self_defense: generation.game_rules().self_defense.filter(|_| config.world.pvp),
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();

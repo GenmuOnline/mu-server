@@ -9,6 +9,12 @@ use game::{Ailments, Combatants, Defender, Fact, Hit, PlayerDefense, PlayerId, R
 use super::{Attachment, Client, Deliveries, Simulation, tell};
 use crate::death::DeathCause;
 
+#[derive(Clone, Copy)]
+pub(super) enum BlowOrigin {
+    Player,
+    Summon,
+}
+
 pub(super) struct Fighters<'a> {
     clients: &'a BTreeMap<PlayerId, Client>,
     parties: Option<&'a Parties>,
@@ -64,7 +70,14 @@ impl Simulation {
             } = fact
             {
                 self.send_facts(std::mem::take(&mut pending), None);
-                self.land_player_blow((attacker, index, attacker_min_damage), target.player, hit);
+                self.land_player_blow(
+                    (attacker, index, attacker_min_damage),
+                    target.player,
+                    hit,
+                    BlowOrigin::Player,
+                );
+            } else if let Fact::SummonAggression { attacker, owner } = fact {
+                self.record_aggression(attacker, owner);
             } else if let Fact::SummonKilled { attacker, index, .. } = fact {
                 self.queue_summon_recovery(attacker, index);
             } else {
@@ -106,6 +119,7 @@ impl Simulation {
         (attacker, index, attacker_min_damage): (PlayerId, u16, u32),
         victim: PlayerId,
         hit: Hit,
+        origin: BlowOrigin,
     ) {
         if Fighters::new(&self.clients, self.parties.as_ref())
             .defense(victim)
@@ -124,6 +138,9 @@ impl Simulation {
         let applied = softened.and_then(|blow| self.apply_softened(victim, blow));
         if applied.is_some() && softened.is_some_and(|blow| blow.amount > 0) {
             self.wear_received_hit(victim, attacker_min_damage);
+            if matches!(origin, BlowOrigin::Player) {
+                self.record_aggression(attacker, victim);
+            }
         }
         self.send_facts(
             vec![
