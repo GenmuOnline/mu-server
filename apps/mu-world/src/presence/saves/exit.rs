@@ -8,6 +8,7 @@ use tracing::warn;
 
 use super::{Checkpoint, Sample};
 use crate::presence::death::{Settlement, Untrusted};
+use crate::presence::reputation::ReputationExit;
 use crate::presence::{Played, Presence, database_deadline};
 
 /// What every retry of one exit shares.
@@ -140,7 +141,15 @@ impl Presence {
         checkpoint: &mut Checkpoint,
     ) -> Result<bool, StorageError> {
         // The balance a death is charged over is unknown until the payment is.
-        if !self.settle_reputation(played, token).await? || !self.settle_trip(played, token, checkpoint).await? {
+        match self.settle_reputation(played, token).await? {
+            ReputationExit::Ready => {}
+            ReputationExit::Stale => {
+                self.forfeit_deaths(played, token, Untrusted::StaleSession).await;
+                return Ok(false);
+            }
+            ReputationExit::NotSelected => return Ok(false),
+        }
+        if !self.settle_trip(played, token, checkpoint).await? {
             return Ok(false);
         }
         self.wait_for_trade_exit(played).await;

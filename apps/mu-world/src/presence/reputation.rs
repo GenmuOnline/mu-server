@@ -11,6 +11,12 @@ use super::saves::current_player;
 use crate::reputation::ReputationLedger;
 use crate::world_thread::ToWorld;
 
+pub(super) enum ReputationExit {
+    Ready,
+    Stale,
+    NotSelected,
+}
+
 #[derive(Default)]
 enum WriterWait {
     #[default]
@@ -20,10 +26,10 @@ enum WriterWait {
 }
 
 impl WriterWait {
-    fn after_write(&self, played: &Played, token: SessionToken, result: Result<bool, StorageError>) -> Self {
+    fn after_write(&self, played: &Played, token: SessionToken, result: Result<ReputationExit, StorageError>) -> Self {
         match result {
-            Ok(true) => Self::Change,
-            Ok(false) => Self::Replacement(token),
+            Ok(ReputationExit::Ready | ReputationExit::Stale) => Self::Change,
+            Ok(ReputationExit::NotSelected) => Self::Replacement(token),
             Err(error) => {
                 if !matches!(self, Self::Retry) {
                     tracing::warn!(character = %played.character.id, %error, "reputation write will retry");
@@ -65,8 +71,11 @@ impl Presence {
         wait.after_write(played, token, self.write_reputation(played, token, false).await)
     }
 
-    /// Returns false when the token or selection cannot continue to the remaining exit writes.
-    pub(super) async fn settle_reputation(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
+    pub(super) async fn settle_reputation(
+        &self,
+        played: &Played,
+        token: SessionToken,
+    ) -> Result<ReputationExit, StorageError> {
         self.write_reputation(played, token, true).await
     }
 
@@ -75,29 +84,36 @@ impl Presence {
         played: &Played,
         token: SessionToken,
         exiting: bool,
-    ) -> Result<bool, StorageError> {
+    ) -> Result<ReputationExit, StorageError> {
         let Some(ledger) = played.reputation_ledger() else {
-            return Ok(true);
+            return Ok(ReputationExit::Ready);
         };
-        let mut attempt = ledger.writing.lock().await;
+        let mut writer = ledger.writing.lock().await;
+        if writer.rejected == Some(token) {
+            return Ok(ReputationExit::NotSelected);
+        }
         while let Some((before, next)) = ledger.next() {
             if played.progress.stale.is_completed() {
-                return Ok(false);
+                return Ok(ReputationExit::Stale);
             }
             if !exiting && played.progress.stopped.is_cancelled() {
                 break;
             }
             let after = stored(next)?;
-            *attempt = Some(after.clone());
+            let previous = writer.uncertain.replace(after.clone());
             let saved = self
                 .0
                 .database
                 .save_reputation(self.0.run, token, played.character.id, (&before, &after));
             let result = database_deadline(self.0.limits.database_timeout, "save reputation", saved).await?;
-            *attempt = None;
+            writer.uncertain = None;
             match result {
                 ReputationSave::Confirmed => self.confirm_reputation(played, ledger, after, next),
-                ReputationSave::NotSelected => return Ok(false),
+                ReputationSave::NotSelected => {
+                    writer.uncertain = previous;
+                    writer.rejected = Some(token);
+                    return Ok(ReputationExit::NotSelected);
+                }
                 ReputationSave::Conflict => {
                     tracing::warn!(
                         character = %played.character.id,
@@ -110,7 +126,7 @@ impl Presence {
                 }
             }
         }
-        Ok(true)
+        Ok(ReputationExit::Ready)
     }
 
     fn confirm_reputation(
@@ -140,8 +156,8 @@ impl Presence {
         };
         #[cfg(all(test, feature = "obfuscation"))]
         ledger.retiring.notify_one();
-        let mut attempt = ledger.writing.lock().await;
-        if let Some(attempted) = attempt.as_ref() {
+        let mut writer = ledger.writing.lock().await;
+        if let Some(attempted) = writer.uncertain.as_ref() {
             let recovery = self
                 .0
                 .database
@@ -158,7 +174,7 @@ impl Presence {
             {
                 self.confirm_reputation(played, ledger, attempted.clone(), next);
             }
-            *attempt = None;
+            writer.uncertain = None;
         }
         ledger.retire();
         Ok(())

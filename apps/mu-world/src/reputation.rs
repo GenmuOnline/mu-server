@@ -12,9 +12,15 @@ struct Pending {
     retired: bool,
 }
 
+#[derive(Default)]
+pub(crate) struct ReputationWrite {
+    pub(crate) uncertain: Option<StoredReputation>,
+    pub(crate) rejected: Option<storage::SessionToken>,
+}
+
 pub(crate) struct ReputationLedger {
     pending: Mutex<Pending>,
-    pub(crate) writing: tokio::sync::Mutex<Option<StoredReputation>>,
+    pub(crate) writing: tokio::sync::Mutex<ReputationWrite>,
     pub(crate) arrived: Notify,
     #[cfg(all(test, feature = "obfuscation"))]
     pub(crate) retiring: Notify,
@@ -44,7 +50,7 @@ impl ReputationLedger {
                 transitions: VecDeque::new(),
                 retired: false,
             }),
-            writing: tokio::sync::Mutex::new(None),
+            writing: tokio::sync::Mutex::default(),
             arrived: Notify::new(),
             #[cfg(all(test, feature = "obfuscation"))]
             retiring: Notify::new(),
@@ -60,15 +66,27 @@ impl ReputationLedger {
     }
 
     pub(crate) fn killed(&self, victim: Reputation, level: u16) {
+        if self.queue_kill(victim, level) {
+            self.arrived.notify_one();
+        }
+    }
+
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) fn queue_kill_for_test(&self, victim: Reputation, level: u16) -> bool {
+        self.queue_kill(victim, level)
+    }
+
+    fn queue_kill(&self, victim: Reputation, level: u16) -> bool {
         let mut pending = self.pending();
         if pending.retired {
-            return;
+            return false;
         }
         let projected = pending.transitions.back().copied().unwrap_or(pending.confirmed);
         if let Some(next) = projected.after_kill(victim, level) {
             pending.transitions.push_back(next);
-            self.arrived.notify_one();
+            return true;
         }
+        false
     }
 
     pub(crate) fn next(&self) -> Option<(StoredReputation, ReputationState)> {

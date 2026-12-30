@@ -1576,7 +1576,7 @@ async fn retire_uncertain_checkpoint(
     let ledger = server.presence.reputation_for_test("Knight").await;
     let mut writing = ledger.writing.lock().await;
     ledger.killed(game::Reputation::Commoner, 50);
-    *writing = Some(storage::StoredReputation {
+    writing.uncertain = Some(storage::StoredReputation {
         rank: "warned".into(),
         murders: 1,
         progress: 0,
@@ -1646,4 +1646,118 @@ async fn stop_reputation_world(server: Server, simulation: Simulation, wires: (W
     drop(wires);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn reputation_retirement_recovers_a_commit_after_the_old_token_refuses_the_retry(pool: PgPool) -> TestResult {
+    check_late_reputation_rejection(
+        pool,
+        Some(storage::StoredReputation {
+            rank: "warned".into(),
+            murders: 1,
+            progress: 0,
+        }),
+        &[4],
+    )
+    .await
+}
+
+#[sqlx::test]
+async fn reputation_retirement_does_not_recover_a_first_definitive_rejection(pool: PgPool) -> TestResult {
+    check_late_reputation_rejection(pool, None, &[]).await
+}
+
+async fn check_late_reputation_rejection(
+    pool: PgPool,
+    uncertain: Option<storage::StoredReputation>,
+    expected: &[u8],
+) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (knight, mut squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    let returned = replace_reputation_token(&pool, &server, address, uncertain).await?;
+    assert_retirement_packets(&server, &simulation.handle, &mut squire, expected).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+    drop(returned);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn replace_reputation_token(
+    pool: &PgPool,
+    server: &Server,
+    address: SocketAddr,
+    uncertain: Option<storage::StoredReputation>,
+) -> TestResult<Wire> {
+    let overdue = server.presence.delayed_reputation_save_for_test("Knight").await;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    assert!(ledger.queue_kill_for_test(game::Reputation::Commoner, 50));
+    ledger.writing.lock().await.uncertain = uncertain;
+    store_uncertain_reputation(pool, UncertainCheckpoint::Committed).await?;
+    let returned = login(address, "Player", 1).await;
+    assert!(std::sync::Arc::ptr_eq(
+        &ledger,
+        &server.presence.reputation_for_test("Knight").await
+    ));
+    retire_after_old_token_refusal(server, &ledger, overdue).await?;
+    Ok(returned)
+}
+
+async fn retire_after_old_token_refusal(
+    server: &Server,
+    ledger: &crate::reputation::ReputationLedger,
+    overdue: impl Future<Output = Result<bool, storage::StorageError>>,
+) -> TestResult {
+    assert!(!overdue.await?);
+    assert_eq!(ledger.confirmed().rank, game::Reputation::Hero);
+    start_reputation_reconciliation(server).await.await??;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_stale_final_exit_accounts_for_pending_death_without_charging(pool: PgPool) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (knight, squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    exit_with_stale_reputation_and_debt(&server).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("commoner".into(), 0, 0));
+    let selected: i64 = sqlx::query_scalar(
+        "SELECT zen FROM characters JOIN account_sessions AS sessions ON sessions.character_id = characters.id WHERE name = 'Knight'",
+    ).fetch_one(&pool).await?;
+    assert_eq!(selected, 1000);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn exit_with_stale_reputation_and_debt(server: &Server) -> TestResult {
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let (stopped, debt) = server.presence.reputation_exit_debt_for_test("Knight").await;
+    let writing = ledger.writing.lock().await;
+    assert!(ledger.queue_kill_for_test(game::Reputation::Commoner, 50));
+    let saved = tokio::spawn(server.presence.final_reputation_save_for_test("Knight").await);
+    mark_stale_and_queue_exit_death(server, &stopped, &debt).await?;
+    drop(writing);
+    let saved = saved.await??;
+    assert!(!saved);
+    assert!(debt.zen_abandoned());
+    Ok(())
+}
+
+async fn mark_stale_and_queue_exit_death(
+    server: &Server,
+    stopped: &tokio_util::sync::CancellationToken,
+    debt: &crate::death::DeathInbox,
+) -> TestResult {
+    tokio::time::timeout(WAIT, stopped.cancelled()).await?;
+    server.presence.stale_reputation_stay_for_test("Knight").await;
+    debt.push(crate::death::DeathFacts {
+        serial: u64::MAX,
+        cause: crate::death::DeathCause::Monster,
+        rank_at_death: Some(game::Reputation::Hero),
+        map: MapNumber(0),
+        cell: Cell { x: 178, y: 116 },
+        save: None,
+        level: 10,
+        item: None,
+    });
+    assert!(debt.owes_zen());
+    Ok(())
 }

@@ -98,13 +98,62 @@ impl super::Presence {
                 continue;
             };
             let playing = link.playing.lock().await;
-            if let Some(super::Playing::Active(played)) = playing.as_ref()
+            if let Some(played) = playing.as_ref().map(super::Playing::played)
                 && played.character.name == name
             {
                 return played.clone();
             }
         }
         panic!("no active character {name}");
+    }
+
+    pub(crate) async fn delayed_reputation_save_for_test(
+        &self,
+        name: &str,
+    ) -> impl Future<Output = Result<bool, StorageError>> + use<> {
+        let (played, token) = self.reputation_selection_for_test(name).await;
+        let presence = self.clone();
+        async move {
+            let result = presence.settle_reputation(&played, token).await?;
+            Ok(matches!(result, super::reputation::ReputationExit::Ready))
+        }
+    }
+
+    pub(crate) async fn final_reputation_save_for_test(
+        &self,
+        name: &str,
+    ) -> impl Future<Output = Result<bool, StorageError>> + use<> {
+        let (played, token) = self.reputation_selection_for_test(name).await;
+        let presence = self.clone();
+        async move {
+            presence
+                .save_position(&played, token, storage::AfterSave::ReturnToSelection)
+                .await
+        }
+    }
+
+    async fn reputation_selection_for_test(&self, name: &str) -> (Arc<super::Played>, storage::SessionToken) {
+        let played = self.played_for_reputation_test(name).await;
+        let account = self
+            .0
+            .accounts
+            .live()
+            .into_iter()
+            .find(|account| account.id == played.account)
+            .unwrap();
+        let token = account.owner.lock().await.as_ref().unwrap().token;
+        (played, token)
+    }
+
+    pub(crate) async fn reputation_exit_debt_for_test(
+        &self,
+        name: &str,
+    ) -> (CancellationToken, Arc<crate::death::DeathInbox>) {
+        let played = self.played_for_reputation_test(name).await;
+        (
+            played.progress.stopped.clone(),
+            played.death.as_ref().unwrap().handle.inbox.clone(),
+        )
     }
 
     /// Leaves the character owing the Zen of a death it did not have to die for.
