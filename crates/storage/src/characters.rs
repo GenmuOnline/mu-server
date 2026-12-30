@@ -1,5 +1,6 @@
 mod death;
 mod equipment;
+mod reputation;
 pub(crate) mod skills;
 
 use sqlx::PgConnection;
@@ -15,6 +16,7 @@ use crate::worlds::RunId;
 const MAX_CLIENT_SETTINGS_BYTES: usize = 64;
 
 pub use death::{DeathPenalty, DeathSave, DeathVaultLosses, DeathVaults, DeathWrite, ZenLoss};
+pub use reputation::StoredReputation;
 pub use skills::StoredSkill;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,6 +107,8 @@ pub struct StoredCharacter {
     pub position_y: u8,
     pub facing_direction: u8,
     pub reputation: String,
+    pub murder_count: i32,
+    pub reputation_progress: i32,
     pub is_blocked: bool,
     pub has_items_locked: bool,
 }
@@ -327,7 +331,7 @@ impl Database {
             CharacterRow,
             r#"SELECT characters.id, save_version, name, class, level, experience, unspent_stat_points,
                       strength, agility, vitality, energy, command, current_health, current_mana, zen,
-                      map_number, position_x, position_y, facing_direction, reputation, is_blocked,
+                      map_number, position_x, position_y, facing_direction, reputation, murder_count, reputation_progress, is_blocked,
                       characters.has_items_locked OR accounts.has_items_locked AS "has_items_locked!"
                FROM characters
                JOIN accounts ON accounts.id = characters.account_id
@@ -654,6 +658,8 @@ struct CharacterRow {
     position_y: i16,
     facing_direction: i16,
     reputation: String,
+    murder_count: i32,
+    reputation_progress: i32,
     is_blocked: bool,
     has_items_locked: bool,
 }
@@ -681,6 +687,8 @@ impl CharacterRow {
             position_y: read_integer("characters.position_y", self.position_y)?,
             facing_direction: read_integer("characters.facing_direction", self.facing_direction)?,
             reputation: self.reputation,
+            murder_count: self.murder_count,
+            reputation_progress: self.reputation_progress,
             is_blocked: self.is_blocked,
             has_items_locked: self.has_items_locked,
         })
