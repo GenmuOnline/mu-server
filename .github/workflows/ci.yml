@@ -54,6 +54,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
       - run: cargo fmt --check
       - run: cargo run -p protocol-gen --locked -- --check
       - name: .sqlx matches the queries
@@ -86,6 +88,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: false
       - run: cargo build -p mu-login --no-default-features --locked
       - run: cargo test -p mu-login --no-default-features --lib --locked
       - run: cargo test -p mu-login --no-default-features --locked --test behavior -- program::a_full_world_ 'refresh::'
@@ -98,6 +103,7 @@ jobs:
     if: ${{ always() && (needs.changes.result != 'success' || needs.changes.outputs.rust != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions: {}
     steps:
       - name: Require both Rust jobs to pass
         env:
@@ -132,4 +138,4 @@ jobs:
           node-version: 24
       - run: docs/specs/sql/check_schema.sh
         env:
-          POSTGRES_IMAGE: docker.io/library/postgres:18
+          MU_SCHEMA_POSTGRES_IMAGE: docker.io/library/postgres:18
