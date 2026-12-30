@@ -1,8 +1,25 @@
 use game::{PlayerId, Reputation};
 use protocol::profiles::custom_1_02_09::game::Notice;
 
-use super::{Attachment, Simulation};
+use super::Simulation;
 use crate::death::DeathCause;
+
+#[derive(Clone, Copy)]
+enum AggressionNotice {
+    Recorded,
+    Ended,
+}
+
+impl AggressionNotice {
+    fn text(self, private: bool, aggressor: &str, victim: &str) -> String {
+        match (self, private) {
+            (Self::Recorded, true) => "A self-defense mark has been recorded.".to_owned(),
+            (Self::Ended, true) => "A self-defense mark has ended.".to_owned(),
+            (Self::Recorded, false) => format!("{aggressor} is marked as the aggressor against {victim}."),
+            (Self::Ended, false) => format!("The self-defense mark against {aggressor} has ended."),
+        }
+    }
+}
 
 impl Simulation {
     pub(super) fn record_aggression(&mut self, aggressor: PlayerId, victim: PlayerId) {
@@ -16,15 +33,8 @@ impl Simulation {
             .self_defense
             .as_mut()
             .is_some_and(|marks| marks.record(aggressor, victim, self.now))
-            && let Some((aggressor_name, victim_name)) = self.clients.get(&aggressor).zip(self.clients.get(&victim))
         {
-            self.aggression_notice(
-                [aggressor, victim],
-                format!(
-                    "{} is marked as the aggressor against {}.",
-                    aggressor_name.name, victim_name.name
-                ),
-            );
+            self.aggression_notice(aggressor, victim, AggressionNotice::Recorded);
         }
     }
 
@@ -65,22 +75,26 @@ impl Simulation {
 
     fn notice_ended_aggression(&self, removed: Vec<(PlayerId, PlayerId)>) {
         for (aggressor, victim) in removed {
-            if let Some(client) = self.clients.get(&aggressor) {
-                self.aggression_notice(
-                    [aggressor, victim],
-                    format!("The self-defense mark against {} has ended.", client.name),
-                );
-            }
+            self.aggression_notice(aggressor, victim, AggressionNotice::Ended);
         }
     }
 
-    fn aggression_notice(&self, players: [PlayerId; 2], text: String) {
-        let Ok(packet) = (Notice { text }).write(self.limits.text_encoding) else {
+    fn aggression_notice(&self, aggressor: PlayerId, victim: PlayerId, notice: AggressionNotice) {
+        let Some((aggressor_client, victim_client)) = self.clients.get(&aggressor).zip(self.clients.get(&victim))
+        else {
             return;
         };
-        for player in players {
-            if let Some(Attachment::Online(connection)) = self.clients.get(&player).map(|client| &client.attachment) {
-                let _ = connection.outbox.push(packet.clone());
+        for (recipient, counterpart) in [(aggressor_client, victim), (victim_client, aggressor)] {
+            let Some(connection) = recipient.connection() else {
+                continue;
+            };
+            let text = notice.text(
+                self.world.is_hidden(counterpart),
+                &aggressor_client.name,
+                &victim_client.name,
+            );
+            if let Ok(packet) = (Notice { text }).write(self.limits.text_encoding) {
+                let _ = connection.outbox.push(packet);
             }
         }
     }

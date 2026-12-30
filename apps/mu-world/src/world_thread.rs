@@ -2174,20 +2174,27 @@ impl Simulation {
     }
 
     fn finish_exit(&mut self, player: PlayerId, response: Packet, ended: oneshot::Sender<bool>) {
-        // The client has to hear that its party ended before it hears that it left.
-        self.quit_party(player);
-        let connection = self.clients.get_mut(&player).and_then(Client::take_connection);
-        // The connection receives its exit result before observers see it leave.
-        let sent = connection.is_some_and(|connection| connection.outbox.push(response).is_ok());
-        self.leave(player);
-        let _ = ended.send(sent);
+        let _ = ended.send(self.leave_with_response(player, Some(response)));
     }
 
     fn leave(&mut self, player: PlayerId) {
-        if self.clients.contains_key(&player) {
-            self.remove_player(player);
-            self.publish_presence();
+        self.leave_with_response(player, None);
+    }
+
+    fn leave_with_response(&mut self, player: PlayerId, response: Option<Packet>) -> bool {
+        if !self.clients.contains_key(&player) {
+            return false;
         }
+        self.forget_self_defense(player);
+        let sent = response.is_some_and(|response| {
+            // The client has to hear that its party ended before it hears that it left.
+            self.quit_party(player);
+            let connection = self.clients.get_mut(&player).and_then(Client::take_connection);
+            connection.is_some_and(|connection| connection.outbox.push(response).is_ok())
+        });
+        self.remove_player(player);
+        self.publish_presence();
+        sent
     }
 
     fn remove_player(&mut self, player: PlayerId) {
@@ -2198,7 +2205,6 @@ impl Simulation {
         self.world.leave(player, &mut facts);
         self.send_facts(facts, None);
         self.movements.disconnect(player);
-        self.forget_self_defense(player);
         self.clients.remove(&player);
         self.attacks.forget(player);
         self.pending.remove(&player);

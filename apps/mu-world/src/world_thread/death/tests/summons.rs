@@ -432,11 +432,11 @@ async fn a_player_killing_a_summon_shows_the_death_to_three_clients() {
 }
 
 fn strike_summon(arena: &mut Arena, killer: PlayerId, index: u16) {
-    queue_summon_strike(arena, killer, index);
+    queue_bare_attack(arena, killer, index);
     arena.sim.turn(Duration::from_millis(1020));
 }
 
-pub(super) fn queue_summon_strike(arena: &mut Arena, killer: PlayerId, index: u16) {
+pub(super) fn queue_bare_attack(arena: &mut Arena, killer: PlayerId, index: u16) {
     use crate::world_thread::AttackRequest;
     let combat = arena
         .sim
@@ -451,7 +451,7 @@ pub(super) fn queue_summon_strike(arena: &mut Arena, killer: PlayerId, index: u1
     combat.refit(attributes).expect("ready to attack");
     let request = AttackRequest {
         player: killer,
-        player_index: 2,
+        player_index: arena.sim.clients[&killer].index.number(),
         target: index,
         action: 0x78,
         facing: game::Direction::East,
