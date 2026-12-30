@@ -157,6 +157,9 @@ impl Presence {
         #[cfg(all(test, feature = "obfuscation"))]
         ledger.retiring.notify_one();
         let mut writer = ledger.writing.lock().await;
+        if writer.rejected == Some(token) {
+            return Ok(());
+        }
         if let Some(attempted) = writer.uncertain.as_ref() {
             let recovery = self
                 .0
@@ -164,14 +167,17 @@ impl Presence {
                 .recover_reputation(self.0.run, token, played.character.id, attempted);
             let current_matches =
                 database_deadline(self.0.limits.database_timeout, "recover reputation", recovery).await?;
+            let Some(current_matches) = current_matches else {
+                // A local takeover may already own the same selection under a new token.
+                writer.rejected = Some(token);
+                return Ok(());
+            };
             tracing::warn!(
                 character = %played.character.id,
-                ?attempted, ?current_matches,
+                ?attempted, %current_matches,
                 "resolved a pending reputation write before retiring the stale stay"
             );
-            if current_matches == Some(true)
-                && let Some((_, next)) = ledger.next()
-            {
+            if current_matches && let Some((_, next)) = ledger.next() {
                 self.confirm_reputation(played, ledger, attempted.clone(), next);
             }
             writer.uncertain = None;

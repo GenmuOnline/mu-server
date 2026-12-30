@@ -1761,3 +1761,127 @@ async fn mark_stale_and_queue_exit_death(
     assert!(debt.owes_zen());
     Ok(())
 }
+
+#[sqlx::test]
+async fn reputation_explicit_exit_defers_confirmation_after_the_token_rotates(pool: PgPool) -> TestResult {
+    check_explicit_exit_during_takeover(pool, RetirementOrder::RotationFirst).await
+}
+
+#[sqlx::test]
+async fn reputation_explicit_exit_confirms_once_before_the_token_rotates(pool: PgPool) -> TestResult {
+    check_explicit_exit_during_takeover(pool, RetirementOrder::RetirementFirst).await
+}
+
+#[derive(Clone, Copy)]
+enum RetirementOrder {
+    RotationFirst,
+    RetirementFirst,
+}
+
+async fn check_explicit_exit_during_takeover(pool: PgPool, order: RetirementOrder) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (knight, mut squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    let returned = overlap_reputation_exit(&pool, &server, address, order).await?;
+    assert_retirement_packets(&server, &simulation.handle, &mut squire, &[4]).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+    drop(returned);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn overlap_reputation_exit(
+    pool: &PgPool,
+    server: &Server,
+    address: SocketAddr,
+    order: RetirementOrder,
+) -> TestResult<Wire> {
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    stage_exit_reputation(pool, &ledger).await?;
+    let exit = server.presence.explicit_reputation_exit_for_test("Knight").await;
+    server.presence.stale_reputation_stay_for_test("Knight").await;
+    let (original, login, release) = pause_reputation_takeover(pool, server, address).await?;
+    let writing = ledger.writing.lock().await;
+    let leaving = start_overlapping_exit(exit, &ledger).await?;
+    finish_exit_overlap(pool, original, order, (writing, leaving), release).await?;
+    Ok(login.await?)
+}
+
+async fn start_overlapping_exit(
+    exit: crate::presence::PresenceSession,
+    ledger: &crate::reputation::ReputationLedger,
+) -> TestResult<tokio::task::JoinHandle<Result<bool, storage::StorageError>>> {
+    let response = Packet::short(0xf1, &[2, 1])?;
+    let leaving = tokio::spawn(async move { exit.leave_world(response, true).await });
+    tokio::time::timeout(WAIT, ledger.retiring.notified()).await?;
+    Ok(leaving)
+}
+
+async fn pause_reputation_takeover(
+    pool: &PgPool,
+    server: &Server,
+    address: SocketAddr,
+) -> TestResult<(sqlx::types::Uuid, tokio::task::JoinHandle<Wire>, oneshot::Sender<()>)> {
+    let original = knight_token(pool).await?;
+    let (reached, release) = server.presence.pause_takeover_for_test().await;
+    let login = tokio::spawn(login(address, "Player", 1));
+    tokio::time::timeout(WAIT, reached).await??;
+    Ok((original, login, release))
+}
+
+async fn finish_exit_overlap(
+    pool: &PgPool,
+    original: sqlx::types::Uuid,
+    order: RetirementOrder,
+    (writing, leaving): (
+        tokio::sync::MutexGuard<'_, crate::reputation::ReputationWrite>,
+        tokio::task::JoinHandle<Result<bool, storage::StorageError>>,
+    ),
+    release: oneshot::Sender<()>,
+) -> TestResult {
+    match order {
+        RetirementOrder::RotationFirst => {
+            release.send(()).map_err(|()| "takeover gate closed")?;
+            wait_for_token_rotation(pool, original).await?;
+            assert!(!leaving.is_finished());
+            drop(writing);
+            assert!(!leaving.await??);
+        }
+        RetirementOrder::RetirementFirst => {
+            drop(writing);
+            assert!(!leaving.await??);
+            assert_eq!(knight_token(pool).await?, original);
+            release.send(()).map_err(|()| "takeover gate closed")?;
+        }
+    }
+    Ok(())
+}
+
+async fn stage_exit_reputation(pool: &PgPool, ledger: &crate::reputation::ReputationLedger) -> TestResult {
+    assert!(ledger.queue_kill_for_test(game::Reputation::Commoner, 50));
+    ledger.writing.lock().await.uncertain = Some(storage::StoredReputation {
+        rank: "warned".into(),
+        murders: 1,
+        progress: 0,
+    });
+    store_uncertain_reputation(pool, UncertainCheckpoint::Committed).await?;
+    Ok(())
+}
+
+async fn knight_token(pool: &PgPool) -> Result<sqlx::types::Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT token FROM account_sessions JOIN characters ON character_id = characters.id WHERE name = 'Knight'",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+async fn wait_for_token_rotation(pool: &PgPool, old: sqlx::types::Uuid) -> TestResult {
+    tokio::time::timeout(WAIT, async {
+        while knight_token(pool).await? == old {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
+}

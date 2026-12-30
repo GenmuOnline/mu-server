@@ -15,7 +15,60 @@ use super::probe::{Answer, Probe};
 use super::{PresenceLimits, admit_walk, game_master, stale_world};
 
 #[cfg(feature = "obfuscation")]
+pub(super) struct TakeoverGate {
+    reached: oneshot::Sender<()>,
+    resume: oneshot::Receiver<()>,
+}
+
+#[cfg(feature = "obfuscation")]
 impl super::Presence {
+    pub(crate) async fn pause_takeover_for_test(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, waiting) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
+        let previous = self
+            .0
+            .takeover_gate
+            .lock()
+            .await
+            .replace(TakeoverGate { reached, resume });
+        assert!(previous.is_none());
+        (waiting, release)
+    }
+
+    pub(super) async fn wait_at_takeover_gate(&self) {
+        let gate = self.0.takeover_gate.lock().await.take();
+        if let Some(TakeoverGate { reached, resume }) = gate {
+            let _ = reached.send(());
+            let _ = resume.await;
+        }
+    }
+
+    pub(crate) async fn explicit_reputation_exit_for_test(&self, name: &str) -> super::PresenceSession {
+        let played = self.played_for_reputation_test(name).await;
+        let account = self
+            .0
+            .accounts
+            .live()
+            .into_iter()
+            .find(|account| account.id == played.account)
+            .unwrap();
+        let owner = account.owner.lock().await;
+        let Some(super::Owner {
+            state: super::OwnerState::Online(link),
+            token,
+            ..
+        }) = owner.as_ref()
+        else {
+            panic!("no active session for {name}");
+        };
+        super::PresenceSession {
+            presence: self.clone(),
+            account: account.clone(),
+            token: *token,
+            link: link.clone(),
+        }
+    }
+
     async fn only_online_link(&self) -> std::sync::Arc<super::Link> {
         let accounts = self.0.accounts.live();
         let [account] = accounts.as_slice() else {

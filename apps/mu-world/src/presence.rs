@@ -144,6 +144,8 @@ struct WorldPresence {
     heartbeats: Heartbeats,
     world_taken: Once,
     simulation_lost: CancellationToken,
+    #[cfg(all(test, feature = "obfuscation"))]
+    takeover_gate: tokio::sync::Mutex<Option<tests::TakeoverGate>>,
 }
 
 #[derive(Clone)]
@@ -177,6 +179,8 @@ impl Presence {
             expiry_writes: Semaphore::new(1),
             world_taken: Once::new(),
             simulation_lost: CancellationToken::new(),
+            #[cfg(all(test, feature = "obfuscation"))]
+            takeover_gate: tokio::sync::Mutex::default(),
         }));
         presence.watch_staff_roles();
         presence
@@ -372,6 +376,8 @@ impl Presence {
         } else {
             None
         };
+        #[cfg(all(test, feature = "obfuscation"))]
+        self.wait_at_takeover_gate().await;
         let takeover = database_deadline(
             self.0.limits.database_timeout,
             "take_over_session",
