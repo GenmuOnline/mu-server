@@ -35,3 +35,12 @@ fn a_murderer_over_twenty_reduces_only_an_innocent_killers_count() {
         Some(state(GreatHero, -3, 0))
     );
 }
+
+#[test]
+fn the_floor_preserves_grade_three_but_recomputes_grade_two() {
+    assert_eq!(state(Commoner, -3, 50).after_kill(Murderer, 21), None);
+    assert_eq!(
+        state(Hero, -3, 50).after_kill(Murderer, 21),
+        Some(state(GreatHero, -3, 0))
+    );
+}

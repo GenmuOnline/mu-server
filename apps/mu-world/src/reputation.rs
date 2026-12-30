@@ -8,7 +8,8 @@ use tokio::sync::Notify;
 struct Pending {
     confirmed: ReputationState,
     stored: StoredReputation,
-    kills: VecDeque<(Reputation, u16)>,
+    transitions: VecDeque<ReputationState>,
+    retired: bool,
 }
 
 pub(crate) struct ReputationLedger {
@@ -38,7 +39,8 @@ impl ReputationLedger {
                     progress: u32::try_from(stored.progress).unwrap_or_default(),
                 },
                 stored,
-                kills: VecDeque::new(),
+                transitions: VecDeque::new(),
+                retired: false,
             }),
             writing: tokio::sync::Mutex::new(()),
             arrived: Notify::new(),
@@ -54,24 +56,32 @@ impl ReputationLedger {
     }
 
     pub(crate) fn killed(&self, victim: Reputation, level: u16) {
-        self.pending().kills.push_back((victim, level));
-        self.arrived.notify_one();
+        let mut pending = self.pending();
+        if pending.retired {
+            return;
+        }
+        let projected = pending.transitions.back().copied().unwrap_or(pending.confirmed);
+        if let Some(next) = projected.after_kill(victim, level) {
+            pending.transitions.push_back(next);
+            self.arrived.notify_one();
+        }
     }
 
     pub(crate) fn next(&self) -> Option<(StoredReputation, ReputationState)> {
+        let pending = self.pending();
+        let next = *pending.transitions.front()?;
+        Some((pending.stored.clone(), next))
+    }
+
+    pub(crate) fn retire(&self) {
         let mut pending = self.pending();
-        while let Some(&(victim, level)) = pending.kills.front() {
-            if let Some(next) = pending.confirmed.after_kill(victim, level) {
-                return Some((pending.stored.clone(), next));
-            }
-            pending.kills.pop_front();
-        }
-        None
+        pending.transitions.clear();
+        pending.retired = true;
     }
 
     pub(crate) fn confirm(&self, stored: StoredReputation, next: ReputationState) {
         let mut pending = self.pending();
-        pending.kills.pop_front();
+        pending.transitions.pop_front();
         pending.stored = stored;
         pending.confirmed = next;
     }
@@ -91,25 +101,57 @@ mod tests {
         let journal = ReputationLedger::new(initial.clone(), Reputation::Hero);
         journal.killed(Reputation::Commoner, 50);
         journal.killed(Reputation::Warned, 50);
-        let first = ReputationState {
-            rank: Reputation::Warned,
-            murders: 1,
-            progress: 0,
-        };
-        assert_eq!(journal.next(), Some((initial.clone(), first)));
-        assert_eq!(journal.next(), Some((initial, first)));
+        journal.killed(Reputation::Commoner, 50);
+        for _ in 0..10_000 {
+            journal.killed(Reputation::Outlaw, 50);
+        }
+        assert_eq!(journal.pending().transitions.len(), 3);
         assert_eq!(journal.confirmed().rank, Reputation::Hero);
+        let mut before = initial;
+        for (rank, murders) in [
+            (Reputation::Warned, 1),
+            (Reputation::Outlaw, 2),
+            (Reputation::Murderer, 3),
+        ] {
+            let next = ReputationState {
+                rank,
+                murders,
+                progress: 0,
+            };
+            let expected = Some((before, next));
+            assert_eq!(journal.next(), expected);
+            assert_eq!(journal.next(), expected);
+            before = StoredReputation {
+                rank: rank.stored_name().into(),
+                murders,
+                progress: 0,
+            };
+            journal.confirm(before.clone(), next);
+            assert_eq!(journal.confirmed(), next);
+        }
+        assert_eq!(journal.next(), None);
+    }
+
+    #[test]
+    fn even_inconsistent_loaded_grades_cannot_queue_more_than_106_transitions() {
         let stored = StoredReputation {
-            rank: "warned".into(),
-            murders: 1,
+            rank: "murderer".into(),
+            murders: -3,
             progress: 0,
         };
-        journal.confirm(stored.clone(), first);
-        let second = ReputationState {
-            rank: Reputation::Outlaw,
-            murders: 2,
-            progress: 0,
-        };
-        assert_eq!(journal.next(), Some((stored, second)));
+        let journal = ReputationLedger::new(stored, Reputation::Murderer);
+        for _ in 0..3 {
+            journal.killed(Reputation::Commoner, 50);
+        }
+        for _ in 0..3 {
+            journal.killed(Reputation::Murderer, 50);
+        }
+        for _ in 0..10_000 {
+            journal.killed(Reputation::Commoner, 50);
+        }
+        let pending = journal.pending();
+        assert_eq!(pending.transitions.len(), 106);
+        assert_eq!(pending.transitions.back().map(|state| state.murders), Some(100));
+        assert_eq!(pending.confirmed.murders, -3);
     }
 }

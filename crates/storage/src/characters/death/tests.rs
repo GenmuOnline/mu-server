@@ -584,7 +584,7 @@ async fn a_replaced_world_run_is_not_charged_nor_told_the_receipt(pool: PgPool) 
 
 #[sqlx::test]
 async fn reputation_checkpoints_replay_without_overwriting_a_later_rank(pool: PgPool) {
-    use crate::StoredReputation;
+    use crate::{ReputationSave, StoredReputation};
     let database = Database { pool };
     let owner = account(&database, "tester").await;
     let (run, token) = session(&database, owner).await;
@@ -609,31 +609,35 @@ async fn reputation_checkpoints_replay_without_overwriting_a_later_rank(pool: Pg
         progress: 0,
     };
     for _ in 0..2 {
-        assert!(
+        assert_eq!(
             database
                 .save_reputation(run, token, character, (&commoner, &warned))
                 .await
-                .unwrap()
+                .unwrap(),
+            ReputationSave::Confirmed
         );
     }
-    assert!(
+    assert_eq!(
         database
             .save_reputation(run, token, character, (&warned, &outlaw))
             .await
-            .unwrap()
+            .unwrap(),
+        ReputationSave::Confirmed
     );
-    assert!(
-        !database
+    assert_eq!(
+        database
             .save_reputation(run, token, character, (&commoner, &warned))
             .await
-            .unwrap()
+            .unwrap(),
+        ReputationSave::Conflict
     );
     database.play_character(token, None).await.unwrap();
-    assert!(
-        !database
+    assert_eq!(
+        database
             .save_reputation(run, token, character, (&outlaw, &warned))
             .await
-            .unwrap()
+            .unwrap(),
+        ReputationSave::NotSelected
     );
 
     let reloaded = database.load_character(owner, "Anna").await.unwrap().unwrap();

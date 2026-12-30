@@ -213,7 +213,7 @@ impl PlayingService {
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         intro.extend(settings.iter().cloned());
         let death_handle = death.as_ref().map(|session| session.handle.clone());
-        let reputation = reputation_of(&current.reputation);
+        let reputation = death_handle.as_ref().map(DeathHandle::reputation);
         let gear = Box::new(GearTracking {
             inventory: inventory.clone(),
             character: Arc::new(character.clone()),

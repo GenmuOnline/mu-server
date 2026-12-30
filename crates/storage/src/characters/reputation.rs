@@ -11,6 +11,17 @@ pub struct StoredReputation {
     pub progress: i32,
 }
 
+/// How a guarded reputation write settled.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReputationSave {
+    /// The checkpoint was written or was already the current value.
+    Confirmed,
+    /// The supplied world run and session no longer own this character selection.
+    NotSelected,
+    /// The current owner has a checkpoint that matches neither side of the transition.
+    Conflict,
+}
+
 impl Database {
     /// Saves a transition for the current selection. Repeating the same transition confirms it.
     pub async fn save_reputation(
@@ -19,20 +30,25 @@ impl Database {
         session: SessionToken,
         character: CharacterId,
         (before, after): (&StoredReputation, &StoredReputation),
-    ) -> Result<bool, StorageError> {
+    ) -> Result<ReputationSave, StorageError> {
         let mut transaction = self.lock_transaction("save_reputation").await?;
         let Some(account) = lock_session_account_for_run(&mut transaction, run, session, "save_reputation").await?
         else {
-            return Ok(false);
+            return Ok(ReputationSave::NotSelected);
         };
         let changed = write_checkpoint(&mut transaction, account, session, character, (before, after))
             .await
             .map_err(|error| classify("save_reputation", &error))?;
+        let result = if changed.rows_affected() == 1 {
+            ReputationSave::Confirmed
+        } else {
+            refused_checkpoint(&mut transaction, session, character).await?
+        };
         transaction
             .commit()
             .await
             .map_err(|error| classify("save_reputation", &error))?;
-        Ok(changed.rows_affected() == 1)
+        Ok(result)
     }
 }
 
@@ -60,4 +76,28 @@ fn write_checkpoint<'a>(
         session.0,
     )
     .execute(connection)
+}
+
+async fn refused_checkpoint(
+    connection: &mut PgConnection,
+    session: SessionToken,
+    character: CharacterId,
+) -> Result<ReputationSave, StorageError> {
+    let selected = sqlx::query_scalar!(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM account_sessions AS sessions
+             JOIN characters ON characters.id = sessions.character_id AND characters.account_id = sessions.account_id
+             WHERE sessions.token = $1 AND characters.id = $2 AND characters.deleted_at IS NULL
+           ) AS "selected!""#,
+        session.0,
+        character.0,
+    )
+    .fetch_one(connection)
+    .await
+    .map_err(|error| classify("save_reputation", &error))?;
+    Ok(if selected {
+        ReputationSave::Conflict
+    } else {
+        ReputationSave::NotSelected
+    })
 }

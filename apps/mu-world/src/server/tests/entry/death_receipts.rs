@@ -167,7 +167,7 @@ async fn hold_token_rotation(pool: &PgPool) -> Result<Transaction<'_, Postgres>,
     Ok(blocker)
 }
 
-async fn wait_for_blocked_query(pool: &PgPool, query: &str) -> TestResult {
+pub(super) async fn wait_for_blocked_query(pool: &PgPool, query: &str) -> TestResult {
     timeout(WAIT, async {
         while !sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_stat_activity

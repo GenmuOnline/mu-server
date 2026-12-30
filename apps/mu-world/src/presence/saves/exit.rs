@@ -140,10 +140,9 @@ impl Presence {
         checkpoint: &mut Checkpoint,
     ) -> Result<bool, StorageError> {
         // The balance a death is charged over is unknown until the payment is.
-        if !self.settle_trip(played, token, checkpoint).await? {
+        if !self.settle_reputation(played, token).await? || !self.settle_trip(played, token, checkpoint).await? {
             return Ok(false);
         }
-        self.settle_reputation(played, token).await?;
         self.wait_for_trade_exit(played).await;
         Ok(true)
     }

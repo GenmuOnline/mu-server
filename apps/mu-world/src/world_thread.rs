@@ -203,7 +203,7 @@ pub enum ToWorld {
         /// Absent when the world has no death rules.
         death: Option<DeathHandle>,
         game_master: bool,
-        reputation: game::Reputation,
+        reputation: Option<game::Reputation>,
         /// Worn from the confirmed entry on, even when the session never hears of it.
         gear: Box<wear::GearTracking>,
         introduce: Introduction<PlayerId>,
@@ -1392,7 +1392,7 @@ impl Simulation {
                 output.trade_link = Some(trade_link);
                 output.death = death;
                 output.game_master = game_master;
-                output.reputation = Some(reputation);
+                output.reputation = reputation;
                 output.gear = Some(gear);
                 self.enter(arrival, output, entered, introduce);
             }

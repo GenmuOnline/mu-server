@@ -1061,6 +1061,10 @@ La muerte informa la clave de la criatura, sin clave del matador, `AttackResult`
 
 **Confirmación.** Cada personaje liquida sus bajas en el orden recibido. Cada escritura guarda grado, cuenta y progreso juntos. La sesión y el mundo publican el grado confirmado. Una baja `Retaliation` no entra al contador. Un perfil sin `[versus.self_defense]` clasifica sus bajas PvP como ordinarias porque no concede marcas. El progreso por tiempo o monstruos queda para la tarea 33.
 
+La cola guarda solo transiciones efectivas calculadas sobre su último estado pendiente, con la cabecera estable hasta confirmar. F67 limita el recorrido incluso con un grado y contador iniciales incongruentes: hasta tres incrementos de −3 a 0 con grado 4–6, hasta tres decrementos de 0 a −3 con grado 1–3, y hasta cien incrementos desde la primera baja que fija la cuenta en 1. El combate y la defensa propia leen el grado confirmado. Ante un conflicto con la selección vigente se descarta la cola de esa estancia, se conserva el hito de la base y se registra el conflicto. Perder la selección impide seguir con las escrituras de salida del dueño anterior.
+
+En el piso −3, el grado 3 sale antes de recalcular y el grado 2 todavía puede pasar a 1, como en F67. Los perfiles sin `[death]` conservan el grado que antes mostraban al entrar. Quedan pendientes la captura con el cliente y el texto adicional que F67 envía para el grado 4.
+
 - [ ] Un común que mata a un común queda advertido con 1 asesinato. Con el segundo, forajido. Con el tercero, asesino. El contador no pasa de 100.
 - [ ] Matar a un asesino de nivel mayor que 20 resta uno y con −3 se llega al grado más alto. Matar a un forajido no suma ni resta.
 - [ ] Quienes lo ven reciben el cambio una vez. Quien entra a su vista después lo ve con su reputación actual.
