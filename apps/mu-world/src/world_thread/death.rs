@@ -129,6 +129,7 @@ impl Simulation {
             return;
         };
         let cause = self.classify_death(player, cause);
+        let rank_at_death = self.world.reputation(player).unwrap_or_else(|| death.reputation());
         let destination = self.respawn_destination(position, &death.rules);
         self.next_death += 1;
         let serial = self.next_death;
@@ -144,12 +145,13 @@ impl Simulation {
         if cause == DeathCause::Monster
             && let Some(combat) = client.combat.as_mut()
         {
-            combat.lose_experience(|experience| death.experience_after_death(experience));
+            combat.lose_experience(|experience| death.experience_after_death(experience, rank_at_death));
         }
         death.inbox.mark_dead();
         let mut facts = DeathFacts {
             serial,
             cause,
+            rank_at_death: Some(rank_at_death),
             map: position.map,
             cell: position.cell,
             save: self.save_death(player, death.level()),
@@ -158,6 +160,7 @@ impl Simulation {
         };
         self.cancel_trade(player);
         self.prepare_death_item(player, &mut facts, &death);
+        self.record_player_kill(cause, rank_at_death, death.level());
         self.close_windows(player);
         self.stop_reserved_walk(player);
         death.inbox.push(facts);
@@ -187,21 +190,18 @@ impl Simulation {
     }
 
     fn prepare_death_item(&mut self, player: PlayerId, facts: &mut DeathFacts, death: &DeathHandle) {
+        let rank = facts.rank_at_death.unwrap_or_else(|| death.reputation());
         match facts.cause {
-            DeathCause::Monster if !death.risks_monster_item() => return,
+            DeathCause::Monster if death.rules.penalty(rank).item_drop.is_none() => return,
             DeathCause::Monster => {}
             DeathCause::Player(killer) | DeathCause::Retaliation(killer) => {
-                let Some(killer) = self.clients.get(&killer).and_then(|client| client.death.as_ref()) else {
+                let Some(killer_rank) = self.live_reputation(killer) else {
                     return;
                 };
                 if !self.world.pvp_enabled() {
                     return;
                 }
-                let Some(drop) =
-                    death
-                        .rules
-                        .roll_pvp_item(facts.map, death.reputation(), killer.reputation(), &mut self.dice)
-                else {
+                let Some(drop) = death.rules.roll_pvp_item(facts.map, rank, killer_rank, &mut self.dice) else {
                     return;
                 };
                 let Some(gear) = self.gear.get(&player) else {
@@ -216,10 +216,11 @@ impl Simulation {
     }
 
     fn capture_death_item(&mut self, player: PlayerId, facts: &mut DeathFacts, inbox: &DeathInbox) {
+        if facts.cause == DeathCause::Monster {
+            inbox.defer_item_choice(facts.serial, facts.rank_at_death.unwrap_or(game::Reputation::Commoner));
+        }
         if let Some(item) = self.choose_death_item(player, facts.serial) {
             facts.item = item;
-        } else {
-            inbox.defer_item_choice(facts.serial);
         }
     }
 

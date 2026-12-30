@@ -581,3 +581,120 @@ async fn a_replaced_world_run_is_not_charged_nor_told_the_receipt(pool: PgPool) 
     assert_eq!(victim.history(&penalty).await, recorded());
     assert_eq!(victim.carried().await, 9_900);
 }
+
+#[sqlx::test]
+async fn reputation_checkpoints_replay_without_overwriting_a_later_rank(pool: PgPool) {
+    use crate::{ReputationSave, StoredReputation};
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, token) = session(&database, owner).await;
+    let character = create(&database, owner, "Anna", 5).await.id;
+    assert_eq!(
+        database.play_character(token, Some(character)).await.unwrap(),
+        Selection::Selected
+    );
+    let commoner = StoredReputation {
+        rank: "commoner".into(),
+        murders: 0,
+        progress: 0,
+    };
+    let warned = StoredReputation {
+        rank: "warned".into(),
+        murders: 1,
+        progress: 0,
+    };
+    let outlaw = StoredReputation {
+        rank: "outlaw".into(),
+        murders: 2,
+        progress: 0,
+    };
+    for _ in 0..2 {
+        assert_eq!(
+            database
+                .save_reputation(run, token, character, (&commoner, &warned))
+                .await
+                .unwrap(),
+            ReputationSave::Confirmed
+        );
+    }
+    assert_eq!(
+        database
+            .save_reputation(run, token, character, (&warned, &outlaw))
+            .await
+            .unwrap(),
+        ReputationSave::Confirmed
+    );
+    assert_eq!(
+        database
+            .save_reputation(run, token, character, (&commoner, &warned))
+            .await
+            .unwrap(),
+        ReputationSave::Conflict
+    );
+    database.play_character(token, None).await.unwrap();
+    assert_eq!(
+        database
+            .save_reputation(run, token, character, (&outlaw, &warned))
+            .await
+            .unwrap(),
+        ReputationSave::NotSelected
+    );
+
+    let reloaded = database.load_character(owner, "Anna").await.unwrap().unwrap();
+    assert_eq!(
+        (reloaded.reputation, reloaded.murder_count, reloaded.reputation_progress),
+        ("outlaw".into(), 2, 0)
+    );
+}
+
+#[sqlx::test]
+async fn reputation_recovery_reads_the_attempt_only_under_the_current_selection(pool: PgPool) {
+    use crate::{ReputationSave, StoredReputation};
+    let database = Database { pool };
+    let owner = account(&database, "tester").await;
+    let (run, token) = session(&database, owner).await;
+    let character = create(&database, owner, "Anna", 5).await.id;
+    assert_eq!(
+        database.play_character(token, Some(character)).await.unwrap(),
+        Selection::Selected
+    );
+    let commoner = StoredReputation {
+        rank: "commoner".into(),
+        murders: 0,
+        progress: 0,
+    };
+    let warned = StoredReputation {
+        rank: "warned".into(),
+        murders: 1,
+        progress: 0,
+    };
+    assert_eq!(
+        database
+            .recover_reputation(run, token, character, &warned)
+            .await
+            .unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        database
+            .save_reputation(run, token, character, (&commoner, &warned))
+            .await
+            .unwrap(),
+        ReputationSave::Confirmed
+    );
+    assert_eq!(
+        database
+            .recover_reputation(run, token, character, &warned)
+            .await
+            .unwrap(),
+        Some(true)
+    );
+    database.play_character(token, None).await.unwrap();
+    assert_eq!(
+        database
+            .recover_reputation(run, token, character, &warned)
+            .await
+            .unwrap(),
+        None
+    );
+}

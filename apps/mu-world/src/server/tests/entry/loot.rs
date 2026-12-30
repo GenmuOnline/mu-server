@@ -1106,3 +1106,782 @@ async fn create(client: &mut Wire, pool: &PgPool, name: &str, balance: i64) -> T
         .await?;
     Ok(())
 }
+
+#[sqlx::test]
+async fn a_pvp_kill_saves_reputation_for_the_killer_observer_and_next_entry(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, mut squire, target) = reputation_pair(address, &pool, 110, 1).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .execute(&mut *held)
+        .await?;
+    send(&mut knight, Packet::short(0xd7, &[target[0], target[1], 0x78, 3])?).await;
+    assert_eq!(&receive_code(&mut knight, 0x17).await.as_bytes()[3..], &target);
+    super::death_receipts::wait_for_blocked_query(&pool, "UPDATE characters%SET reputation%").await?;
+    reputation_world_barrier(&simulation.handle).await?;
+    assert_eq!(count_rank_notices(&server, &mut knight, "Knight").await?, 0);
+    assert_eq!(count_rank_notices(&server, &mut squire, "Squire").await?, 0);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("commoner".into(), 0, 0));
+    held.commit().await?;
+    let notice = reputation_notice(&mut knight).await?;
+    assert_eq!(notice.rank, 4);
+    assert_eq!(reputation_notice(&mut squire).await?, notice);
+    drop(ledger.writing.lock().await);
+    reputation_world_barrier(&simulation.handle).await?;
+    assert_eq!(count_rank_notices(&server, &mut knight, "Knight").await?, 0);
+    assert_eq!(count_rank_notices(&server, &mut squire, "Squire").await?, 0);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+
+    super::reentry::back_to_the_selection(&mut squire).await?;
+    sqlx::query("UPDATE characters SET position_x = 178, position_y = 116 WHERE name = 'Squire'")
+        .execute(&pool)
+        .await?;
+    send(&mut squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
+    let appearance = receive_code(&mut squire, 0x12).await;
+    assert_eq!(appearance.as_bytes()[45] & 0xf, 4);
+    super::reentry::back_to_the_selection(&mut knight).await?;
+    assert_eq!(select_knight(&mut knight).await?[0].as_bytes()[44], 4);
+
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn reputation_world(pool: PgPool, config: Config) -> TestResult<(Server, Simulation, SocketAddr)> {
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let (server, simulation, address, _) = start_arranged(pool, 65_536, config, registry, |world| {
+        world.spawns.clear();
+    })
+    .await?;
+    Ok((server, simulation, address))
+}
+
+async fn reputation_pair(
+    address: SocketAddr,
+    pool: &PgPool,
+    knight_life: i32,
+    squire_life: i32,
+) -> TestResult<(Wire, Wire, [u8; 2])> {
+    let (mut knight, mut squire) = prepare_reputation_pair(address, pool, knight_life, squire_life).await?;
+    let target = enter_reputation_pair(&mut knight, &mut squire).await?;
+    Ok((knight, squire, target))
+}
+
+async fn prepare_reputation_pair(
+    address: SocketAddr,
+    pool: &PgPool,
+    knight_life: i32,
+    squire_life: i32,
+) -> TestResult<(Wire, Wire)> {
+    let mut knight = login(address, "Player", 1).await;
+    let mut squire = login(address, "Other", 1).await;
+    create(&mut knight, pool, "Knight", 1000).await?;
+    create(&mut squire, pool, "Squire", 1000).await?;
+    sqlx::query("UPDATE characters SET level = 6, agility = 0, current_health = CASE WHEN name = 'Knight' THEN $1 ELSE $2 END, position_x = 178, position_y = 116")
+        .bind(knight_life).bind(squire_life).execute(pool).await?;
+    Ok((knight, squire))
+}
+
+async fn enter_reputation_pair(knight: &mut Wire, squire: &mut Wire) -> TestResult<[u8; 2]> {
+    select_knight(knight).await?;
+    send(squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
+    assert_eq!(&receive(squire).await.as_bytes()[2..4], &[0xf3, 3]);
+    let player = receive_code(knight, 0x12).await;
+    Ok([player.as_bytes()[5] & 0x7f, player.as_bytes()[6]])
+}
+
+async fn reputation_notice(
+    client: &mut Wire,
+) -> TestResult<protocol::profiles::custom_1_02_09::game::ReputationChanged> {
+    use protocol::profiles::custom_1_02_09::game::ReputationChanged;
+    Ok(tokio::time::timeout(WAIT, async {
+        loop {
+            let packet = receive_code(client, 0xf3).await;
+            if let Some(notice) = ReputationChanged::read(&packet)? {
+                return Ok::<_, protocol::profiles::ReadError>(notice);
+            }
+        }
+    })
+    .await??)
+}
+
+async fn stored_reputation(pool: &PgPool, character: &str) -> TestResult<(String, i32, i32)> {
+    Ok(
+        sqlx::query_as("SELECT reputation, murder_count, reputation_progress FROM characters WHERE name = $1")
+            .bind(character)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+#[sqlx::test]
+async fn retaliation_does_not_count_in_the_bundled_profile(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    test_reputation_after_returned_blow(pool, config, "commoner", 0).await
+}
+
+#[sqlx::test]
+async fn a_profile_without_self_defense_counts_the_same_returned_blow(pool: PgPool) -> TestResult {
+    let generation = GenerationCopy::of_the_packaged("reputation-without-self-defense")?;
+    let profile = generation.0.join("profiles/repack-1.02i.toml");
+    let raw = std::fs::read_to_string(&profile)?;
+    let (before, remainder) = raw.split_once("[versus.self_defense]").ok_or("self-defense profile")?;
+    let (_, after) = remainder.split_once("\n[").ok_or("next profile section")?;
+    std::fs::write(profile, format!("{before}[{after}"))?;
+    let mut config = example()?;
+    config.world.pvp = true;
+    config.world.generation = generation.0.clone();
+    test_reputation_after_returned_blow(pool, config, "warned", 1).await
+}
+
+async fn test_reputation_after_returned_blow(pool: PgPool, config: Config, rank: &str, count: i32) -> TestResult {
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, mut squire, target) = reputation_pair(address, &pool, 1, 110).await?;
+    exchange_reputation_blows(&mut knight, &mut squire, target).await?;
+    super::reentry::back_to_the_selection(&mut squire).await?;
+    assert_eq!(stored_reputation(&pool, "Squire").await?, (rank.into(), count, 0));
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn exchange_reputation_blows(knight: &mut Wire, squire: &mut Wire, target: [u8; 2]) -> TestResult {
+    let view = receive_code(squire, 0x12).await;
+    let knight_key = [view.as_bytes()[5] & 0x7f, view.as_bytes()[6]];
+    send(knight, Packet::short(0xd7, &[target[0], target[1], 0x78, 3])?).await;
+    let damage = receive_code(knight, 0xd7).await;
+    assert_ne!(&damage.as_bytes()[5..7], &[0, 0]);
+    send(squire, Packet::short(0xd7, &[knight_key[0], knight_key[1], 0x78, 3])?).await;
+    assert_eq!(&receive_code(squire, 0x17).await.as_bytes()[3..], &knight_key);
+    Ok(())
+}
+
+async fn reputation_world_barrier(world: &crate::world_thread::WorldHandle) -> TestResult {
+    let (reached, waiting) = oneshot::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
+    world.send(ToWorld::Pause {
+        reached,
+        resume: paused,
+    })?;
+    tokio::time::timeout(WAIT, waiting).await??;
+    resume.send(())?;
+    Ok(())
+}
+
+async fn count_rank_notices(server: &Server, wire: &mut Wire, name: &str) -> TestResult<usize> {
+    use protocol::profiles::custom_1_02_09::game::ReputationChanged;
+    let (_, _, outbox) = server
+        .presence
+        .trade_connection_for_test(name)
+        .await
+        .ok_or("player still attached")?;
+    outbox.push(Packet::short(0xfb, &[0x61])?)?;
+    let mut count = 0;
+    loop {
+        let packet = receive(wire).await;
+        if packet.code() == 0xfb && packet.body() == [0x61] {
+            return Ok(count);
+        }
+        count += usize::from(ReputationChanged::read(&packet)?.is_some());
+    }
+}
+
+#[sqlx::test]
+async fn reputation_saves_a_murder_within_the_same_rank_without_a_notice(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, mut squire) = prepare_reputation_pair(address, &pool, 110, 1).await?;
+    sqlx::query("UPDATE characters SET reputation = 'murderer', murder_count = 3 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await?;
+    let target = enter_reputation_pair(&mut knight, &mut squire).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    kill_reputation_target(&mut knight, target).await?;
+    wait_for_murder_count(&pool, 4).await?;
+    drop(ledger.writing.lock().await);
+    reputation_world_barrier(&simulation.handle).await?;
+    assert_eq!(count_rank_notices(&server, &mut knight, "Knight").await?, 0);
+    assert_eq!(count_rank_notices(&server, &mut squire, "Squire").await?, 0);
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn kill_reputation_target(knight: &mut Wire, target: [u8; 2]) -> TestResult {
+    send(knight, Packet::short(0xd7, &[target[0], target[1], 0x78, 3])?).await;
+    assert_eq!(&receive_code(knight, 0x17).await.as_bytes()[3..], &target);
+    Ok(())
+}
+
+async fn wait_for_murder_count(pool: &PgPool, count: i32) -> TestResult {
+    tokio::time::timeout(WAIT, async {
+        while stored_reputation(pool, "Knight").await?.1 != count {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_pending_under_a_revoked_token_does_not_hold_world_exit(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, mut squire, target) = reputation_pair(address, &pool, 110, 1).await?;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT token FROM account_sessions WHERE character_id = (SELECT id FROM characters WHERE name = 'Knight') FOR UPDATE")
+        .execute(&mut *held).await?;
+    kill_reputation_target(&mut knight, target).await?;
+    sqlx::query("UPDATE account_sessions SET token = gen_random_uuid() WHERE character_id = (SELECT id FROM characters WHERE name = 'Knight')")
+        .execute(&mut *held).await?;
+    held.commit().await?;
+    send(&mut knight, Packet::encrypted_short(0xf1, &[2, 1])?).await;
+    wait_for_knight_to_leave(&simulation).await?;
+    assert_eq!(count_rank_notices(&server, &mut squire, "Squire").await?, 0);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("commoner".into(), 0, 0));
+
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn wait_for_knight_to_leave(simulation: &Simulation) -> TestResult {
+    tokio::time::timeout(WAIT, async {
+        while simulation.handle.players().iter().any(|name| name == "Knight") {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_checkpoint_conflict_preserves_storage_and_allows_selection(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, mut squire, target) = reputation_pair(address, &pool, 110, 1).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let mut held = pool.begin().await?;
+    sqlx::query(
+        "UPDATE characters SET reputation = 'outlaw', murder_count = 2, reputation_progress = 42 WHERE name = 'Knight'",
+    )
+    .execute(&mut *held)
+    .await?;
+    kill_reputation_target(&mut knight, target).await?;
+    super::death_receipts::wait_for_blocked_query(&pool, "UPDATE characters%SET reputation%").await?;
+    held.commit().await?;
+    drop(ledger.writing.lock().await);
+    ledger.killed(game::Reputation::Commoner, 50);
+    assert_eq!(ledger.next(), None);
+    assert_eq!(ledger.confirmed().rank, game::Reputation::Hero);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("outlaw".into(), 2, 42));
+    super::reentry::back_to_the_selection(&mut knight).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("outlaw".into(), 2, 42));
+    assert_eq!(count_rank_notices(&server, &mut squire, "Squire").await?, 0);
+    assert_eq!(select_knight(&mut knight).await?[0].as_bytes()[44], 5);
+    let fresh = server.presence.reputation_for_test("Knight").await;
+    fresh.killed(game::Reputation::Commoner, 50);
+    assert_eq!(reputation_notice(&mut knight).await?.rank, 6);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("murderer".into(), 3, 0));
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_stale_exit_waits_for_the_in_flight_write_and_stops_the_next(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, squire, target) = reputation_pair(address, &pool, 110, 1).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .execute(&mut *held)
+        .await?;
+    kill_reputation_target(&mut knight, target).await?;
+    super::death_receipts::wait_for_blocked_query(&pool, "UPDATE characters%SET reputation%").await?;
+    ledger.killed(game::Reputation::Commoner, 50);
+    server.presence.stale_reputation_stay_for_test("Knight").await;
+    drop(knight);
+    tokio::time::timeout(WAIT, ledger.retiring.notified()).await?;
+    reputation_world_barrier(&simulation.handle).await?;
+    assert!(simulation.handle.players().iter().any(|name| name == "Knight"));
+    let selected: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM account_sessions JOIN characters ON characters.id = character_id WHERE name = 'Knight')",
+    ).fetch_one(&pool).await?;
+    assert!(selected);
+    held.commit().await?;
+    wait_for_knight_to_leave(&simulation).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+    drop(squire);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_reentry_precedes_two_queued_confirmations(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (knight, mut squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    let retained = server.presence.trade_connection_for_test("Knight").await.unwrap();
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let mut returned = login(address, "Player", 1).await;
+    let world = &simulation.handle;
+    let (reached, waiting) = tokio::sync::oneshot::channel();
+    let (resume, paused) = std::sync::mpsc::channel();
+    world.send(ToWorld::Pause {
+        reached,
+        resume: paused,
+    })?;
+    tokio::time::timeout(WAIT, waiting).await??;
+    let before = world.enqueued_returns();
+    send(&mut returned, Packet::short(0xf3, b"\x03Knight\0\0\0\0")?).await;
+    tokio::time::timeout(WAIT, async {
+        while world.enqueued_returns() == before {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    let (player, _, _) = retained;
+    for (rank, murders) in [(game::Reputation::Warned, 1), (game::Reputation::Outlaw, 2)] {
+        ledger.killed(game::Reputation::Commoner, 50);
+        ledger.confirm(
+            storage::StoredReputation {
+                rank: rank.stored_name().into(),
+                murders,
+                progress: 0,
+            },
+            game::ReputationState {
+                rank,
+                murders,
+                progress: 0,
+            },
+        );
+        world.send(ToWorld::ReputationConfirmed { player, rank })?;
+    }
+    resume.send(())?;
+    assert_eq!(receive_code(&mut returned, 0xf3).await.as_bytes()[44], 2);
+    let (_, connection_key, _) = server.presence.trade_connection_for_test("Knight").await.unwrap();
+    assert_ne!(connection_key, retained.1);
+    for rank in [4, 5] {
+        let own = reputation_notice(&mut returned).await?;
+        let observed = reputation_notice(&mut squire).await?;
+        assert_eq!((own.key, own.rank), (connection_key, rank));
+        assert_eq!((observed.key, observed.rank), (retained.1, rank));
+    }
+    reputation_world_barrier(world).await?;
+    assert_eq!(count_rank_notices(&server, &mut returned, "Knight").await?, 0);
+    assert_eq!(count_rank_notices(&server, &mut squire, "Squire").await?, 0);
+    drop((knight, returned, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_periodic_retirement_waits_and_publishes_before_disappearance(pool: PgPool) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (mut knight, mut squire, target) = reputation_pair(address, &pool, 110, 1).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .execute(&mut *held)
+        .await?;
+    kill_reputation_target(&mut knight, target).await?;
+    super::death_receipts::wait_for_blocked_query(&pool, "UPDATE characters%SET reputation%").await?;
+    ledger.killed(game::Reputation::Commoner, 50);
+    let presence = server.presence.clone();
+    let retiring = tokio::spawn(async move { presence.periodic_reputation_for_test("Knight").await });
+    tokio::time::timeout(WAIT, ledger.retiring.notified()).await?;
+    reputation_world_barrier(&simulation.handle).await?;
+    assert!(simulation.handle.players().iter().any(|name| name == "Knight"));
+    assert!(!retiring.is_finished());
+    held.commit().await?;
+    assert!(retiring.await??);
+    assert_eq!(ranks_before_disappearance(&mut squire).await?, vec![4]);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_retirement_publishes_an_uncertain_commit_once(pool: PgPool) -> TestResult {
+    check_uncertain_retirement(pool, UncertainCheckpoint::Committed, &[4]).await
+}
+
+#[sqlx::test]
+async fn reputation_retirement_preserves_a_different_checkpoint_without_a_notice(pool: PgPool) -> TestResult {
+    check_uncertain_retirement(pool, UncertainCheckpoint::Different, &[]).await
+}
+
+#[sqlx::test]
+async fn reputation_retirement_with_a_replaced_token_sends_no_notice(pool: PgPool) -> TestResult {
+    check_uncertain_retirement(pool, UncertainCheckpoint::Replaced, &[]).await
+}
+
+#[derive(Clone, Copy)]
+enum UncertainCheckpoint {
+    Committed,
+    Different,
+    Replaced,
+}
+
+async fn check_uncertain_retirement(pool: PgPool, case: UncertainCheckpoint, expected: &[u8]) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (knight, mut squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    let checkpoint = retire_uncertain_checkpoint(&pool, &server, case).await?;
+    assert_retirement_packets(&server, &simulation.handle, &mut squire, expected).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, checkpoint);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn assert_retirement_packets(
+    server: &Server,
+    world: &crate::world_thread::WorldHandle,
+    observer: &mut Wire,
+    expected: &[u8],
+) -> TestResult {
+    assert_eq!(ranks_before_disappearance(observer).await?, expected);
+    reputation_world_barrier(world).await?;
+    assert_eq!(count_rank_notices(server, observer, "Squire").await?, 0);
+    Ok(())
+}
+
+async fn retire_uncertain_checkpoint(
+    pool: &PgPool,
+    server: &Server,
+    case: UncertainCheckpoint,
+) -> TestResult<(String, i32, i32)> {
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let mut writing = ledger.writing.lock().await;
+    ledger.killed(game::Reputation::Commoner, 50);
+    writing.uncertain = Some(storage::StoredReputation {
+        rank: "warned".into(),
+        murders: 1,
+        progress: 0,
+    });
+    let checkpoint = store_uncertain_reputation(pool, case).await?;
+    let retiring = start_reputation_reconciliation(server).await;
+    tokio::time::timeout(WAIT, ledger.retiring.notified()).await?;
+    drop(writing);
+    retiring.await??;
+    Ok(checkpoint)
+}
+
+async fn store_uncertain_reputation(pool: &PgPool, case: UncertainCheckpoint) -> TestResult<(String, i32, i32)> {
+    let (rank, murders) = match case {
+        UncertainCheckpoint::Committed | UncertainCheckpoint::Replaced => ("warned", 1),
+        UncertainCheckpoint::Different => ("outlaw", 2),
+    };
+    sqlx::query("UPDATE characters SET reputation = $1, murder_count = $2 WHERE name = 'Knight'")
+        .bind(rank)
+        .bind(murders)
+        .execute(pool)
+        .await?;
+    if matches!(case, UncertainCheckpoint::Replaced) {
+        sqlx::query("UPDATE account_sessions SET token = gen_random_uuid() WHERE character_id = (SELECT id FROM characters WHERE name = 'Knight')")
+            .execute(pool).await?;
+    }
+    Ok((rank.into(), murders, 0))
+}
+
+async fn start_reputation_reconciliation(
+    server: &Server,
+) -> tokio::task::JoinHandle<Result<(), tokio::time::error::Elapsed>> {
+    server.presence.stale_reputation_stay_for_test("Knight").await;
+    let presence = server.presence.clone();
+    tokio::spawn(async move {
+        tokio::time::timeout(WAIT, async {
+            while !presence.reconcile_positions().await {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+    })
+}
+
+async fn ranks_before_disappearance(wire: &mut Wire) -> TestResult<Vec<u8>> {
+    use protocol::profiles::custom_1_02_09::game::ReputationChanged;
+    let mut ranks = Vec::new();
+    loop {
+        let packet = receive(wire).await;
+        if packet.code() == 0x14 {
+            return Ok(ranks);
+        }
+        if let Some(notice) = ReputationChanged::read(&packet)? {
+            ranks.push(notice.rank);
+        }
+    }
+}
+
+async fn reputation_test_world(pool: &PgPool) -> TestResult<(Server, Simulation, SocketAddr)> {
+    let mut config = example()?;
+    config.world.pvp = true;
+    config.presence.save_interval_seconds = NonZeroU32::MAX;
+    reputation_world(pool.clone(), config).await
+}
+
+async fn stop_reputation_world(server: Server, simulation: Simulation, wires: (Wire, Wire)) {
+    drop(wires);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+}
+
+#[sqlx::test]
+async fn reputation_retirement_recovers_a_commit_after_the_old_token_refuses_the_retry(pool: PgPool) -> TestResult {
+    check_late_reputation_rejection(
+        pool,
+        Some(storage::StoredReputation {
+            rank: "warned".into(),
+            murders: 1,
+            progress: 0,
+        }),
+        &[4],
+    )
+    .await
+}
+
+#[sqlx::test]
+async fn reputation_retirement_does_not_recover_a_first_definitive_rejection(pool: PgPool) -> TestResult {
+    check_late_reputation_rejection(pool, None, &[]).await
+}
+
+async fn check_late_reputation_rejection(
+    pool: PgPool,
+    uncertain: Option<storage::StoredReputation>,
+    expected: &[u8],
+) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (knight, mut squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    let returned = replace_reputation_token(&pool, &server, address, uncertain).await?;
+    assert_retirement_packets(&server, &simulation.handle, &mut squire, expected).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+    drop(returned);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn replace_reputation_token(
+    pool: &PgPool,
+    server: &Server,
+    address: SocketAddr,
+    uncertain: Option<storage::StoredReputation>,
+) -> TestResult<Wire> {
+    let overdue = server.presence.delayed_reputation_save_for_test("Knight").await;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    assert!(ledger.queue_kill_for_test(game::Reputation::Commoner, 50));
+    ledger.writing.lock().await.uncertain = uncertain;
+    store_uncertain_reputation(pool, UncertainCheckpoint::Committed).await?;
+    let returned = login(address, "Player", 1).await;
+    assert!(std::sync::Arc::ptr_eq(
+        &ledger,
+        &server.presence.reputation_for_test("Knight").await
+    ));
+    retire_after_old_token_refusal(server, &ledger, overdue).await?;
+    Ok(returned)
+}
+
+async fn retire_after_old_token_refusal(
+    server: &Server,
+    ledger: &crate::reputation::ReputationLedger,
+    overdue: impl Future<Output = Result<bool, storage::StorageError>>,
+) -> TestResult {
+    assert!(!overdue.await?);
+    assert_eq!(ledger.confirmed().rank, game::Reputation::Hero);
+    start_reputation_reconciliation(server).await.await??;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_stale_final_exit_accounts_for_pending_death_without_charging(pool: PgPool) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (knight, squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    exit_with_stale_reputation_and_debt(&server).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("commoner".into(), 0, 0));
+    let selected: i64 = sqlx::query_scalar(
+        "SELECT zen FROM characters JOIN account_sessions AS sessions ON sessions.character_id = characters.id WHERE name = 'Knight'",
+    ).fetch_one(&pool).await?;
+    assert_eq!(selected, 1000);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn exit_with_stale_reputation_and_debt(server: &Server) -> TestResult {
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let (stopped, debt) = server.presence.reputation_exit_debt_for_test("Knight").await;
+    let writing = ledger.writing.lock().await;
+    assert!(ledger.queue_kill_for_test(game::Reputation::Commoner, 50));
+    let saved = tokio::spawn(server.presence.final_reputation_save_for_test("Knight").await);
+    mark_stale_and_queue_exit_death(server, &stopped, &debt).await?;
+    drop(writing);
+    let saved = saved.await??;
+    assert!(!saved);
+    assert!(debt.zen_abandoned());
+    Ok(())
+}
+
+async fn mark_stale_and_queue_exit_death(
+    server: &Server,
+    stopped: &tokio_util::sync::CancellationToken,
+    debt: &crate::death::DeathInbox,
+) -> TestResult {
+    tokio::time::timeout(WAIT, stopped.cancelled()).await?;
+    server.presence.stale_reputation_stay_for_test("Knight").await;
+    debt.push(crate::death::DeathFacts {
+        serial: u64::MAX,
+        cause: crate::death::DeathCause::Monster,
+        rank_at_death: Some(game::Reputation::Hero),
+        map: MapNumber(0),
+        cell: Cell { x: 178, y: 116 },
+        save: None,
+        level: 10,
+        item: None,
+    });
+    assert!(debt.owes_zen());
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_explicit_exit_defers_confirmation_after_the_token_rotates(pool: PgPool) -> TestResult {
+    check_explicit_exit_during_takeover(pool, RetirementOrder::RotationFirst).await
+}
+
+#[sqlx::test]
+async fn reputation_explicit_exit_confirms_once_before_the_token_rotates(pool: PgPool) -> TestResult {
+    check_explicit_exit_during_takeover(pool, RetirementOrder::RetirementFirst).await
+}
+
+#[derive(Clone, Copy)]
+enum RetirementOrder {
+    RotationFirst,
+    RetirementFirst,
+}
+
+async fn check_explicit_exit_during_takeover(pool: PgPool, order: RetirementOrder) -> TestResult {
+    let (server, simulation, address) = reputation_test_world(&pool).await?;
+    let (knight, mut squire, _) = reputation_pair(address, &pool, 110, 110).await?;
+    let returned = overlap_reputation_exit(&pool, &server, address, order).await?;
+    assert_retirement_packets(&server, &simulation.handle, &mut squire, &[4]).await?;
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+    drop(returned);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn overlap_reputation_exit(
+    pool: &PgPool,
+    server: &Server,
+    address: SocketAddr,
+    order: RetirementOrder,
+) -> TestResult<Wire> {
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    stage_exit_reputation(pool, &ledger).await?;
+    let exit = server.presence.explicit_reputation_exit_for_test("Knight").await;
+    server.presence.stale_reputation_stay_for_test("Knight").await;
+    let (original, login, release) = pause_reputation_takeover(pool, server, address).await?;
+    let writing = ledger.writing.lock().await;
+    let leaving = start_overlapping_exit(exit, &ledger).await?;
+    finish_exit_overlap(pool, original, order, (writing, leaving), release).await?;
+    Ok(login.await?)
+}
+
+async fn start_overlapping_exit(
+    exit: crate::presence::PresenceSession,
+    ledger: &crate::reputation::ReputationLedger,
+) -> TestResult<tokio::task::JoinHandle<Result<bool, storage::StorageError>>> {
+    let response = Packet::short(0xf1, &[2, 1])?;
+    let leaving = tokio::spawn(async move { exit.leave_world(response, true).await });
+    tokio::time::timeout(WAIT, ledger.retiring.notified()).await?;
+    Ok(leaving)
+}
+
+async fn pause_reputation_takeover(
+    pool: &PgPool,
+    server: &Server,
+    address: SocketAddr,
+) -> TestResult<(sqlx::types::Uuid, tokio::task::JoinHandle<Wire>, oneshot::Sender<()>)> {
+    let original = knight_token(pool).await?;
+    let (reached, release) = server.presence.pause_takeover_for_test().await;
+    let login = tokio::spawn(login(address, "Player", 1));
+    tokio::time::timeout(WAIT, reached).await??;
+    Ok((original, login, release))
+}
+
+async fn finish_exit_overlap(
+    pool: &PgPool,
+    original: sqlx::types::Uuid,
+    order: RetirementOrder,
+    (writing, leaving): (
+        tokio::sync::MutexGuard<'_, crate::reputation::ReputationWrite>,
+        tokio::task::JoinHandle<Result<bool, storage::StorageError>>,
+    ),
+    release: oneshot::Sender<()>,
+) -> TestResult {
+    match order {
+        RetirementOrder::RotationFirst => {
+            release.send(()).map_err(|()| "takeover gate closed")?;
+            wait_for_token_rotation(pool, original).await?;
+            assert!(!leaving.is_finished());
+            drop(writing);
+            assert!(!leaving.await??);
+        }
+        RetirementOrder::RetirementFirst => {
+            drop(writing);
+            assert!(!leaving.await??);
+            assert_eq!(knight_token(pool).await?, original);
+            release.send(()).map_err(|()| "takeover gate closed")?;
+        }
+    }
+    Ok(())
+}
+
+async fn stage_exit_reputation(pool: &PgPool, ledger: &crate::reputation::ReputationLedger) -> TestResult {
+    assert!(ledger.queue_kill_for_test(game::Reputation::Commoner, 50));
+    ledger.writing.lock().await.uncertain = Some(storage::StoredReputation {
+        rank: "warned".into(),
+        murders: 1,
+        progress: 0,
+    });
+    store_uncertain_reputation(pool, UncertainCheckpoint::Committed).await?;
+    Ok(())
+}
+
+async fn knight_token(pool: &PgPool) -> Result<sqlx::types::Uuid, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT token FROM account_sessions JOIN characters ON character_id = characters.id WHERE name = 'Knight'",
+    )
+    .fetch_one(pool)
+    .await
+}
+
+async fn wait_for_token_rotation(pool: &PgPool, old: sqlx::types::Uuid) -> TestResult {
+    tokio::time::timeout(WAIT, async {
+        while knight_token(pool).await? == old {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, sqlx::Error>(())
+    })
+    .await??;
+    Ok(())
+}

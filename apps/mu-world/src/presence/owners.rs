@@ -98,6 +98,14 @@ impl Played {
     pub(super) fn character_now(&self) -> StoredCharacter {
         self.inventory.live.current(&self.character)
     }
+
+    pub(super) fn character_at_reentry(&self, reputation: Option<game::Reputation>) -> StoredCharacter {
+        let mut character = self.character_now();
+        if let Some(rank) = reputation {
+            character.reputation = rank.stored_name().into();
+        }
+        character
+    }
 }
 
 #[derive(Clone)]

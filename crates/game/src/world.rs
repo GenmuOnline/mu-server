@@ -351,6 +351,7 @@ impl World {
                 life: 0,
                 departures: 0,
                 game_master: false,
+                reputation: None,
                 visibility: Visibility::Visible,
                 last_swing: None,
                 area: None,
@@ -697,6 +698,7 @@ struct Player {
     /// Times the player stopped being there to aim at: a death, a lost connection or another map.
     departures: u32,
     game_master: bool,
+    reputation: Option<crate::Reputation>,
     visibility: Visibility,
     /// The announcement whose lists of targets still count.
     area: Option<area::AreaWindow>,

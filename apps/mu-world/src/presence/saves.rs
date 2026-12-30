@@ -322,6 +322,12 @@ fn charge_deaths(
     death: Arc<DeathSession>,
 ) {
     let spawner = presence.clone();
+    if let Some(reputation) = death.handle.reputation_ledger.clone() {
+        let (presence, account, stopped) = (presence.clone(), account.clone(), stopped.clone());
+        let _ = spawner.0.jobs.spawn(async move {
+            presence.reputation_writes(account, player, stopped, reputation).await;
+        });
+    }
     let _ = spawner.0.jobs.spawn(async move {
         presence.death_charges(account, player, stopped, death).await;
     });
@@ -509,11 +515,7 @@ impl Presence {
         after: AfterSave,
     ) -> Result<bool, StorageError> {
         if played.progress.stale.is_completed() {
-            played.progress.stopped.cancel();
-            // Nothing is saved, but the world still stops and the owed deaths are reported.
-            let _ = self.snapshot(played, false).await;
-            self.forfeit_deaths(played, token, Untrusted::StaleSession).await;
-            return Ok(false);
+            return self.finish_stale_position(played, token).await;
         }
         let outcome = self
             .save_checkpoint(
@@ -526,7 +528,18 @@ impl Presence {
                 },
             )
             .await?;
+        if played.progress.stale.is_completed() {
+            self.retire_stale_reputation(played, token).await?;
+        }
         Ok(played.position_saved(outcome))
+    }
+
+    async fn finish_stale_position(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
+        played.progress.stopped.cancel();
+        let _ = self.snapshot(played, false).await;
+        self.retire_stale_reputation(played, token).await?;
+        self.forfeit_deaths(played, token, Untrusted::StaleSession).await;
+        Ok(false)
     }
 
     /// Saves newer points if it can; returns the character with the level and attributes known to be stored.

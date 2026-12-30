@@ -1,0 +1,25 @@
+message   = "ReputationChanged"
+direction = "server-to-client"
+header    = "C1"
+code      = 0xF3
+subcode   = 0x08
+length    = 7
+status    = "inferred"
+sent_when = "Se confirma un cambio de grado del personaje."
+effect    = "Actualiza el grado del personaje identificado por la clave. Se envía al personaje y a quienes lo tienen en vista."
+evidence  = ["docs/specs/evidencia/etapa-4.md, P38", "repack 7253ea15, protocol.cpp:1704-1714 y gs_protocol.h:716"]
+
+[[field]]
+at   = 4
+type = "u16-be"
+name = "key"
+
+[[field]]
+at   = 6
+type = "u8"
+name = "rank"
+
+[[example]]
+source = "repack 7253ea15, protocol.cpp:1704-1714 (deducido)"
+bytes  = "C1 07 F3 08 02 EE 04"
+value  = { key = 0x02EE, rank = 4 }

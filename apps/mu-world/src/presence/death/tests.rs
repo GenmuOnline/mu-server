@@ -250,6 +250,7 @@ fn death_record(serial: u64, cause: DeathCause) -> DeathFacts {
     DeathFacts {
         serial,
         cause,
+        rank_at_death: None,
         map: MapNumber(0),
         cell: Cell { x: 1, y: 1 },
         save: None,
@@ -288,6 +289,7 @@ async fn a_level_reached_before_the_charge_does_not_change_the_losses() {
         session.handle.inbox.push(DeathFacts {
             serial: 1,
             cause: DeathCause::Monster,
+            rank_at_death: None,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
             save: None,
@@ -944,7 +946,7 @@ async fn an_expired_drop_window_does_not_start_a_transfer() {
 #[tokio::test]
 async fn a_deferred_item_choice_does_not_delay_the_zen() {
     let session = session();
-    session.handle.inbox.defer_item_choice(1);
+    session.handle.inbox.defer_item_choice(1, Reputation::Commoner);
     die(&session, 1, DeathCause::Monster);
     let wallet = Scripted::new(1000, &[PenaltyReply::Committed]);
     wallet.choice_waits.set(true);

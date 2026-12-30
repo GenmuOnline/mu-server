@@ -16,6 +16,7 @@ use crate::world_thread::PlayerPosition;
 
 pub(super) struct EntryPackets {
     classes: Vec<ClassData>,
+    ranked: bool,
     wear: Option<Arc<WearSettings>>,
     /// Absent in a world that declares no recovery.
     recovery: Option<Arc<RecoveryRules>>,
@@ -26,6 +27,7 @@ impl EntryPackets {
     pub(super) fn new(generation: &Generation) -> Self {
         Self {
             classes: generation.classes.clone(),
+            ranked: generation.game_rules().death.is_some(),
             wear: generation.wear.clone().map(Arc::new),
             recovery: generation.game_rules().recovery.clone().map(Arc::new),
             skills: SkillRules {
@@ -66,7 +68,7 @@ impl EntryPackets {
         (inventory, zen): (Packet, u64),
         combat: &PlayerCombat,
     ) -> Result<Vec<Packet>, SkillPacketError> {
-        let entry = entry_packet(character, position, zen, combat, game_master);
+        let entry = entry_packet(character, position, zen, combat, (game_master, self.ranked));
         // The captured order: weapon skills, the entry, the inventory and then the whole list.
         let mut packets = combat.granted_skills()?;
         packets.push(entry.write()?);
@@ -87,7 +89,7 @@ fn entry_packet(
     position: PlayerPosition,
     zen: u64,
     combat: &PlayerCombat,
-    game_master: bool,
+    (game_master, ranked): (bool, bool),
 ) -> EnterWorld {
     let attributes = combat.attributes();
     EnterWorld {
@@ -109,7 +111,7 @@ fn entry_packet(
         bp: ag_word(combat.ag()),
         max_bp: ag_word(attributes.max_ag),
         zen: u32::try_from(zen).unwrap_or(u32::MAX),
-        pk_level: pk_level(&character.reputation),
+        pk_level: entry_rank(&character.reputation, ranked),
         control_code: if game_master { 0x08 } else { 0 },
         added_points: 0,
         max_added_points: 0,
@@ -117,23 +119,28 @@ fn entry_packet(
     }
 }
 
-fn next_level_experience(level: u16) -> u32 {
-    u32::try_from(experience_to_leave(level)).unwrap_or(u32::MAX)
+fn entry_rank(stored: &str, ranked: bool) -> u8 {
+    use game::Reputation;
+    match crate::death::reputation_of(stored) {
+        Reputation::Commoner if !ranked => Reputation::Hero.grade(),
+        rank => rank.grade(),
+    }
 }
 
-fn pk_level(reputation: &str) -> u8 {
-    match reputation {
-        "great_hero" => 1,
-        "warned" => 4,
-        "outlaw" => 5,
-        "murderer" => 6,
-        _ => 2,
-    }
+fn next_level_experience(level: u16) -> u32 {
+    u32::try_from(experience_to_leave(level)).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{next_level_experience, resource_word};
+
+    #[test]
+    fn a_profile_without_death_keeps_the_legacy_entry_grade() {
+        assert_eq!(super::entry_rank("commoner", false), 2);
+        assert_eq!(super::entry_rank("commoner", true), 3);
+        assert_eq!(super::entry_rank("murderer", false), 6);
+    }
 
     #[test]
     fn a_new_character_needs_one_hundred_experience_for_level_two() {

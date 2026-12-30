@@ -1623,3 +1623,18 @@ mod hit_rules;
 
 #[path = "summon_tests/foreign.rs"]
 mod foreign;
+
+#[test]
+fn a_murderer_and_their_summon_can_hit_monsters_without_pvp() {
+    let mut arena = beside_a_weak_wild();
+    arena.world.set_reputation(arena.elf, game::Reputation::Murderer);
+    assert!(!arena.world.pvp_enabled());
+    arena.swing_at(1);
+    assert!(arena.facts.iter().any(|fact| matches!(fact, Fact::AttackResult {
+        to, target: 1, hit: Hit::Damaged { amount: 1.., .. }
+    } if *to == arena.elf)));
+    arena.call();
+    let kill = arena.fight_to_a_death();
+    assert_eq!(kill.finisher.player, arena.elf);
+    assert!(kill.finisher.summoned);
+}

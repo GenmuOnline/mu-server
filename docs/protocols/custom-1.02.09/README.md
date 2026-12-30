@@ -6,7 +6,7 @@ Perfil del repack 1.02i con versión anunciada 10209. Los ejecutables de referen
 
 El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 
-**111 mensajes descritos · 50 comprobados.**
+**112 mensajes descritos · 50 comprobados.**
 
 ## connect
 
@@ -93,6 +93,7 @@ El código de mundo más alto que el cliente sabe mostrar: **499** (comprobado).
 | `C1 A0` | [QuestState](game/quest-state.md) | servidor a cliente | comprobado |
 | `C1 34` | [RepairItem](game/repair-item.md) | cliente a servidor | deducido |
 | `C1 34` | [RepairResult](game/repair-result.md) | servidor a cliente | deducido |
+| `C1 F3 08` | [ReputationChanged](game/reputation-changed.md) | servidor a cliente | deducido |
 | `C1 F3 04` | [Respawn](game/respawn.md) | servidor a cliente | deducido |
 | `C1 F3 30` | [SaveClientSettings](game/save-client-settings.md) | cliente a servidor | deducido |
 | `C1 F3 03` | [SelectCharacter](game/select-character.md) | cliente a servidor | comprobado |

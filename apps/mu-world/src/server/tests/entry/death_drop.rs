@@ -84,6 +84,7 @@ async fn a_manual_drop_compares_items_while_a_paid_death_balance_is_being_instal
         .report_death_for_test(DeathFacts {
             serial: 1,
             cause: DeathCause::Monster,
+            rank_at_death: None,
             map: LORENCIA,
             cell: DEATH,
             save: None,
@@ -681,6 +682,7 @@ impl TestWorld {
             .report_death_for_test(DeathFacts {
                 serial: 1,
                 cause: DeathCause::Monster,
+                rank_at_death: None,
                 map: LORENCIA,
                 cell: DEATH,
                 save: None,

@@ -376,7 +376,7 @@ async fn price<W: Wallet>(session: &DeathSession, charge: &mut Charge<W::Command
         return false;
     };
     let level = charge.facts.level;
-    let reputation = wallet.reputation();
+    let reputation = charge.facts.rank_at_death.unwrap_or_else(|| wallet.reputation());
     let rules = &session.handle.rules;
     let positions = session.zen_rule.vaults_to_read(rules.penalty(reputation), level);
     let vaults = match positions {
@@ -778,8 +778,7 @@ impl Wallet for SessionWallet<'_> {
     }
 
     fn reputation(&self) -> Reputation {
-        let rules = &self.session.handle.rules;
-        rules.rank_on_load(reputation_of(&self.played.character.reputation))
+        self.session.handle.reputation()
     }
 
     fn balance(&self) -> Option<u64> {
@@ -957,17 +956,6 @@ fn reply_of(result: Result<InventoryResult, storage::StorageError>) -> PenaltyRe
         warn!(?result, "a death charge was not confirmed");
     }
     reply
-}
-
-fn reputation_of(stored: &str) -> Reputation {
-    match stored {
-        "great_hero" => Reputation::GreatHero,
-        "hero" => Reputation::Hero,
-        "warned" => Reputation::Warned,
-        "outlaw" => Reputation::Outlaw,
-        "murderer" => Reputation::Murderer,
-        _ => Reputation::Commoner,
-    }
 }
 
 impl Played {
