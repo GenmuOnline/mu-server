@@ -1045,9 +1045,13 @@ La muerte informa la clave de la criatura, sin clave del matador, `AttackResult`
 **Decisión para el borrador del 2026-12-30, sujeta a revisión.** El perfil fija 30.000 ms desde el último golpe elegible, un barrido de 1.000 ms y cinco marcas por agresor en `[versus.self_defense]`. El barrido retira solo si `ahora > vencimiento`. A los 30.000 ms exactos la marca sigue vigente. La baja consulta la lista antes de que se limpie.
 
 - [ ] Un golpe elegible renueva la marca sin aviso, aun con el cupo lleno. Una sexta marca no desplaza ninguna.
-- [ ] El alta y el retiro envían un `Notice` propio a cada participante con conexión activa.
+- [ ] El alta y el retiro envían un `Notice` propio a cada participante con conexión activa, incluida la conexión retenida durante el guardado de salida. El otro participante recibe un texto sin identificadores si el personaje está oculto. Al volver a la selección, los avisos preceden a la respuesta de salida.
 - [ ] Reaparecer elimina la lista del personaje que reaparece. Durante la gracia de reconexión se conserva la identidad y sigue corriendo el reloj. La salida definitiva quita las referencias en ambos sentidos.
 - [ ] La baja deja registrado si fue en defensa propia. La caída conserva sus reglas. La tarea 32 clasifica y persiste la reputación y la 33 aplica el progreso.
+
+**Para la tarea 32.** Consultar el grado en vivo del blanco efectivo al evaluar o renovar la marca. Hoy se lee el grado de `DeathHandle` cargado al entrar. Un perfil sin `[versus.self_defense]` no otorga marcas ni clasifica bajas como represalia. Revisar ese caso al conectar el cambio de reputación.
+
+**Captura pendiente.** Si dos personajes dan un golpe mortal en la misma vuelta, comprobar el orden observable. Se conserva el recorrido de movimientos por jugador de esta etapa.
 
 ### 32. Contar asesinatos y mostrar la reputación
 
