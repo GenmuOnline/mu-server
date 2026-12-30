@@ -96,7 +96,18 @@ pub(super) struct Played {
 impl Played {
     /// The character as loaded, with the level and free points it has now.
     pub(super) fn character_now(&self) -> StoredCharacter {
-        self.inventory.live.current(&self.character)
+        let mut current = self.inventory.live.current(&self.character);
+        if let Some(ledger) = self
+            .death
+            .as_ref()
+            .and_then(|death| death.handle.reputation_ledger.as_ref())
+        {
+            let confirmed = ledger.confirmed();
+            current.reputation = confirmed.rank.stored_name().into();
+            current.murder_count = confirmed.murders;
+            current.reputation_progress = i32::try_from(confirmed.progress).unwrap_or(i32::MAX);
+        }
+        current
     }
 }
 

@@ -106,11 +106,9 @@ impl Presence {
         if matches!(checkpoint.exit.debt, Debt::GivenUp) {
             return Ok(None);
         }
-        // The balance a death is charged over is unknown until the payment is.
-        if !self.settle_trip(played, token, checkpoint).await? {
+        if !self.settle_before_exit_deaths(played, token, checkpoint).await? {
             return Ok(None);
         }
-        self.wait_for_trade_exit(played).await;
         if !played.progress.stale.is_completed()
             && !played.progress.inventory_expired.is_completed()
             && let Err(wear) = self.save_exit_wear(played, token, checkpoint).await
@@ -133,6 +131,21 @@ impl Presence {
             return Ok(None);
         }
         Ok(checkpoint.exit.frozen)
+    }
+
+    async fn settle_before_exit_deaths(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        checkpoint: &mut Checkpoint,
+    ) -> Result<bool, StorageError> {
+        // The balance a death is charged over is unknown until the payment is.
+        if !self.settle_trip(played, token, checkpoint).await? {
+            return Ok(false);
+        }
+        self.settle_reputation(played, token).await?;
+        self.wait_for_trade_exit(played).await;
+        Ok(true)
     }
 
     /// Keeps the write in order while the inventory is in doubt, but starts the death's wait.

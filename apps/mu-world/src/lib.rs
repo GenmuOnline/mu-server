@@ -29,6 +29,7 @@ mod preparation;
 mod presence;
 pub mod profile;
 mod protocol_trace;
+mod reputation;
 mod revision;
 mod server;
 mod session;

@@ -322,6 +322,12 @@ fn charge_deaths(
     death: Arc<DeathSession>,
 ) {
     let spawner = presence.clone();
+    if let Some(reputation) = death.handle.reputation_ledger.clone() {
+        let (presence, account, stopped) = (presence.clone(), account.clone(), stopped.clone());
+        let _ = spawner.0.jobs.spawn(async move {
+            presence.reputation_writes(account, player, stopped, reputation).await;
+        });
+    }
     let _ = spawner.0.jobs.spawn(async move {
         presence.death_charges(account, player, stopped, death).await;
     });

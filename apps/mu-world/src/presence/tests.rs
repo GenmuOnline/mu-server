@@ -91,6 +91,7 @@ impl super::Presence {
             death.handle.inbox.push(crate::death::DeathFacts {
                 serial: u64::MAX,
                 cause: crate::death::DeathCause::Monster,
+                rank_at_death: None,
                 map: game::MapNumber(0),
                 cell: game::Cell { x: 178, y: 116 },
                 save: None,

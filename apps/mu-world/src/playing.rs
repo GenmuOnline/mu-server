@@ -201,14 +201,19 @@ impl PlayingService {
             .await?
             .and_then(|settings| settings_packet(character.id, &settings));
         let game_master = self.claim_character(presence, &character).await?;
+        let death = self.death_session(&inventory, &character);
+        let mut current = character.clone();
+        if let Some(death) = &death {
+            current.reputation = death.handle.reputation().stored_name().into();
+        }
         let mut intro = self
             .intro
-            .write((&character, listed, game_master), position, packet, &combat)
+            .write((&current, listed, game_master), position, packet, &combat)
             .inspect_err(log_write_failure)
             .map_err(|_| Flow::Close(CloseReason::CannotSend))?;
         intro.extend(settings.iter().cloned());
-        let death = self.death_session(&inventory, &character);
         let death_handle = death.as_ref().map(|session| session.handle.clone());
+        let reputation = reputation_of(&current.reputation);
         let gear = Box::new(GearTracking {
             inventory: inventory.clone(),
             character: Arc::new(character.clone()),
@@ -227,6 +232,7 @@ impl PlayingService {
                 trade_link: presence.trade_link(),
                 death: death_handle,
                 game_master,
+                reputation,
                 gear,
                 introduce,
                 entered,
@@ -256,7 +262,8 @@ impl PlayingService {
             Some(u32::try_from(state.zen).unwrap_or(u32::MAX))
         });
         let rank = rules.rank_on_load(reputation_of(&character.reputation));
-        let handle = DeathHandle::new(rules, carried, character.level).ranked(rank);
+        let mut handle = DeathHandle::new(rules, carried, character.level).ranked(rank);
+        handle.reputation_ledger = Some(Arc::new(crate::reputation::ReputationLedger::loaded(character, rank)));
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 

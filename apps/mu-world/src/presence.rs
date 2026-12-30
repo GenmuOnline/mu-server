@@ -14,6 +14,7 @@ mod jobs;
 mod learn;
 mod owners;
 mod probe;
+mod reputation;
 mod saves;
 mod trade_settlement;
 mod vault;

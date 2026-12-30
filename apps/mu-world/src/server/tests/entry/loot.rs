@@ -1106,3 +1106,143 @@ async fn create(client: &mut Wire, pool: &PgPool, name: &str, balance: i64) -> T
         .await?;
     Ok(())
 }
+
+#[sqlx::test]
+async fn a_pvp_kill_saves_reputation_for_the_killer_observer_and_next_entry(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, mut squire, target) = reputation_pair(address, &pool, 110, 1).await?;
+    let mut held = pool.begin().await?;
+    sqlx::query("SELECT id FROM characters WHERE name = 'Knight' FOR UPDATE")
+        .execute(&mut *held)
+        .await?;
+    send(&mut knight, Packet::short(0xd7, &[target[0], target[1], 0x78, 3])?).await;
+    assert_eq!(&receive_code(&mut knight, 0x17).await.as_bytes()[3..], &target);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("commoner".into(), 0, 0));
+    held.commit().await?;
+    let notice = reputation_notice(&mut knight).await?;
+    assert_eq!(notice.rank, 4);
+    assert_eq!(reputation_notice(&mut squire).await?, notice);
+    assert_eq!(stored_reputation(&pool, "Knight").await?, ("warned".into(), 1, 0));
+
+    super::reentry::back_to_the_selection(&mut squire).await?;
+    sqlx::query("UPDATE characters SET position_x = 178, position_y = 116 WHERE name = 'Squire'")
+        .execute(&pool)
+        .await?;
+    send(&mut squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
+    let appearance = receive_code(&mut squire, 0x12).await;
+    assert_eq!(appearance.as_bytes()[45] & 0xf, 4);
+    super::reentry::back_to_the_selection(&mut knight).await?;
+    assert_eq!(select_knight(&mut knight).await?[0].as_bytes()[44], 4);
+
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn reputation_world(pool: PgPool, config: Config) -> TestResult<(Server, Simulation, SocketAddr)> {
+    let registry = watch::channel(Presence {
+        player_count: 0,
+        is_accepting_players: true,
+    })
+    .0;
+    let (server, simulation, address, _) = start_arranged(pool, 65_536, config, registry, |world| {
+        world.spawns.clear();
+    })
+    .await?;
+    Ok((server, simulation, address))
+}
+
+async fn reputation_pair(
+    address: SocketAddr,
+    pool: &PgPool,
+    knight_life: i32,
+    squire_life: i32,
+) -> TestResult<(Wire, Wire, [u8; 2])> {
+    let mut knight = login(address, "Player", 1).await;
+    let mut squire = login(address, "Other", 1).await;
+    create(&mut knight, pool, "Knight", 1000).await?;
+    create(&mut squire, pool, "Squire", 1000).await?;
+    sqlx::query("UPDATE characters SET level = 6, agility = 0, current_health = CASE WHEN name = 'Knight' THEN $1 ELSE $2 END, position_x = 178, position_y = 116")
+        .bind(knight_life).bind(squire_life).execute(pool).await?;
+    let target = enter_reputation_pair(&mut knight, &mut squire).await?;
+    Ok((knight, squire, target))
+}
+
+async fn enter_reputation_pair(knight: &mut Wire, squire: &mut Wire) -> TestResult<[u8; 2]> {
+    select_knight(knight).await?;
+    send(squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
+    assert_eq!(&receive(squire).await.as_bytes()[2..4], &[0xf3, 3]);
+    let player = receive_code(knight, 0x12).await;
+    Ok([player.as_bytes()[5] & 0x7f, player.as_bytes()[6]])
+}
+
+async fn reputation_notice(
+    client: &mut Wire,
+) -> TestResult<protocol::profiles::custom_1_02_09::game::ReputationChanged> {
+    use protocol::profiles::custom_1_02_09::game::ReputationChanged;
+    Ok(tokio::time::timeout(WAIT, async {
+        loop {
+            let packet = receive_code(client, 0xf3).await;
+            if let Some(notice) = ReputationChanged::read(&packet)? {
+                return Ok::<_, protocol::profiles::ReadError>(notice);
+            }
+        }
+    })
+    .await??)
+}
+
+async fn stored_reputation(pool: &PgPool, character: &str) -> TestResult<(String, i32, i32)> {
+    Ok(
+        sqlx::query_as("SELECT reputation, murder_count, reputation_progress FROM characters WHERE name = $1")
+            .bind(character)
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+#[sqlx::test]
+async fn retaliation_does_not_count_in_the_bundled_profile(pool: PgPool) -> TestResult {
+    let mut config = example()?;
+    config.world.pvp = true;
+    test_reputation_after_returned_blow(pool, config, "commoner", 0).await
+}
+
+#[sqlx::test]
+async fn a_profile_without_self_defense_counts_the_same_returned_blow(pool: PgPool) -> TestResult {
+    let generation = GenerationCopy::of_the_packaged("reputation-without-self-defense")?;
+    let profile = generation.0.join("profiles/repack-1.02i.toml");
+    let raw = std::fs::read_to_string(&profile)?;
+    let (before, remainder) = raw.split_once("[versus.self_defense]").ok_or("self-defense profile")?;
+    let (_, after) = remainder.split_once("\n[").ok_or("next profile section")?;
+    std::fs::write(profile, format!("{before}[{after}"))?;
+    let mut config = example()?;
+    config.world.pvp = true;
+    config.world.generation = generation.0.clone();
+    test_reputation_after_returned_blow(pool, config, "warned", 1).await
+}
+
+async fn test_reputation_after_returned_blow(pool: PgPool, config: Config, rank: &str, count: i32) -> TestResult {
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (mut knight, mut squire, target) = reputation_pair(address, &pool, 1, 110).await?;
+    exchange_reputation_blows(&mut knight, &mut squire, target).await?;
+    super::reentry::back_to_the_selection(&mut squire).await?;
+    assert_eq!(stored_reputation(&pool, "Squire").await?, (rank.into(), count, 0));
+    drop((knight, squire));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn exchange_reputation_blows(knight: &mut Wire, squire: &mut Wire, target: [u8; 2]) -> TestResult {
+    let view = receive_code(squire, 0x12).await;
+    let knight_key = [view.as_bytes()[5] & 0x7f, view.as_bytes()[6]];
+    send(knight, Packet::short(0xd7, &[target[0], target[1], 0x78, 3])?).await;
+    let damage = receive_code(knight, 0xd7).await;
+    assert_ne!(&damage.as_bytes()[5..7], &[0, 0]);
+    send(squire, Packet::short(0xd7, &[knight_key[0], knight_key[1], 0x78, 3])?).await;
+    assert_eq!(&receive_code(squire, 0x17).await.as_bytes()[3..], &knight_key);
+    Ok(())
+}

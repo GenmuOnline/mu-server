@@ -33,6 +33,7 @@ mod movement;
 mod party;
 pub(crate) mod reload;
 mod relocation;
+mod reputation;
 mod self_defense;
 pub(crate) mod shop;
 mod snapshot;
@@ -181,6 +182,10 @@ impl Drop for VisibilityAnswer {
 
 /// Commands accepted by the simulation on its dedicated thread.
 pub enum ToWorld {
+    ReputationConfirmed {
+        player: PlayerId,
+        rank: game::Reputation,
+    },
     Enter {
         arrival: Arrival,
         /// The index assigned by the greeting, unique among active connections.
@@ -198,6 +203,7 @@ pub enum ToWorld {
         /// Absent when the world has no death rules.
         death: Option<DeathHandle>,
         game_master: bool,
+        reputation: game::Reputation,
         /// Worn from the confirmed entry on, even when the session never hears of it.
         gear: Box<wear::GearTracking>,
         introduce: Introduction<PlayerId>,
@@ -365,6 +371,7 @@ impl ToWorld {
     fn name(&self) -> &'static str {
         match self {
             Self::Enter { .. } => "enter",
+            Self::ReputationConfirmed { .. } => "reputation confirmed",
             Self::Join { .. } => "join",
             Self::ValidateArrival { .. } => "validate arrival",
             Self::SetHidden { .. } => "set hidden",
@@ -982,6 +989,7 @@ struct JoiningOutput {
     trade_link: Option<TradeLink>,
     death: Option<DeathHandle>,
     game_master: bool,
+    reputation: Option<game::Reputation>,
     gear: Option<Box<wear::GearTracking>>,
 }
 
@@ -995,6 +1003,7 @@ impl JoiningOutput {
             trade_link: None,
             death: None,
             game_master: false,
+            reputation: None,
             gear: None,
         }
     }
@@ -1370,6 +1379,7 @@ impl Simulation {
                 trade_link,
                 death,
                 game_master,
+                reputation,
                 gear,
                 introduce,
                 entered,
@@ -1382,6 +1392,7 @@ impl Simulation {
                 output.trade_link = Some(trade_link);
                 output.death = death;
                 output.game_master = game_master;
+                output.reputation = Some(reputation);
                 output.gear = Some(gear);
                 self.enter(arrival, output, entered, introduce);
             }
@@ -1443,6 +1454,7 @@ impl Simulation {
 
     fn handle_remaining(&mut self, message: ToWorld) {
         match message {
+            ToWorld::ReputationConfirmed { player, rank } => self.reputation_confirmed(player, rank),
             message @ (ToWorld::Enter { .. } | ToWorld::Join { .. } | ToWorld::Snapshot { .. }) => self.handle(message),
             ToWorld::ValidateArrival { map, cell, checked } => {
                 reply_if_present(checked, Some(self.world.validate_arrival(map, cell)))
@@ -1992,6 +2004,7 @@ impl Simulation {
             trade_link,
             death,
             game_master,
+            reputation,
             gear,
         }: JoiningOutput,
         entered: oneshot::Sender<Result<PlayerId, EnterError>>,
@@ -2019,6 +2032,9 @@ impl Simulation {
         }
         connection.renewed = Instant::now();
         self.world.set_game_master(player, game_master);
+        if let Some(rank) = reputation {
+            self.world.set_reputation(player, rank);
+        }
         self.movements.connect(
             player,
             connection.index,

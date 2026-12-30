@@ -109,7 +109,7 @@ fn entry_packet(
         bp: ag_word(combat.ag()),
         max_bp: ag_word(attributes.max_ag),
         zen: u32::try_from(zen).unwrap_or(u32::MAX),
-        pk_level: pk_level(&character.reputation),
+        pk_level: crate::death::reputation_of(&character.reputation).grade(),
         control_code: if game_master { 0x08 } else { 0 },
         added_points: 0,
         max_added_points: 0,
@@ -119,16 +119,6 @@ fn entry_packet(
 
 fn next_level_experience(level: u16) -> u32 {
     u32::try_from(experience_to_leave(level)).unwrap_or(u32::MAX)
-}
-
-fn pk_level(reputation: &str) -> u8 {
-    match reputation {
-        "great_hero" => 1,
-        "warned" => 4,
-        "outlaw" => 5,
-        "murderer" => 6,
-        _ => 2,
-    }
 }
 
 #[cfg(test)]

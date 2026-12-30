@@ -92,7 +92,10 @@ pub(crate) fn packets(
                     .buffs(player)
                     .map_or(0, |buffs| skills::effect_marks(skills, buffs));
                 let staff = if world.is_game_master(player) { 0x0100_0000 } else { 0 };
-                buffs | staff
+                (
+                    buffs | staff,
+                    world.reputation(player).map_or(NORMAL_PK, game::Reputation::grade),
+                )
             };
             appearances(who, appearance, arrivals, encoding, marks)
         }
@@ -121,13 +124,13 @@ fn appearances(
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     arrivals: Arrivals,
     encoding: TextEncoding,
-    marks: impl Fn(PlayerId) -> u32,
+    marks: impl Fn(PlayerId) -> (u32, u8),
 ) -> Vec<Result<Packet, WriteError>> {
     let players = who
         .into_iter()
         .filter_map(|sighting| {
-            let effects = marks(sighting.player);
-            appeared_player(sighting, &appearance, arrivals, (effects, encoding))
+            let (effects, rank) = marks(sighting.player);
+            appeared_player(sighting, &appearance, arrivals, (effects, rank, encoding))
         })
         .collect::<Vec<_>>();
     players
@@ -228,7 +231,7 @@ fn appeared_player(
     sighting: Sighting,
     appearance: impl Fn(PlayerId) -> Option<(u16, [u8; 17])>,
     arrivals: Arrivals,
-    (effects, encoding): (u32, TextEncoding),
+    (effects, rank, encoding): (u32, u8, TextEncoding),
 ) -> Option<PlayersAppearPlayer> {
     let (mut key, equipment) = appearance(sighting.player)?;
     if Some(sighting.player) == arrivals.newcomer {
@@ -252,7 +255,7 @@ fn appeared_player(
         name: visible_name(sighting.player, sighting.name, encoding)?,
         target_x: sighting.target.x,
         target_y: sighting.target.y,
-        facing_and_pk: (direction_byte(sighting.facing) << 4) | NORMAL_PK,
+        facing_and_pk: (direction_byte(sighting.facing) << 4) | rank,
     })
 }
 

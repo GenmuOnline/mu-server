@@ -1,0 +1,43 @@
+use game::{PlayerId, Reputation};
+use protocol::profiles::custom_1_02_09::game::ReputationChanged;
+
+use super::{Client, Simulation};
+use crate::death::DeathCause;
+
+impl Simulation {
+    pub(super) fn record_player_kill(&self, cause: DeathCause, victim: Reputation, level: u16) {
+        let DeathCause::Player(killer) = cause else {
+            return;
+        };
+        if !self.world.pvp_enabled() {
+            return;
+        }
+        let ledger = self
+            .clients
+            .get(&killer)
+            .and_then(|client| client.death.as_ref())
+            .and_then(|death| death.reputation_ledger.as_ref());
+        if let Some(ledger) = ledger {
+            ledger.killed(victim, level);
+        }
+    }
+
+    pub(super) fn reputation_confirmed(&mut self, player: PlayerId, rank: Reputation) {
+        let Some(client) = self.clients.get(&player) else {
+            return;
+        };
+        self.world.set_reputation(player, rank);
+        let notice = ReputationChanged {
+            key: client.index.number(),
+            rank: rank.grade(),
+        };
+        let Ok(packet) = notice.write() else {
+            return;
+        };
+        for recipient in std::iter::once(player).chain(self.world.player_observers(player)) {
+            if let Some(connection) = self.clients.get(&recipient).and_then(Client::connection) {
+                let _ = connection.outbox.push(packet.clone());
+            }
+        }
+    }
+}

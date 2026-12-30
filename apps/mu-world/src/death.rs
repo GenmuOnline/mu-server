@@ -24,6 +24,7 @@ pub enum DeathCause {
 pub struct DeathFacts {
     pub serial: u64,
     pub cause: DeathCause,
+    pub rank_at_death: Option<Reputation>,
     pub map: MapNumber,
     pub cell: Cell,
     pub save: Option<DeathSave>,
@@ -46,7 +47,7 @@ pub(crate) fn reputation_of(stored: &str) -> Reputation {
 }
 
 enum DeathItemChoice {
-    Monster,
+    Monster(Reputation),
     PaidPvp { drop: ItemDrop, eligible: BTreeSet<ItemId> },
     Chosen(ItemId),
 }
@@ -95,8 +96,10 @@ impl DeathInbox {
         is_reserved(&self.items_owed(), item)
     }
 
-    pub(crate) fn defer_item_choice(&self, serial: u64) {
-        self.items_owed().entry(serial).or_insert(DeathItemChoice::Monster);
+    pub(crate) fn defer_item_choice(&self, serial: u64, rank: Reputation) {
+        self.items_owed()
+            .entry(serial)
+            .or_insert(DeathItemChoice::Monster(rank));
     }
 
     pub(crate) fn capture_pvp_item_choice(&self, serial: u64, drop: ItemDrop, inventory: &SharedInventory) -> bool {
@@ -122,7 +125,7 @@ impl DeathInbox {
     pub(crate) fn item_choice(&self, serial: u64) -> Option<Option<ItemId>> {
         self.items_owed().get(&serial).map(|choice| match choice {
             DeathItemChoice::Chosen(id) => Some(*id),
-            DeathItemChoice::Monster | DeathItemChoice::PaidPvp { .. } => None,
+            DeathItemChoice::Monster(_) | DeathItemChoice::PaidPvp { .. } => None,
         })
     }
 
@@ -201,6 +204,7 @@ pub struct DeathHandle {
     pub(crate) carried_zen: CarriedZen,
     level: u16,
     reputation: Reputation,
+    pub(crate) reputation_ledger: Option<Arc<crate::reputation::ReputationLedger>>,
 }
 
 impl DeathHandle {
@@ -211,6 +215,7 @@ impl DeathHandle {
             carried_zen,
             level,
             reputation: Reputation::Commoner,
+            reputation_ledger: None,
         }
     }
 
@@ -230,7 +235,9 @@ impl DeathHandle {
     }
 
     pub(crate) fn reputation(&self) -> Reputation {
-        self.reputation
+        self.reputation_ledger
+            .as_ref()
+            .map_or(self.reputation, |ledger| ledger.confirmed().rank)
     }
 
     /// Gives no balance while a death still owes Zen, so nobody returns to spend what it takes.
@@ -278,15 +285,16 @@ impl DeathHandle {
         let paid = match owed.get(&serial) {
             Some(DeathItemChoice::PaidPvp { drop, eligible }) => Some((drop, eligible)),
             Some(DeathItemChoice::Chosen(id)) => return Some(*id),
-            Some(DeathItemChoice::Monster) | None => None,
+            Some(DeathItemChoice::Monster(_)) | None => None,
         };
         let (equipped, backpack) = droppable(state, owed, paid.map(|(_, eligible)| eligible));
+        let rank = match owed.get(&serial) {
+            Some(DeathItemChoice::Monster(rank)) => *rank,
+            _ => self.reputation(),
+        };
         let choice = match paid {
             Some((drop, _)) => drop.choose_slot(&equipped, &backpack, dice),
-            None => self
-                .rules
-                .penalty(self.reputation)
-                .roll_dropped_item(&equipped, &backpack, dice),
+            None => self.rules.penalty(rank).roll_dropped_item(&equipped, &backpack, dice),
         };
         let slot = match choice? {
             CharacterSlot::Equipment(index) => storage::ItemSlot::Equipment(index),
@@ -295,13 +303,9 @@ impl DeathHandle {
         state.slots.get(&wire_slot(slot).ok()?).map(|item| item.id)
     }
 
-    pub(crate) fn risks_monster_item(&self) -> bool {
-        self.rules.penalty(self.reputation).item_drop.is_some()
-    }
-
     /// Experience left after a monster kills a character who has `experience`.
-    pub(crate) fn experience_after_death(&self, experience: u64) -> u64 {
-        let penalty = self.rules.penalty(self.reputation);
+    pub(crate) fn experience_after_death(&self, experience: u64, rank: Reputation) -> u64 {
+        let penalty = self.rules.penalty(rank);
         penalty.experience_after_death(self.level, experience, ExperienceBand::of_level(self.level))
     }
 }
@@ -352,6 +356,7 @@ mod tests {
         inbox.push(DeathFacts {
             serial: 1,
             cause: DeathCause::Monster,
+            rank_at_death: None,
             map: MapNumber(0),
             cell: Cell { x: 1, y: 1 },
             save: None,
