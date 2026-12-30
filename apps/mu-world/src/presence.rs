@@ -54,9 +54,7 @@ use crate::combat::PlayerCombat;
 use crate::live_character::EntryVip;
 use crate::registry::Presence as RegistryPresence;
 use crate::session::Place;
-use crate::world_thread::{
-    Introduction, PlayerPosition, Reentry, ReturningSession, ToWorld, WorldHandle, pending_introduction,
-};
+use crate::world_thread::{Introduction, PlayerPosition, ReturningSession, ToWorld, WorldHandle, pending_introduction};
 
 pub(crate) use self::consume::UseRules;
 pub(crate) use self::creation::CreationFailure;
@@ -596,6 +594,7 @@ impl Presence {
             }
         };
         if !played.progress.stopped.is_cancelled()
+            && !played.progress.stale.is_completed()
             && (cut.retains_player() || matches!(cut, Cut::Replaced { .. }))
             && let Some(detached) = self.retain(playing, origin, cut_at).await
         {
@@ -1288,12 +1287,12 @@ impl PresenceSession {
                 played.player,
                 (self.link.player_index, self.link.outbox.clone()),
                 session,
-                move |Reentry { position, combat }, outbox| {
-                    let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), combat) else {
+                move |entry, outbox| {
+                    let character = played.character_at_reentry(entry.reputation);
+                    let (Some(packet), Some(combat)) = (resume_inventory(&played.inventory), entry.combat) else {
                         return false;
                     };
-                    let Some(mut packets) = intro(&played.character_now(), position, packet, &combat, game_master)
-                    else {
+                    let Some(mut packets) = intro(&character, entry.position, packet, &combat, game_master) else {
                         return false;
                     };
                     packets.extend(played.settings.packet());

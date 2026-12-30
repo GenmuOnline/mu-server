@@ -235,9 +235,7 @@ impl DeathHandle {
     }
 
     pub(crate) fn reputation(&self) -> Reputation {
-        self.reputation_ledger
-            .as_ref()
-            .map_or(self.reputation, |ledger| ledger.confirmed().rank)
+        self.reputation
     }
 
     /// Gives no balance while a death still owes Zen, so nobody returns to spend what it takes.

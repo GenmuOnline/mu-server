@@ -74,6 +74,40 @@ impl super::Presence {
         None
     }
 
+    pub(crate) async fn reputation_for_test(&self, name: &str) -> Arc<crate::reputation::ReputationLedger> {
+        self.played_for_reputation_test(name)
+            .await
+            .death
+            .as_ref()
+            .unwrap()
+            .handle
+            .reputation_ledger
+            .clone()
+            .unwrap()
+    }
+
+    pub(crate) async fn stale_reputation_stay_for_test(&self, name: &str) -> CancellationToken {
+        let played = self.played_for_reputation_test(name).await;
+        played.stale_position();
+        played.progress.stopped.clone()
+    }
+
+    async fn played_for_reputation_test(&self, name: &str) -> Arc<super::Played> {
+        for account in self.0.accounts.live() {
+            let owner = account.owner.lock().await;
+            let Some(super::OwnerState::Online(link)) = owner.as_ref().map(|owner| &owner.state) else {
+                continue;
+            };
+            let playing = link.playing.lock().await;
+            if let Some(super::Playing::Active(played)) = playing.as_ref()
+                && played.character.name == name
+            {
+                return played.clone();
+            }
+        }
+        panic!("no active character {name}");
+    }
+
     /// Leaves the character owing the Zen of a death it did not have to die for.
     pub(crate) async fn owe_zen_for_test(&self, name: &str) -> bool {
         for account in self.0.accounts.live() {

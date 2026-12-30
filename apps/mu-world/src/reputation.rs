@@ -14,7 +14,7 @@ struct Pending {
 
 pub(crate) struct ReputationLedger {
     pending: Mutex<Pending>,
-    pub(crate) writing: tokio::sync::Mutex<()>,
+    pub(crate) writing: tokio::sync::Mutex<Option<StoredReputation>>,
     pub(crate) arrived: Notify,
 }
 
@@ -42,7 +42,7 @@ impl ReputationLedger {
                 transitions: VecDeque::new(),
                 retired: false,
             }),
-            writing: tokio::sync::Mutex::new(()),
+            writing: tokio::sync::Mutex::new(None),
             arrived: Notify::new(),
         }
     }

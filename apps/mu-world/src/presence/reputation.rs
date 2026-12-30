@@ -62,32 +62,41 @@ impl Presence {
         if matches!(wait, WriterWait::Replacement(lost) if lost == token) {
             return wait;
         }
-        wait.after_write(played, token, self.settle_reputation(played, token).await)
+        wait.after_write(played, token, self.write_reputation(played, token, false).await)
     }
 
     /// Returns false when the token or selection cannot continue to the remaining exit writes.
     pub(super) async fn settle_reputation(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
-        let Some(ledger) = played
-            .death
-            .as_ref()
-            .and_then(|death| death.handle.reputation_ledger.as_ref())
-        else {
+        self.write_reputation(played, token, true).await
+    }
+
+    async fn write_reputation(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        exiting: bool,
+    ) -> Result<bool, StorageError> {
+        let Some(ledger) = played.reputation_ledger() else {
             return Ok(true);
         };
-        let _writer = ledger.writing.lock().await;
+        let mut attempt = ledger.writing.lock().await;
         while let Some((before, next)) = ledger.next() {
-            let after = StoredReputation {
-                rank: next.rank.stored_name().into(),
-                murders: next.murders,
-                progress: i32::try_from(next.progress)
-                    .map_err(|_| StorageError::Failed("reputation progress exceeds the character column".into()))?,
-            };
+            if played.progress.stale.is_completed() {
+                return Ok(false);
+            }
+            if !exiting && played.progress.stopped.is_cancelled() {
+                break;
+            }
+            let after = stored(next)?;
+            *attempt = Some(after.clone());
             let saved = self
                 .0
                 .database
                 .save_reputation(self.0.run, token, played.character.id, (&before, &after));
-            match database_deadline(self.0.limits.database_timeout, "save reputation", saved).await? {
-                ReputationSave::Confirmed => {}
+            let result = database_deadline(self.0.limits.database_timeout, "save reputation", saved).await?;
+            *attempt = None;
+            match result {
+                ReputationSave::Confirmed => self.confirm_reputation(played, ledger, after, next),
                 ReputationSave::NotSelected => return Ok(false),
                 ReputationSave::Conflict => {
                     tracing::warn!(
@@ -97,18 +106,69 @@ impl Presence {
                         "reputation checkpoint conflicted; retiring the pending transitions for this stay"
                     );
                     ledger.retire();
-                    return Ok(true);
+                    break;
                 }
-            }
-            let rank_changed = ledger.confirmed().rank != next.rank;
-            ledger.confirm(after, next);
-            if rank_changed {
-                let _ = self.0.world.send(ToWorld::ReputationConfirmed {
-                    player: played.player,
-                    rank: next.rank,
-                });
             }
         }
         Ok(true)
     }
+
+    fn confirm_reputation(
+        &self,
+        played: &Played,
+        ledger: &ReputationLedger,
+        after: StoredReputation,
+        next: game::ReputationState,
+    ) {
+        let rank_changed = ledger.confirmed().rank != next.rank;
+        ledger.confirm(after, next);
+        if rank_changed {
+            let _ = self.0.world.send(ToWorld::ReputationConfirmed {
+                player: played.player,
+                rank: next.rank,
+            });
+        }
+    }
+
+    pub(super) async fn retire_stale_reputation(
+        &self,
+        played: &Played,
+        token: SessionToken,
+    ) -> Result<(), StorageError> {
+        let Some(ledger) = played.reputation_ledger() else {
+            return Ok(());
+        };
+        let mut attempt = ledger.writing.lock().await;
+        if let Some(attempted) = attempt.as_ref() {
+            let recovery = self
+                .0
+                .database
+                .recover_reputation(self.0.run, token, played.character.id, attempted);
+            let current_matches =
+                database_deadline(self.0.limits.database_timeout, "recover reputation", recovery).await?;
+            tracing::warn!(
+                character = %played.character.id,
+                ?attempted, ?current_matches,
+                "resolved a pending reputation write before retiring the stale stay"
+            );
+            *attempt = None;
+        }
+        ledger.retire();
+        Ok(())
+    }
+}
+
+impl Played {
+    fn reputation_ledger(&self) -> Option<&ReputationLedger> {
+        self.death.as_ref()?.handle.reputation_ledger.as_deref()
+    }
+}
+
+fn stored(state: game::ReputationState) -> Result<StoredReputation, StorageError> {
+    Ok(StoredReputation {
+        rank: state.rank.stored_name().into(),
+        murders: state.murders,
+        progress: i32::try_from(state.progress)
+            .map_err(|_| StorageError::Failed("reputation progress exceeds the character column".into()))?,
+    })
 }

@@ -515,11 +515,7 @@ impl Presence {
         after: AfterSave,
     ) -> Result<bool, StorageError> {
         if played.progress.stale.is_completed() {
-            played.progress.stopped.cancel();
-            // Nothing is saved, but the world still stops and the owed deaths are reported.
-            let _ = self.snapshot(played, false).await;
-            self.forfeit_deaths(played, token, Untrusted::StaleSession).await;
-            return Ok(false);
+            return self.finish_stale_position(played, token).await;
         }
         let outcome = self
             .save_checkpoint(
@@ -532,7 +528,18 @@ impl Presence {
                 },
             )
             .await?;
+        if played.progress.stale.is_completed() {
+            return self.finish_stale_position(played, token).await;
+        }
         Ok(played.position_saved(outcome))
+    }
+
+    async fn finish_stale_position(&self, played: &Played, token: SessionToken) -> Result<bool, StorageError> {
+        played.progress.stopped.cancel();
+        let _ = self.snapshot(played, false).await;
+        self.retire_stale_reputation(played, token).await?;
+        self.forfeit_deaths(played, token, Untrusted::StaleSession).await;
+        Ok(false)
     }
 
     /// Saves newer points if it can; returns the character with the level and attributes known to be stored.

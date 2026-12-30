@@ -23,6 +23,39 @@ pub enum ReputationSave {
 }
 
 impl Database {
+    /// Checks whether an uncertain attempt is still current after its account lock is released.
+    pub async fn recover_reputation(
+        &self,
+        run: RunId,
+        session: SessionToken,
+        character: CharacterId,
+        attempted: &StoredReputation,
+    ) -> Result<Option<bool>, StorageError> {
+        const OPERATION: &str = "recover_reputation";
+        let mut transaction = self.lock_transaction(OPERATION).await?;
+        if lock_session_account_for_run(&mut transaction, run, session, OPERATION)
+            .await?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        sqlx::query_scalar!(
+            r#"SELECT (reputation, murder_count, reputation_progress) = ($3, $4, $5) AS "matches!"
+               FROM characters
+               JOIN account_sessions AS sessions ON sessions.character_id = characters.id
+                   AND sessions.account_id = characters.account_id
+               WHERE sessions.token = $1 AND characters.id = $2 AND characters.deleted_at IS NULL"#,
+            session.0,
+            character.0,
+            attempted.rank,
+            attempted.murders,
+            attempted.progress,
+        )
+        .fetch_optional(&mut *transaction)
+        .await
+        .map_err(|error| classify(OPERATION, &error))
+    }
+
     /// Saves a transition for the current selection. Repeating the same transition confirms it.
     pub async fn save_reputation(
         &self,

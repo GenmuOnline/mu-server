@@ -129,7 +129,7 @@ impl Simulation {
             return;
         };
         let cause = self.classify_death(player, cause);
-        let rank_at_death = death.reputation();
+        let rank_at_death = self.world.reputation(player).unwrap_or_else(|| death.reputation());
         let destination = self.respawn_destination(position, &death.rules);
         self.next_death += 1;
         let serial = self.next_death;
@@ -195,16 +195,13 @@ impl Simulation {
             DeathCause::Monster if death.rules.penalty(rank).item_drop.is_none() => return,
             DeathCause::Monster => {}
             DeathCause::Player(killer) | DeathCause::Retaliation(killer) => {
-                let Some(killer) = self.clients.get(&killer).and_then(|client| client.death.as_ref()) else {
+                let Some(killer_rank) = self.live_reputation(killer) else {
                     return;
                 };
                 if !self.world.pvp_enabled() {
                     return;
                 }
-                let Some(drop) = death
-                    .rules
-                    .roll_pvp_item(facts.map, rank, killer.reputation(), &mut self.dice)
-                else {
+                let Some(drop) = death.rules.roll_pvp_item(facts.map, rank, killer_rank, &mut self.dice) else {
                     return;
                 };
                 let Some(gear) = self.gear.get(&player) else {

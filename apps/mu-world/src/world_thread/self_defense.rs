@@ -23,15 +23,15 @@ impl AggressionNotice {
 
 impl Simulation {
     pub(super) fn record_aggression(&mut self, aggressor: PlayerId, victim: PlayerId) {
+        let Some(rank) = self.live_reputation(victim) else {
+            return;
+        };
+        if matches!(rank, Reputation::Outlaw | Reputation::Murderer) {
+            return;
+        }
         let Some(marks) = &mut self.self_defense else {
             return;
         };
-        let Some(death) = self.clients.get(&victim).and_then(|client| client.death.as_ref()) else {
-            return;
-        };
-        if matches!(death.reputation(), Reputation::Outlaw | Reputation::Murderer) {
-            return;
-        }
         let aggression = Aggression {
             aggressor,
             victim,

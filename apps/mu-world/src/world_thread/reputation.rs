@@ -5,6 +5,13 @@ use super::{Client, Simulation};
 use crate::death::DeathCause;
 
 impl Simulation {
+    pub(super) fn live_reputation(&self, player: PlayerId) -> Option<Reputation> {
+        self.world.reputation(player).or_else(|| {
+            let death = self.clients.get(&player)?.death.as_ref()?;
+            Some(death.reputation())
+        })
+    }
+
     pub(super) fn record_player_kill(&self, cause: DeathCause, victim: Reputation, level: u16) {
         let DeathCause::Player(killer) = cause else {
             return;

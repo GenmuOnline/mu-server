@@ -35,6 +35,7 @@ pub struct Reentry {
     pub position: PlayerPosition,
     /// Absent for a player who entered without a character session.
     pub combat: Option<PlayerCombat>,
+    pub reputation: Option<game::Reputation>,
 }
 
 impl Simulation {

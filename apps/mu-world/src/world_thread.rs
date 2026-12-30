@@ -2131,8 +2131,12 @@ impl Simulation {
         if !matches!(client.attachment, Attachment::Detached) || connection.outbox.is_closed() || attached.is_closed() {
             return false;
         }
-        let combat = client.combat.clone();
-        if !introduce(Reentry { position, combat }, &connection.outbox) {
+        let entry = Reentry {
+            position,
+            combat: client.combat.clone(),
+            reputation: self.world.reputation(player),
+        };
+        if !introduce(entry, &connection.outbox) {
             return false;
         }
         connection.renewed = Instant::now();
