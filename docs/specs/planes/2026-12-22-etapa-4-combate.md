@@ -202,7 +202,7 @@ Las citas `archivo.cpp:línea` son del GameServer reconstruido, en [`gameserver/
 | Alcance del grupo para la XP | Mismo mapa y menos de 10 celdas | `user.cpp:5551-5693` |
 | TrinityCore, las mismas dos cosas | Incluye al autor y a los compañeros vivos dentro del radio, con el límite incluido. El valor inicial es 74 y las mazmorras tienen una regla propia. Bono de 1,166 con 3 y 1,3 con 4 | [`KillRewarder.cpp`](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Entities/Player/KillRewarder.cpp#L86-L99), [`Formulas.h`](https://github.com/TrinityCore/TrinityCore/blob/41e42a9a5ad63d17bcae82ed60138f0354720aa6/src/server/game/Miscellaneous/Formulas.h#L207-L229) |
 | Quiénes pueden pelear entre sí | Los dos por encima del nivel 5, fuera de zona segura y en un mundo con PvP | `ObjAttack.cpp:167-241` |
-| Defensa propia | 30 s desde el último golpe del agresor. Hasta 5 a la vez | `user.cpp:5266-5345` |
+| Defensa propia | 30 s desde el último golpe elegible. Hasta 5 a la vez. Retiro en el primer barrido estrictamente posterior | [F65–F66](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) |
 | Reputación por asesinatos | 1 advertido, 2 forajido, 3 o más asesino, con tope de 100. Matar a un asesino de nivel mayor que 20 resta uno, hasta −3 | `user.cpp:4048-4162` |
 | Limpieza de la reputación | Baja un asesinato cada 3.600 puntos con más de 3, y cada 10.800 con 3 o menos. Suman el tiempo jugado por `PKTIME`, que es 10 en la VM, y el nivel de cada monstruo muerto | `user.cpp:4520-4615`, `:5778`, `:9836` |
 | Ítem que tira quien muere por otro jugador | Según el grado efectivo de la víctima: 1 de cada 64, 32, 16, 8, 4 y 2 para grados 1 a 6. Con `ApplyHeroSystem = 1` el común guardado carga como grado 2. Desde advertido se prueba primero el equipo. Con `PKItemDrop = 0`, como en la VM, el grado 4 o mayor del matador veta la caída después del dado inicial y antes de sortear casilla | [F58–F60](../evidencia/etapa-4.md#muerte-reputación-y-defensa-propia) |
@@ -1038,13 +1038,20 @@ La muerte informa la clave de la criatura, sin clave del matador, `AttackResult`
 
 ### 31. Defenderse sin quedar como asesino
 
-**Archivos.** `crates/game/src/versus/self_defense.rs`. Los avisos usan el `Notice` que ya existe.
+**Archivos.** `crates/game/src/combat/self_defense.rs`. Los avisos usan el `Notice` que ya existe.
 
-**Interfaz.** Quien pega primero queda marcado como agresor de su víctima durante 30 s desde su último golpe, con hasta 5 marcas a la vez. `World` avisa a los dos cuando empieza y cuando vence.
+**Interfaz.** Si A inflige daño directo positivo a B o a su invocación, A registra a B. Una baja de A a manos de B queda amparada mientras B figure en esa lista. Los golpes salientes de una invocación conservan la atribución de la baja al dueño. El reflejo, la guerra, un blanco efectivo de grado 5 o 6 y una marca inversa impiden registrar o renovar.
 
-- [ ] A le pega a B. Si B mata a A a los 29,999 s del último golpe de A, no cuenta como asesinato. Vencidos los 30 s, cuenta.
-- [ ] Cada golpe nuevo de A renueva los 30 s. Pegarle a un forajido o a un asesino no marca a nadie como agresor.
-- [ ] Con cinco marcas vivas, la sexta sigue la regla de la evidencia. Cada aviso llega una vez a cada uno.
+**Decisión para el borrador del 2026-12-30, sujeta a revisión.** El perfil fija 30.000 ms desde el último golpe elegible, un barrido de 1.000 ms y cinco marcas por agresor en `[versus.self_defense]`. El barrido retira solo si `ahora > vencimiento`. A los 30.000 ms exactos la marca sigue vigente. La baja consulta la lista antes de que se limpie.
+
+- [ ] Un golpe elegible renueva la marca sin aviso, aun con el cupo lleno. Una sexta marca no desplaza ninguna.
+- [ ] El alta y el retiro envían un `Notice` propio a cada participante con conexión activa, incluida la conexión retenida durante el guardado de salida. El aviso omite la identidad de la contraparte si está oculta al enviarlo o si lo estuvo en el alta o en algún golpe elegible que renovó esa marca. Ese contexto dura hasta el retiro. Una marca nueva toma su propio contexto. Al volver a la selección, los avisos preceden a la respuesta de salida.
+- [ ] Reaparecer elimina la lista del personaje que reaparece. Durante la gracia de reconexión se conserva la identidad y sigue corriendo el reloj. La salida definitiva quita las referencias en ambos sentidos.
+- [ ] La baja deja registrado si fue en defensa propia. La caída conserva sus reglas. La tarea 32 clasifica y persiste la reputación y la 33 aplica el progreso.
+
+**Para la tarea 32.** Consultar el grado en vivo del blanco efectivo al evaluar o renovar la marca. Hoy se lee el grado de `DeathHandle` cargado al entrar. Un perfil sin `[versus.self_defense]` no otorga marcas ni clasifica bajas como represalia. Revisar ese caso al conectar el cambio de reputación.
+
+**Captura pendiente.** Si dos personajes dan un golpe mortal en la misma vuelta, comprobar el orden observable. Se conserva el recorrido de movimientos por jugador de esta etapa.
 
 ### 32. Contar asesinatos y mostrar la reputación
 

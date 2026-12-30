@@ -15,6 +15,8 @@ use crate::character_inventory::{CharacterInventory, GroundRequestKind, SharedIn
 pub enum DeathCause {
     Monster,
     Player(PlayerId),
+    /// The player killed someone who had granted them the right to retaliate.
+    Retaliation(PlayerId),
 }
 
 /// One death, numbered so that the session charges it once.

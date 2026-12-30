@@ -99,7 +99,7 @@ impl<Command: Clone + PartialEq> Charge<Command> {
             settlement: PenaltySettlement::default(),
             command: None,
             first_sent: None,
-            closed: matches!(facts.cause, DeathCause::Player(_)),
+            closed: matches!(facts.cause, DeathCause::Player(_) | DeathCause::Retaliation(_)),
             reload: None,
             item: if needs_item_choice {
                 ItemStage::Choosing

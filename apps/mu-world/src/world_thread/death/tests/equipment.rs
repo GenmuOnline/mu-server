@@ -666,7 +666,7 @@ fn equip_shield_for_wear(arena: &mut Arena, mut character: StoredCharacter, vict
     );
 }
 
-fn prepare_wear_attacker(
+pub(super) fn prepare_wear_attacker(
     arena: &mut Arena,
     player: PlayerId,
     target: game::skills::SkillTarget,
@@ -722,7 +722,7 @@ fn prepare_wear_attacker(
     key
 }
 
-fn queue_area(arena: &mut Arena, player: PlayerId, skill: game::skills::SkillKey, listed: bool) {
+pub(super) fn queue_area(arena: &mut Arena, player: PlayerId, skill: game::skills::SkillKey, listed: bool) {
     use crate::world_thread::ToWorld;
     use crate::world_thread::area::{AreaOrder, AreaRequest};
     let order = if listed {
@@ -739,7 +739,7 @@ fn queue_area(arena: &mut Arena, player: PlayerId, skill: game::skills::SkillKey
     };
     arena.sim.handle(ToWorld::Area(AreaRequest {
         player,
-        player_index: 1,
+        player_index: arena.sim.clients[&player].index.number(),
         order,
         arming: crate::world_thread::arming::Arming::bare(),
         received: std::time::Instant::now(),
@@ -865,7 +865,7 @@ async fn a_summon_uses_its_own_minimum_for_armor_wear_against_a_player(pool: PgP
 
 #[sqlx::test]
 async fn killing_a_summon_reaches_its_owner_out_of_view_without_wearing_their_shield(pool: PgPool) {
-    use super::summons::{fence_summon_turn, queue_summon_strike, summon_opponent};
+    use super::summons::{fence_summon_turn, queue_bare_attack, summon_opponent};
 
     let (mut arena, owner, mut attacker, mut owner_client) = summon_opponent().await;
     equip_brittle_shield(&mut arena, &pool, owner).await;
@@ -888,7 +888,7 @@ async fn killing_a_summon_reaches_its_owner_out_of_view_without_wearing_their_sh
     let mut cursor = owner_client.seen.len();
     let baseline = cursor;
 
-    queue_summon_strike(&mut arena, attacker.player, index);
+    queue_bare_attack(&mut arena, attacker.player, index);
     arena.sim.play_movements(Default::default(), &mut Vec::new());
 
     let [high, low] = index.to_be_bytes();

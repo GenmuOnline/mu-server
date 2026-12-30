@@ -149,6 +149,7 @@ async fn a_missed_blow_shows_a_miss_without_taking_life() {
 #[tokio::test]
 async fn an_excellent_shield_reduces_twenty_five_damage_and_reflects_one() {
     let (mut arena, mut hero, seen) = excellent_match().await;
+    super::self_defense::enable(&mut arena);
     let player = hero.player;
     let sim = &mut arena.sim;
     sim.land_monster_blows(vec![Fact::MonsterStrike {
@@ -174,6 +175,9 @@ async fn an_excellent_shield_reduces_twenty_five_damage_and_reflects_one() {
     let damage = [0xc1, 8, 0xd7, high, low, 0, 1, 0];
     assert!(!hero.seen.windows(damage.len()).any(|packet| packet == damage));
     assert_eq!(sim.experience_stats.borrow().without_experience, 1);
+    super::summons::fence_summon_turn(&arena, &mut hero, 0x63).await;
+    let notice = b"is marked as the aggressor";
+    assert!(!hero.seen.windows(notice.len()).any(|bytes| bytes == notice));
 }
 
 #[tokio::test]

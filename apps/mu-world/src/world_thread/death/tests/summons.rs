@@ -77,7 +77,15 @@ async fn a_summoned_goblin_damages_a_player_in_the_world_turn() {
 }
 
 pub(super) async fn summon_opponent() -> (Arena, PlayerId, super::Hero, super::Hero) {
-    let (mut arena, owner, hero) = summoner().await;
+    summon_opponent_with_life(NonZeroU32::MIN).await
+}
+
+pub(super) async fn summon_opponent_with_life(life: NonZeroU32) -> (Arena, PlayerId, super::Hero, super::Hero) {
+    let (mut arena, hero) = caster_with_goblin(MonsterKind { life, ..goblin() }).await;
+    let owner = hero.player;
+    cast(&mut arena, owner);
+    arena.sim.turn(Duration::from_secs(1));
+    assert!(arena.sim.world.summon_of(owner).is_some(), "the goblin arrives");
     let victim = arena.hero("Bobby", 2).await;
     arena.sim.world.set_monster_rules(super::strikes::rules());
     arena.sim.world.set_versus_rules(Some(game::VersusRules {
@@ -224,7 +232,7 @@ fn detach(arena: &mut Arena, player: PlayerId) {
 }
 
 /// Both messages are handled with no turn between them; the socket keeps the new connection open.
-async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
+pub(super) async fn reconnect(arena: &mut Arena, player: PlayerId) -> TcpStream {
     reconnect_at(arena, player, 1).await
 }
 
@@ -424,11 +432,11 @@ async fn a_player_killing_a_summon_shows_the_death_to_three_clients() {
 }
 
 fn strike_summon(arena: &mut Arena, killer: PlayerId, index: u16) {
-    queue_summon_strike(arena, killer, index);
+    queue_bare_attack(arena, killer, index);
     arena.sim.turn(Duration::from_millis(1020));
 }
 
-pub(super) fn queue_summon_strike(arena: &mut Arena, killer: PlayerId, index: u16) {
+pub(super) fn queue_bare_attack(arena: &mut Arena, killer: PlayerId, index: u16) {
     use crate::world_thread::AttackRequest;
     let combat = arena
         .sim
@@ -443,7 +451,7 @@ pub(super) fn queue_summon_strike(arena: &mut Arena, killer: PlayerId, index: u1
     combat.refit(attributes).expect("ready to attack");
     let request = AttackRequest {
         player: killer,
-        player_index: 2,
+        player_index: arena.sim.clients[&killer].index.number(),
         target: index,
         action: 0x78,
         facing: game::Direction::East,

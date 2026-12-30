@@ -28,6 +28,7 @@ mod aid;
 mod equipment;
 mod experience;
 mod recovery;
+mod self_defense;
 mod strikes;
 mod summons;
 mod teleport;

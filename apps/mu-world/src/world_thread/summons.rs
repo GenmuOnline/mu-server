@@ -107,7 +107,12 @@ impl Simulation {
                     self.world
                         .summon_player_strike((summon, target), (level, &combatants), &mut self.dice)
             {
-                self.land_player_blow((owner, index, minimum), target.player, hit);
+                self.land_player_blow(
+                    (owner, index, minimum),
+                    target.player,
+                    hit,
+                    super::versus::BlowOrigin::Summon,
+                );
             }
         }
     }

@@ -55,6 +55,11 @@ summon_follow_milliseconds = 1000 # Wait between an idle summon's steps after it
 minimum_level = 6
 automatic_area_targets = "monsters_only"
 
+[versus.self_defense]
+duration_milliseconds = 30000
+sweep_milliseconds = 1000
+capacity = 5
+
 [attack_speed] # V speed values; a burst of two replaces its fault counters, and nothing is punished.
 mode = "observe"
 credits = 2

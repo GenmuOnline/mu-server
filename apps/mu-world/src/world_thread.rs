@@ -33,6 +33,7 @@ mod movement;
 mod party;
 pub(crate) mod reload;
 mod relocation;
+mod self_defense;
 pub(crate) mod shop;
 mod snapshot;
 mod staff_roles;
@@ -818,6 +819,7 @@ pub(crate) struct Features {
     pub(crate) monster_loot: Option<MonsterLoot>,
     /// Absent when the game profile declares no `[party]`.
     pub(crate) party: Option<PartyRules>,
+    pub(crate) self_defense: Option<game::SelfDefenseRules>,
 }
 
 pub(crate) fn spawn_world_with(
@@ -843,11 +845,10 @@ fn simulation(
     mut dice: SystemDice,
     features: Features,
 ) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
-    let (inbox, receiver) = mpsc::unbounded_channel();
+    let ((inbox, receiver), (handling, last_message)) = (mpsc::unbounded_channel(), watch::channel("startup"));
     let ((active_names, names), (active_count, count)) = (watch::channel(Vec::new()), watch::channel(0));
     let movements = Arc::new(MovementSlots::default());
     let (completion, completed) = watch::channel((Instant::now(), None));
-    let (handling, last_message) = watch::channel("startup");
     let (experience_stats, experience) = watch::channel(ExperienceStats::default());
     let handle = WorldHandle {
         last_message,
@@ -890,6 +891,7 @@ fn simulation(
         trade_reservations: BTreeMap::new(),
         trade_invitations: BTreeMap::new(),
         parties: features.party.map(Parties::new),
+        self_defense: features.self_defense.map(game::SelfDefense::new),
         party_epoch: Instant::now(),
         next_ground_hold: 0,
         next_death: 0,
@@ -1234,6 +1236,7 @@ struct Simulation {
     trade_reservations: BTreeMap<PlayerId, TradeReservation>,
     trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     parties: Option<Parties>,
+    self_defense: Option<game::SelfDefense>,
     /// Where the time of the parties starts, read from the clock as each request is handled.
     party_epoch: Instant,
     next_ground_hold: u64,
@@ -2171,20 +2174,27 @@ impl Simulation {
     }
 
     fn finish_exit(&mut self, player: PlayerId, response: Packet, ended: oneshot::Sender<bool>) {
-        // The client has to hear that its party ended before it hears that it left.
-        self.quit_party(player);
-        let connection = self.clients.get_mut(&player).and_then(Client::take_connection);
-        // The connection receives its exit result before observers see it leave.
-        let sent = connection.is_some_and(|connection| connection.outbox.push(response).is_ok());
-        self.leave(player);
-        let _ = ended.send(sent);
+        let _ = ended.send(self.leave_with_response(player, Some(response)));
     }
 
     fn leave(&mut self, player: PlayerId) {
-        if self.clients.contains_key(&player) {
-            self.remove_player(player);
-            self.publish_presence();
+        self.leave_with_response(player, None);
+    }
+
+    fn leave_with_response(&mut self, player: PlayerId, response: Option<Packet>) -> bool {
+        if !self.clients.contains_key(&player) {
+            return false;
         }
+        self.forget_self_defense(player);
+        let sent = response.is_some_and(|response| {
+            // The client has to hear that its party ended before it hears that it left.
+            self.quit_party(player);
+            let connection = self.clients.get_mut(&player).and_then(Client::take_connection);
+            connection.is_some_and(|connection| connection.outbox.push(response).is_ok())
+        });
+        self.remove_player(player);
+        self.publish_presence();
+        sent
     }
 
     fn remove_player(&mut self, player: PlayerId) {
@@ -2229,6 +2239,7 @@ impl Simulation {
         self.expire_aid(self.now);
         self.settle_experience();
         self.recover_players();
+        self.sweep_self_defense();
         self.respawn_due();
         self.wear_due_gear();
         self.world
@@ -2330,9 +2341,12 @@ impl Simulation {
             let payment = (player, paid, false);
             purse = paid.map(|left| (player, left)).or(purse);
             if struck.is_empty()
-                && !facts
-                    .iter()
-                    .any(|fact| matches!(fact, Fact::PlayerBlow { .. } | Fact::SummonKilled { .. }))
+                && !facts.iter().any(|fact| {
+                    matches!(
+                        fact,
+                        Fact::PlayerBlow { .. } | Fact::SummonKilled { .. } | Fact::SummonAggression { .. }
+                    )
+                })
             {
                 tell(&mut deliveries, &self.world, facts, payment);
                 continue;
