@@ -845,11 +845,10 @@ fn simulation(
     mut dice: SystemDice,
     features: Features,
 ) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
-    let (inbox, receiver) = mpsc::unbounded_channel();
+    let ((inbox, receiver), (handling, last_message)) = (mpsc::unbounded_channel(), watch::channel("startup"));
     let ((active_names, names), (active_count, count)) = (watch::channel(Vec::new()), watch::channel(0));
     let movements = Arc::new(MovementSlots::default());
     let (completion, completed) = watch::channel((Instant::now(), None));
-    let (handling, last_message) = watch::channel("startup");
     let (experience_stats, experience) = watch::channel(ExperienceStats::default());
     let handle = WorldHandle {
         last_message,
