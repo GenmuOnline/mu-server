@@ -73,6 +73,7 @@ impl Simulation {
             ),
             party: generation.game_rules().party,
             self_defense: generation.game_rules().self_defense.filter(|_| config.world.pvp),
+            reputation_recovery: generation.game_rules().reputation_recovery,
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
         let turn_milliseconds = config.limits.turn_milliseconds.get();

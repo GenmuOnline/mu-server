@@ -915,3 +915,81 @@ fn an_incomplete_self_defense_section_reports_the_missing_key() {
         "{error}"
     );
 }
+
+#[test]
+fn reputation_recovery_is_opt_in_and_inherits_rates() {
+    let scratch = Scratch::new("reputation-recovery-layers");
+    let world = generation_copy(&scratch);
+    assert!(
+        world
+            .load_generation()
+            .unwrap()
+            .game_rules()
+            .reputation_recovery
+            .is_none()
+    );
+    let profile = std::fs::read_to_string(scratch.0.join(PROFILE)).unwrap();
+    scratch.write(
+        PROFILE,
+        &format!(
+            "{profile}\n[versus.reputation_recovery]\npoints_per_second = 2\npoints_per_pve_kill = 7\nstep_cost = 11\n"
+        ),
+    );
+    let world = with_settings(world, &scratch, "versus.reputation_recovery.points_per_second = 3");
+    let generation = world.load_generation().unwrap();
+    let rules = generation.game_rules().reputation_recovery.unwrap();
+    assert_eq!(
+        (
+            rules.points_per_second,
+            rules.points_per_pve_kill,
+            rules.step_cost.get()
+        ),
+        (3, 7, 11)
+    );
+}
+
+#[test]
+fn reputation_recovery_reports_the_missing_key() {
+    let scratch = Scratch::new("incomplete-reputation-recovery");
+    let config = generation_copy(&scratch);
+    append(
+        &scratch,
+        PROFILE,
+        "\n[versus.reputation_recovery]\npoints_per_second = 0\nstep_cost = 11\n",
+    );
+    let error = config.load_generation().expect_err("missing reward rate").to_string();
+    assert!(error.contains(PROFILE) && error.contains("versus.reputation_recovery.points_per_pve_kill"));
+}
+
+#[test]
+fn reputation_recovery_rejects_invalid_costs_in_the_declaring_layer() {
+    for cost in [0, 2_147_483_648_u32] {
+        let scratch = Scratch::new("invalid-reputation-cost");
+        let config = generation_copy(&scratch);
+        let text = format!("versus.reputation_recovery.step_cost = {cost}");
+        let error = with_settings(config, &scratch, &text)
+            .load_generation()
+            .expect_err("invalid cost")
+            .to_string();
+        assert!(error.contains("world-settings.toml") && error.contains("versus.reputation_recovery.step_cost"));
+    }
+}
+
+#[test]
+fn reputation_recovery_needs_death_rules() {
+    let scratch = Scratch::new("reputation-recovery-without-death");
+    let config = generation_copy(&scratch);
+    let profile = std::fs::read_to_string(scratch.0.join(PROFILE)).unwrap();
+    let (before, death) = profile.split_once("[death]\n").unwrap();
+    let (_, following) = death.split_once("[progression.stat_points.dark_knight]").unwrap();
+    let table = "[versus.reputation_recovery]\npoints_per_second = 0\npoints_per_pve_kill = 0\nstep_cost = 11\n";
+    scratch.write(
+        PROFILE,
+        &format!("{before}{table}\n[progression.stat_points.dark_knight]{following}"),
+    );
+    let error = config
+        .load_generation()
+        .expect_err("death required for recovery")
+        .to_string();
+    assert!(error.contains("versus.reputation_recovery requires [death]"), "{error}");
+}

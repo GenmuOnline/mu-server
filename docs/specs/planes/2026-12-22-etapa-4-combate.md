@@ -1071,15 +1071,20 @@ En el piso −3, el grado 3 sale antes de recalcular y el grado 2 todavía puede
 - [ ] Tras un reinicio del mundo, la reputación y el contador son los del último hito confirmado.
 - [ ] En un mundo sin PvP, un asesino y su invocación siguen peleando contra monstruos. Registrar la diferencia deliberada con F64 y su prueba.
 
-### 33. Limpiar la reputación con el tiempo
+### 33. Recuperar la reputación
 
-**Archivos.** `crates/game/src/versus/reputation.rs`. `crates/content/src/profile.rs`. `apps/mu-world/src/presence/saves/`.
+**Perfil.** La tabla opcional `[versus.reputation_recovery]` habilita una mecánica original. `points_per_second` y `points_per_pve_kill` son enteros no negativos. Cero desactiva esa fuente. `step_cost` es un entero positivo que cabe en `reputation_progress`. La tabla requiere `[death]`, se combina por generación, perfil y mundo y se aplica al iniciar el mundo. Sin ella se mantiene el comportamiento de entrada y reputación de la tarea 32.
 
-**Interfaz.** `GameRules.versus` lleva los puntos por segundo jugado y los dos umbrales. El progreso viaja en `reputation_progress` con el guardado periódico y cada cambio de reputación se guarda en el momento.
+**Tiempo y bajas.** Se cuentan segundos completos entre turnos con el personaje conectado, en juego y con grado proyectado distinto de común. Entrar o volver establece una muestra nueva. En selección, durante la gracia y desde el cambio a `Leaving` después de la cuenta regresiva no se cuentan segundos. Las fracciones solo cuentan mientras sigue activa la misma estancia conectada. Cuando se liquida experiencia positiva por una baja PvE ordinaria, el autor del golpe final recibe una recompensa fija si sigue conectado y en juego. Una invocación que mata un monstruo elegible acredita a su dueño. Las bajas sin experiencia positiva y las invocaciones ajenas no añaden puntos. Compartir la experiencia en grupo no multiplica el premio de reputación.
 
-- [ ] Con el reloj controlado, un asesino con 4 asesinatos baja a 3 al pasar 3.600 puntos y sigue como asesino. Con 3 baja a 2 y a forajido al pasar 10.800.
-- [ ] Matar un monstruo de nivel 6 suma 6 puntos. El Goblin invocado de la [tarea 29b](#29b-atacar-una-invocación-ajena) suma 3 al progreso salvo en grado 3. Un segundo jugado suma lo que diga la evidencia para `PKTIME = 10`, cuya cuenta en `user.cpp:4527-4536` es irregular.
-- [ ] Un héroe vuelve hacia común con la regla de la evidencia. Un común no acumula puntos.
+**Escalones.** Cada coste completo mueve un grado hacia común. Se normaliza la cuenta al grado de destino: héroe −1, común 0, advertido 1, forajido 2. Se descuenta el coste y queda el saldo sobrante para el siguiente escalón. Al llegar a común se descarta el sobrante y ya no se gana saldo. Si un premio alcanza para varios escalones, se guardan en orden. Se gastan los costes con aritmética amplia. Cada hito intermedio representa como máximo 2.147.483.647 puntos en la columna existente, sin limitar el cálculo de escalones del premio que se está procesando. En un perfil con recuperación, entrar desde selección conserva el grado guardado, incluido común.
+
+**Confirmación.** Las bajas PvP y la recuperación se proyectan en una sola cola por estancia. Se conservan las reglas existentes de baja PvP para restablecer el saldo. El guardado de grado, cuenta y saldo usa el mismo hito protegido de la tarea 32. La cabecera queda estable durante el intento y los cambios de grado se ven después de confirmarse. Solo se juntan incrementos de saldo contiguos que aún no se intentaron. Con 106 hitos pendientes se pausa la acreditación de recuperación hasta que baje la cola. Un premio aceptado puede añadir hasta tres hitos, y el tramo posterior de PvP sin recuperación tiene su propio límite de 106. PvP sigue su orden y la salida liquida todos los hitos ya aceptados. En perfiles con recuperación, si falla un intento, el escritor de fondo y la salida esperan el mismo plazo antes de repetir esa cabecera, aunque lleguen más puntos. El primer intento puede escribirse de inmediato.
+
+- [ ] Con un coste de 11, 2 puntos por segundo y 7 por baja PvE en el fixture, dos segundos y una baja completan un escalón.
+- [ ] Un héroe y un asesino avanzan hacia común, con el saldo sobrante y el grado de destino correctos. Común no gana puntos.
+- [ ] La desconexión, selección y gracia no dan saldo. El saldo guardado se conserva al reconectar.
+- [ ] Una baja PvP que llega con recuperación pendiente se aplica detrás de ella. Los avisos siguen el orden de guardado.
 
 ### 34. Poner guardias y límites a forajidos y asesinos
 

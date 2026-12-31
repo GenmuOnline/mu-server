@@ -85,6 +85,8 @@ pub struct GameRules {
     pub versus: Option<game::VersusRules>,
     /// Absent when no layer declares `[versus.self_defense]`.
     pub self_defense: Option<game::SelfDefenseRules>,
+    /// Absent when no layer declares `[versus.reputation_recovery]`.
+    pub reputation_recovery: Option<game::ReputationRecovery>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
@@ -555,6 +557,15 @@ impl GameRuleLayers {
         let loot = self.loot.resolve(profile, catalog)?;
         let (monsters, monster_lifecycle) = self.monsters.resolve(profile)?;
         let monster_limits = self.monsters.limits(profile)?;
+        let death = self.death.resolve(profile)?;
+        let reputation_recovery = self.versus.reputation_recovery(profile)?;
+        if reputation_recovery.is_some() && death.is_none() {
+            return Err(ContentError::new(
+                &profile.path,
+                1,
+                "versus.reputation_recovery requires [death]",
+            ));
+        }
         Ok(GameRules {
             rewards,
             loot,
@@ -570,7 +581,8 @@ impl GameRuleLayers {
             versus: self.versus.resolve(profile)?,
             self_defense: self.versus.self_defense(profile)?,
             recovery: self.recovery.resolve(profile)?,
-            death: self.death.resolve(profile)?,
+            death,
+            reputation_recovery,
             progression: self.progression.resolve(profile, classes)?,
         })
     }

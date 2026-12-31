@@ -1,7 +1,7 @@
-use std::num::{NonZeroU16, NonZeroU64, NonZeroUsize};
+use std::num::{NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-use game::{AutomaticAreaTargets, SelfDefenseRules, VersusRules};
+use game::{AutomaticAreaTargets, ReputationRecovery, SelfDefenseRules, VersusRules};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -21,6 +21,7 @@ pub(crate) struct VersusLayer {
     minimum_level: Option<Spanned<u16>>,
     automatic_area_targets: Option<AreaTargets>,
     self_defense: Option<super::Table<SelfDefenseLayer>>,
+    reputation_recovery: Option<super::Table<ReputationRecoveryLayer>>,
 }
 
 #[derive(Default)]
@@ -29,6 +30,7 @@ pub(super) struct VersusDraft {
     minimum_level: Option<NonZeroU16>,
     automatic_area_targets: Option<AutomaticAreaTargets>,
     self_defense: Option<SelfDefenseLayer>,
+    reputation_recovery: Option<ReputationRecoveryDraft>,
 }
 
 impl VersusDraft {
@@ -52,7 +54,24 @@ impl VersusDraft {
             current.sweep_milliseconds = layer.sweep_milliseconds.or(current.sweep_milliseconds);
             current.capacity = layer.capacity.or(current.capacity);
         }
+        if let Some(super::Table(layer)) = layer.reputation_recovery {
+            let current = self
+                .reputation_recovery
+                .get_or_insert_with(ReputationRecoveryDraft::default);
+            current.points_per_second = layer.points_per_second.or(current.points_per_second);
+            current.points_per_pve_kill = layer.points_per_pve_kill.or(current.points_per_pve_kill);
+            if let Some(cost) = layer.step_cost {
+                current.step_cost = Some(validated_cost(source, &cost)?);
+            }
+        }
         Ok(())
+    }
+
+    pub(super) fn reputation_recovery(&self, profile: &Source) -> Result<Option<ReputationRecovery>, ContentError> {
+        self.reputation_recovery
+            .as_ref()
+            .map(|layer| layer.resolve(profile))
+            .transpose()
     }
 
     pub(super) fn resolve(&self, profile: &Source) -> Result<Option<VersusRules>, ContentError> {
@@ -99,5 +118,48 @@ impl VersusDraft {
                 })
             })
             .transpose()
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReputationRecoveryLayer {
+    points_per_second: Option<u32>,
+    points_per_pve_kill: Option<u32>,
+    step_cost: Option<Spanned<u32>>,
+}
+
+#[derive(Default)]
+struct ReputationRecoveryDraft {
+    points_per_second: Option<u32>,
+    points_per_pve_kill: Option<u32>,
+    step_cost: Option<NonZeroU32>,
+}
+
+fn validated_cost(source: &Source, cost: &Spanned<u32>) -> Result<NonZeroU32, ContentError> {
+    NonZeroU32::new(*cost.get_ref())
+        .filter(|value| value.get() <= i32::MAX.unsigned_abs())
+        .ok_or_else(|| {
+            source.wrong(
+                cost,
+                "versus.reputation_recovery.step_cost must be positive and fit the reputation balance",
+            )
+        })
+}
+
+impl ReputationRecoveryDraft {
+    fn resolve(&self, profile: &Source) -> Result<ReputationRecovery, ContentError> {
+        let step_cost = self
+            .step_cost
+            .ok_or_else(|| missing(profile, "versus.reputation_recovery.step_cost"))?;
+        Ok(ReputationRecovery {
+            step_cost,
+            points_per_second: self
+                .points_per_second
+                .ok_or_else(|| missing(profile, "versus.reputation_recovery.points_per_second"))?,
+            points_per_pve_kill: self
+                .points_per_pve_kill
+                .ok_or_else(|| missing(profile, "versus.reputation_recovery.points_per_pve_kill"))?,
+        })
     }
 }

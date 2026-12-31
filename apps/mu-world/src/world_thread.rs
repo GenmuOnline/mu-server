@@ -827,6 +827,7 @@ pub(crate) struct Features {
     /// Absent when the game profile declares no `[party]`.
     pub(crate) party: Option<PartyRules>,
     pub(crate) self_defense: Option<game::SelfDefenseRules>,
+    pub(crate) reputation_recovery: Option<game::ReputationRecovery>,
 }
 
 pub(crate) fn spawn_world_with(
@@ -854,8 +855,7 @@ fn simulation(
 ) -> (WorldHandle, Simulation, mpsc::UnboundedReceiver<ToWorld>) {
     let ((inbox, receiver), (handling, last_message)) = (mpsc::unbounded_channel(), watch::channel("startup"));
     let ((active_names, names), (active_count, count)) = (watch::channel(Vec::new()), watch::channel(0));
-    let movements = Arc::new(MovementSlots::default());
-    let (completion, completed) = watch::channel((Instant::now(), None));
+    let (movements, (completion, completed)) = (Arc::default(), watch::channel((Instant::now(), None)));
     let (experience_stats, experience) = watch::channel(ExperienceStats::default());
     let handle = WorldHandle {
         last_message,
@@ -899,6 +899,7 @@ fn simulation(
         trade_invitations: BTreeMap::new(),
         parties: features.party.map(Parties::new),
         self_defense: features.self_defense.map(game::SelfDefense::new),
+        reputation_recovery: features.reputation_recovery,
         party_epoch: Instant::now(),
         next_ground_hold: 0,
         next_death: 0,
@@ -941,6 +942,7 @@ struct Client {
     concealed_aid: BTreeMap<game::skills::SkillKey, (PlayerId, Outbox)>,
     death: Option<DeathHandle>,
     fallen: Option<death::Fallen>,
+    reputation_clock: reputation::RecoveryClock,
 }
 
 enum Attachment {
@@ -962,7 +964,13 @@ impl Client {
         }
     }
 
+    fn attach(&mut self, connection: Connection, now: Duration) {
+        self.attachment = Attachment::Online(connection);
+        self.reputation_clock = reputation::RecoveryClock::running_from(now);
+    }
+
     fn take_connection(&mut self) -> Option<Connection> {
+        self.reputation_clock = reputation::RecoveryClock::default();
         match std::mem::replace(&mut self.attachment, Attachment::Detached) {
             Attachment::Online(connection) => Some(connection),
             Attachment::Detached => None,
@@ -1246,6 +1254,7 @@ struct Simulation {
     trade_invitations: BTreeMap<PlayerId, trade::PublishedInvitation>,
     parties: Option<Parties>,
     self_defense: Option<game::SelfDefense>,
+    reputation_recovery: Option<game::ReputationRecovery>,
     /// Where the time of the parties starts, read from the clock as each request is handled.
     party_epoch: Instant,
     next_ground_hold: u64,
@@ -2052,6 +2061,7 @@ impl Simulation {
                 concealed_aid: BTreeMap::new(),
                 death,
                 fallen: None,
+                reputation_clock: reputation::RecoveryClock::running_from(self.now),
             },
         );
         if let Some(gear) = gear {
@@ -2150,7 +2160,7 @@ impl Simulation {
             self.movements.disconnect(player);
             return false;
         }
-        client.attachment = Attachment::Online(connection);
+        client.attach(connection, self.now);
         self.world.set_connected(player, true);
         if client.fallen.is_some() {
             self.show_own_death(player);
@@ -2246,6 +2256,7 @@ impl Simulation {
         let started = Instant::now();
         self.prune_disconnected();
         self.now = self.now.max(now);
+        self.tick_reputation();
         self.publish_rules();
         self.expire_loot();
         for players in self.trades.expire(trade::ticks(self.now)) {

@@ -89,6 +89,7 @@ pub(crate) struct PlayingService {
     /// Absent when the world's profile has no `[death]` rules, so nobody can die in it.
     death_rules: Option<Arc<DeathRules>>,
     death_zen: Arc<DeathZen>,
+    reputation_recovery: bool,
     walk_receive_interval: Duration,
     database_timeout: Duration,
     pub(crate) trade_offer_zen_max: u32,
@@ -119,6 +120,7 @@ impl PlayingService {
             world,
             death_rules: generation.game_rules().death.clone().map(Arc::new),
             death_zen: Arc::new(death_zen),
+            reputation_recovery: generation.game_rules().reputation_recovery.is_some(),
             intro: Arc::new(EntryPackets::new(generation)),
             catalog: Arc::new(generation.items().clone()),
             walk_receive_interval: generation.walk_receive_interval,
@@ -261,9 +263,18 @@ impl PlayingService {
             }
             Some(u32::try_from(state.zen).unwrap_or(u32::MAX))
         });
-        let rank = rules.rank_on_load(reputation_of(&character.reputation));
+        let stored_rank = reputation_of(&character.reputation);
+        let rank = if self.reputation_recovery {
+            stored_rank
+        } else {
+            rules.rank_on_load(stored_rank)
+        };
         let mut handle = DeathHandle::new(rules, carried, character.level).ranked(rank);
-        handle.reputation_ledger = Some(Arc::new(crate::reputation::ReputationLedger::loaded(character, rank)));
+        handle.reputation_ledger = Some(Arc::new(crate::reputation::ReputationLedger::loaded(
+            character,
+            rank,
+            self.reputation_recovery,
+        )));
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 

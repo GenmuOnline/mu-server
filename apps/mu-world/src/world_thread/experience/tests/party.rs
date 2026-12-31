@@ -406,3 +406,46 @@ fn finish_with(arena: &mut Arena, summon: game::MonsterId) {
     }
     panic!("the goblin never hit");
 }
+
+#[test]
+fn reputation_credits_only_the_summon_owner_once_when_the_group_is_paid() {
+    assert_eq!(summon_recovery_balances(1.0, 7), [7, 0]);
+}
+
+#[test]
+fn reputation_earns_nothing_for_zero_experience_or_a_disabled_pve_source() {
+    assert_eq!(summon_recovery_balances(0.0, 7), [0, 0]);
+    assert_eq!(summon_recovery_balances(1.0, 0), [0, 0]);
+}
+
+fn summon_recovery_balances(experience: f64, points: u32) -> Vec<u32> {
+    let mut band = Band::of(season_one(), &[KNIGHT, KNIGHT]);
+    band.arena.sim.reputation_recovery = Some(game::ReputationRecovery {
+        step_cost: NonZeroU32::new(11).unwrap(),
+        points_per_second: 0,
+        points_per_pve_kill: points,
+    });
+    let rates = game::KillRates::new(experience, 1.0, 1.0).unwrap();
+    band.arena.sim.world.set_kill_rates(rates);
+    let ledgers = band
+        .members
+        .iter()
+        .map(|player| enroll_recovery(&mut band.arena.sim, *player))
+        .collect::<Vec<_>>();
+    let summon = call_goblin(&mut band.arena);
+    finish_with(&mut band.arena, summon);
+    band.answer(1_100);
+    band.arena.turn(1_200);
+    ledgers
+        .iter()
+        .map(|ledger| ledger.next().map_or(0, |(_, state)| state.progress))
+        .collect()
+}
+
+fn enroll_recovery(simulation: &mut Simulation, player: PlayerId) -> Arc<crate::reputation::ReputationLedger> {
+    let ledger = Arc::new(crate::reputation::ReputationLedger::warned_for_test());
+    let mut death = eligibility::death_handle();
+    death.reputation_ledger = Some(Arc::clone(&ledger));
+    simulation.clients.get_mut(&player).unwrap().death = Some(death);
+    ledger
+}

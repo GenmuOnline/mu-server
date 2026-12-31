@@ -193,6 +193,7 @@ fn elf() -> (Simulation, PlayerId) {
         combat: Some(combat),
         death: None,
         fallen: None,
+        reputation_clock: Default::default(),
         concealed_aid: Default::default(),
     };
     sim.clients.insert(player, client);
