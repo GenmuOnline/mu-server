@@ -915,3 +915,35 @@ fn an_incomplete_self_defense_section_reports_the_missing_key() {
         "{error}"
     );
 }
+
+#[test]
+fn reputation_recovery_is_opt_in_and_inherits_rates() {
+    let scratch = Scratch::new("reputation-recovery-layers");
+    let world = generation_copy(&scratch);
+    assert!(
+        world
+            .load_generation()
+            .unwrap()
+            .game_rules()
+            .reputation_recovery
+            .is_none()
+    );
+    let profile = std::fs::read_to_string(scratch.0.join(PROFILE)).unwrap();
+    scratch.write(
+        PROFILE,
+        &format!(
+            "{profile}\n[versus.reputation_recovery]\npoints_per_second = 2\npoints_per_pve_kill = 7\nstep_cost = 11\n"
+        ),
+    );
+    let world = with_settings(world, &scratch, "versus.reputation_recovery.points_per_second = 3");
+    let generation = world.load_generation().unwrap();
+    let rules = generation.game_rules().reputation_recovery.unwrap();
+    assert_eq!(
+        (
+            rules.points_per_second,
+            rules.points_per_pve_kill,
+            rules.step_cost.get()
+        ),
+        (3, 7, 11)
+    );
+}
