@@ -270,7 +270,11 @@ impl PlayingService {
             rules.rank_on_load(stored_rank)
         };
         let mut handle = DeathHandle::new(rules, carried, character.level).ranked(rank);
-        handle.reputation_ledger = Some(Arc::new(crate::reputation::ReputationLedger::loaded(character, rank)));
+        handle.reputation_ledger = Some(Arc::new(crate::reputation::ReputationLedger::loaded(
+            character,
+            rank,
+            self.reputation_recovery,
+        )));
         Some(Arc::new(DeathSession::new(handle, Arc::clone(&self.death_zen))))
     }
 

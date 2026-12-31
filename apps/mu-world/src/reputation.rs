@@ -44,26 +44,32 @@ impl Pending {
 pub(crate) struct ReputationWrite {
     pub(crate) uncertain: Option<StoredReputation>,
     pub(crate) rejected: Option<storage::SessionToken>,
+    pub(crate) retry_at: Option<tokio::time::Instant>,
 }
 
 pub(crate) struct ReputationLedger {
     pending: Mutex<Pending>,
     pub(crate) writing: tokio::sync::Mutex<ReputationWrite>,
+    pub(crate) shared_retry: bool,
     pub(crate) arrived: Notify,
     #[cfg(all(test, feature = "obfuscation"))]
     pub(crate) retiring: Notify,
+    #[cfg(all(test, feature = "obfuscation"))]
+    pub(crate) final_write: Notify,
 }
 
 impl ReputationLedger {
-    pub(crate) fn loaded(character: &StoredCharacter, rank: Reputation) -> Self {
-        Self::new(
+    pub(crate) fn loaded(character: &StoredCharacter, rank: Reputation, shared_retry: bool) -> Self {
+        let mut ledger = Self::new(
             StoredReputation {
                 rank: character.reputation.clone(),
                 murders: character.murder_count,
                 progress: character.reputation_progress,
             },
             rank,
-        )
+        );
+        ledger.shared_retry = shared_retry;
+        ledger
     }
 
     #[cfg(test)]
@@ -92,9 +98,12 @@ impl ReputationLedger {
                 tail_is_credit: false,
             }),
             writing: tokio::sync::Mutex::default(),
+            shared_retry: false,
             arrived: Notify::new(),
             #[cfg(all(test, feature = "obfuscation"))]
             retiring: Notify::new(),
+            #[cfg(all(test, feature = "obfuscation"))]
+            final_write: Notify::new(),
         }
     }
 

@@ -2025,7 +2025,9 @@ async fn check_leaving_stops_recovery(
         .ok_or("Knight is online")?;
     assert!(world.stop_for_exit(player).await.is_some());
     tick_reputation_at(world, 30_000).await?;
-    assert!(server.presence.reputation_for_test("Knight").await.next().is_none());
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    drop(ledger.writing.lock().await);
+    assert!(ledger.next().is_none());
     assert_eq!(stored_reputation(pool, "Knight").await?.2, 4);
     Ok(())
 }
@@ -2152,4 +2154,132 @@ async fn enter_saved_reputation_grades(
     send(&mut squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
     assert_eq!(receive_code(&mut squire, 0xf3).await.as_bytes()[44], expected[1]);
     Ok((knight, squire))
+}
+
+#[sqlx::test]
+async fn reputation_final_exit_respects_the_failed_background_write_deadline(pool: PgPool) -> TestResult {
+    let (_fixture, mut config) = reputation_recovery_config()?;
+    config.registry.renew_seconds = NonZeroU64::MIN;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let knight = enter_for_reputation_recovery(&pool, address).await?;
+    record_reputation_writes(&pool).await?;
+    let exit = server.presence.explicit_reputation_exit_for_test("Knight").await;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    tokio::time::pause();
+    let clock = keep_reputation_test_clock_paused();
+    check_reputation_exit_deadline(&pool, exit, &ledger).await?;
+    clock.abort();
+    tokio::time::resume();
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+fn keep_reputation_test_clock_paused() -> tokio::task::JoinHandle<()> {
+    let expires = std::time::Instant::now() + WAIT;
+    tokio::spawn(std::future::poll_fn(move |context| {
+        // Keep Tokio from auto-advancing while PostgreSQL replies.
+        if std::time::Instant::now() >= expires {
+            return std::task::Poll::Ready(());
+        }
+        context.waker().wake_by_ref();
+        std::task::Poll::Pending
+    }))
+}
+
+async fn record_reputation_writes(pool: &PgPool) -> TestResult {
+    sqlx::raw_sql(
+        "CREATE SEQUENCE reputation_attempt;
+         CREATE TABLE reputation_trace (attempt bigint, rank text, murders integer, balance integer);
+         CREATE FUNCTION trace_reputation() RETURNS trigger LANGUAGE plpgsql AS $$
+         DECLARE attempt bigint;
+         BEGIN
+           attempt := nextval('reputation_attempt');
+           IF attempt = 1 THEN RAISE EXCEPTION 'test reputation write failure' USING ERRCODE = '57P03'; END IF;
+           INSERT INTO reputation_trace VALUES (attempt, NEW.reputation, NEW.murder_count, NEW.reputation_progress);
+           RETURN NEW;
+         END $$;
+         CREATE TRIGGER trace_reputation BEFORE UPDATE OF reputation ON characters
+         FOR EACH ROW EXECUTE FUNCTION trace_reputation();",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+async fn check_reputation_exit_deadline(
+    pool: &PgPool,
+    exit: crate::presence::PresenceSession,
+    ledger: &crate::reputation::ReputationLedger,
+) -> TestResult {
+    fail_first_reputation_attempt(pool, ledger).await?;
+    ledger.killed(game::Reputation::Commoner, 50);
+    add_recovery_during_retry(pool, ledger).await?;
+    let response = Packet::short(0xf1, &[2, 1])?;
+    let exiting = tokio::spawn(async move { exit.leave_world(response, true).await });
+    ledger.final_write.notified().await;
+    confirm_reputation_exit_waited(pool, ledger).await?;
+    // Tokio may round the deadline up to the next timer tick.
+    tokio::time::advance(Duration::from_millis(2)).await;
+    assert!(exiting.await??);
+    check_reputation_drain(pool).await
+}
+
+async fn fail_first_reputation_attempt(pool: &PgPool, ledger: &crate::reputation::ReputationLedger) -> TestResult {
+    ledger.earn_recovery(7, NonZeroU32::new(11).ok_or("cost")?);
+    let deadline = std::time::Instant::now() + WAIT;
+    while reputation_attempts(pool).await? == 0 {
+        assert!(std::time::Instant::now() < deadline, "writer reaches PostgreSQL");
+        tokio::task::yield_now().await;
+    }
+    let writer = ledger.writing.lock().await;
+    assert_eq!(
+        writer.uncertain.as_ref().map(|entry| entry.rank.as_str()),
+        Some("warned")
+    );
+    Ok(())
+}
+
+async fn add_recovery_during_retry(pool: &PgPool, ledger: &crate::reputation::ReputationLedger) -> TestResult {
+    let cost = NonZeroU32::new(11).ok_or("cost")?;
+    for _ in 0..4 {
+        ledger.earn_recovery(1, cost);
+        tokio::time::advance(Duration::from_millis(200)).await;
+        assert_eq!(reputation_attempts(pool).await?, 1);
+    }
+    Ok(())
+}
+
+async fn confirm_reputation_exit_waited(pool: &PgPool, ledger: &crate::reputation::ReputationLedger) -> TestResult {
+    tokio::time::advance(Duration::from_millis(199)).await;
+    let retry_at = ledger.writing.lock().await.retry_at;
+    assert_eq!(retry_at, Some(tokio::time::Instant::now() + Duration::from_millis(1)));
+    assert_eq!(reputation_attempts(pool).await?, 1);
+    assert!(knight_token(pool).await.is_ok());
+    Ok(())
+}
+
+async fn reputation_attempts(pool: &PgPool) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM reputation_attempt")
+        .fetch_one(pool)
+        .await
+}
+
+async fn check_reputation_drain(pool: &PgPool) -> TestResult {
+    let trace: Vec<(i64, String, i32, i32)> =
+        sqlx::query_as("SELECT attempt, rank, murders, balance FROM reputation_trace ORDER BY attempt")
+            .fetch_all(pool)
+            .await?;
+    assert_eq!(
+        trace,
+        [
+            (2, "warned".into(), 1, 0),
+            (3, "outlaw".into(), 2, 0),
+            (4, "outlaw".into(), 2, 4)
+        ]
+    );
+    assert!(matches!(knight_token(pool).await, Err(sqlx::Error::RowNotFound)));
+    assert_eq!(stored_reputation(pool, "Knight").await?, ("outlaw".into(), 2, 4));
+    Ok(())
 }

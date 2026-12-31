@@ -2,13 +2,14 @@ use std::sync::{Arc, Weak};
 
 use game::PlayerId;
 use storage::{ReputationSave, SessionToken, StorageError, StoredReputation};
+use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use super::Presence;
 use super::jobs::database_deadline;
 use super::owners::{Account, Played};
 use super::saves::current_player;
-use crate::reputation::ReputationLedger;
+use crate::reputation::{ReputationLedger, ReputationWrite};
 use crate::world_thread::ToWorld;
 
 pub(super) enum ReputationExit {
@@ -100,10 +101,52 @@ impl Presence {
         let Some(ledger) = played.reputation_ledger() else {
             return Ok(ReputationExit::Ready);
         };
-        let mut writer = ledger.writing.lock().await;
-        if writer.rejected == Some(token) {
-            return Ok(ReputationExit::NotSelected);
+        loop {
+            let mut writer = ledger.writing.lock().await;
+            #[cfg(all(test, feature = "obfuscation"))]
+            if exiting {
+                ledger.final_write.notify_one();
+            }
+            if writer.rejected == Some(token) {
+                return Ok(ReputationExit::NotSelected);
+            }
+            let retry_at = writer
+                .retry_at
+                .filter(|retry_at| *retry_at > Instant::now() && !played.progress.stale.is_completed());
+            let Some(retry_at) = retry_at else {
+                return self
+                    .drain_reputation(played, token, exiting, (ledger, &mut writer))
+                    .await;
+            };
+            drop(writer);
+            if !self.wait_for_reputation_retry(played, retry_at, exiting).await? {
+                return Ok(ReputationExit::Ready);
+            }
         }
+    }
+
+    async fn wait_for_reputation_retry(
+        &self,
+        played: &Played,
+        retry_at: Instant,
+        exiting: bool,
+    ) -> Result<bool, StorageError> {
+        tokio::select! {
+            biased;
+            () = self.0.simulation_lost.cancelled() => Err(StorageError::Unavailable("the simulation stopped".into())),
+            () = self.0.jobs.shutdown.cancelled(), if !exiting => Ok(false),
+            () = played.progress.stopped.cancelled(), if !exiting => Ok(false),
+            () = sleep_until(retry_at) => Ok(true),
+        }
+    }
+
+    async fn drain_reputation(
+        &self,
+        played: &Played,
+        token: SessionToken,
+        exiting: bool,
+        (ledger, writer): (&ReputationLedger, &mut ReputationWrite),
+    ) -> Result<ReputationExit, StorageError> {
         while let Some((before, next)) = ledger.next() {
             if played.progress.stale.is_completed() {
                 return Ok(ReputationExit::Stale);
@@ -117,7 +160,10 @@ impl Presence {
                 .0
                 .database
                 .save_reputation(self.0.run, token, played.character.id, (&before, &after));
-            let result = database_deadline(self.0.limits.database_timeout, "save reputation", saved).await?;
+            let result = database_deadline(self.0.limits.database_timeout, "save reputation", saved).await;
+            writer.retry_at =
+                (ledger.shared_retry && result.is_err()).then(|| Instant::now() + self.0.limits.retry_interval);
+            let result = result?;
             writer.uncertain = None;
             match result {
                 ReputationSave::Confirmed => self.confirm_reputation(played, ledger, after, next),
@@ -193,6 +239,7 @@ impl Presence {
                 self.confirm_reputation(played, ledger, attempted.clone(), next);
             }
             writer.uncertain = None;
+            writer.retry_at = None;
         }
         ledger.retire();
         Ok(())
