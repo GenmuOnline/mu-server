@@ -1,4 +1,17 @@
+use std::num::NonZeroU32;
+
 use super::Reputation::{self, *};
+
+/// Rules for earning and spending recovery points.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReputationRecovery {
+    /// Points per whole second of eligible play.
+    pub points_per_second: u32,
+    /// Points awarded to one eligible PvE finisher.
+    pub points_per_pve_kill: u32,
+    /// The cost of one step toward commoner.
+    pub step_cost: NonZeroU32,
+}
 
 /// The confirmed rank, murder count and accumulated reputation points.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +51,54 @@ impl Reputation {
 }
 
 impl ReputationState {
+    /// Checkpoints to save, in the order each recovery step is earned.
+    pub fn recover(self, points: u64, cost: NonZeroU32) -> impl Iterator<Item = Self> {
+        let cost = cost.get();
+        let progress = points
+            .saturating_add(u64::from(self.progress))
+            .min(u64::from(i32::MAX.unsigned_abs()));
+        let mut next = (points > 0 && self.rank != Commoner).then_some(Self {
+            progress: u32::try_from(progress).unwrap_or_default(),
+            ..self
+        });
+        std::iter::from_fn(move || {
+            let state = next.take()?;
+            if state.progress < cost {
+                return Some(state);
+            }
+            let recovered = state.toward_commoner(state.progress - cost);
+            if recovered.rank != Commoner && recovered.progress >= cost {
+                next = Some(recovered);
+            }
+            Some(recovered)
+        })
+    }
+
+    fn toward_commoner(self, progress: u32) -> Self {
+        match self.rank {
+            GreatHero => Self {
+                rank: Hero,
+                murders: -1,
+                progress,
+            },
+            Murderer => Self {
+                rank: Outlaw,
+                murders: 2,
+                progress,
+            },
+            Outlaw => Self {
+                rank: Warned,
+                murders: 1,
+                progress,
+            },
+            Hero | Commoner | Warned => Self {
+                rank: Commoner,
+                murders: 0,
+                progress: 0,
+            },
+        }
+    }
+
     /// The next checkpoint after an ordinary PvP kill.
     pub fn after_kill(self, victim: Reputation, victim_level: u16) -> Option<Self> {
         let ordinary = self.rank.grade() <= 3;

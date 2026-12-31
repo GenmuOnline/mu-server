@@ -44,3 +44,17 @@ fn the_floor_preserves_grade_three_but_recomputes_grade_two() {
         Some(state(GreatHero, -3, 0))
     );
 }
+
+#[test]
+fn recovery_spends_whole_steps_toward_neutral_and_keeps_the_remainder() {
+    let cost = std::num::NonZeroU32::new(11).unwrap();
+    assert_eq!(
+        state(Murderer, 37, 4).recover(7, cost).collect::<Vec<_>>(),
+        vec![state(Outlaw, 2, 0)]
+    );
+    assert_eq!(
+        state(GreatHero, -3, 0).recover(30, cost).collect::<Vec<_>>(),
+        vec![state(Hero, -1, 19), state(Commoner, 0, 0)]
+    );
+    assert_eq!(state(Commoner, 0, 0).recover(70, cost).next(), None);
+}
