@@ -1903,12 +1903,12 @@ async fn a_rewarded_pve_kill_spends_recovery_and_keeps_the_balance_on_return(poo
 }
 
 async fn reputation_recovery_fixture(pool: &PgPool) -> TestResult<(GenerationCopy, Server, Simulation, SocketAddr)> {
-    let (generation, config) = reputation_recovery_config()?;
+    let (generation, config) = reputation_recovery_config(2)?;
     let (server, simulation, address) = start_with_a_still_bull_fighter(pool, config).await?;
     Ok((generation, server, simulation, address))
 }
 
-fn reputation_recovery_config() -> TestResult<(GenerationCopy, Config)> {
+fn reputation_recovery_config(points_per_second: u32) -> TestResult<(GenerationCopy, Config)> {
     let generation = GenerationCopy::of_the_packaged("reputation-recovery")?;
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
@@ -1917,7 +1917,7 @@ fn reputation_recovery_config() -> TestResult<(GenerationCopy, Config)> {
     std::fs::write(
         &profile,
         format!(
-            "{text}\n[versus.reputation_recovery]\npoints_per_second = 2\npoints_per_pve_kill = 7\nstep_cost = 11\n"
+            "{text}\n[versus.reputation_recovery]\npoints_per_second = {points_per_second}\npoints_per_pve_kill = 7\nstep_cost = 11\n"
         ),
     )?;
     Ok((generation, config))
@@ -2044,7 +2044,7 @@ async fn wait_reputation_balance(pool: &PgPool, balance: i32) -> TestResult {
 }
 
 async fn pvp_recovery_fixture(pool: &PgPool) -> TestResult<(GenerationCopy, Server, Simulation, SocketAddr)> {
-    let (fixture, mut config) = reputation_recovery_config()?;
+    let (fixture, mut config) = reputation_recovery_config(2)?;
     config.world.pvp = true;
     let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
     Ok((fixture, server, simulation, address))
@@ -2125,7 +2125,7 @@ async fn check_duel_recovery_notices(
 
 #[sqlx::test]
 async fn reputation_fresh_entry_keeps_commoner_and_great_hero_with_recovery(pool: PgPool) -> TestResult {
-    let (_fixture, config) = reputation_recovery_config()?;
+    let (_fixture, config) = reputation_recovery_config(2)?;
     check_fresh_reputation_entry(pool, config, [3, 1]).await
 }
 
@@ -2158,7 +2158,7 @@ async fn enter_saved_reputation_grades(
 
 #[sqlx::test]
 async fn reputation_final_exit_respects_the_failed_background_write_deadline(pool: PgPool) -> TestResult {
-    let (_fixture, mut config) = reputation_recovery_config()?;
+    let (_fixture, mut config) = reputation_recovery_config(0)?;
     config.registry.renew_seconds = NonZeroU64::MIN;
     let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
     let knight = enter_for_reputation_recovery(&pool, address).await?;
@@ -2167,9 +2167,10 @@ async fn reputation_final_exit_respects_the_failed_background_write_deadline(poo
     let ledger = server.presence.reputation_for_test("Knight").await;
     tokio::time::pause();
     let clock = keep_reputation_test_clock_paused();
-    check_reputation_exit_deadline(&pool, exit, &ledger).await?;
+    let result = tokio::time::timeout(WAIT, check_reputation_exit_deadline(&pool, exit, &ledger)).await;
     clock.abort();
     tokio::time::resume();
+    result.map_err(|_| "reputation exit did not reach the retry deadline and drain")??;
     drop(knight);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
