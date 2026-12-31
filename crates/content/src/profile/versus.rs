@@ -30,7 +30,7 @@ pub(super) struct VersusDraft {
     minimum_level: Option<NonZeroU16>,
     automatic_area_targets: Option<AutomaticAreaTargets>,
     self_defense: Option<SelfDefenseLayer>,
-    reputation_recovery: Option<ReputationRecoveryLayer>,
+    reputation_recovery: Option<ReputationRecoveryDraft>,
 }
 
 impl VersusDraft {
@@ -57,10 +57,12 @@ impl VersusDraft {
         if let Some(super::Table(layer)) = layer.reputation_recovery {
             let current = self
                 .reputation_recovery
-                .get_or_insert_with(ReputationRecoveryLayer::default);
+                .get_or_insert_with(ReputationRecoveryDraft::default);
             current.points_per_second = layer.points_per_second.or(current.points_per_second);
             current.points_per_pve_kill = layer.points_per_pve_kill.or(current.points_per_pve_kill);
-            current.step_cost = layer.step_cost.or(current.step_cost);
+            if let Some(cost) = layer.step_cost {
+                current.step_cost = Some(validated_cost(source, &cost)?);
+            }
         }
         Ok(())
     }
@@ -124,21 +126,32 @@ impl VersusDraft {
 struct ReputationRecoveryLayer {
     points_per_second: Option<u32>,
     points_per_pve_kill: Option<u32>,
+    step_cost: Option<Spanned<u32>>,
+}
+
+#[derive(Default)]
+struct ReputationRecoveryDraft {
+    points_per_second: Option<u32>,
+    points_per_pve_kill: Option<u32>,
     step_cost: Option<NonZeroU32>,
 }
 
-impl ReputationRecoveryLayer {
+fn validated_cost(source: &Source, cost: &Spanned<u32>) -> Result<NonZeroU32, ContentError> {
+    NonZeroU32::new(*cost.get_ref())
+        .filter(|value| value.get() <= i32::MAX.unsigned_abs())
+        .ok_or_else(|| {
+            source.wrong(
+                cost,
+                "versus.reputation_recovery.step_cost must be positive and fit the reputation balance",
+            )
+        })
+}
+
+impl ReputationRecoveryDraft {
     fn resolve(&self, profile: &Source) -> Result<ReputationRecovery, ContentError> {
         let step_cost = self
             .step_cost
             .ok_or_else(|| missing(profile, "versus.reputation_recovery.step_cost"))?;
-        if step_cost.get() > i32::MAX.unsigned_abs() {
-            return Err(ContentError::new(
-                &profile.path,
-                1,
-                "versus.reputation_recovery.step_cost must fit into the reputation balance",
-            ));
-        }
         Ok(ReputationRecovery {
             step_cost,
             points_per_second: self
