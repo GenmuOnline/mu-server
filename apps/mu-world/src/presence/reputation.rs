@@ -26,6 +26,19 @@ enum WriterWait {
 }
 
 impl WriterWait {
+    async fn ready(&self, arrived: &tokio::sync::Notify, interval: std::time::Duration) {
+        match self {
+            Self::Change => arrived.notified().await,
+            Self::Retry => tokio::time::sleep(interval).await,
+            Self::Replacement(_) => {
+                tokio::select! {
+                    () = arrived.notified() => {}
+                    () = tokio::time::sleep(interval) => {}
+                }
+            }
+        }
+    }
+
     fn after_write(&self, played: &Played, token: SessionToken, result: Result<ReputationExit, StorageError>) -> Self {
         match result {
             Ok(ReputationExit::Ready | ReputationExit::Stale) => Self::Change,
@@ -54,8 +67,7 @@ impl Presence {
                 biased;
                 () = self.0.jobs.shutdown.cancelled() => return,
                 () = stopped.cancelled() => return,
-                () = reputation.arrived.notified() => {}
-                () = tokio::time::sleep(self.0.limits.retry_interval), if !matches!(wait, WriterWait::Change) => {}
+                () = wait.ready(&reputation.arrived, self.0.limits.retry_interval) => {}
             }
             let Some((token, played)) = current_player(&account, player).await else {
                 return;
@@ -200,4 +212,56 @@ fn stored(state: game::ReputationState) -> Result<StoredReputation, StorageError
         progress: i32::try_from(state.progress)
             .map_err(|_| StorageError::Failed("reputation progress exceeds the character column".into()))?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use super::{Arc, StorageError, WriterWait};
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct Store {
+        available: AtomicBool,
+        attempts: AtomicUsize,
+    }
+
+    impl Store {
+        fn write(&self) -> Result<(), StorageError> {
+            self.attempts.fetch_add(1, Ordering::Relaxed);
+            self.available
+                .load(Ordering::Relaxed)
+                .then_some(())
+                .ok_or_else(|| StorageError::Unavailable("test database offline".into()))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recovery_notifications_cannot_advance_a_retry_after_an_error() {
+        let arrived = Arc::new(Notify::new());
+        let store = Arc::new(Store::default());
+        assert!(store.write().is_err());
+        let retry = spawn_retry(&arrived, &store);
+        tokio::task::yield_now().await;
+        for _ in 0..4 {
+            arrived.notify_one();
+            tokio::time::advance(Duration::from_millis(249)).await;
+            assert_eq!(store.attempts.load(Ordering::Relaxed), 1);
+        }
+        store.available.store(true, Ordering::Relaxed);
+        tokio::time::advance(Duration::from_millis(4)).await;
+        assert!(retry.await.unwrap().is_ok());
+        assert_eq!(store.attempts.load(Ordering::Relaxed), 2);
+    }
+
+    fn spawn_retry(arrived: &Arc<Notify>, store: &Arc<Store>) -> tokio::task::JoinHandle<Result<(), StorageError>> {
+        let arrived = Arc::clone(arrived);
+        let store = Arc::clone(store);
+        tokio::spawn(async move {
+            WriterWait::Retry.ready(&arrived, Duration::from_secs(1)).await;
+            store.write()
+        })
+    }
 }

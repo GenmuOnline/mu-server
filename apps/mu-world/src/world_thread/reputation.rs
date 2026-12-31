@@ -13,6 +13,13 @@ pub(super) struct RecoveryClock {
 }
 
 impl RecoveryClock {
+    pub(super) fn running_from(now: Duration) -> Self {
+        Self {
+            last: Some(now),
+            partial: Duration::ZERO,
+        }
+    }
+
     fn sample(&mut self, now: Duration, active: bool) -> u64 {
         if !active {
             *self = Self::default();
@@ -78,16 +85,23 @@ impl Simulation {
         })
     }
 
-    pub(super) fn record_player_kill(&self, cause: DeathCause, victim: Reputation, level: u16) {
+    pub(super) fn record_player_kill(&mut self, cause: DeathCause, victim: Reputation, level: u16) {
         let DeathCause::Player(killer) = cause else {
             return;
         };
         if !self.world.pvp_enabled() {
             return;
         }
-        let ledger = self.clients.get(&killer).and_then(Client::reputation_ledger);
-        if let Some(ledger) = ledger {
-            ledger.killed(victim, level);
+        let Some(client) = self.clients.get_mut(&killer) else {
+            return;
+        };
+        let Some(ledger) = client.reputation_ledger() else {
+            return;
+        };
+        let eligible = ledger.is_recovering();
+        ledger.killed(victim, level);
+        if !eligible && ledger.is_recovering() && client.can_earn_reputation() {
+            client.reputation_clock = RecoveryClock::running_from(self.now);
         }
     }
 

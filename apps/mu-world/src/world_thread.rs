@@ -964,6 +964,11 @@ impl Client {
         }
     }
 
+    fn attach(&mut self, connection: Connection, now: Duration) {
+        self.attachment = Attachment::Online(connection);
+        self.reputation_clock = reputation::RecoveryClock::running_from(now);
+    }
+
     fn take_connection(&mut self) -> Option<Connection> {
         self.reputation_clock = reputation::RecoveryClock::default();
         match std::mem::replace(&mut self.attachment, Attachment::Detached) {
@@ -2056,7 +2061,7 @@ impl Simulation {
                 concealed_aid: BTreeMap::new(),
                 death,
                 fallen: None,
-                reputation_clock: reputation::RecoveryClock::default(),
+                reputation_clock: reputation::RecoveryClock::running_from(self.now),
             },
         );
         if let Some(gear) = gear {
@@ -2155,7 +2160,7 @@ impl Simulation {
             self.movements.disconnect(player);
             return false;
         }
-        client.attachment = Attachment::Online(connection);
+        client.attach(connection, self.now);
         self.world.set_connected(player, true);
         if client.fallen.is_some() {
             self.show_own_death(player);

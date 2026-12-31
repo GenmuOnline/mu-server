@@ -91,6 +91,13 @@ fn a_dead_member_still_connected_nine_cells_away_counts() {
 
 /// Kills a member with a monster's blow, under death rules that leave a fresh character its experience.
 fn fall(arena: &mut Arena, player: PlayerId) {
+    let handle = death_handle();
+    arena.sim.clients.get_mut(&player).expect("a client").death = Some(handle);
+    arena.sim.damage_player(player, 500, DeathCause::Monster);
+    assert!(arena.sim.is_dead(player), "the member lives");
+}
+
+pub(super) fn death_handle() -> DeathHandle {
     let share = LevelTier {
         from_level: 6,
         percent: 2,
@@ -111,10 +118,7 @@ fn fall(arena: &mut Arena, player: PlayerId) {
         respawn_areas: BTreeMap::from([(MAP, area)]),
         ranks: std::array::from_fn(|_| rank.clone()),
     };
-    let handle = DeathHandle::new(Arc::new(rules), Arc::new(|| Some(0)), 10);
-    arena.sim.clients.get_mut(&player).expect("a client").death = Some(handle);
-    arena.sim.damage_player(player, 500, DeathCause::Monster);
-    assert!(arena.sim.is_dead(player), "the member lives");
+    DeathHandle::new(Arc::new(rules), Arc::new(|| Some(0)), 10)
 }
 
 /// A level 65 monster finished from ten cells away by a member of this level.

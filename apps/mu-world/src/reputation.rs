@@ -6,11 +6,15 @@ use game::{Reputation, ReputationState};
 use storage::{StoredCharacter, StoredReputation};
 use tokio::sync::Notify;
 
+// One uninterrupted PvP sequence can produce at most 106 checkpoints.
+const RECOVERY_BACKLOG: usize = 106;
+
 struct Pending {
     confirmed: ReputationState,
     stored: StoredReputation,
     transitions: VecDeque<ReputationState>,
     retired: bool,
+    tail_is_credit: bool,
 }
 
 impl Pending {
@@ -19,15 +23,20 @@ impl Pending {
     }
 
     fn push_recovery(&mut self, next: ReputationState) {
+        let previous = self.projected();
+        let credit =
+            (previous.rank, previous.murders) == (next.rank, next.murders) && next.progress > previous.progress;
         // The writer may already be persisting the head.
-        if self.transitions.len() > 1
+        if credit
+            && self.tail_is_credit
+            && self.transitions.len() > 1
             && let Some(tail) = self.transitions.back_mut()
-            && (tail.rank, tail.murders) == (next.rank, next.murders)
         {
             *tail = next;
         } else {
             self.transitions.push_back(next);
         }
+        self.tail_is_credit = credit;
     }
 }
 
@@ -57,6 +66,18 @@ impl ReputationLedger {
         )
     }
 
+    #[cfg(test)]
+    pub(crate) fn warned_for_test() -> Self {
+        Self::new(
+            StoredReputation {
+                rank: "warned".into(),
+                murders: 1,
+                progress: 0,
+            },
+            Reputation::Warned,
+        )
+    }
+
     fn new(stored: StoredReputation, rank: Reputation) -> Self {
         Self {
             pending: Mutex::new(Pending {
@@ -68,6 +89,7 @@ impl ReputationLedger {
                 stored,
                 transitions: VecDeque::new(),
                 retired: false,
+                tail_is_credit: false,
             }),
             writing: tokio::sync::Mutex::default(),
             arrived: Notify::new(),
@@ -103,6 +125,7 @@ impl ReputationLedger {
         let projected = pending.projected();
         if let Some(next) = projected.after_kill(victim, level) {
             pending.transitions.push_back(next);
+            pending.tail_is_credit = false;
             return true;
         }
         false
@@ -115,7 +138,7 @@ impl ReputationLedger {
 
     pub(crate) fn earn_recovery(&self, points: u64, cost: NonZeroU32) {
         let mut pending = self.pending();
-        if pending.retired {
+        if pending.retired || pending.transitions.len() >= RECOVERY_BACKLOG {
             return;
         }
         let mut checkpoints = pending.projected().recover(points, cost).peekable();
@@ -151,6 +174,61 @@ impl ReputationLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_pauses_while_the_writer_is_blocked_and_resumes_after_a_confirmation() {
+        let mut before = StoredReputation {
+            rank: "outlaw".into(),
+            murders: 2,
+            progress: 0,
+        };
+        let ledger = ReputationLedger::new(before.clone(), Reputation::Outlaw);
+        let cost = NonZeroU32::new(1).unwrap();
+        for _ in 0..(RECOVERY_BACKLOG / 2) {
+            ledger.earn_recovery(1, cost);
+            ledger.killed(Reputation::Commoner, 50);
+        }
+        ledger.earn_recovery(1, cost);
+        assert_eq!(ledger.pending().transitions.len(), RECOVERY_BACKLOG);
+        ledger.killed(Reputation::Commoner, 50);
+        assert_eq!(ledger.pending().transitions.len(), RECOVERY_BACKLOG + 1);
+        let head = ledger.next();
+        for _ in 0..2 {
+            let (_, next) = ledger.next().unwrap();
+            before.rank = next.rank.stored_name().into();
+            before.murders = next.murders;
+            ledger.confirm(before.clone(), next);
+        }
+        assert_eq!(head.unwrap().1.rank, Reputation::Warned);
+        ledger.earn_recovery(1, cost);
+        assert_eq!(ledger.pending().transitions.len(), RECOVERY_BACKLOG);
+        assert_eq!(ledger.pending().projected().rank, Reputation::Outlaw);
+    }
+
+    #[test]
+    fn a_saturated_pvp_reset_keeps_its_checkpoint_before_new_credit() {
+        let ledger = ReputationLedger::new(
+            StoredReputation {
+                rank: "murderer".into(),
+                murders: 100,
+                progress: 4,
+            },
+            Reputation::Murderer,
+        );
+        let cost = NonZeroU32::new(11).unwrap();
+        ledger.earn_recovery(1, cost);
+        let head = ledger.next();
+        ledger.killed(Reputation::Commoner, 50);
+        ledger.earn_recovery(1, cost);
+        assert_eq!(ledger.next(), head);
+        let pending = ledger.pending();
+        let balances = pending
+            .transitions
+            .iter()
+            .map(|state| state.progress)
+            .collect::<Vec<_>>();
+        assert_eq!(balances, [5, 0, 1]);
+    }
 
     #[test]
     fn recovery_and_pvp_share_the_fifo_with_an_immutable_head() {

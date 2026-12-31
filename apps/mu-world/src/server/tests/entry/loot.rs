@@ -1594,11 +1594,13 @@ async fn store_uncertain_reputation(pool: &PgPool, case: UncertainCheckpoint) ->
         UncertainCheckpoint::Committed | UncertainCheckpoint::Replaced => ("warned", 1),
         UncertainCheckpoint::Different => ("outlaw", 2),
     };
-    sqlx::query("UPDATE characters SET reputation = $1, murder_count = $2 WHERE name = 'Knight'")
-        .bind(rank)
-        .bind(murders)
-        .execute(pool)
-        .await?;
+    sqlx::query(
+        "UPDATE characters SET reputation = $1, murder_count = $2, reputation_progress = 0 WHERE name = 'Knight'",
+    )
+    .bind(rank)
+    .bind(murders)
+    .execute(pool)
+    .await?;
     if matches!(case, UncertainCheckpoint::Replaced) {
         sqlx::query("UPDATE account_sessions SET token = gen_random_uuid() WHERE character_id = (SELECT id FROM characters WHERE name = 'Knight')")
             .execute(pool).await?;
@@ -1901,6 +1903,12 @@ async fn a_rewarded_pve_kill_spends_recovery_and_keeps_the_balance_on_return(poo
 }
 
 async fn reputation_recovery_fixture(pool: &PgPool) -> TestResult<(GenerationCopy, Server, Simulation, SocketAddr)> {
+    let (generation, config) = reputation_recovery_config()?;
+    let (server, simulation, address) = start_with_a_still_bull_fighter(pool, config).await?;
+    Ok((generation, server, simulation, address))
+}
+
+fn reputation_recovery_config() -> TestResult<(GenerationCopy, Config)> {
     let generation = GenerationCopy::of_the_packaged("reputation-recovery")?;
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
@@ -1912,8 +1920,7 @@ async fn reputation_recovery_fixture(pool: &PgPool) -> TestResult<(GenerationCop
             "{text}\n[versus.reputation_recovery]\npoints_per_second = 2\npoints_per_pve_kill = 7\nstep_cost = 11\n"
         ),
     )?;
-    let (server, simulation, address) = start_with_a_still_bull_fighter(pool, config).await?;
-    Ok((generation, server, simulation, address))
+    Ok((generation, config))
 }
 
 async fn enter_for_reputation_recovery(pool: &PgPool, address: SocketAddr) -> TestResult<Wire> {
@@ -1957,4 +1964,192 @@ async fn return_with_recovered_reputation(
     tick_reputation_at(world, 20_000).await?;
     assert_eq!(stored_reputation(pool, "Knight").await?, ("warned".into(), 1, 4));
     Ok(returned)
+}
+
+#[sqlx::test]
+async fn reputation_time_anchors_at_pvp_and_reentry_and_stops_at_leaving(pool: PgPool) -> TestResult {
+    let (_fixture, server, simulation, address) = pvp_recovery_fixture(&pool).await?;
+    let world = &simulation.handle;
+    tick_reputation_at(world, 0).await?;
+    let (mut knight, squire, target) = reputation_pair(address, &pool, 110, 1).await?;
+    tick_reputation_at(world, 10_000).await?;
+    kill_reputation_target(&mut knight, target).await?;
+    assert_eq!(reputation_notice(&mut knight).await?.rank, 4);
+    let returned = check_recovery_clock_boundaries(&pool, &server, world, address).await?;
+    drop(returned);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn check_recovery_clock_boundaries(
+    pool: &PgPool,
+    server: &Server,
+    world: &crate::world_thread::WorldHandle,
+    address: SocketAddr,
+) -> TestResult<Wire> {
+    check_recovery_second(pool, server, world, 10_000, 0).await?;
+    tick_reputation_at(world, 11_900).await?;
+    let mut returned = login(address, "Player", 1).await;
+    tick_reputation_at(world, 20_000).await?;
+    assert_eq!(select_knight(&mut returned).await?[0].as_bytes()[44], 4);
+    check_recovery_second(pool, server, world, 20_000, 2).await?;
+    check_leaving_stops_recovery(pool, server, world).await?;
+    Ok(returned)
+}
+
+async fn check_recovery_second(
+    pool: &PgPool,
+    server: &Server,
+    world: &crate::world_thread::WorldHandle,
+    start: u64,
+    prior: i32,
+) -> TestResult {
+    tick_reputation_at(world, start + 999).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    drop(ledger.writing.lock().await);
+    assert!(ledger.next().is_none());
+    assert_eq!(stored_reputation(pool, "Knight").await?.2, prior);
+    tick_reputation_at(world, start + 1_000).await?;
+    wait_reputation_balance(pool, prior + 2).await
+}
+
+async fn check_leaving_stops_recovery(
+    pool: &PgPool,
+    server: &Server,
+    world: &crate::world_thread::WorldHandle,
+) -> TestResult {
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("Knight is online")?;
+    assert!(world.stop_for_exit(player).await.is_some());
+    tick_reputation_at(world, 30_000).await?;
+    assert!(server.presence.reputation_for_test("Knight").await.next().is_none());
+    assert_eq!(stored_reputation(pool, "Knight").await?.2, 4);
+    Ok(())
+}
+
+async fn wait_reputation_balance(pool: &PgPool, balance: i32) -> TestResult {
+    tokio::time::timeout(WAIT, async {
+        while stored_reputation(pool, "Knight").await?.2 != balance {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    Ok(())
+}
+
+async fn pvp_recovery_fixture(pool: &PgPool) -> TestResult<(GenerationCopy, Server, Simulation, SocketAddr)> {
+    let (fixture, mut config) = reputation_recovery_config()?;
+    config.world.pvp = true;
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    Ok((fixture, server, simulation, address))
+}
+
+#[sqlx::test]
+async fn reputation_notices_follow_recovery_then_pvp_when_the_head_was_held(pool: PgPool) -> TestResult {
+    check_queued_recovery_and_pvp(pool, false).await
+}
+
+#[sqlx::test]
+async fn reputation_rotation_replays_uncertain_recovery_before_the_pending_pvp_kill(pool: PgPool) -> TestResult {
+    check_queued_recovery_and_pvp(pool, true).await
+}
+
+async fn check_queued_recovery_and_pvp(pool: PgPool, rotate: bool) -> TestResult {
+    let (_fixture, server, simulation, address) = pvp_recovery_fixture(&pool).await?;
+    tick_reputation_at(&simulation.handle, 0).await?;
+    let (mut knight, mut squire, target) = enter_recovering_duel(&pool, address).await?;
+    let returned =
+        hold_recovery_then_kill(&pool, &server, &simulation, (&mut knight, target), (address, rotate)).await?;
+    check_duel_recovery_notices(&pool, &server, &simulation, &mut squire).await?;
+    drop(returned);
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn enter_recovering_duel(pool: &PgPool, address: SocketAddr) -> TestResult<(Wire, Wire, [u8; 2])> {
+    let (mut knight, mut squire) = prepare_reputation_pair(address, pool, 110, 1).await?;
+    sqlx::query(
+        "UPDATE characters SET reputation = 'outlaw', murder_count = 2, reputation_progress = 9 WHERE name = 'Knight'",
+    )
+    .execute(pool)
+    .await?;
+    let target = enter_reputation_pair(&mut knight, &mut squire).await?;
+    Ok((knight, squire, target))
+}
+
+async fn hold_recovery_then_kill(
+    pool: &PgPool,
+    server: &Server,
+    simulation: &Simulation,
+    (knight, target): (&mut Wire, [u8; 2]),
+    (address, rotate): (SocketAddr, bool),
+) -> TestResult<Option<Wire>> {
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    let mut writing = ledger.writing.lock().await;
+    tick_reputation_at(&simulation.handle, 1_000).await?;
+    kill_reputation_target(knight, target).await?;
+    let head = ledger.next().ok_or("recovery head")?.1;
+    assert_eq!((head.rank.grade(), head.progress), (4, 0));
+    assert_eq!(count_rank_notices(server, knight, "Knight").await?, 0);
+    if !rotate {
+        return Ok(None);
+    }
+    store_uncertain_reputation(pool, UncertainCheckpoint::Committed).await?;
+    writing.uncertain = Some(storage::StoredReputation {
+        rank: "warned".into(),
+        murders: 1,
+        progress: 0,
+    });
+    Ok(Some(login(address, "Player", 1).await))
+}
+
+async fn check_duel_recovery_notices(
+    pool: &PgPool,
+    server: &Server,
+    simulation: &Simulation,
+    squire: &mut Wire,
+) -> TestResult {
+    assert_eq!(reputation_notice(squire).await?.rank, 4);
+    assert_eq!(reputation_notice(squire).await?.rank, 5);
+    reputation_world_barrier(&simulation.handle).await?;
+    assert_eq!(count_rank_notices(server, squire, "Squire").await?, 0);
+    assert_eq!(stored_reputation(pool, "Knight").await?, ("outlaw".into(), 2, 0));
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_fresh_entry_keeps_commoner_and_great_hero_with_recovery(pool: PgPool) -> TestResult {
+    let (_fixture, config) = reputation_recovery_config()?;
+    check_fresh_reputation_entry(pool, config, [3, 1]).await
+}
+
+#[sqlx::test]
+async fn reputation_fresh_entry_keeps_legacy_grades_without_recovery(pool: PgPool) -> TestResult {
+    check_fresh_reputation_entry(pool, example()?, [2, 2]).await
+}
+
+async fn check_fresh_reputation_entry(pool: PgPool, config: Config, expected: [u8; 2]) -> TestResult {
+    let (server, simulation, address) = reputation_world(pool.clone(), config).await?;
+    let (knight, squire) = enter_saved_reputation_grades(&pool, address, expected).await?;
+    stop_reputation_world(server, simulation, (knight, squire)).await;
+    Ok(())
+}
+
+async fn enter_saved_reputation_grades(
+    pool: &PgPool,
+    address: SocketAddr,
+    expected: [u8; 2],
+) -> TestResult<(Wire, Wire)> {
+    let (mut knight, mut squire) = prepare_reputation_pair(address, pool, 110, 110).await?;
+    sqlx::query("UPDATE characters SET reputation = 'great_hero', murder_count = -3 WHERE name = 'Squire'")
+        .execute(pool)
+        .await?;
+    assert_eq!(select_knight(&mut knight).await?[0].as_bytes()[44], expected[0]);
+    send(&mut squire, Packet::short(0xf3, b"\x03Squire\0\0\0\0")?).await;
+    assert_eq!(receive_code(&mut squire, 0xf3).await.as_bytes()[44], expected[1]);
+    Ok((knight, squire))
 }
