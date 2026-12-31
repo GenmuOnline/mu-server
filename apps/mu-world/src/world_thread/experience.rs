@@ -172,12 +172,21 @@ impl Experience {
     }
 
     /// Expires before reading replies, so that the deadline wins within one turn.
-    fn settle(&mut self, now: Duration, world: &mut World, facts: &mut Vec<Fact>) {
+    fn settle(&mut self, now: Duration, world: &mut World, facts: &mut Vec<Fact>) -> Vec<PlayerId> {
         world.expire_experience(now, facts);
         self.count_expired(facts);
+        let mut rewarded_finishers = Vec::new();
         while let Ok(reply) = self.replies.try_recv() {
-            self.accept(reply, world, now, facts);
+            let next_fact = facts.len();
+            if let Some(finisher) = self.accept(reply, world, now, facts)
+                && facts[next_fact..]
+                    .iter()
+                    .any(|fact| matches!(fact, Fact::ExperienceGained { experience, .. } if *experience > 0))
+            {
+                rewarded_finishers.push(finisher);
+            }
         }
+        rewarded_finishers
     }
 
     /// The world is who knows that a death waited too long, and says so with a fact.
@@ -191,13 +200,17 @@ impl Experience {
         }
     }
 
-    fn accept(&mut self, reply: Reply, world: &mut World, now: Duration, facts: &mut Vec<Fact>) {
+    fn accept(&mut self, reply: Reply, world: &mut World, now: Duration, facts: &mut Vec<Fact>) -> Option<PlayerId> {
         let Some(pending) = self.claim(&reply.ticket) else {
-            return self.discard(&reply.ticket);
+            self.discard(&reply.ticket);
+            return None;
         };
         let proposal = match reply.outcome {
             Ok(proposal) => proposal,
-            Err(error) => return self.give_up(world, &pending.kill, pending.zen, &error.into()),
+            Err(error) => {
+                self.give_up(world, &pending.kill, pending.zen, &error.into());
+                return None;
+            }
         };
         self.stats.proposals += 1;
         #[cfg(test)]
@@ -217,9 +230,16 @@ impl Experience {
                     proposal: Some(proposal),
                 });
                 self.settled_zen.extend(paid);
+                Some(pending.kill.finisher.player)
             }
-            Err(ExperienceError::Expired(_)) => self.close(&pending.kill, pending.zen, &Cause::Expired),
-            Err(error) => self.close(&pending.kill, pending.zen, &error.into()),
+            Err(error) => {
+                let reason = match error {
+                    ExperienceError::Expired(_) => Cause::Expired,
+                    other => other.into(),
+                };
+                self.close(&pending.kill, pending.zen, &reason);
+                None
+            }
         }
     }
 
@@ -370,7 +390,9 @@ impl Simulation {
             self.world.set_progress(player, progress);
         }
         let mut facts = Vec::new();
-        experience.settle(self.now, &mut self.world, &mut facts);
+        for finisher in experience.settle(self.now, &mut self.world, &mut facts) {
+            self.reward_reputation(finisher);
+        }
         self.keep_grants(&facts);
         self.send_facts(facts, None);
     }

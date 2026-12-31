@@ -196,6 +196,7 @@ pub(super) fn client() -> Client {
         combat: Some(PlayerCombat::entering(knight(), 110.0, 20.0).with_experience(0)),
         death: None,
         fallen: None,
+        reputation_clock: Default::default(),
         concealed_aid: Default::default(),
     }
 }
@@ -736,7 +737,7 @@ fn a_reply_that_reaches_the_world_after_its_deadline_counts_one_expiry() {
     let mut facts = Vec::new();
     let Simulation { experience, world, .. } = &mut arena.sim;
     let experience = experience.as_mut().expect("experience");
-    experience.accept(reply, world, Duration::from_millis(1_200), &mut facts);
+    let _ = experience.accept(reply, world, Duration::from_millis(1_200), &mut facts);
 
     assert_eq!(
         (experience.stats.proposals, experience.stats.without_experience),

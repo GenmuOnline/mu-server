@@ -1885,3 +1885,76 @@ async fn wait_for_token_rotation(pool: &PgPool, old: sqlx::types::Uuid) -> TestR
     .await??;
     Ok(())
 }
+
+#[sqlx::test]
+async fn a_rewarded_pve_kill_spends_recovery_and_keeps_the_balance_on_return(pool: PgPool) -> TestResult {
+    let (_generation, server, simulation, address) = reputation_recovery_fixture(&pool).await?;
+    let world = &simulation.handle;
+    tick_reputation_at(world, 0).await?;
+    let mut knight = enter_for_reputation_recovery(&pool, address).await?;
+    earn_timed_recovery(world, &pool).await?;
+    kill_the_monster(&mut knight).await?;
+    assert_eq!(reputation_notice(&mut knight).await?.rank, 4);
+    let returned = return_with_recovered_reputation(&pool, world, address).await?;
+    stop_reputation_world(server, simulation, (knight, returned)).await;
+    Ok(())
+}
+
+async fn reputation_recovery_fixture(pool: &PgPool) -> TestResult<(GenerationCopy, Server, Simulation, SocketAddr)> {
+    let generation = GenerationCopy::of_the_packaged("reputation-recovery")?;
+    let mut config = example()?;
+    config.world.generation.clone_from(&generation.0);
+    let profile = generation.0.join("profiles/repack-1.02i.toml");
+    let text = std::fs::read_to_string(&profile)?;
+    std::fs::write(
+        &profile,
+        format!(
+            "{text}\n[versus.reputation_recovery]\npoints_per_second = 2\npoints_per_pve_kill = 7\nstep_cost = 11\n"
+        ),
+    )?;
+    let (server, simulation, address) = start_with_a_still_bull_fighter(pool, config).await?;
+    Ok((generation, server, simulation, address))
+}
+
+async fn enter_for_reputation_recovery(pool: &PgPool, address: SocketAddr) -> TestResult<Wire> {
+    let mut knight = login(address, "Player", 1).await;
+    create(&mut knight, pool, "Knight", 1000).await?;
+    sqlx::query("UPDATE characters SET position_x = 178, position_y = 116, strength = 2000, agility = 2000, reputation = 'outlaw', murder_count = 2, reputation_progress = 4 WHERE name = 'Knight'")
+        .execute(pool).await?;
+    assert_eq!(select_knight(&mut knight).await?[0].as_bytes()[44], 5);
+    Ok(knight)
+}
+
+async fn tick_reputation_at(world: &crate::world_thread::WorldHandle, milliseconds: u64) -> TestResult {
+    world.send(ToWorld::Time(Duration::from_millis(APPEARS + milliseconds)))?;
+    reputation_world_barrier(world).await
+}
+
+async fn earn_timed_recovery(world: &crate::world_thread::WorldHandle, pool: &PgPool) -> TestResult {
+    tick_reputation_at(world, 0).await?;
+    tick_reputation_at(world, 999).await?;
+    assert_eq!(stored_reputation(pool, "Knight").await?, ("outlaw".into(), 2, 4));
+    tick_reputation_at(world, 2_000).await?;
+    tokio::time::timeout(WAIT, async {
+        while stored_reputation(pool, "Knight").await?.2 != 8 {
+            tokio::task::yield_now().await;
+        }
+        Ok::<_, Box<dyn std::error::Error>>(())
+    })
+    .await??;
+    Ok(())
+}
+
+async fn return_with_recovered_reputation(
+    pool: &PgPool,
+    world: &crate::world_thread::WorldHandle,
+    address: SocketAddr,
+) -> TestResult<Wire> {
+    assert_eq!(stored_reputation(pool, "Knight").await?, ("warned".into(), 1, 4));
+    let mut returned = login(address, "Player", 1).await;
+    tick_reputation_at(world, 20_000).await?;
+    assert_eq!(select_knight(&mut returned).await?[0].as_bytes()[44], 4);
+    tick_reputation_at(world, 20_000).await?;
+    assert_eq!(stored_reputation(pool, "Knight").await?, ("warned".into(), 1, 4));
+    Ok(returned)
+}
