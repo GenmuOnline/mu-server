@@ -58,3 +58,20 @@ fn recovery_spends_whole_steps_toward_neutral_and_keeps_the_remainder() {
     );
     assert_eq!(state(Commoner, 0, 0).recover(70, cost).next(), None);
 }
+
+#[test]
+fn recovery_spends_the_full_award_before_limiting_the_stored_balance() {
+    let cost = std::num::NonZeroU32::new(1_500_000_000).unwrap();
+    assert_eq!(
+        state(Outlaw, 2, 0).recover(3_000_000_000, cost).collect::<Vec<_>>(),
+        [state(Warned, 1, 1_500_000_000), state(Commoner, 0, 0)]
+    );
+    assert_eq!(
+        state(Murderer, 9, 0).recover(6_000_000_000, cost).collect::<Vec<_>>(),
+        [
+            state(Outlaw, 2, 2_147_483_647),
+            state(Warned, 1, 2_147_483_647),
+            state(Commoner, 0, 0),
+        ]
+    );
+}

@@ -53,21 +53,20 @@ impl Reputation {
 impl ReputationState {
     /// Checkpoints to save, in the order each recovery step is earned.
     pub fn recover(self, points: u64, cost: NonZeroU32) -> impl Iterator<Item = Self> {
-        let cost = cost.get();
-        let progress = points
-            .saturating_add(u64::from(self.progress))
-            .min(u64::from(i32::MAX.unsigned_abs()));
-        let mut next = (points > 0 && self.rank != Commoner).then_some(Self {
-            progress: u32::try_from(progress).unwrap_or_default(),
-            ..self
-        });
+        let cost = u128::from(cost.get());
+        let mut balance = u128::from(self.progress) + u128::from(points);
+        let mut next = (points > 0 && self.rank != Commoner).then_some(self);
         std::iter::from_fn(move || {
             let state = next.take()?;
-            if state.progress < cost {
-                return Some(state);
+            if balance < cost {
+                return Some(Self {
+                    progress: stored_balance(balance),
+                    ..state
+                });
             }
-            let recovered = state.toward_commoner(state.progress - cost);
-            if recovered.rank != Commoner && recovered.progress >= cost {
+            balance -= cost;
+            let recovered = state.toward_commoner(stored_balance(balance));
+            if recovered.rank != Commoner && balance >= cost {
                 next = Some(recovered);
             }
             Some(recovered)
@@ -128,4 +127,9 @@ impl ReputationState {
         };
         (next != self).then_some(next)
     }
+}
+
+fn stored_balance(balance: u128) -> u32 {
+    let maximum = i32::MAX.unsigned_abs();
+    u32::try_from(balance).unwrap_or(maximum).min(maximum)
 }
