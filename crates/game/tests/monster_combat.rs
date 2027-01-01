@@ -1262,13 +1262,28 @@ fn a_hidden_view_does_not_wake_a_monster_even_during_grace() {
 mod hit_rules;
 
 fn sentinel_arena(pvp: bool) -> Arena {
+    sentinel_arena_with_timing(pvp, millis(400), engagement_rules::engagement_rules())
+}
+
+fn sentinel_arena_with_timing(
+    pvp: bool,
+    move_interval: Duration,
+    engagement: game::engagement::EngagementRules,
+) -> Arena {
     let kind = MonsterKind {
         key: "waypost_sentinel".into(),
         number: 400,
         move_range: 0,
+        move_interval,
         ..bull_fighter()
     };
-    let mut arena = Arena::with_kind(&[(106, 100, SAFE)], kind);
+    let mut arena = Arena::with_rules(
+        MAP,
+        &[(106, 100, SAFE)],
+        kind,
+        15,
+        (monster_limits::monster_limits(), engagement),
+    );
     arena.world.set_reputation_enforcement(
         Some(game::ReputationEnforcement {
             guard_species: vec!["waypost_sentinel".into()],
@@ -1492,4 +1507,61 @@ fn a_sentinel_keeps_its_route_when_the_quarry_stays_in_view_during_relocation() 
     assert!(!facts.iter().any(|fact| matches!(fact, Fact::MonsterWalking { .. })));
     arena.pulse();
     assert_eq!(arena.monster(witness).2, Cell { x: 102, y: 100 });
+}
+
+#[test]
+fn a_sentinel_stops_the_previous_route_when_its_alert_expires_and_it_selects_another_quarry() {
+    let engagement = game::engagement::EngagementRules {
+        noticed_turns: NonZeroU8::MIN,
+        ..engagement_rules::engagement_rules()
+    };
+    let mut arena = sentinel_arena_with_timing(true, millis(1_200), engagement);
+    let first = arena.enter("Outlaw", Cell { x: 105, y: 100 });
+    let second = arena.enter("Murderer", Cell { x: 101, y: 105 });
+    let witness = arena.enter("Witness", BESIDE);
+    arena.world.set_reputation(first, game::Reputation::Outlaw);
+    arena.world.set_reputation(second, game::Reputation::Murderer);
+    let (_, key, _) = arena.monster(witness);
+
+    arena.pulse();
+    let chase = arena.pulse();
+    assert_sentinel_route(&chase, witness, key, Cell { x: 104, y: 100 });
+    move_sentinel_quarry(&mut arena, second, (MAP, Cell { x: 101, y: 102 }));
+    assert!(!arena.world.monster_sightings(first).is_empty());
+    assert!(!arena.world.monster_sightings(second).is_empty());
+
+    arena.pulse();
+    assert_eq!(arena.monster(witness).2, DEN);
+    assert_eq!(
+        arena.world.monster_sightings(witness)[0].target,
+        Cell { x: 104, y: 100 }
+    );
+    let change = arena.pulse();
+    arena.world.advance(millis(2_400), &mut arena.dice, &mut Vec::new());
+    assert_eq!(arena.monster(witness).2, DEN);
+    assert_sentinel_route(&change, witness, key, DEN);
+    assert_eq!(arena.world.monster_sightings(witness)[0].target, DEN);
+    assert_sentinel_route(&arena.pulse(), witness, key, Cell { x: 101, y: 101 });
+
+    arena.pulse();
+    let same_quarry = arena.pulse();
+    assert!(
+        !same_quarry
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { .. }))
+    );
+    assert_eq!(
+        arena.world.monster_sightings(witness)[0].target,
+        Cell { x: 101, y: 101 }
+    );
+}
+
+fn assert_sentinel_route(facts: &[Fact], observer: PlayerId, key: u16, destination: Cell) {
+    assert!(
+        facts.iter().any(|fact| matches!(
+            fact, Fact::MonsterWalking { to, key: walking, target, .. }
+                if *to == observer && *walking == key && *target == destination
+        )),
+        "expected a route to {destination:?} for {observer:?}: {facts:?}"
+    );
 }

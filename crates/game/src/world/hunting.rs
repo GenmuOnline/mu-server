@@ -310,12 +310,22 @@ impl Map {
         }
         // The turn may have found a quarry or given a route.
         self.respect_safety(key, monster, turn.facts);
-        if self.guard(key, &monster.hunt.kind).is_some() {
-            if let Some(Quarry::Player(player)) = monster.hunt.mind.target() {
-                self.enforcement.quarries.insert(key, player);
-            } else {
-                self.enforcement.quarries.remove(&key);
-            }
+        self.track_guard_quarry(key, monster, turn.facts);
+    }
+
+    fn track_guard_quarry(&mut self, key: u16, monster: &mut Monster, facts: &mut Vec<Fact>) {
+        if self.guard(key, &monster.hunt.kind).is_none() {
+            return;
+        }
+        let quarry = monster.hunt.mind.target();
+        let previous = self.enforcement.quarries.get(&key).copied();
+        if previous.is_some_and(|player| quarry != Some(Quarry::Player(player))) {
+            self.halt(key, monster, facts);
+        }
+        if let Some(Quarry::Player(player)) = quarry {
+            self.enforcement.quarries.insert(key, player);
+        } else {
+            self.enforcement.quarries.remove(&key);
         }
     }
 
