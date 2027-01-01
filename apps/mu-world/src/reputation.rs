@@ -180,6 +180,16 @@ impl ReputationLedger {
     }
 }
 
+pub(crate) fn service_refusal(service: game::ReputationService) -> &'static str {
+    use game::ReputationService::{Shop, Travel, Vault};
+
+    match service {
+        Shop => "Your reputation bars you from this shop.",
+        Vault => "Your reputation bars you from this vault.",
+        Travel => "Your reputation bars you from command travel.",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

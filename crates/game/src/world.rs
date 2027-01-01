@@ -9,6 +9,7 @@ mod area;
 mod cast;
 mod combat;
 mod experience;
+mod guard;
 mod held;
 mod hunting;
 mod kills;
@@ -737,6 +738,7 @@ impl Player {
 struct Map {
     number: MapNumber,
     rules: MapRules,
+    enforcement: guard::Enforcement,
     players: SparseSecondaryMap<PlayerId, Player, BuildHasherDefault<DefaultHasher>>,
     grid: Grid<PlayerId>,
     monster_grid: Grid<u16>,
@@ -759,6 +761,7 @@ impl Map {
         Self {
             number,
             rules,
+            enforcement: guard::Enforcement::default(),
             players: SparseSecondaryMap::default(),
             grid: Grid::default(),
             monster_grid: Grid::default(),

@@ -255,6 +255,7 @@ fn travel_failure(error: &TravelError) -> &'static str {
     match error {
         TravelError::Funds => "Not enough Zen to travel.",
         TravelError::Forbidden => NO_PERMISSION,
+        TravelError::ReputationDenied => crate::reputation::service_refusal(game::ReputationService::Travel),
         TravelError::TargetUnavailable => "The character is unavailable for travel.",
         TravelError::NotPlaying | TravelError::Unavailable => UNAVAILABLE,
     }

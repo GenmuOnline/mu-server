@@ -1,0 +1,67 @@
+use std::sync::Arc;
+
+use crate::engagement::Quarry;
+use crate::{MonsterKind, ReputationEnforcement, ReputationService};
+
+use super::viewport::Subject;
+use super::{Map, PlayerId, World};
+
+#[derive(Default)]
+pub(super) struct Enforcement {
+    rules: Option<Arc<ReputationEnforcement>>,
+    pvp: bool,
+}
+
+impl World {
+    /// Applies the reputation profile and whether PvP enables its enforcement.
+    pub fn set_reputation_enforcement(&mut self, rules: Option<ReputationEnforcement>, pvp: bool) {
+        let rules = rules.map(Arc::new);
+        for map in self.maps.values_mut() {
+            map.enforcement = Enforcement {
+                rules: rules.clone(),
+                pvp,
+            };
+        }
+    }
+
+    /// Whether the player's confirmed rank bars a service in this world.
+    pub fn reputation_blocks(&self, player: PlayerId, service: ReputationService) -> bool {
+        let Some(map) = self.player_maps.get(player).and_then(|number| self.maps.get(number)) else {
+            return false;
+        };
+        let Some(rules) = map.enforcement.rules.as_ref().filter(|_| map.enforcement.pvp) else {
+            return false;
+        };
+        let denied = match service {
+            ReputationService::Shop => &rules.deny_shop,
+            ReputationService::Vault => &rules.deny_vault,
+            ReputationService::Travel => &rules.deny_travel,
+        };
+        self.reputation(player).is_some_and(|rank| denied.contains(&rank))
+    }
+}
+
+impl Map {
+    pub(super) fn guard(&self, kind: &MonsterKind) -> Option<&ReputationEnforcement> {
+        self.enforcement
+            .rules
+            .as_deref()
+            .filter(|rules| rules.guard_species.contains(&kind.key))
+    }
+
+    pub(super) fn guard_accepts(&self, key: u16, rules: &ReputationEnforcement, quarry: Quarry) -> bool {
+        let Quarry::Player(player) = quarry else {
+            return false;
+        };
+        self.enforcement.pvp
+            && self.players.get(player).is_some_and(|player| {
+                player.view.contains(Subject::Monster(key))
+                    && !player.fallen
+                    && !player.is_hidden()
+                    && !self.rules.terrain.is_safe(player.cell)
+                    && player
+                        .reputation
+                        .is_some_and(|rank| rules.guard_targets.contains(&rank))
+            })
+    }
+}

@@ -56,6 +56,10 @@ pub enum RelocationOutcome {
 }
 
 pub enum RelocationRequest {
+    CheckTravel {
+        player: PlayerId,
+        reply: oneshot::Sender<bool>,
+    },
     Lookup {
         actor: ConnectionIdentity,
         target: Option<String>,
@@ -77,6 +81,12 @@ pub(super) struct RelocationGate {
 }
 
 impl WorldHandle {
+    pub(crate) async fn reputation_blocks_travel(&self, player: PlayerId) -> Result<bool, WorldGone> {
+        let (reply, result) = oneshot::channel();
+        self.send(ToWorld::Relocation(RelocationRequest::CheckTravel { player, reply }))?;
+        result.await.map_err(|_| WorldGone)
+    }
+
     #[cfg(test)]
     #[cfg(feature = "obfuscation")]
     pub(crate) fn pause_next_relocation(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
@@ -157,6 +167,9 @@ impl Client {
 impl Simulation {
     pub(super) fn handle_relocation(&mut self, request: RelocationRequest) {
         match request {
+            RelocationRequest::CheckTravel { player, reply } => {
+                let _ = reply.send(self.world.reputation_blocks(player, game::ReputationService::Travel));
+            }
             RelocationRequest::Lookup { actor, target, reply } => {
                 if !reply.is_closed() {
                     let _ = reply.send(self.online_target(actor, target.as_deref()));

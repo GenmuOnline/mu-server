@@ -158,7 +158,7 @@ impl Arena {
         };
         let spawn = Spawn {
             id: None,
-            monster: "bull_fighter".into(),
+            monster: kind.key.clone(),
             map: number,
             start: DEN,
             end: DEN,
@@ -1260,3 +1260,73 @@ fn a_hidden_view_does_not_wake_a_monster_even_during_grace() {
 }
 
 mod hit_rules;
+
+fn sentinel_arena(pvp: bool) -> Arena {
+    let kind = MonsterKind {
+        key: "waypost_sentinel".into(),
+        number: 400,
+        move_range: 0,
+        ..bull_fighter()
+    };
+    let mut arena = Arena::with_kind(&[(106, 100, SAFE)], kind);
+    arena.world.set_reputation_enforcement(
+        Some(game::ReputationEnforcement {
+            guard_species: vec!["waypost_sentinel".into()],
+            guard_targets: vec![game::Reputation::Outlaw, game::Reputation::Murderer],
+            ..Default::default()
+        }),
+        pvp,
+    );
+    arena
+}
+
+#[test]
+fn a_sentinel_chases_the_outlaw_and_drops_the_route_at_safe_ground() {
+    let mut arena = sentinel_arena(true);
+    let outlaw = arena.enter("Outlaw", Cell { x: 105, y: 100 });
+    arena.world.set_reputation(outlaw, game::Reputation::Outlaw);
+    arena.pulse();
+    assert!(
+        arena
+            .pulse()
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { .. }))
+    );
+    arena.step_to(outlaw, Direction::East);
+    arena.pulse();
+    let (.., stopped) = arena.monster(outlaw);
+    assert_eq!(arena.strikes_on(outlaw, 6_000), []);
+    assert_eq!(arena.monster(outlaw).2, stopped);
+    arena.step_to(outlaw, Direction::West);
+    assert!(!arena.strikes_on(outlaw, 12_000).is_empty());
+}
+
+#[test]
+fn a_sentinel_ignores_unlisted_ranks_and_is_passive_without_pvp() {
+    for (pvp, rank) in [
+        (true, game::Reputation::Commoner),
+        (true, game::Reputation::Warned),
+        (false, game::Reputation::Murderer),
+    ] {
+        let mut arena = sentinel_arena(pvp);
+        let player = arena.enter("Nearby", BESIDE);
+        arena.world.set_reputation(player, rank);
+        assert_eq!(arena.strikes_on(player, 6_000), []);
+        assert_eq!(arena.monster(player).2, DEN);
+    }
+}
+
+#[test]
+fn a_sentinel_chooses_the_nearest_eligible_reputation() {
+    let mut arena = sentinel_arena(true);
+    arena.enter("Commoner", DEN);
+    let farther = arena.enter("Farther", Cell { x: 98, y: 100 });
+    let nearer = arena.enter("Nearer", BESIDE);
+    arena.world.set_reputation(farther, game::Reputation::Outlaw);
+    arena.world.set_reputation(nearer, game::Reputation::Murderer);
+
+    assert_eq!(arena.strikes_on(nearer, 1_000), [1_000]);
+    arena.world.set_reputation(nearer, game::Reputation::Warned);
+    assert_eq!(arena.strikes_on(nearer, 5_000), []);
+    assert!(!arena.strikes_on(farther, 9_000).is_empty());
+}

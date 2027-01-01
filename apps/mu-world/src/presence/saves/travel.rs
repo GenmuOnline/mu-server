@@ -32,6 +32,8 @@ pub(crate) enum TravelError {
     Unavailable,
     #[error("The player.move permission is required.")]
     Forbidden,
+    #[error("The character's reputation prevents travel")]
+    ReputationDenied,
 }
 
 struct TravelSession {
@@ -191,6 +193,16 @@ impl TravelSession {
         destination: TravelDestination,
         cost: u32,
     ) -> Result<Option<Unshown>, TravelError> {
+        let denied = timeout(
+            self.presence.0.limits.database_timeout,
+            self.presence.0.world.reputation_blocks_travel(played.player),
+        )
+        .await
+        .map_err(|_| TravelError::Unavailable)?
+        .map_err(|_| TravelError::Unavailable)?;
+        if denied {
+            return Err(TravelError::ReputationDenied);
+        }
         let previous_zen = {
             let inventory = played.inventory.state.lock().map_err(|_| TravelError::Unavailable)?;
             // An unsettled operation may already have changed the stored balance, which even a free trip compares.

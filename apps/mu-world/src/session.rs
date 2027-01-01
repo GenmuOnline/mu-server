@@ -1220,6 +1220,9 @@ impl GameSession {
                     .open_vault(presence, playing, index, opening)
                     .await
             }
+            crate::world_thread::NpcTalkResult::ReputationDenied(service) => {
+                self.notice(crate::reputation::service_refusal(service))
+            }
             crate::world_thread::NpcTalkResult::Rejected => Flow::Ignore,
         }
     }

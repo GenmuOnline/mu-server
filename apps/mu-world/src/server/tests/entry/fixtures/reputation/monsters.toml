@@ -1,0 +1,23 @@
+[[monster]]
+key = "waypost_sentinel"
+number = 400
+attribute = 2
+level = 23
+life = 471
+damage = [29, 37]
+defense = 18
+magic_defense = 11
+accuracy = 57
+evasion = 13
+move_range = 0
+attack_type = 0
+attack_range = 1
+view_range = 7
+move_milliseconds = 310
+attack_milliseconds = 1130
+respawn_seconds = 19
+item_rate = 100
+money_rate = 100
+max_item_level = 0
+skill = 0
+resistances = [0, 0, 0, 0]

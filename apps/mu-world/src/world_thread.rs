@@ -1032,6 +1032,7 @@ pub enum NpcCommand {
 pub enum NpcTalkResult {
     ShopOpened,
     VaultReserved(VaultOpeningReservation),
+    ReputationDenied(game::ReputationService),
     Rejected,
 }
 
@@ -1694,6 +1695,13 @@ impl Simulation {
             || connection.vault_selecting
         {
             return NpcTalkResult::Rejected;
+        }
+        let service = match &npc.kind {
+            game::NpcKind::Shop(_) => game::ReputationService::Shop,
+            game::NpcKind::Vault => game::ReputationService::Vault,
+        };
+        if self.world.reputation_blocks(player, service) {
+            return NpcTalkResult::ReputationDenied(service);
         }
         match &npc.kind {
             game::NpcKind::Shop(shop) => {
