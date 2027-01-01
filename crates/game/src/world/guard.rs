@@ -1,15 +1,17 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::engagement::Quarry;
 use crate::{MonsterKind, ReputationEnforcement, ReputationService};
 
 use super::viewport::Subject;
-use super::{Map, PlayerId, World};
+use super::{Cell, Fact, Map, PlayerId, World};
 
 #[derive(Default)]
 pub(super) struct Enforcement {
     rules: Option<Arc<ReputationEnforcement>>,
     pvp: bool,
+    pub(super) quarries: BTreeMap<u16, PlayerId>,
 }
 
 impl World {
@@ -20,6 +22,7 @@ impl World {
             map.enforcement = Enforcement {
                 rules: rules.clone(),
                 pvp,
+                quarries: BTreeMap::new(),
             };
         }
     }
@@ -47,6 +50,28 @@ impl Map {
             .rules
             .as_deref()
             .filter(|rules| !self.summons.contains_key(&key) && rules.guard_species.contains(&kind.key))
+    }
+
+    pub(super) fn lose_guard_view(&mut self, key: u16, player: PlayerId, local: Option<Cell>, facts: &mut Vec<Fact>) {
+        let still_in_range = |at| self.in_range(Subject::Monster(key), at);
+        if self.enforcement.quarries.get(&key) == Some(&player) && !local.is_some_and(still_in_range) {
+            self.enforcement.quarries.remove(&key);
+            self.stop_monster_route(key, facts);
+        }
+    }
+
+    /// A local relocation rebuilds the viewport and may leave out previously admitted monsters.
+    pub(super) fn check_relocated_guard_views(&mut self, player: PlayerId, facts: &mut Vec<Fact>) {
+        let view = &self.players[player].view;
+        let lost: Vec<_> = self
+            .enforcement
+            .quarries
+            .iter()
+            .filter_map(|(&key, &quarry)| (quarry == player && !view.contains(Subject::Monster(key))).then_some(key))
+            .collect();
+        for key in lost {
+            self.lose_guard_view(key, player, None, facts);
+        }
     }
 
     pub(super) fn guard_accepts(&self, key: u16, rules: &ReputationEnforcement, quarry: Quarry) -> bool {

@@ -1,5 +1,7 @@
 //! Admission is per observer. The inverse list never decides what a client sees.
-use super::{Cell, Fact, GroundSighting, Map, MonsterId, MonsterSighting, PlayerId, Sighting, Visibility, World};
+use super::{
+    Cell, Fact, GroundSighting, Map, MonsterId, MonsterSighting, Player, PlayerId, Sighting, Visibility, World,
+};
 
 const VIEW_SLOTS: usize = 75;
 const MONSTER_OBSERVERS: usize = 20;
@@ -283,7 +285,7 @@ impl Map {
         Some(GroundSighting { key, cell, item: *item })
     }
 
-    fn in_range(&self, object: Subject, at: Cell) -> bool {
+    pub(super) fn in_range(&self, object: Subject, at: Cell) -> bool {
         let cell = match object {
             Subject::Ground(key) => self.ground.get(key).map(|(cell, _)| cell),
             Subject::Npc(key) => self.npcs.get(&key).map(|&(cell, _)| cell),
@@ -417,9 +419,20 @@ impl Map {
         }
     }
 
-    pub(super) fn release_view(&mut self, player: PlayerId, view: Viewport, connected: bool) {
+    pub(super) fn release_view(
+        &mut self,
+        id: PlayerId,
+        player: &mut Player,
+        local: Option<Cell>,
+        facts: &mut Vec<Fact>,
+    ) {
+        let watched_monsters = player.watches_monsters();
+        let view = std::mem::take(&mut player.view);
         for subject in view.entries() {
-            self.forget(player, subject, connected)
+            self.forget(id, subject, watched_monsters);
+            if let Subject::Monster(key) = subject {
+                self.lose_guard_view(key, id, local, facts);
+            }
         }
     }
 
@@ -479,6 +492,9 @@ impl Map {
         let mut removed = Changes::default();
         for object in lost {
             self.release_slot(to, object);
+            if let Subject::Monster(key) = object {
+                self.lose_guard_view(key, to, None, facts);
+            }
             removed.push(object);
         }
         removed.disappear(to, facts);

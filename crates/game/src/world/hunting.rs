@@ -310,18 +310,24 @@ impl Map {
         }
         // The turn may have found a quarry or given a route.
         self.respect_safety(key, monster, turn.facts);
+        if self.guard(key, &monster.hunt.kind).is_some() {
+            if let Some(Quarry::Player(player)) = monster.hunt.mind.target() {
+                self.enforcement.quarries.insert(key, player);
+            } else {
+                self.enforcement.quarries.remove(&key);
+            }
+        }
     }
 
     pub(super) fn stop_ineligible_guard(&mut self, key: u16, monster: &mut Monster, facts: &mut Vec<Fact>) {
         let Some(guard) = self.guard(key, &monster.hunt.kind) else {
             return;
         };
-        if !monster
-            .hunt
-            .mind
-            .target()
-            .is_some_and(|quarry| self.guard_accepts(key, guard, quarry))
-        {
+        let quarry = self.enforcement.quarries.get(&key).copied().map(Quarry::Player);
+        let pursuing =
+            quarry == monster.hunt.mind.target() && quarry.is_some_and(|quarry| self.guard_accepts(key, guard, quarry));
+        if !pursuing {
+            self.enforcement.quarries.remove(&key);
             monster.hunt.mind.lose_target();
             self.halt(key, monster, facts);
         }
@@ -532,6 +538,10 @@ impl Map {
     /// Drops the route and tells the watchers where the monster stands.
     fn halt(&mut self, key: u16, monster: &mut Monster, facts: &mut Vec<Fact>) {
         monster.routine.path.clear();
+        self.stop_monster_route(key, facts);
+    }
+
+    pub(super) fn stop_monster_route(&mut self, key: u16, facts: &mut Vec<Fact>) {
         if !self.walking.remove(&key) {
             return;
         }

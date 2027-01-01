@@ -428,6 +428,7 @@ impl Map {
         let viewers = self.monster_watchers(key);
         if let Some(gone) = self.monsters.remove(&key) {
             self.walking.remove(&key);
+            self.enforcement.quarries.remove(&key);
             self.monster_grid.remove(gone.cell, key);
         }
         for to in viewers {
@@ -439,6 +440,7 @@ impl Map {
     pub(super) fn kill_monster(&mut self, dead: MonsterSighting, facts: &mut Vec<Fact>) {
         let viewers = self.monster_watchers(dead.index);
         self.walking.remove(&dead.index);
+        self.enforcement.quarries.remove(&dead.index);
         self.monsters.remove(&dead.index);
         self.monster_grid.remove(dead.cell, dead.index);
         for &to in &viewers {

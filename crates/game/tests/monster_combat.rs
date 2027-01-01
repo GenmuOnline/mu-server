@@ -1403,3 +1403,93 @@ fn a_hit_can_interrupt_a_sentinel_without_selecting_a_new_quarry() {
     assert_eq!(arena.strikes_on(outlaw, 4_000), [2_500]);
     assert_eq!(arena.strikes_on(warned, 7_000), []);
 }
+
+#[test]
+fn a_sentinel_stops_the_old_route_when_its_quarry_leaves_and_returns_between_pulses() {
+    for away in [(MAP, Cell { x: 140, y: 100 }), (OTHER_MAP, BESIDE)] {
+        check_sentinel_after_quick_return(away);
+    }
+}
+
+fn check_sentinel_after_quick_return(away: (MapNumber, Cell)) {
+    let mut arena = sentinel_arena(true);
+    let outlaw = arena.enter("Outlaw", Cell { x: 105, y: 100 });
+    let witness = arena.enter("Witness", BESIDE);
+    arena.world.set_reputation(outlaw, game::Reputation::Outlaw);
+    arena.pulse();
+    arena.pulse();
+    let (_, key, origin) = arena.monster(witness);
+    assert_eq!(
+        arena.world.monster_sightings(witness)[0].target,
+        Cell { x: 104, y: 100 }
+    );
+
+    let lost = move_sentinel_quarry(&mut arena, outlaw, away);
+    assert!(arena.world.monster_sightings(outlaw).is_empty());
+    move_sentinel_quarry(&mut arena, outlaw, (MAP, Cell { x: 101, y: 104 }));
+    assert!(!arena.world.monster_sightings(outlaw).is_empty());
+    assert_eq!(arena.world.monster_sightings(witness)[0].target, origin);
+    assert!(lost.iter().any(|fact| matches!(
+        fact, Fact::MonsterWalking { to, key: stopped, target, .. }
+            if *to == witness && *stopped == key && *target == origin
+    )));
+
+    arena.pulse();
+    assert_eq!(arena.monster(witness).2, origin);
+    assert!(arena.pulse().iter().any(|fact| matches!(
+        fact, Fact::MonsterWalking { to, key: walking, target, .. }
+            if *to == witness && *walking == key && *target == Cell { x: 101, y: 103 }
+    )));
+}
+
+fn move_sentinel_quarry(arena: &mut Arena, player: PlayerId, (map, cell): (MapNumber, Cell)) -> Vec<Fact> {
+    let mut facts = Vec::new();
+    if arena.world.where_is(player).expect("quarry is in the world").0 == map {
+        arena
+            .world
+            .teleport(player, TeleportOrder { to: cell, reach: 50 }, &mut facts)
+            .expect("quarry teleports within the map");
+    } else {
+        arena
+            .world
+            .relocate(
+                player,
+                Location {
+                    map,
+                    cell,
+                    facing: Direction::North,
+                },
+                &mut facts,
+            )
+            .expect("quarry changes maps");
+    }
+    facts
+}
+
+#[test]
+fn a_sentinel_keeps_its_route_when_the_quarry_stays_in_view_during_relocation() {
+    let mut arena = sentinel_arena(true);
+    let outlaw = arena.enter("Outlaw", Cell { x: 105, y: 100 });
+    let witness = arena.enter("Witness", BESIDE);
+    arena.world.set_reputation(outlaw, game::Reputation::Outlaw);
+    arena.pulse();
+    arena.pulse();
+
+    let destination = Location {
+        map: MAP,
+        cell: Cell { x: 104, y: 101 },
+        facing: Direction::North,
+    };
+    let mut facts = Vec::new();
+    arena
+        .world
+        .relocate(outlaw, destination, &mut facts)
+        .expect("quarry remains in view");
+    assert_eq!(
+        arena.world.monster_sightings(witness)[0].target,
+        Cell { x: 104, y: 100 }
+    );
+    assert!(!facts.iter().any(|fact| matches!(fact, Fact::MonsterWalking { .. })));
+    arena.pulse();
+    assert_eq!(arena.monster(witness).2, Cell { x: 102, y: 100 });
+}
