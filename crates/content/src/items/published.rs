@@ -114,6 +114,16 @@ struct Shield {
 #[serde(rename_all = "snake_case")]
 enum Ammunition {
     Arrow,
+    Bolt,
+}
+
+impl Ammunition {
+    fn equip(&self) -> EquipKind {
+        match self {
+            Self::Arrow => EquipKind::Arrow,
+            Self::Bolt => EquipKind::Bolt,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -234,6 +244,7 @@ impl PublishedItem {
             let PublishedWeapon { family, two_handed, .. } = *weapon.get_ref();
             return match (slot, family, two_handed) {
                 (Some(Slot::LeftHand), WeaponFamily::Bow, true) => Ok(Some(EquipKind::Bow)),
+                (Some(Slot::RightHand), WeaponFamily::Crossbow, true) => Ok(Some(EquipKind::Crossbow)),
                 (_, WeaponFamily::Bow | WeaponFamily::Crossbow, _) | (_, _, true) => Err(invalid(
                     entry,
                     weapon,
@@ -245,14 +256,16 @@ impl PublishedItem {
             }
             .and_then(|equip| self.check_parts(entry, equip));
         }
-        let equip = match slot {
-            Some(Slot::Wings) => Some(EquipKind::Wings),
-            Some(Slot::Ring) => Some(EquipKind::Ring),
-            Some(Slot::RightHand) if self.ammunition.is_some() => Some(EquipKind::Arrow),
-            Some(Slot::LeftHand) if self.life.is_some() => Some(EquipKind::Raven),
-            Some(Slot::LeftHand) if self.shield.is_some() => Some(EquipKind::Shield),
-            Some(_) => return Err(invalid(entry, entry.0, "equip", "hand slot needs a supported part")),
-            None => None,
+        let ammunition = self.ammunition.as_ref().map(Spanned::get_ref);
+        let equip = match (slot, ammunition) {
+            (Some(Slot::Wings), _) => Some(EquipKind::Wings),
+            (Some(Slot::Ring), _) => Some(EquipKind::Ring),
+            (Some(Slot::RightHand), Some(Ammunition::Arrow)) => Some(EquipKind::Arrow),
+            (Some(Slot::LeftHand), Some(Ammunition::Bolt)) => Some(EquipKind::Bolt),
+            (Some(Slot::LeftHand), _) if self.life.is_some() => Some(EquipKind::Raven),
+            (Some(Slot::LeftHand), _) if self.shield.is_some() => Some(EquipKind::Shield),
+            (Some(_), _) => return Err(invalid(entry, entry.0, "equip", "hand slot needs a supported part")),
+            (None, _) => None,
         };
         self.check_parts(entry, equip)
     }
@@ -278,7 +291,7 @@ impl PublishedItem {
             return Err(invalid(entry, armor, "armor", "requires an armor slot or shield"));
         }
         if let Some(ammunition) = &self.ammunition
-            && equip != Some(EquipKind::Arrow)
+            && equip != Some(ammunition.get_ref().equip())
         {
             return Err(invalid(
                 entry,
@@ -311,10 +324,17 @@ impl PublishedItem {
             return Err(invalid(entry, value, field, "must be positive"));
         }
         let compatible = match field {
-            "quantity" => matches!(equip, None | Some(EquipKind::Arrow)),
+            "quantity" => matches!(equip, None | Some(EquipKind::Arrow | EquipKind::Bolt)),
             "durability" => matches!(
                 equip,
-                Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield | EquipKind::Wings | EquipKind::Ring)
+                Some(
+                    EquipKind::OneHand
+                        | EquipKind::Bow
+                        | EquipKind::Crossbow
+                        | EquipKind::Shield
+                        | EquipKind::Wings
+                        | EquipKind::Ring
+                )
             ),
             _ => equip == Some(EquipKind::Raven),
         };
@@ -455,14 +475,17 @@ fn class_error(key: &str, mut error: ContentError) -> ContentError {
 
 fn named_option(name: &str, equip: Option<EquipKind>) -> Option<OptionKind> {
     match (name, equip) {
-        ("luck", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield | EquipKind::Wings)) => {
-            Some(OptionKind::Luck)
+        (
+            "luck",
+            Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Crossbow | EquipKind::Shield | EquipKind::Wings),
+        ) => Some(OptionKind::Luck),
+        ("skill", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Crossbow | EquipKind::Shield)) => {
+            Some(OptionKind::Skill)
         }
-        ("skill", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield)) => Some(OptionKind::Skill),
-        ("additional_damage", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Wings))
+        ("additional_damage", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Crossbow | EquipKind::Wings))
         | ("additional_blocking", Some(EquipKind::Shield))
         | ("additional_life_recovery", Some(EquipKind::Wings)) => Some(OptionKind::Additional),
-        ("excellent_weapon", Some(EquipKind::OneHand | EquipKind::Bow))
+        ("excellent_weapon", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Crossbow))
         | ("excellent_armor", Some(EquipKind::Shield)) => Some(OptionKind::Excellent),
         ("second_wings", Some(EquipKind::Wings)) => Some(OptionKind::WingSpecial),
         _ => None,

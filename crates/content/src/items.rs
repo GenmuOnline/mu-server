@@ -458,6 +458,8 @@ impl From<EquipKind> for EquipRecord {
             EquipKind::OneHand => Self::OneHand,
             EquipKind::Bow => Self::Bow,
             EquipKind::Arrow => Self::Arrow,
+            EquipKind::Crossbow => Self::Crossbow,
+            EquipKind::Bolt => Self::Bolt,
             EquipKind::Shield => Self::Shield,
             EquipKind::Wings => Self::Wings,
             EquipKind::Raven => Self::Raven,

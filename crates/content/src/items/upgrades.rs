@@ -107,7 +107,10 @@ impl UpgradeFile {
 impl ProfileName {
     pub(super) fn fits(self, equip: Option<EquipKind>) -> bool {
         match self {
-            Self::Standard => matches!(equip, Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Shield)),
+            Self::Standard => matches!(
+                equip,
+                Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Crossbow | EquipKind::Shield)
+            ),
             Self::FirstWings | Self::SecondWings | Self::Cape => equip == Some(EquipKind::Wings),
         }
     }

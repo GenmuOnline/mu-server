@@ -817,3 +817,70 @@ fn published_catalog_errors_name_the_item_and_field() {
         );
     }
 }
+
+const PUBLISHED_CROSSBOW_AND_BOLT: &str = "
+[items.test_crossbow]
+client = { group = 4, number = 8 }
+size = [2, 2]
+classes = ['fairy_elf']
+base_level = 3
+equip = 'right_hand'
+weapon = { family = 'crossbow', two_handed = true, damage = [1, 2], attack_speed = 20 }
+durability = 20
+upgrade = { profile = 'standard', max = 13 }
+options = ['luck', 'additional_damage', 'excellent_weapon']
+
+[items.test_bolt]
+client = { group = 4, number = 7 }
+size = [1, 1]
+classes = ['fairy_elf']
+equip = 'left_hand'
+ammunition = 'bolt'
+quantity = 255
+";
+
+const LEGACY_CROSSBOW_AND_BOLT: &str = "
+[[item]]
+key = 'test_crossbow'
+client = { group = 4, number = 8 }
+size = [2, 2]
+classes = [{ key = 'fairy_elf' }]
+base_level = 3
+equip = 'crossbow'
+weapon = { damage = [1, 2], attack_speed = 20 }
+durability = 20
+max_level = 13
+options = ['luck', 'additional', 'excellent']
+
+[[item]]
+key = 'test_bolt'
+client = { group = 4, number = 7 }
+size = [1, 1]
+classes = [{ key = 'fairy_elf' }]
+base_level = 0
+equip = 'bolt'
+durability = 255
+";
+
+#[test]
+fn crossbow_and_bolt_keep_their_equipment_kinds_in_both_formats() {
+    let folder = TestDirectory::new().unwrap();
+    let mut generation = load_season(None);
+    let seed = fs::read_to_string(season().join("content/items.toml")).unwrap();
+    let published = format!("{seed}{PUBLISHED_CROSSBOW_AND_BOLT}");
+    let seed = include_str!("fixtures/items-before-upgrade-profiles.toml");
+    let legacy = format!("{seed}{LEGACY_CROSSBOW_AND_BOLT}");
+    let file = catalog_file(&folder, &legacy).unwrap();
+    generation.reload_items(&file).unwrap();
+    let before = generation.items().clone();
+    let profile = fs::read_to_string(season().join("content/upgrades.toml")).unwrap();
+    fs::write(folder.path().join("upgrades.toml"), profile).unwrap();
+    let file = catalog_file(&folder, &published).unwrap();
+    generation.reload_items(&file).unwrap();
+    for (key, equip) in [("test_crossbow", EquipKind::Crossbow), ("test_bolt", EquipKind::Bolt)] {
+        let mut definition = generation.items().get(key).unwrap().clone();
+        assert_eq!(definition.equip, Some(equip));
+        definition.upgrade_profile = None;
+        assert_eq!(&definition, before.get(key).unwrap());
+    }
+}
