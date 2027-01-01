@@ -177,44 +177,45 @@ async fn seed_catalog_archer(pool: &PgPool, weapon_slot: i16, (slot, projectile)
 
 fn ranged_catalog(
     label: &str,
-    (weapon, grip, _): (u8, &str, i16),
-    (projectile, stack, _): (u8, &str, u8),
+    (weapon, family, weapon_slot): (u8, &str, i16),
+    (projectile, ammunition, _): (u8, &str, u8),
     projectile_key: &str,
 ) -> Generation {
     let generation = Generation::copy(label);
     let path = "content/items.toml";
     let items = std::fs::read_to_string(generation.path(path)).unwrap();
-    let weapon_row = ranged_row(
-        "test_ranged_weapon",
-        weapon,
-        grip,
-        20,
-        "weapon = { damage = [3, 5], attack_speed = 30 }",
+    let hand = if weapon_slot == 0 { "right_hand" } else { "left_hand" };
+    let weapon_row = format!(
+        r#"
+
+[items.test_ranged_weapon]
+client = {{ group = 4, number = {weapon} }}
+size = [1, 1]
+durability = 20
+base_level = 1
+equip = "{hand}"
+classes = ["fairy_elf"]
+weapon = {{ family = "{family}", two_handed = true, damage = [3, 5], attack_speed = 30 }}
+"#
     );
     let ammunition_row = if projectile == 7 {
-        ranged_row(projectile_key, projectile, stack, 255, "")
+        format!(
+            r#"
+
+[items.{projectile_key}]
+client = {{ group = 4, number = {projectile} }}
+size = [1, 1]
+quantity = 255
+equip = "left_hand"
+classes = ["fairy_elf"]
+ammunition = "{ammunition}"
+"#
+        )
     } else {
         String::new()
     };
     generation.write(path, &format!("{items}{weapon_row}{ammunition_row}"));
     generation
-}
-
-fn ranged_row(key: &str, number: u8, equip: &str, durability: u8, weapon: &str) -> String {
-    format!(
-        r#"
-
-[[item]]
-key = "{key}"
-client = {{ group = 4, number = {number} }}
-size = [1, 1]
-durability = {durability}
-base_level = 0
-equip = "{equip}"
-classes = [{{ key = "fairy_elf" }}]
-{weapon}
-"#
-    )
 }
 
 #[sqlx::test]

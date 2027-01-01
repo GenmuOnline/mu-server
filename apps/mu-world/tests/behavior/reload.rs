@@ -37,8 +37,8 @@ const XP_ONE: &str = "[rewards.experience]\nmonster_multiplier = 1.0\n";
 const DELAYED_RESOURCES: &str = include_str!("../shared/delayed-resources.toml");
 const LORENCIA_KRIS: &str = "key = \"lorencia\"\nentries = [\n  { slot = 0, item = \"kris\", raw_price = 245 },\n";
 const LORENCIA_AXE: &str = "  { slot = 1, item = \"small_axe\", raw_price = 84 },\n";
-const KRIS_HEAD: &str = "[[item]]\nkey = \"kris\"\nclient = { group = 0, number = 0 }\nsize = [1, 2]\n";
-const SMALL_AXE_HEAD: &str = "[[item]]\nkey = \"small_axe\"\nclient = { group = 1, number = 0 }\nsize = [1, 3]\n";
+const KRIS_HEAD: &str = "[items.kris]\nclient = { group = 0, number = 0 }\nsize = [1, 2]\n";
+const SMALL_AXE_HEAD: &str = "[items.small_axe]\nclient = { group = 1, number = 0 }\nsize = [1, 3]\n";
 const SHOP_CELL: [u8; 2] = [116, 141];
 const ORIGINAL_STOCK: [u8; 22] = [
     0xc2, 0, 22, 0x31, 0, 2, 0, 0, 0, 20, 0, 0, 0, 0, 1, 0, 0, 18, 0, 0, 0x10, 0,
