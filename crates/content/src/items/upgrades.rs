@@ -2,6 +2,7 @@ use game::items::{DurabilityRules, EquipKind, UpgradeProfile};
 use serde::Deserialize;
 use toml::Spanned;
 
+use super::ClientRecord;
 use crate::{Source, diagnostic_path, line_at};
 
 #[derive(Deserialize)]
@@ -105,13 +106,17 @@ impl UpgradeFile {
 }
 
 impl ProfileName {
-    pub(super) fn fits(self, equip: Option<EquipKind>) -> bool {
+    pub(super) fn fits(self, equip: Option<EquipKind>, client: &ClientRecord) -> bool {
         match self {
             Self::Standard => matches!(
                 equip,
                 Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Crossbow | EquipKind::Shield)
             ),
-            Self::FirstWings | Self::SecondWings | Self::Cape => equip == Some(EquipKind::Wings),
+            Self::FirstWings => equip == Some(EquipKind::Wings) && matches!((client.group, client.number), (12, 0..=2)),
+            Self::SecondWings => {
+                equip == Some(EquipKind::Wings) && matches!((client.group, client.number), (12, 3..=6))
+            }
+            Self::Cape => equip == Some(EquipKind::Wings) && (client.group, client.number) == (13, 30),
         }
     }
 }

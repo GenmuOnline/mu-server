@@ -796,6 +796,78 @@ upgrade = {{ profile = 'cape', max = 13 }}
 }
 
 #[test]
+fn published_second_wing_options_require_second_wing_identity() -> std::io::Result<()> {
+    for (group, number, profile, field) in [
+        (12, 0, "", "options"),
+        (13, 30, "", "options"),
+        (12, 2, "first_wings", "options"),
+        (13, 30, "cape", "options"),
+        (12, 0, "second_wings", "upgrade"),
+        (13, 30, "second_wings", "upgrade"),
+    ] {
+        reject_published_wings((group, number), profile, "options = ['second_wings']", field)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn published_wing_upgrade_profiles_require_matching_client_identity() -> std::io::Result<()> {
+    for (group, number, profile) in [
+        (12, 0, "second_wings"),
+        (12, 2, "cape"),
+        (12, 3, "first_wings"),
+        (12, 6, "cape"),
+        (13, 30, "first_wings"),
+        (13, 30, "second_wings"),
+    ] {
+        reject_published_wings((group, number), profile, "", "upgrade")?;
+    }
+    Ok(())
+}
+
+fn reject_published_wings((group, number): (u8, u8), profile: &str, options: &str, field: &str) -> std::io::Result<()> {
+    let folder = TestDirectory::new()?;
+    let seed = fs::read_to_string(season().join("content/items.toml"))?;
+    let upgrade = if profile.is_empty() {
+        String::new()
+    } else {
+        format!("upgrade = {{ profile = '{profile}', max = 13 }}")
+    };
+    let candidate = format!(
+        "{seed}
+[items.test_invalid_wings]
+client = {{ group = {group}, number = {number} }}
+size = [3, 3]
+classes = 'all'
+base_level = 100
+equip = 'wings'
+armor = {{ defense = 20 }}
+durability = 100
+{upgrade}
+{options}
+"
+    );
+    let file = catalog_file(&folder, &candidate)?;
+    let line = candidate
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.starts_with(field))
+        .last()
+        .ok_or_else(|| std::io::Error::other(format!("missing {field} in fixture")))?
+        .0
+        + 1;
+    let Err(error) = load_season(None).reload_items(&file) else {
+        panic!("accepted ({group}, {number}) with profile {profile:?} and {options:?}");
+    };
+    let error = error.to_string();
+    assert!(
+        error.contains(&format!("items.toml:{line}: item \"test_invalid_wings\": {field}:")),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
 fn published_catalog_errors_name_the_item_and_field() {
     let folder = TestDirectory::new().unwrap();
     let mut generation = load_season(None);

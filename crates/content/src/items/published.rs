@@ -364,7 +364,7 @@ impl PublishedItem {
         };
         let rule = upgrade.get_ref();
         if self.client.get_ref().level.is_some()
-            || !rule.profile.fits(equip)
+            || !rule.profile.fits(equip, self.client.get_ref())
             || self.durability.is_none()
             || !(1..super::CLIENT_LEVELS).contains(&rule.max)
         {
@@ -439,7 +439,7 @@ impl PublishedItem {
                     &format!("duplicate option {:?}", name.get_ref()),
                 ));
             }
-            let option = named_option(name.get_ref(), equip).ok_or_else(|| {
+            let option = named_option(name.get_ref(), equip, self.client.get_ref()).ok_or_else(|| {
                 invalid(
                     entry,
                     name,
@@ -473,7 +473,7 @@ fn class_error(key: &str, mut error: ContentError) -> ContentError {
     error
 }
 
-fn named_option(name: &str, equip: Option<EquipKind>) -> Option<OptionKind> {
+fn named_option(name: &str, equip: Option<EquipKind>, client: &ClientRecord) -> Option<OptionKind> {
     match (name, equip) {
         (
             "luck",
@@ -487,7 +487,7 @@ fn named_option(name: &str, equip: Option<EquipKind>) -> Option<OptionKind> {
         | ("additional_life_recovery", Some(EquipKind::Wings)) => Some(OptionKind::Additional),
         ("excellent_weapon", Some(EquipKind::OneHand | EquipKind::Bow | EquipKind::Crossbow))
         | ("excellent_armor", Some(EquipKind::Shield)) => Some(OptionKind::Excellent),
-        ("second_wings", Some(EquipKind::Wings)) => Some(OptionKind::WingSpecial),
+        ("second_wings", _) if ProfileName::SecondWings.fits(equip, client) => Some(OptionKind::WingSpecial),
         _ => None,
     }
 }
