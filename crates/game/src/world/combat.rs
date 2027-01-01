@@ -282,7 +282,11 @@ impl World {
         if let Some(monster) = self.monsters.get_mut(struck) {
             let due = now.saturating_add(delay);
             let capacity = limits.pending_messages;
-            if can_be_chosen {
+            let guard = self
+                .maps
+                .get(&monster.map)
+                .is_some_and(|map| map.guard(monster.index, monster.hunt.kind()).is_some());
+            if can_be_chosen && !guard {
                 monster
                     .hunt
                     .queue(Message::Reaction { attacker: by, summoned }, due, capacity);

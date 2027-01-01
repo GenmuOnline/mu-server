@@ -1008,3 +1008,149 @@ async fn talk_at(knight: &mut Wire, npc: u16) -> TestResult<()> {
     send(knight, Packet::encrypted_short(0x30, &npc.to_be_bytes())?).await;
     Ok(())
 }
+
+#[sqlx::test]
+async fn paid_travel_uses_the_reputation_locked_with_the_character(pool: PgPool) -> TestResult<()> {
+    travel_checks_reputation_after_waiting_for_the_row(pool, false).await
+}
+
+#[sqlx::test]
+async fn free_travel_uses_the_reputation_locked_with_the_character(pool: PgPool) -> TestResult<()> {
+    travel_checks_reputation_after_waiting_for_the_row(pool, true).await
+}
+
+async fn travel_checks_reputation_after_waiting_for_the_row(pool: PgPool, free: bool) -> TestResult<()> {
+    let label = if free { "free-travel-rank" } else { "paid-travel-rank" };
+    let (fixture, mut config) = reputation_service_config(label, true)?;
+    config.database.acquire_seconds = (3 * WAIT.as_secs()).try_into()?;
+    configure_free_travel(&fixture, free)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "commoner", 0, (116, 141)).await?;
+    verify_travel_denial_keeps_the_saved_character(&pool, &mut knight).await?;
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn verify_travel_denial_keeps_the_saved_character(pool: &PgPool, knight: &mut Wire) -> TestResult<()> {
+    let version: i64 = sqlx::query_scalar("SELECT save_version FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await?;
+    change_rank_while_travel_waits(pool, knight).await?;
+    expect_notice(knight, "Your reputation bars you from command travel.").await?;
+    assert_eq!(saved_character(pool, "Knight").await?, (0, 116, 141, 5000));
+    let after: i64 = sqlx::query_scalar("SELECT save_version FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(after, version);
+    Ok(())
+}
+
+fn configure_free_travel(fixture: &super::death::GenerationCopy, free: bool) -> TestResult<()> {
+    if free {
+        let script = fixture.0.join("scripts/move.luau");
+        let text = std::fs::read_to_string(&script)?;
+        std::fs::write(script, text.replace("zen = 2000", "zen = 0"))?;
+    }
+    Ok(())
+}
+
+async fn change_rank_while_travel_waits(pool: &PgPool, knight: &mut Wire) -> TestResult<()> {
+    let (mut lock, blocker) = lock_traveler(pool).await?;
+    command(knight, KNIGHT_SENDER, "/move noria").await?;
+    wait_for_session_lock(pool, blocker).await;
+    sqlx::query("UPDATE characters SET reputation = 'murderer', murder_count = 3 WHERE name = 'Knight'")
+        .execute(&mut *lock)
+        .await?;
+    lock.commit().await?;
+
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_rank_confirmed_during_vault_opening_refuses_publication_and_releases_the_reservation(
+    pool: PgPool,
+) -> TestResult<()> {
+    use crate::world_thread::ToWorld;
+
+    let (_fixture, mut config) = reputation_service_config("vault-opening-rank", true)?;
+    config.database.acquire_seconds = (3 * WAIT.as_secs()).try_into()?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "commoner", 0, (116, 141)).await?;
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("not playing")?;
+    let mut lock = pool.begin().await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM account_sessions FOR UPDATE")
+        .fetch_one(&mut *lock)
+        .await?;
+    talk_at(&mut knight, 2).await?;
+    wait_for_session_lock(&pool, blocker).await;
+    simulation.handle.send(ToWorld::ReputationConfirmed {
+        player,
+        rank: game::Reputation::Outlaw,
+    })?;
+    simulation.handle.position(player).await.ok_or("not in world")?;
+    lock.commit().await?;
+
+    check_notice(
+        &receive_code(&mut knight, 0x0d).await,
+        "Your reputation bars you from this vault.",
+    )?;
+    simulation.handle.send(ToWorld::ReputationConfirmed {
+        player,
+        rank: game::Reputation::Warned,
+    })?;
+    simulation.handle.position(player).await.ok_or("not in world")?;
+    talk_at(&mut knight, 2).await?;
+    assert_eq!(receive_code(&mut knight, 0x30).await.as_bytes()[3], 2);
+
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn travel_restricts_the_effective_rank_after_entry_normalization(pool: PgPool) -> TestResult<()> {
+    let (fixture, config) = reputation_service_config("travel-normalized-rank", true)?;
+    let profile = fixture.0.join("profiles/repack-1.02i.toml");
+    let text = std::fs::read_to_string(&profile)?;
+    std::fs::write(
+        profile,
+        text.replace("deny_travel = [\"murderer\"]", "deny_travel = [\"hero\"]"),
+    )?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "commoner", 0, (116, 141)).await?;
+    command(&mut knight, KNIGHT_SENDER, "/move noria").await?;
+    expect_notice(&mut knight, "Your reputation bars you from command travel.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 116, 141, 5000));
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_uncertain_reputation_write_cannot_authorize_travel(pool: PgPool) -> TestResult<()> {
+    let (_fixture, config) = reputation_service_config("travel-uncertain-rank", true)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "outlaw", 2, (116, 141)).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    ledger.writing.lock().await.uncertain = Some(storage::StoredReputation {
+        rank: "murderer".into(),
+        murders: 3,
+        progress: 0,
+    });
+    command(&mut knight, KNIGHT_SENDER, "/move noria").await?;
+    expect_notice(&mut knight, "The move could not be confirmed.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 116, 141, 5000));
+    ledger.writing.lock().await.uncertain = None;
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}

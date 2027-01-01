@@ -84,6 +84,7 @@ type LoadedInventory = (SharedInventory, (Packet, u64), [u8; 17]);
 pub(crate) struct PlayingService {
     database: Database,
     pub(crate) world: WorldHandle,
+    pub(crate) travel_denied_ranks: Arc<[game::Reputation]>,
     intro: Arc<EntryPackets>,
     catalog: Arc<ItemCatalog>,
     /// Absent when the world's profile has no `[death]` rules, so nobody can die in it.
@@ -118,6 +119,12 @@ impl PlayingService {
         Self {
             database,
             world,
+            travel_denied_ranks: generation
+                .game_rules()
+                .reputation_enforcement
+                .as_ref()
+                .filter(|_| config.world.pvp)
+                .map_or_else(Arc::default, |rules| Arc::from(rules.deny_travel.as_slice())),
             death_rules: generation.game_rules().death.clone().map(Arc::new),
             death_zen: Arc::new(death_zen),
             reputation_recovery: generation.game_rules().reputation_recovery.is_some(),
@@ -467,12 +474,19 @@ impl PlayingService {
                 },
             )
             .await;
-        if !published {
-            self.world
-                .cancel_vault_open(playing.player, index, npc_index, opening.token)
-                .await;
+        match published {
+            crate::world_thread::VaultPublishResult::Opened => Flow::Ignore,
+            crate::world_thread::VaultPublishResult::ReputationDenied => notice(
+                crate::reputation::service_refusal(game::ReputationService::Vault).to_owned(),
+                self.encoding,
+            ),
+            crate::world_thread::VaultPublishResult::Unavailable => {
+                self.world
+                    .cancel_vault_open(playing.player, index, npc_index, opening.token)
+                    .await;
+                Flow::Ignore
+            }
         }
-        Flow::Ignore
     }
 
     async fn prepare_vault_view(

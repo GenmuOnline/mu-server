@@ -16,6 +16,7 @@ pub enum TravelResult {
     Paid { version: SaveVersion, zen: u64 },
     InsufficientFunds,
     AdmissionClosed,
+    ReputationDenied,
     Stale,
     NotPlaying,
 }
@@ -34,6 +35,7 @@ pub enum TravelRecovery {
 }
 
 struct TravelState {
+    reputation: String,
     save_version: i64,
     zen: i64,
     map_number: i16,
@@ -51,6 +53,17 @@ impl Database {
         travel: PaidTravel,
         may_debit: impl FnOnce() -> bool,
     ) -> Result<TravelResult, StorageError> {
+        self.pay_for_travel_if(run, token, travel, (may_debit, |_| true)).await
+    }
+
+    /// Checks the current stored rank while the selected row is locked for payment.
+    pub async fn pay_for_travel_if(
+        &self,
+        run: RunId,
+        token: SessionToken,
+        travel: PaidTravel,
+        (may_debit, may_travel): (impl FnOnce() -> bool, impl FnOnce(&str) -> bool),
+    ) -> Result<TravelResult, StorageError> {
         let operation = "pay_for_travel";
         let mut transaction = self.lock_transaction(operation).await?;
         let save = travel.save;
@@ -62,6 +75,9 @@ impl Database {
         };
         if !stored.matches_before(travel) {
             return Ok(TravelResult::Stale);
+        }
+        if !may_travel(&stored.reputation) {
+            return Ok(TravelResult::ReputationDenied);
         }
         let Some(zen) = travel.previous_zen.checked_sub(u64::from(travel.cost)) else {
             return Ok(TravelResult::InsufficientFunds);
@@ -142,7 +158,7 @@ async fn lock_travel_state(
 ) -> Result<Option<TravelState>, StorageError> {
     sqlx::query_as!(
         TravelState,
-        "SELECT save_version, zen, map_number, position_x, position_y, facing_direction
+        "SELECT save_version, zen, map_number, position_x, position_y, facing_direction, reputation
          FROM characters
          WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL
          FOR UPDATE",

@@ -1330,3 +1330,76 @@ fn a_sentinel_chooses_the_nearest_eligible_reputation() {
     assert_eq!(arena.strikes_on(nearer, 5_000), []);
     assert!(!arena.strikes_on(farther, 9_000).is_empty());
 }
+
+#[test]
+fn a_sentinel_stops_its_route_when_its_quarry_takes_the_last_view() {
+    for change_map in [false, true] {
+        check_sentinel_route_after_losing_view(change_map);
+    }
+}
+
+fn check_sentinel_route_after_losing_view(change_map: bool) {
+    let mut arena = sentinel_arena(true);
+    let outlaw = arena.enter("Outlaw", Cell { x: 105, y: 100 });
+    arena.world.set_reputation(outlaw, game::Reputation::Outlaw);
+    arena.pulse();
+    assert!(
+        arena
+            .pulse()
+            .iter()
+            .any(|fact| matches!(fact, Fact::MonsterWalking { .. }))
+    );
+    let (guard, _, stopped) = arena.monster(outlaw);
+    let order = TeleportOrder {
+        to: Cell { x: 140, y: 100 },
+        reach: 40,
+    };
+    if change_map {
+        let destination = Location {
+            map: OTHER_MAP,
+            cell: BESIDE,
+            facing: Direction::North,
+        };
+        arena
+            .world
+            .relocate(outlaw, destination, &mut Vec::new())
+            .expect("outlaw changes maps");
+    } else {
+        arena
+            .world
+            .teleport(outlaw, order, &mut Vec::new())
+            .expect("outlaw leaves the viewport");
+    }
+    assert!(arena.world.monster_sightings(outlaw).is_empty());
+
+    let victim = Victim {
+        evasion: 0,
+        defense: 0,
+        reduction: 0,
+    };
+    assert_eq!(
+        arena
+            .world
+            .monster_strike((guard, outlaw), victim, &mut arena.dice, &mut Vec::new()),
+        None
+    );
+    for _ in 0..6 {
+        arena.pulse();
+    }
+    let witness = arena.enter("Witness", BESIDE);
+    assert_eq!(arena.monster(witness).2, stopped);
+}
+
+#[test]
+fn a_hit_can_interrupt_a_sentinel_without_selecting_a_new_quarry() {
+    let mut arena = sentinel_arena(true);
+    let outlaw = arena.enter("Outlaw", BESIDE);
+    let warned = arena.enter("Warned", Cell { x: 102, y: 100 });
+    arena.world.set_reputation(outlaw, game::Reputation::Outlaw);
+    arena.world.set_reputation(warned, game::Reputation::Warned);
+    arena.pulse();
+    arena.swing(warned, 550, (20, 0));
+
+    assert_eq!(arena.strikes_on(outlaw, 4_000), [2_500]);
+    assert_eq!(arena.strikes_on(warned, 7_000), []);
+}

@@ -270,18 +270,19 @@ impl Services {
     ) -> Self {
         Self {
             accepting: tokio_util::sync::CancellationToken::new(),
-            game,
             presence: Presence::new(
                 database.clone(),
                 (
                     storage::WorldId::new(config.world.id),
                     run,
                     config.world.required_vip.clone(),
+                    Arc::clone(&game.playing.travel_denied_ranks),
                 ),
                 world,
                 config.into(),
                 registry.subscribe(),
             ),
+            game,
             registry,
             duplicate_notice: Notice {
                 text: config.presence.duplicate_notice.clone(),

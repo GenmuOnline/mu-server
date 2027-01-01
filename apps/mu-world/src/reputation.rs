@@ -115,6 +115,15 @@ impl ReputationLedger {
         self.pending().confirmed
     }
 
+    pub(crate) fn effective_rank(&self, stored: &str) -> Reputation {
+        let pending = self.pending();
+        if pending.stored.rank == stored {
+            pending.confirmed.rank
+        } else {
+            crate::death::reputation_of(stored)
+        }
+    }
+
     pub(crate) fn killed(&self, victim: Reputation, level: u16) {
         if self.queue_kill(victim, level) {
             self.arrived.notify_one();

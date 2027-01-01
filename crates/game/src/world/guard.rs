@@ -42,11 +42,11 @@ impl World {
 }
 
 impl Map {
-    pub(super) fn guard(&self, kind: &MonsterKind) -> Option<&ReputationEnforcement> {
+    pub(super) fn guard(&self, key: u16, kind: &MonsterKind) -> Option<&ReputationEnforcement> {
         self.enforcement
             .rules
             .as_deref()
-            .filter(|rules| rules.guard_species.contains(&kind.key))
+            .filter(|rules| !self.summons.contains_key(&key) && rules.guard_species.contains(&kind.key))
     }
 
     pub(super) fn guard_accepts(&self, key: u16, rules: &ReputationEnforcement, quarry: Quarry) -> bool {
@@ -56,6 +56,10 @@ impl Map {
         self.enforcement.pvp
             && self.players.get(player).is_some_and(|player| {
                 player.view.contains(Subject::Monster(key))
+                    && self
+                        .monsters
+                        .get(&key)
+                        .is_some_and(|monster| player.cell.within(monster.cell, self.rules.view_cells))
                     && !player.fallen
                     && !player.is_hidden()
                     && !self.rules.terrain.is_safe(player.cell)

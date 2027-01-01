@@ -214,7 +214,7 @@ impl World {
         map.players
             .get(player)
             .filter(|player| !player.fallen && !player.is_hidden())?;
-        if let Some(guard) = map.guard(&monster.hunt.kind)
+        if let Some(guard) = map.guard(monster.index, &monster.hunt.kind)
             && !map.guard_accepts(monster.index, guard, Quarry::Player(player))
         {
             return None;
@@ -295,23 +295,9 @@ impl Map {
             self.bring_back(key, monster, owner, turn);
             return;
         }
-        if owner.is_none()
-            && let Some(guard) = self.guard(&monster.hunt.kind)
-        {
-            monster.hunt.unanswered.clear();
-            let pursuing = monster
-                .hunt
-                .mind
-                .target()
-                .is_some_and(|quarry| self.guard_accepts(key, guard, quarry));
-            if !pursuing {
-                monster.hunt.mind.lose_target();
-                self.halt(key, monster, turn.facts);
-            }
-        } else {
-            // As in 1.02i, a due message is handled before the monster's wait is looked at.
-            self.answer_hits(key, monster, turn);
-        }
+        self.stop_ineligible_guard(key, monster, turn.facts);
+        // Due interruptions still apply to guards.
+        self.answer_hits(key, monster, turn);
         self.respect_safety(key, monster, turn.facts);
         if turn.now.saturating_sub(monster.routine.acted_at) < monster.routine.wait {
             return;
@@ -324,6 +310,21 @@ impl Map {
         }
         // The turn may have found a quarry or given a route.
         self.respect_safety(key, monster, turn.facts);
+    }
+
+    pub(super) fn stop_ineligible_guard(&mut self, key: u16, monster: &mut Monster, facts: &mut Vec<Fact>) {
+        let Some(guard) = self.guard(key, &monster.hunt.kind) else {
+            return;
+        };
+        if !monster
+            .hunt
+            .mind
+            .target()
+            .is_some_and(|quarry| self.guard_accepts(key, guard, quarry))
+        {
+            monster.hunt.mind.lose_target();
+            self.halt(key, monster, facts);
+        }
     }
 
     fn decision(&self, key: u16, monster: &mut Monster, rules: MonsterRules) -> Decision {
@@ -343,7 +344,7 @@ impl Map {
             seen.extend(target.and_then(|quarry| self.candidate(quarry)));
         }
         seen.retain(|candidate| !monster.hunt.refuge.shelters(candidate.quarry));
-        if !pointed && let Some(guard) = self.guard(&monster.hunt.kind) {
+        if let Some(guard) = self.guard(key, &monster.hunt.kind) {
             seen.retain(|candidate| self.guard_accepts(key, guard, candidate.quarry));
         }
         if rules.hunt_game_masters {
@@ -455,7 +456,7 @@ impl Map {
     fn idle_turn(&mut self, key: u16, monster: &mut Monster, turn: &mut Turn<'_>) {
         if let Some(&owner) = self.summons.get(&key) {
             self.follow(key, monster, owner, turn);
-        } else if self.guard(&monster.hunt.kind).is_some() {
+        } else if self.guard(key, &monster.hunt.kind).is_some() {
             monster.routine.wait = Duration::ZERO;
         } else if self.watched.contains_key(&key) {
             // Only a connected screen makes an idle monster roam.
@@ -509,7 +510,7 @@ impl Map {
 
     /// The way to the quarry failed: roam instead, dropping the quarry if that finds somewhere to go.
     fn detour(&mut self, key: u16, monster: &mut Monster, emotion: Emotion, turn: &mut Turn<'_>) {
-        if monster.routine.roaming.move_range == 0 || self.guard(&monster.hunt.kind).is_some() {
+        if monster.routine.roaming.move_range == 0 || self.guard(key, &monster.hunt.kind).is_some() {
             return;
         }
         let draw = Draw {
