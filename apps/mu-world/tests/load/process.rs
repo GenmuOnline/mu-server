@@ -45,13 +45,28 @@ impl Drop for Scratch {
 
 impl Running {
     pub(super) fn start(url: &str, clients: usize, turn_budget: Option<NonZeroUsize>) -> Self {
+        Self::start_with(url, |address| {
+            config_text(address, clients, turn_budget, false, "level = \"debug\"")
+        })
+    }
+
+    pub(super) fn start_combat(url: &str, clients: usize, pvp: bool) -> Self {
+        let log = r#"level = "info"
+
+[log.targets]
+"mu_world::load_metrics" = "trace"
+"runtime::serve" = "debug""#;
+        Self::start_with(url, |address| config_text(address, clients.max(1), None, pvp, log))
+    }
+
+    fn start_with(url: &str, configure: impl FnOnce(SocketAddr) -> String) -> Self {
         let scratch = Scratch::new();
         let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .unwrap()
             .local_addr()
             .unwrap();
         let config = scratch.0.join("world.toml");
-        fs::write(&config, config_text(address, clients, turn_budget)).expect("write load world settings");
+        fs::write(&config, configure(address)).expect("write load world settings");
         let stderr = File::create(scratch.0.join("events.log")).expect("open temporary event log");
         let child = Command::new(env!("CARGO_BIN_EXE_mu-world"))
             .current_dir(&scratch.0)
@@ -106,6 +121,10 @@ impl Running {
             }
         }
         counts
+    }
+
+    pub(super) fn events(&self) -> String {
+        fs::read_to_string(self.scratch.0.join("events.log")).expect("read world events")
     }
 
     pub(super) fn periodic_lags_ms(&self) -> Vec<f64> {
@@ -169,7 +188,7 @@ impl Drop for Running {
     }
 }
 
-fn config_text(address: SocketAddr, clients: usize, turn_budget: Option<NonZeroUsize>) -> String {
+fn config_text(address: SocketAddr, clients: usize, turn_budget: Option<NonZeroUsize>, pvp: bool, log: &str) -> String {
     let override_limit = turn_budget
         .map(|limit| format!("messages_per_player_per_turn = {limit}"))
         .unwrap_or_default();
@@ -180,7 +199,7 @@ name = "Load fixture"
 host = "127.0.0.1"
 max_players = {clients}
 listed = true
-pvp = false
+pvp = {pvp}
 generation = "{GENERATION}"
 staff_role_check_seconds = 10
 game_profile = "repack-1.02i"
@@ -204,7 +223,7 @@ url_env = "{DATABASE_VARIABLE}"
 timeout_seconds = {shutdown_timeout}
 
 [log]
-level = "debug"
+{log}
 
 [console]
 interactive = false

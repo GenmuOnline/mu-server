@@ -2355,9 +2355,11 @@ impl Simulation {
         self.show_party_life();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
-        self.completion.send_replace((finished, Some(finished - started)));
+        let elapsed = finished - started;
+        let (previous, _) = self.completion.send_replace((finished, Some(elapsed)));
         self.publish_experience();
-        self.turns.fetch_add(1, Ordering::Release);
+        let turn = self.turns.fetch_add(1, Ordering::Release) + 1;
+        self.trace_load_turn(turn, elapsed, finished.saturating_duration_since(previous));
     }
 
     fn advance_world(&mut self, facts: &mut Vec<Fact>) -> Vec<experience::ConfirmedDeath> {

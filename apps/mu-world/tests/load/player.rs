@@ -185,7 +185,10 @@ async fn choose_character(wire: &mut Wire, character: &Character, phase: &mut Ph
     .map_err(|_| Failure::Entry)?;
     let entry = receive(wire).await.ok_or(Failure::Entry)?;
     let cell = character.cell;
-    if !entry.as_bytes().starts_with(&[0xc3, 0x34, 0xf3, 3, cell.x, cell.y, 0]) {
+    if !entry
+        .as_bytes()
+        .starts_with(&[0xc3, 0x34, 0xf3, 3, cell.x, cell.y, character.map.0])
+    {
         return Err(Failure::Entry);
     }
     *phase = Phase::Inventory;

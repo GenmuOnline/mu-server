@@ -2,6 +2,9 @@
 #![cfg(all(target_os = "linux", feature = "obfuscation"))]
 
 #[cfg(test)]
+#[path = "load/combat.rs"]
+mod combat;
+#[cfg(test)]
 #[path = "shared/credentials.rs"]
 mod credentials;
 #[cfg(test)]
