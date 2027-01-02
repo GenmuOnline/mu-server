@@ -1,4 +1,5 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::ops::Range;
+use std::time::Duration;
 
 use super::super::suite::print_latency;
 
@@ -37,23 +38,17 @@ fn field<T: std::str::FromStr>(line: &str, prefix: &str) -> T {
         .unwrap_or_else(|| panic!("missing combat metric {prefix} in {line}"))
 }
 
-fn unix_us(time: SystemTime) -> u128 {
-    time.duration_since(UNIX_EPOCH).unwrap().as_micros()
-}
-
-pub(super) fn summarize(events: &str, start: SystemTime, end: SystemTime, report: bool) -> u64 {
+pub(super) fn summarize(events: &str, window: Range<u128>, report: bool) -> u64 {
     let all = events
         .lines()
         .filter(|line| line.contains("combat load turn"))
         .map(Turn::parse);
-    let start = unix_us(start);
-    let end = unix_us(end);
     let mut baseline = None;
     let mut samples = Vec::new();
     for turn in all {
-        if turn.finished < start {
+        if turn.finished < window.start {
             baseline = Some(turn);
-        } else if turn.finished < end {
+        } else if turn.finished < window.end {
             samples.push(turn);
         }
     }

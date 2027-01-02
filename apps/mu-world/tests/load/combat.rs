@@ -2,21 +2,23 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
 use sqlx::testing::{TestArgs, TestFn};
 use tokio::sync::{Semaphore, mpsc, watch};
 use tokio::task::JoinSet;
-use tokio::time::{self, Instant};
+use tokio::time;
 
 use super::fixture;
 use super::player::{Failure, Mode, Player};
-use super::process::Running;
+use super::process::{ClosePhases, Running};
 use super::suite::{measure, on_client_runtime};
 use client::{Counts, Disconnect, Fighter, Window};
 
+#[path = "combat/attacks.rs"]
+mod attacks;
 #[path = "combat/client.rs"]
 mod client;
 #[path = "combat/field.rs"]
@@ -136,28 +138,31 @@ async fn combat_case(pool: PgPool, scenario: Scenario, duration: Duration, perfo
     let expected = fighters.len();
     let (start, gate) = watch::channel(None);
     let tasks = admit(world.address, fighters, gate).await;
-    let before_closes = world.closed_by_reason();
-    let window_start = Instant::now() + LEAD;
-    let window = Window {
-        start: window_start,
-        end: window_start + duration,
-    };
+    let window = Window::new(LEAD, duration);
     start.send_replace(Some(window));
     time::sleep_until(window.start).await;
-    let sample_started = SystemTime::now();
     let ((), resources) = measure(world.proc(), time::sleep_until(window.end)).await;
-    let sample_ended = SystemTime::now();
-    let closes = closes_since(&world, &before_closes);
     let (players, counts) = collect(tasks).await;
     if performance {
         resources.print("combat window");
     }
-    println!(
-        "{scenario:?}: entered={expected}, server_closes_before_window={before_closes:?}, server_closes_during_window={closes:?}"
-    );
+    println!("{scenario:?}: entered={expected}");
     report(scenario, &counts, duration);
     world.stop().await;
-    let proposals = metrics::summarize(&world.events(), sample_started, sample_ended, performance);
+    let events = world.events();
+    let closes = ClosePhases::read(&events, window.log_range());
+    println!(
+        "server_closes_before_window={:?} server_closes_during_window={:?} server_closes_after_window={:?}",
+        closes.before, closes.during, closes.after
+    );
+    if !performance {
+        assert_eq!(
+            closes.after.values().sum::<usize>(),
+            expected,
+            "the flushed log records shutdown closes"
+        );
+    }
+    let proposals = metrics::summarize(&events, window.log_range(), performance);
     verify(scenario, expected, &counts, proposals);
     drop(players);
 }
@@ -188,20 +193,11 @@ async fn prepare_world(pool: PgPool, scenario: Scenario) -> (Running, Vec<field:
     (world, fighters)
 }
 
-fn closes_since(world: &Running, before: &BTreeMap<String, usize>) -> BTreeMap<String, usize> {
-    let mut closes = world.closed_by_reason();
-    closes.retain(|reason, count| {
-        *count -= before.get(reason).copied().unwrap_or_default();
-        *count > 0
-    });
-    closes
-}
-
 async fn admit(
     address: SocketAddr,
     fighters: Vec<field::Fighter>,
     gate: watch::Receiver<Option<Window>>,
-) -> JoinSet<Option<(Player, Counts)>> {
+) -> JoinSet<Option<(Option<Player>, Counts)>> {
     let (ready, mut admissions) = mpsc::unbounded_channel();
     let permits = Arc::new(Semaphore::new(ADMISSIONS));
     let mut tasks = JoinSet::new();
@@ -247,12 +243,12 @@ async fn check_admissions(admissions: &mut mpsc::UnboundedReceiver<Result<(), Fa
     assert_eq!(entered, requested, "fixture admissions by reason: {errors:?}");
 }
 
-async fn collect(mut tasks: JoinSet<Option<(Player, Counts)>>) -> (Vec<Player>, Vec<Counts>) {
+async fn collect(mut tasks: JoinSet<Option<(Option<Player>, Counts)>>) -> (Vec<Player>, Vec<Counts>) {
     let mut players = Vec::new();
     let mut counts = Vec::new();
     while let Some(outcome) = tasks.join_next().await {
         let (player, count) = outcome.unwrap().expect("admitted combat reader");
-        players.push(player);
+        players.extend(player);
         counts.push(count);
     }
     (players, counts)
@@ -260,21 +256,26 @@ async fn collect(mut tasks: JoinSet<Option<(Player, Counts)>>) -> (Vec<Player>, 
 
 fn report(scenario: Scenario, counts: &[Counts], duration: Duration) {
     let sum = |field: fn(&Counts) -> usize| counts.iter().map(field).sum::<usize>();
-    let sent = sum(|count| count.sent);
+    let sent = sum(|count| count.attacks.sent);
     let resolved = sum(|count| count.resolved);
     let unresolved = sent.saturating_sub(resolved);
-    let planned = match scenario {
+    let slots = match scenario {
         Scenario::Observer(_) => 0,
-        _ => counts.len() * usize::try_from(duration.as_secs()).unwrap(),
+        _ => usize::try_from(duration.as_secs()).unwrap(),
     };
-    let unavailable = planned - sum(|count| count.scheduled);
+    let planned = counts.len() * slots;
+    let unavailable = validate_accounting(counts, slots);
     println!(
         "scheduled={planned} unavailable_at_start={unavailable} skipped_dispatch={} no_target={} \
-         sent={sent} resolved_in_window={resolved} unresolved={unresolved} with_damage={} kills_seen={} \
+         send_failed={} send_expired={} after_disconnect={} sent={sent} resolved_in_window={resolved} \
+         unresolved={unresolved} with_damage={} kills_seen={} \
          incoming_results={} disconnected_before_window={} disconnected_during_window={} \
          readers_with_damage={}/{} monsters_seen={} monsters_moved={}",
-        sum(|count| count.missed_dispatch),
-        sum(|count| count.no_target),
+        sum(|count| count.attacks.missed_dispatch),
+        sum(|count| count.attacks.no_target),
+        sum(|count| count.attacks.send_failed),
+        sum(|count| count.attacks.send_expired),
+        sum(|count| count.attacks.after_disconnect),
         sum(|count| count.damage),
         sum(|count| count.kills_seen),
         sum(|count| count.incoming_results),
@@ -285,6 +286,25 @@ fn report(scenario: Scenario, counts: &[Counts], duration: Duration) {
         sum(|count| count.monster_seen.len()),
         sum(|count| count.monster_moved.len()),
     );
+}
+
+fn validate_accounting(counts: &[Counts], slots: usize) -> usize {
+    let mut unavailable = 0;
+    for count in counts {
+        let without_reader = if count.disconnected == Some(Disconnect::BeforeWindow) {
+            slots
+        } else {
+            0
+        };
+        assert_eq!(
+            count.attacks.accounted() + without_reader,
+            slots,
+            "scheduled slots in {:#?}",
+            count.attacks
+        );
+        unavailable += without_reader;
+    }
+    unavailable
 }
 
 fn verify(scenario: Scenario, expected: usize, counts: &[Counts], proposals: u64) {
@@ -316,7 +336,7 @@ fn verify_fighters(counts: &[Counts]) {
     assert!(
         counts
             .iter()
-            .all(|count| count.damage > 0 && count.resolved <= count.sent),
+            .all(|count| count.damage > 0 && count.resolved <= count.attacks.sent),
         "every fighter must deal damage with at least one of its own attacks"
     );
 }

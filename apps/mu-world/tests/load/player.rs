@@ -230,7 +230,7 @@ pub(super) async fn send(wire: &mut Wire, packet: Packet) -> io::Result<()> {
     let encoded = wire.encode(packet)?;
     timeout(WRITE_LIMIT, wire.write(encoded.as_bytes()))
         .await
-        .map_err(io::Error::other)?
+        .map_err(|error| io::Error::new(io::ErrorKind::TimedOut, error))?
 }
 
 pub(super) async fn invalid_header(address: SocketAddr) -> bool {

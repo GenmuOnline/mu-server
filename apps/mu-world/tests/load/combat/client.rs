@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
-use std::time::Duration;
+use std::ops::Range;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use protocol::profiles::custom_1_02_09::game::{
     Attack, AttackResult, Moved, NpcsAppear, ObjectDied, ObjectsDisappear, PlayersAppear,
@@ -9,23 +10,53 @@ use tokio::sync::watch;
 use tokio::time::{self, Instant, MissedTickBehavior};
 
 use super::super::player::{Player, admission_keepalives, send};
+use super::attacks::{AttackCounts, Attempt, CADENCE, Schedule, send_by};
 use super::field::{SPECIES, Target};
 
-const CADENCE: Duration = Duration::from_secs(1);
 const DISPATCH_MARGIN: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Copy)]
 pub(super) struct Window {
     pub(super) start: Instant,
     pub(super) end: Instant,
+    start_unix_us: u128,
+    end_unix_us: u128,
+}
+
+impl Window {
+    pub(super) fn new(lead: Duration, duration: Duration) -> Self {
+        let before = Instant::now();
+        let wall = SystemTime::now();
+        // Pair the process log clock with the monotonic clock that drives the clients.
+        let start = before + before.elapsed() / 2 + lead;
+        let start_wall = wall + lead;
+        Self {
+            start,
+            end: start + duration,
+            start_unix_us: start_wall.duration_since(UNIX_EPOCH).unwrap().as_micros(),
+            end_unix_us: (start_wall + duration).duration_since(UNIX_EPOCH).unwrap().as_micros(),
+        }
+    }
+
+    pub(super) fn log_range(self) -> Range<u128> {
+        self.start_unix_us..self.end_unix_us
+    }
+
+    fn contains(self, instant: Instant) -> bool {
+        (self.start..self.end).contains(&instant)
+    }
+
+    fn schedule(self, phase: Duration) -> Schedule {
+        Schedule {
+            first: self.start + phase,
+            end: self.end,
+        }
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Counts {
-    pub(super) scheduled: usize,
-    pub(super) missed_dispatch: usize,
-    pub(super) no_target: usize,
-    pub(super) sent: usize,
+    pub(super) attacks: AttackCounts,
     pub(super) resolved: usize,
     pub(super) damage: usize,
     pub(super) kills_seen: usize,
@@ -58,79 +89,87 @@ impl Fighter {
         }
     }
 
-    pub(super) async fn run(mut self, mut start: watch::Receiver<Option<Window>>, phase: Duration) -> (Player, Counts) {
-        if let Some(window) = self.wait_to_start(&mut start).await {
-            self.active(window, phase).await;
-        } else {
-            self.counts.disconnected = Some(Disconnect::BeforeWindow);
+    pub(super) async fn run(
+        mut self,
+        mut start: watch::Receiver<Option<Window>>,
+        phase: Duration,
+    ) -> (Option<Player>, Counts) {
+        match self.wait_to_start(&mut start).await {
+            Ok(window) => self.active(window, phase).await,
+            Err(at) => self.finish_before_dispatch(*start.borrow(), phase, at),
         }
-        (self.player, self.counts)
+        (self.counts.disconnected.is_none().then_some(self.player), self.counts)
     }
 
-    async fn wait_to_start(&mut self, start: &mut watch::Receiver<Option<Window>>) -> Option<Window> {
+    fn finish_before_dispatch(&mut self, window: Option<Window>, phase: Duration, at: Instant) {
+        let Some(window) = window else {
+            self.counts.disconnected = Some(Disconnect::BeforeWindow);
+            return;
+        };
+        self.finish(window, window.schedule(phase), Some(at));
+    }
+
+    async fn wait_to_start(&mut self, start: &mut watch::Receiver<Option<Window>>) -> Result<Window, Instant> {
         let mut keepalive = admission_keepalives();
         keepalive.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             if let Some(window) = *start.borrow_and_update() {
-                return Some(window);
+                return Ok(window);
             }
             tokio::select! {
-                changed = start.changed() => changed.ok()?,
-                _ = keepalive.tick() => self.player.keepalive().await.ok()?,
-                frame = self.player.wire.next() => self.record(&frame.ok().flatten()?, false),
+                changed = start.changed() => changed.map_err(|_| Instant::now())?,
+                _ = keepalive.tick() => self.player.keepalive().await.map_err(|_| Instant::now())?,
+                frame = self.player.wire.next() => {
+                    self.record(&frame.ok().flatten().ok_or_else(Instant::now)?, false);
+                }
             }
         }
     }
 
     async fn active(&mut self, window: Window, phase: Duration) {
         let attacking = !matches!(self.target, Target::Observe);
-        if attacking {
-            self.counts.scheduled = usize::try_from((window.end - window.start).as_secs()).unwrap();
-        }
-        let mut ticks = time::interval_at(window.start + phase, CADENCE);
+        let schedule = window.schedule(phase);
+        let mut ticks = time::interval_at(schedule.first, CADENCE);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-        loop {
+        let disconnected = loop {
             tokio::select! {
                 biased;
-                _ = time::sleep_until(window.end) => break,
+                _ = time::sleep_until(window.end) => break None,
                 due = ticks.tick(), if attacking => {
-                    match time::timeout_at(window.end, self.attack(due)).await {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            self.disconnected(window.start);
-                            break;
-                        }
-                        Err(_) => break,
+                    let attempt = self.attack(due, window.end).await;
+                    self.counts.attacks.record(schedule, due, attempt);
+                    if matches!(attempt, Attempt::SendFailed | Attempt::SendExpired) {
+                        break Some(Instant::now());
                     }
                 }
                 frame = self.player.wire.next() => {
                     let Some(packet) = frame.ok().flatten() else {
-                        self.disconnected(window.start);
-                        break;
+                        break Some(Instant::now());
                     };
-                    self.record(&packet, Instant::now() >= window.start);
+                    self.record(&packet, window.contains(Instant::now()));
                 }
             }
+        };
+        self.finish(window, schedule, disconnected);
+    }
+
+    fn finish(&mut self, window: Window, schedule: Schedule, disconnected: Option<Instant>) {
+        self.counts.disconnected = match disconnected {
+            Some(at) if at < window.start => Some(Disconnect::BeforeWindow),
+            Some(at) if at < window.end => Some(Disconnect::DuringWindow),
+            _ => None,
+        };
+        if !matches!(self.target, Target::Observe) && self.counts.disconnected != Some(Disconnect::BeforeWindow) {
+            self.counts.attacks.finish(schedule, disconnected.unwrap_or(window.end));
         }
-        self.counts.missed_dispatch = self.counts.scheduled - self.counts.sent - self.counts.no_target;
     }
 
-    fn disconnected(&mut self, start: Instant) {
-        self.counts.disconnected = Some(if Instant::now() < start {
-            self.counts.scheduled = 0;
-            Disconnect::BeforeWindow
-        } else {
-            Disconnect::DuringWindow
-        });
-    }
-
-    async fn attack(&mut self, due: Instant) -> bool {
+    async fn attack(&mut self, due: Instant, end: Instant) -> Attempt {
         if due.elapsed() > DISPATCH_MARGIN {
-            return true;
+            return Attempt::Late;
         }
         let Some(&target) = self.nearby.first() else {
-            self.counts.no_target += 1;
-            return true;
+            return Attempt::NoTarget;
         };
         let facing = match self.target {
             Target::Partner(cell) if cell.x < self.player.cell.x => 7,
@@ -144,11 +183,7 @@ impl Fighter {
         .write()
         .unwrap();
         let packet = Packet::short(0xa4, &attack.as_bytes()[3..]).unwrap();
-        if send(&mut self.player.wire, packet).await.is_err() {
-            return false;
-        }
-        self.counts.sent += 1;
-        true
+        send_by(end, send(&mut self.player.wire, packet)).await
     }
 
     fn record(&mut self, packet: &Packet, active: bool) {
