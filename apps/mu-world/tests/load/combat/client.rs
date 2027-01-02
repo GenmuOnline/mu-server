@@ -8,7 +8,7 @@ use protocol::{Packet, TextEncoding};
 use tokio::sync::watch;
 use tokio::time::{self, Instant, MissedTickBehavior};
 
-use super::super::player::{Player, send};
+use super::super::player::{Player, admission_keepalives, send};
 use super::field::{SPECIES, Target};
 
 const CADENCE: Duration = Duration::from_secs(1);
@@ -29,9 +29,16 @@ pub(super) struct Counts {
     pub(super) resolved: usize,
     pub(super) damage: usize,
     pub(super) kills_seen: usize,
-    pub(super) disconnected: bool,
+    pub(super) incoming_results: usize,
+    pub(super) disconnected: Option<Disconnect>,
     pub(super) monster_seen: BTreeSet<u16>,
     pub(super) monster_moved: BTreeSet<u16>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Disconnect {
+    BeforeWindow,
+    DuringWindow,
 }
 
 pub(super) struct Fighter {
@@ -54,24 +61,23 @@ impl Fighter {
     pub(super) async fn run(mut self, mut start: watch::Receiver<Option<Window>>, phase: Duration) -> (Player, Counts) {
         if let Some(window) = self.wait_to_start(&mut start).await {
             self.active(window, phase).await;
+        } else {
+            self.counts.disconnected = Some(Disconnect::BeforeWindow);
         }
         (self.player, self.counts)
     }
 
     async fn wait_to_start(&mut self, start: &mut watch::Receiver<Option<Window>>) -> Option<Window> {
+        let mut keepalive = admission_keepalives();
+        keepalive.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             if let Some(window) = *start.borrow_and_update() {
                 return Some(window);
             }
             tokio::select! {
                 changed = start.changed() => changed.ok()?,
-                frame = self.player.wire.next() => {
-                    let Some(packet) = frame.ok().flatten() else {
-                        self.counts.disconnected = true;
-                        return None;
-                    };
-                    self.record(&packet, false);
-                }
+                _ = keepalive.tick() => self.player.keepalive().await.ok()?,
+                frame = self.player.wire.next() => self.record(&frame.ok().flatten()?, false),
             }
         }
     }
@@ -91,7 +97,7 @@ impl Fighter {
                     match time::timeout_at(window.end, self.attack(due)).await {
                         Ok(true) => {}
                         Ok(false) => {
-                            self.counts.disconnected = true;
+                            self.disconnected(window.start);
                             break;
                         }
                         Err(_) => break,
@@ -99,7 +105,7 @@ impl Fighter {
                 }
                 frame = self.player.wire.next() => {
                     let Some(packet) = frame.ok().flatten() else {
-                        self.counts.disconnected = true;
+                        self.disconnected(window.start);
                         break;
                     };
                     self.record(&packet, Instant::now() >= window.start);
@@ -107,6 +113,15 @@ impl Fighter {
             }
         }
         self.counts.missed_dispatch = self.counts.scheduled - self.counts.sent - self.counts.no_target;
+    }
+
+    fn disconnected(&mut self, start: Instant) {
+        self.counts.disconnected = Some(if Instant::now() < start {
+            self.counts.scheduled = 0;
+            Disconnect::BeforeWindow
+        } else {
+            Disconnect::DuringWindow
+        });
     }
 
     async fn attack(&mut self, due: Instant) -> bool {
@@ -204,7 +219,9 @@ impl Fighter {
     fn result(&mut self, packet: &Packet) {
         let result = AttackResult::read(packet).unwrap().unwrap();
         // Incoming damage also uses AttackResult, addressed to the victim's own object key.
-        if !matches!(self.target, Target::Observe) && result.key != self.player.key {
+        if result.key == self.player.key {
+            self.counts.incoming_results += 1;
+        } else if !matches!(self.target, Target::Observe) {
             self.counts.resolved += 1;
             self.counts.damage += usize::from(result.damage > 0);
         }

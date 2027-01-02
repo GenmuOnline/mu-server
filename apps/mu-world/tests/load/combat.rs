@@ -15,7 +15,7 @@ use super::fixture;
 use super::player::{Failure, Mode, Player};
 use super::process::Running;
 use super::suite::{measure, on_client_runtime};
-use client::{Counts, Fighter, Window};
+use client::{Counts, Disconnect, Fighter, Window};
 
 #[path = "combat/client.rs"]
 mod client;
@@ -152,8 +152,10 @@ async fn combat_case(pool: PgPool, scenario: Scenario, duration: Duration, perfo
     if performance {
         resources.print("combat window");
     }
-    println!("{scenario:?}: entered={expected}, server_closes_during_window={closes:?}");
-    report(&counts);
+    println!(
+        "{scenario:?}: entered={expected}, server_closes_before_window={before_closes:?}, server_closes_during_window={closes:?}"
+    );
+    report(scenario, &counts, duration);
     world.stop().await;
     let proposals = metrics::summarize(&world.events(), sample_started, sample_ended, performance);
     verify(scenario, expected, &counts, proposals);
@@ -256,20 +258,28 @@ async fn collect(mut tasks: JoinSet<Option<(Player, Counts)>>) -> (Vec<Player>, 
     (players, counts)
 }
 
-fn report(counts: &[Counts]) {
+fn report(scenario: Scenario, counts: &[Counts], duration: Duration) {
     let sum = |field: fn(&Counts) -> usize| counts.iter().map(field).sum::<usize>();
     let sent = sum(|count| count.sent);
     let resolved = sum(|count| count.resolved);
     let unresolved = sent.saturating_sub(resolved);
+    let planned = match scenario {
+        Scenario::Observer(_) => 0,
+        _ => counts.len() * usize::try_from(duration.as_secs()).unwrap(),
+    };
+    let unavailable = planned - sum(|count| count.scheduled);
     println!(
-        "scheduled={} skipped_dispatch={} no_target={} sent={sent} resolved_in_window={resolved} unresolved={unresolved} with_damage={} \
-         kills_seen={} client_disconnects={} readers_with_damage={}/{} monsters_seen={} monsters_moved={}",
-        sum(|count| count.scheduled),
+        "scheduled={planned} unavailable_at_start={unavailable} skipped_dispatch={} no_target={} \
+         sent={sent} resolved_in_window={resolved} unresolved={unresolved} with_damage={} kills_seen={} \
+         incoming_results={} disconnected_before_window={} disconnected_during_window={} \
+         readers_with_damage={}/{} monsters_seen={} monsters_moved={}",
         sum(|count| count.missed_dispatch),
         sum(|count| count.no_target),
         sum(|count| count.damage),
         sum(|count| count.kills_seen),
-        sum(|count| usize::from(count.disconnected)),
+        sum(|count| count.incoming_results),
+        sum(|count| usize::from(count.disconnected == Some(Disconnect::BeforeWindow))),
+        sum(|count| usize::from(count.disconnected == Some(Disconnect::DuringWindow))),
         sum(|count| usize::from(count.damage > 0)),
         counts.len(),
         sum(|count| count.monster_seen.len()),
@@ -280,13 +290,17 @@ fn report(counts: &[Counts]) {
 fn verify(scenario: Scenario, expected: usize, counts: &[Counts], proposals: u64) {
     assert_eq!(counts.len(), expected);
     assert!(
-        counts.iter().all(|count| !count.disconnected),
-        "reader disconnected during load"
+        counts.iter().all(|count| count.disconnected.is_none()),
+        "a reader disconnected after entering the fixture"
     );
     match scenario {
         Scenario::Monsters { .. } => {
             verify_fighters(counts);
             assert!(proposals > 0, "at least one kill must receive an XP proposal");
+            assert!(
+                counts.iter().any(|count| count.incoming_results > 0),
+                "at least one fighter must see the result of a monster strike"
+            );
             assert!(
                 counts.iter().all(|count| count.kills_seen > 0),
                 "each reader must see its assigned monster die"

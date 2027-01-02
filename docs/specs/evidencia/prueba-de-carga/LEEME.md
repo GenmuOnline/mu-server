@@ -42,9 +42,11 @@ que usa la carga grande.
 | `combat::pvp_800_in_lorencia` | 400 parejas en Lorencia, fuera de zona segura |
 | `combat::dense_monsters_with_and_without_an_observer` | 4.000 monstruos móviles, con cero y con un observador inmóvil en dos arranques |
 
+Los lectores envían el keepalive del banco de movimiento durante el ingreso.
 Los combatientes atacan una vez por segundo, en fases escalonadas y sin
 acumular despachos atrasados. Atacan al blanco de su puesto y lo recuperan a
-partir de su reaparición. PvP usa personajes de nivel 6 y un fixture pensado
+partir de su reaparición. En PvE los monstruos del puesto responden al
+combatiente sin abandonar su celda. PvP usa personajes de nivel 6 y un fixture pensado
 para mantenerlos peleando durante la ventana. El par de observadores publica
 la misma población y mide cuántos monstruos distintos vio circular el lector.
 Los casos grandes tienen una ventana de 32 segundos después del ingreso.
@@ -72,9 +74,11 @@ CPU y disco durante la corrida. Reservar los cupos con `exclusivo` impide
 compilaciones concurrentes de la cola compartida. La ventana requiere también
 comprobar la actividad ajena a esa cola.
 
-El informe registra por separado los ataques programados, omitidos por
-despacho, sin blanco, enviados, resueltos en ventana y con daño. Conserva
-los motivos de cierres del servidor y las desconexiones de los lectores.
+El informe registra por separado los ataques programados, los que quedaron
+sin lector al inicio, los omitidos por despacho, los que no tenían blanco,
+los enviados, los resueltos en ventana y los que hicieron daño. Conserva los
+motivos de cierres del servidor y distingue las desconexiones antes y
+durante la ventana.
 El muestreo por vuelta mide p50, p95, p99 y máximo de duración y de separación
 entre finales de vuelta, uso de un núcleo por `mu-simulation`, memoria
 residente y estadísticas de XP. Los máximos de cola y pendientes son máximos

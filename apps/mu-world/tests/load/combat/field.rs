@@ -152,9 +152,10 @@ fn sites(rules: &MapRules) -> Vec<(Cell, Cell)> {
 
 fn species(key: &str, number: u16, move_range: u8) -> Value {
     json!({
-        "key": key, "number": number, "attribute": 0, "level": 10, "life": 16,
+        "key": key, "number": number, "attribute": 2, "level": 10, "life": 16,
         "damage": [1, 2], "defense": 0, "magic_defense": 0, "accuracy": 200, "evasion": 0,
-        "move_range": move_range, "attack_type": 0, "attack_range": 1, "view_range": 4,
+        "move_range": move_range, "attack_type": 0, "attack_range": 1,
+        "view_range": if move_range == 0 { 2 } else { 0 },
         "move_milliseconds": 500, "attack_milliseconds": 1000, "respawn_seconds": 1,
         "item_rate": 1, "money_rate": 1, "max_item_level": 0, "skill": 0, "resistances": [0, 0, 0, 0],
     })

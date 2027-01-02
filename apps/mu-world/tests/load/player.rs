@@ -3,9 +3,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use game::Cell;
-use protocol::profiles::custom_1_02_09::game::{Moved, SelectCharacter};
+use protocol::profiles::custom_1_02_09::game::{Keepalive, Moved, SelectCharacter};
 use protocol::{Packet, TextEncoding};
-use tokio::time::{Instant, timeout};
+use tokio::time::{self, Instant, Interval, timeout};
 
 use super::fixture::Character;
 use crate::credentials::PASSWORD;
@@ -114,6 +114,19 @@ impl Player {
         ))
     }
 
+    pub(super) async fn keepalive(&mut self) -> io::Result<()> {
+        let message = Keepalive {
+            tick: 0,
+            attack_speed: 0,
+            magic_speed: 0,
+        };
+        send(
+            &mut self.wire,
+            message.write().expect("write the load client keepalive"),
+        )
+        .await
+    }
+
     pub(super) async fn walk(&mut self, ordinal: usize) -> io::Result<Expected> {
         let east = ordinal.is_multiple_of(2);
         let step = if east { 3 } else { 7 };
@@ -137,6 +150,11 @@ impl Player {
             sent,
         })
     }
+}
+
+pub(super) fn admission_keepalives() -> Interval {
+    let every = Duration::from_secs(20);
+    time::interval_at(Instant::now() + every, every)
 }
 
 pub(super) struct Expected {
