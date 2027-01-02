@@ -143,14 +143,16 @@ async fn combat_case(pool: PgPool, scenario: Scenario, duration: Duration, perfo
     time::sleep_until(window.start).await;
     let ((), resources) = measure(world.proc(), time::sleep_until(window.end)).await;
     let (players, counts) = collect(tasks).await;
+    world.stop().await;
+    let events = world.events();
+    let closes = ClosePhases::read(&events, window.log_range(), expected).unwrap_or_else(|recorded| {
+        panic!("invalid combat measurement: log records {recorded} closes for {expected} admitted readers");
+    });
     if performance {
         resources.print("combat window");
     }
     println!("{scenario:?}: entered={expected}");
     report(scenario, &counts, duration);
-    world.stop().await;
-    let events = world.events();
-    let closes = ClosePhases::read(&events, window.log_range());
     println!(
         "server_closes_before_window={:?} server_closes_during_window={:?} server_closes_after_window={:?}",
         closes.before, closes.during, closes.after
@@ -267,8 +269,8 @@ fn report(scenario: Scenario, counts: &[Counts], duration: Duration) {
     let unavailable = validate_accounting(counts, slots);
     println!(
         "scheduled={planned} unavailable_at_start={unavailable} skipped_dispatch={} no_target={} \
-         send_failed={} send_expired={} after_disconnect={} sent={sent} resolved_in_window={resolved} \
-         unresolved={unresolved} with_damage={} kills_seen={} \
+         send_failed={} send_expired={} after_disconnect={} sent={sent} sent_after_window={} \
+         resolved_in_window={resolved} unresolved={unresolved} with_damage={} kills_seen={} \
          incoming_results={} disconnected_before_window={} disconnected_during_window={} \
          readers_with_damage={}/{} monsters_seen={} monsters_moved={}",
         sum(|count| count.attacks.missed_dispatch),
@@ -276,6 +278,7 @@ fn report(scenario: Scenario, counts: &[Counts], duration: Duration) {
         sum(|count| count.attacks.send_failed),
         sum(|count| count.attacks.send_expired),
         sum(|count| count.attacks.after_disconnect),
+        sum(|count| count.attacks.sent_after_window),
         sum(|count| count.damage),
         sum(|count| count.kills_seen),
         sum(|count| count.incoming_results),

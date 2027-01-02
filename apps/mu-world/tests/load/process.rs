@@ -299,9 +299,11 @@ pub(super) struct ClosePhases {
 }
 
 impl ClosePhases {
-    pub(super) fn read(events: &str, window: Range<u128>) -> Self {
+    pub(super) fn read(events: &str, window: Range<u128>, admitted: usize) -> Result<Self, usize> {
         let mut phases = Self::default();
+        let mut recorded = 0;
         for (reason, timestamp) in events.lines().filter_map(close_fields) {
+            recorded += 1;
             let closed = timestamp.parse::<u128>().expect("world close timestamp");
             let reasons = if closed < window.start {
                 &mut phases.before
@@ -312,7 +314,7 @@ impl ClosePhases {
             };
             *reasons.entry(reason.to_owned()).or_default() += 1;
         }
-        phases
+        (recorded == admitted).then_some(phases).ok_or(recorded)
     }
 }
 
@@ -330,11 +332,19 @@ DEBUG runtime::serve: connection closed reason="idle" closed_unix_us=19
 DEBUG runtime::serve: connection closed reason="idle" closed_unix_us=10
 DEBUG runtime::serve: connection closed reason="shutdown" closed_unix_us=25"#;
     assert_eq!(
-        ClosePhases::read(events, 10..20),
-        ClosePhases {
+        ClosePhases::read(events, 10..20, 5),
+        Ok(ClosePhases {
             before: BTreeMap::from([("peer left".to_owned(), 1)]),
             during: BTreeMap::from([("idle".to_owned(), 2)]),
             after: BTreeMap::from([("idle".to_owned(), 1), ("shutdown".to_owned(), 1)]),
-        }
+        })
     );
+}
+
+#[test]
+fn an_incomplete_close_log_cannot_validate_the_measurement() {
+    let events = r#"DEBUG runtime::serve: connection closed reason="ended" closed_unix_us=25"#;
+    assert_eq!(ClosePhases::read(events, 10..20, 2), Err(1));
+    assert_eq!(ClosePhases::read("", 10..20, 2), Err(0));
+    assert_eq!(ClosePhases::read(events, 10..20, 0), Err(1));
 }

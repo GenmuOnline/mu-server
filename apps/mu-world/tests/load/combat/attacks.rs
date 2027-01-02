@@ -1,5 +1,6 @@
-use std::future::Future;
+use std::future::{Future, poll_fn};
 use std::io;
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::time::{self, Instant};
@@ -13,6 +14,17 @@ pub(super) struct Schedule {
 }
 
 impl Schedule {
+    pub(super) async fn dispatch(self, due: Instant, attack: impl Future<Output = Attempt>) -> Option<Attempt> {
+        if !self.contains(due) || Instant::now() >= self.end {
+            return None;
+        }
+        Some(attack.await)
+    }
+
+    fn contains(self, due: Instant) -> bool {
+        (self.first..self.end).contains(&due)
+    }
+
     fn slots_before(self, at: Instant) -> usize {
         let elapsed = at.min(self.end).saturating_duration_since(self.first);
         usize::try_from(elapsed.as_nanos().div_ceil(CADENCE.as_nanos())).unwrap()
@@ -27,19 +39,31 @@ pub(super) struct AttackCounts {
     pub(super) send_expired: usize,
     pub(super) after_disconnect: usize,
     pub(super) sent: usize,
+    pub(super) sent_after_window: usize,
 }
 
 impl AttackCounts {
     pub(super) fn accounted(&self) -> usize {
-        self.missed_dispatch + self.no_target + self.send_failed + self.send_expired + self.after_disconnect + self.sent
+        self.missed_dispatch
+            + self.no_target
+            + self.send_failed
+            + self.send_expired
+            + self.after_disconnect
+            + self.sent
+            + self.sent_after_window
     }
 
     pub(super) fn record(&mut self, schedule: Schedule, due: Instant, attempt: Attempt) {
-        self.missed_dispatch += schedule.slots_before(due) - self.accounted();
+        assert!(schedule.contains(due), "an attack slot must belong to the window");
+        self.missed_dispatch += schedule
+            .slots_before(due)
+            .checked_sub(self.accounted())
+            .expect("attack slots are recorded in order");
         match attempt {
             Attempt::Late => self.missed_dispatch += 1,
             Attempt::NoTarget => self.no_target += 1,
             Attempt::Sent => self.sent += 1,
+            Attempt::SentAfterWindow => self.sent_after_window += 1,
             Attempt::SendFailed => self.send_failed += 1,
             Attempt::SendExpired => self.send_expired += 1,
         }
@@ -48,24 +72,45 @@ impl AttackCounts {
     pub(super) fn finish(&mut self, schedule: Schedule, at: Instant) {
         // An attempted slot can already be counted when the write fails exactly at its deadline.
         self.missed_dispatch += schedule.slots_before(at).saturating_sub(self.accounted());
-        self.after_disconnect = schedule.slots_before(schedule.end) - self.accounted();
+        self.after_disconnect = schedule
+            .slots_before(schedule.end)
+            .checked_sub(self.accounted())
+            .expect("accounted attack slots fit the schedule");
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Attempt {
     Late,
     NoTarget,
     Sent,
+    SentAfterWindow,
     SendFailed,
     SendExpired,
 }
 
 pub(super) async fn send_by(deadline: Instant, send: impl Future<Output = io::Result<()>>) -> Attempt {
-    match time::timeout_at(deadline, send).await {
-        Ok(Ok(())) if Instant::now() < deadline => Attempt::Sent,
-        Ok(Err(error)) if error.kind() != io::ErrorKind::TimedOut => Attempt::SendFailed,
-        Ok(_) | Err(_) => Attempt::SendExpired,
+    let mut send = std::pin::pin!(send);
+    let guarded = poll_fn(|cx| {
+        // Tokio's timeout may poll the inner future before checking the timer.
+        if Instant::now() >= deadline {
+            return Poll::Ready(Attempt::SendExpired);
+        }
+        send.as_mut()
+            .poll(cx)
+            .map(|result| send_result(result, Instant::now(), deadline))
+    });
+    time::timeout_at(deadline, guarded)
+        .await
+        .unwrap_or(Attempt::SendExpired)
+}
+
+fn send_result(result: io::Result<()>, at: Instant, deadline: Instant) -> Attempt {
+    match result {
+        Ok(()) if at < deadline => Attempt::Sent,
+        Ok(()) => Attempt::SentAfterWindow,
+        Err(error) if error.kind() != io::ErrorKind::TimedOut => Attempt::SendFailed,
+        _ => Attempt::SendExpired,
     }
 }
 
@@ -135,6 +180,142 @@ async fn a_read_close_separates_overdue_slots_from_future_slots() {
             missed_dispatch: 1,
             after_disconnect: 2,
             sent: 1,
+            ..AttackCounts::default()
+        }
+    );
+    assert_eq!(counts.accounted(), 4);
+}
+
+#[cfg(test)]
+mod edges {
+    use std::cell::Cell;
+    use std::task::{Context, Waker};
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tick_at_the_end_does_not_dispatch() {
+        let first = Instant::now();
+        let schedule = Schedule {
+            first,
+            end: first + 2 * CADENCE,
+        };
+        let dispatched = Cell::new(false);
+        let attempt = schedule
+            .dispatch(schedule.end, async {
+                dispatched.set(true);
+                Attempt::NoTarget
+            })
+            .await;
+        assert_eq!(attempt, None);
+        assert!(!dispatched.get());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_earlier_tick_cannot_dispatch_once_the_window_ends() {
+        let first = Instant::now();
+        let schedule = Schedule {
+            first,
+            end: first + CADENCE,
+        };
+        time::advance(CADENCE).await;
+        let dispatched = Cell::new(false);
+        let attempt = schedule
+            .dispatch(first, async {
+                dispatched.set(true);
+                Attempt::NoTarget
+            })
+            .await;
+        assert_eq!(attempt, None);
+        assert!(!dispatched.get());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_write_ready_at_expiry_is_not_polled_again() {
+        let end = Instant::now() + CADENCE;
+        let polls = Cell::new(0);
+        let mut attempt = std::pin::pin!(send_by(
+            end,
+            poll_fn(|_| {
+                polls.set(polls.get() + 1);
+                if Instant::now() >= end {
+                    Poll::Ready(Ok(()))
+                } else {
+                    Poll::Pending
+                }
+            })
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(attempt.as_mut().poll(&mut cx).is_pending());
+        time::advance(CADENCE).await;
+
+        assert_eq!(attempt.await, Attempt::SendExpired);
+        assert_eq!(polls.get(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_pending_write_is_not_polled_again_at_expiry() {
+        let end = Instant::now() + CADENCE;
+        let polls = Cell::new(0);
+        let mut attempt = std::pin::pin!(send_by(
+            end,
+            poll_fn(|_| {
+                polls.set(polls.get() + 1);
+                Poll::Pending
+            })
+        ));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(attempt.as_mut().poll(&mut cx).is_pending());
+        time::advance(CADENCE).await;
+
+        assert_eq!(attempt.await, Attempt::SendExpired);
+        assert_eq!(polls.get(), 1);
+    }
+
+    #[test]
+    fn an_observed_success_at_the_end_survives_outside_in_window_sends() {
+        let first = Instant::now();
+        let end = first + 3 * CADENCE;
+        let schedule = Schedule { first, end };
+        let mut counts = AttackCounts::default();
+        counts.record(schedule, first, send_result(Ok(()), end, end));
+        counts.finish(schedule, end);
+        assert_eq!(
+            counts,
+            AttackCounts {
+                missed_dispatch: 2,
+                sent_after_window: 1,
+                ..AttackCounts::default()
+            }
+        );
+        assert_eq!(counts.accounted(), 3);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_write_expiry_between_ticks_leaves_later_slots_without_a_reader() {
+    let first = Instant::now();
+    let end = first + 4 * CADENCE;
+    let schedule = Schedule { first, end };
+    let mut counts = AttackCounts::default();
+    counts.record(schedule, first, Attempt::Sent);
+
+    time::advance(CADENCE).await;
+    let due = Instant::now();
+    let attempt = send_by(end, async {
+        time::sleep(Duration::from_millis(250)).await;
+        Err(io::ErrorKind::TimedOut.into())
+    })
+    .await;
+    counts.record(schedule, due, attempt);
+    counts.finish(schedule, Instant::now());
+
+    assert_eq!(
+        counts,
+        AttackCounts {
+            sent: 1,
+            send_expired: 1,
+            after_disconnect: 2,
             ..AttackCounts::default()
         }
     );

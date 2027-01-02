@@ -93,20 +93,39 @@ Registrar SHA, versión de PostgreSQL, CPU, afinidad y cuota efectiva, RAM,
 límite de descriptores y actividad de CPU y disco con sus tiempos de
 muestreo. Comprobar también la actividad ajena a la cola de compilación.
 
-La suma de categorías de ataque coincide con lo programado. El informe
-distingue los turnos sin lector al inicio, los perdidos por despacho, los
-intentos sin blanco, los fallos de envío, los vencimientos de envío, los
-turnos posteriores a detectar una desconexión y los envíos confirmados por
-la escritura del cliente. Los resueltos son avisos observados dentro de la
-ventana de ataques. Para contar los motivos de cierre del servidor se
-espera el apagado y se lee el registro vaciado. La marca temporal de cada
-cierre lo ubica antes, dentro o después de esa misma ventana, con el inicio
-incluido y el fin excluido.
+La ventana incluye el inicio y excluye el fin. Cada turno programado ocupa
+una sola categoría. El informe distingue los turnos sin lector al inicio,
+los perdidos por despacho, los intentos sin blanco, los fallos de escritura,
+los envíos pendientes cuyo plazo venció, los turnos posteriores a detectar
+una desconexión, los envíos confirmados dentro de la ventana y las
+escrituras ya iniciadas que se confirmaron al llegar al fin o después.
+Esta última categoría integra el balance de turnos y queda fuera de
+`sent`, que cuenta las escrituras confirmadas por el cliente dentro de la
+ventana. Los resueltos son avisos observados dentro de esa misma ventana.
 
-El muestreo por vuelta mide p50, p95, p99 y máximo de duración y de separación
-entre finales de vuelta, uso de un núcleo por `mu-simulation`, pico
-muestreado de memoria residente y estadísticas de XP. Los máximos de cola y
-pendientes se observan al terminar una vuelta. Las propuestas cuentan respuestas de la
-fórmula recibidas a tiempo. Repetir la matriz de combate con la tarea 35
-integrada y registrar el perfil efectivo. El objetivo de aceptación queda
-abierto en el plan de la etapa.
+El fin de la ventana cancela una escritura todavía pendiente y los
+despachos nuevos requieren que el turno y el instante de despacho
+precedan el fin. Una escritura vencida consume el turno que la inició.
+Cuando se detecta una desconexión anticipada, los turnos futuros del
+lector se cuentan aparte. El fin normal de la ventana conserva al lector
+para el apagado del mundo.
+
+El registro del servidor se escribe de forma asíncrona. Al terminar el
+apagado, el banco lee el archivo vaciado y clasifica cada cierre según su
+marca temporal, antes, dentro o después de la ventana. La suma de las tres
+fases debe coincidir con la cantidad de lectores admitidos. Si falta o
+sobra un cierre, el banco invalida la medición antes de publicar sus
+métricas. Esta comprobación también se aplica a los casos grandes.
+
+La traza del mundo muestrea la duración, la separación entre finales y
+las estadísticas de XP en cada vuelta. De esas muestras salen p50, p95,
+p99 y máximo de los tiempos, y los máximos observados de cola y pendientes.
+Las propuestas cuentan respuestas de la fórmula recibidas a tiempo. La
+CPU de `mu-simulation` se obtiene del incremento de CPU del hilo dividido
+por el tiempo transcurrido entre las muestras de los extremos de la
+ventana, como porcentaje de un núcleo. El RSS pico es el máximo observado
+al muestrear el proceso cada 250 ms y en ambos extremos.
+
+Repetir la matriz de combate con la tarea 35 integrada y registrar el
+perfil efectivo. El objetivo de aceptación queda abierto en el plan de la
+etapa.

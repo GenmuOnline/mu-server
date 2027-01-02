@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use protocol::profiles::custom_1_02_09::game::{
@@ -136,10 +136,8 @@ impl Fighter {
                 biased;
                 _ = time::sleep_until(window.end) => break None,
                 due = ticks.tick(), if attacking => {
-                    let attempt = self.attack(due, window.end).await;
-                    self.counts.attacks.record(schedule, due, attempt);
-                    if matches!(attempt, Attempt::SendFailed | Attempt::SendExpired) {
-                        break Some(Instant::now());
+                    if let ControlFlow::Break(at) = self.dispatch_attack(schedule, due).await {
+                        break at;
                     }
                 }
                 frame = self.player.wire.next() => {
@@ -151,6 +149,21 @@ impl Fighter {
             }
         };
         self.finish(window, schedule, disconnected);
+    }
+
+    async fn dispatch_attack(&mut self, schedule: Schedule, due: Instant) -> ControlFlow<Option<Instant>> {
+        let Some(attempt) = schedule.dispatch(due, self.attack(due, schedule.end)).await else {
+            return ControlFlow::Break(None);
+        };
+        self.counts.attacks.record(schedule, due, attempt);
+        let now = Instant::now();
+        if now >= schedule.end {
+            ControlFlow::Break(None)
+        } else if matches!(attempt, Attempt::SendFailed | Attempt::SendExpired) {
+            ControlFlow::Break(Some(now))
+        } else {
+            ControlFlow::Continue(())
+        }
     }
 
     fn finish(&mut self, window: Window, schedule: Schedule, disconnected: Option<Instant>) {
