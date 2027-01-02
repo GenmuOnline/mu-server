@@ -134,6 +134,7 @@ impl World {
             map.monsters.clear();
             map.summons.clear();
             map.walking.clear();
+            map.enforcement.quarries.clear();
             map.monster_grid = crate::view::Grid::default();
         }
 

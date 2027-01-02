@@ -1,7 +1,9 @@
 use std::num::{NonZeroU16, NonZeroU32, NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
-use game::{AutomaticAreaTargets, ReputationRecovery, SelfDefenseRules, VersusRules};
+use game::{
+    AutomaticAreaTargets, Reputation, ReputationEnforcement, ReputationRecovery, SelfDefenseRules, VersusRules,
+};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -22,6 +24,7 @@ pub(crate) struct VersusLayer {
     automatic_area_targets: Option<AreaTargets>,
     self_defense: Option<super::Table<SelfDefenseLayer>>,
     reputation_recovery: Option<super::Table<ReputationRecoveryLayer>>,
+    reputation_enforcement: Option<super::Table<EnforcementLayer>>,
 }
 
 #[derive(Default)]
@@ -31,6 +34,7 @@ pub(super) struct VersusDraft {
     automatic_area_targets: Option<AutomaticAreaTargets>,
     self_defense: Option<SelfDefenseLayer>,
     reputation_recovery: Option<ReputationRecoveryDraft>,
+    pub(super) reputation_enforcement: Option<ReputationEnforcement>,
 }
 
 impl VersusDraft {
@@ -63,6 +67,9 @@ impl VersusDraft {
             if let Some(cost) = layer.step_cost {
                 current.step_cost = Some(validated_cost(source, &cost)?);
             }
+        }
+        if let Some(super::Table(layer)) = layer.reputation_enforcement {
+            layer.apply(source, self.reputation_enforcement.get_or_insert_with(Default::default))?;
         }
         Ok(())
     }
@@ -162,4 +169,55 @@ impl ReputationRecoveryDraft {
                 .ok_or_else(|| missing(profile, "versus.reputation_recovery.points_per_pve_kill"))?,
         })
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EnforcementLayer {
+    guard_species: Option<Vec<String>>,
+    guard_targets: Option<Spanned<Vec<String>>>,
+    deny_shop: Option<Spanned<Vec<String>>>,
+    deny_vault: Option<Spanned<Vec<String>>>,
+    deny_travel: Option<Spanned<Vec<String>>>,
+}
+
+impl EnforcementLayer {
+    fn apply(self, source: &Source, rules: &mut ReputationEnforcement) -> Result<(), ContentError> {
+        if let Some(species) = self.guard_species {
+            rules.guard_species = species;
+        }
+        for (key, input, target) in [
+            ("guard_targets", self.guard_targets, &mut rules.guard_targets),
+            ("deny_shop", self.deny_shop, &mut rules.deny_shop),
+            ("deny_vault", self.deny_vault, &mut rules.deny_vault),
+            ("deny_travel", self.deny_travel, &mut rules.deny_travel),
+        ] {
+            if let Some(input) = input {
+                *target = input
+                    .get_ref()
+                    .iter()
+                    .map(|name| enforcement_rank(source, &input, key, name))
+                    .collect::<Result<_, _>>()?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn enforcement_rank(
+    source: &Source,
+    input: &Spanned<Vec<String>>,
+    key: &str,
+    name: &str,
+) -> Result<Reputation, ContentError> {
+    use Reputation::{Commoner, GreatHero, Hero, Murderer, Outlaw, Warned};
+    [GreatHero, Hero, Commoner, Warned, Outlaw, Murderer]
+        .into_iter()
+        .find(|rank| rank.stored_name() == name)
+        .ok_or_else(|| {
+            source.wrong(
+                input,
+                format!("versus.reputation_enforcement.{key}: unknown rank {name:?}"),
+            )
+        })
 }

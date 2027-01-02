@@ -1,0 +1,6 @@
+[versus.reputation_enforcement]
+guard_species = ["waypost_sentinel"]
+guard_targets = ["outlaw", "murderer"]
+deny_shop = ["murderer"]
+deny_vault = ["outlaw", "murderer"]
+deny_travel = ["murderer"]

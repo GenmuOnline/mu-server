@@ -298,6 +298,11 @@ pub enum ToWorld {
         npc_index: u16,
         reply: oneshot::Sender<NpcTalkResult>,
     },
+    PublishVault {
+        actor: ConnectionIdentity,
+        publication: VaultPublication,
+        reply: oneshot::Sender<VaultPublishResult>,
+    },
     VaultControl {
         player: PlayerId,
         player_index: u16,
@@ -399,7 +404,7 @@ impl ToWorld {
             Self::Shop(_) => "shop transaction",
             Self::Publish(_) => "rule publication",
             Self::TalkToNpc { .. } => "talk to npc",
-            Self::VaultControl { .. } => "vault interaction",
+            Self::PublishVault { .. } | Self::VaultControl { .. } => "vault interaction",
             Self::VaultAction { .. } => "vault operation",
             Self::Damage { .. } => "damage",
             Self::ZenChanged { .. } => "zen change",
@@ -618,18 +623,23 @@ impl WorldHandle {
         }
     }
 
-    pub(crate) async fn publish_vault(&self, actor: ConnectionIdentity, publication: VaultPublication) -> bool {
-        self.vault_control(
-            actor.player,
-            actor.index,
-            VaultControl::Publish {
-                npc_index: publication.npc_index,
-                opening: publication.opening,
-                packets: publication.packets,
-                summary: publication.summary,
-            },
-        )
-        .await
+    pub(crate) async fn publish_vault(
+        &self,
+        actor: ConnectionIdentity,
+        publication: VaultPublication,
+    ) -> VaultPublishResult {
+        let (reply, result) = oneshot::channel();
+        if self
+            .send(ToWorld::PublishVault {
+                actor,
+                publication,
+                reply,
+            })
+            .is_err()
+        {
+            return VaultPublishResult::Unavailable;
+        }
+        result.await.unwrap_or(VaultPublishResult::Unavailable)
     }
 
     pub(crate) async fn reserve_vault_action(
@@ -1032,6 +1042,7 @@ pub enum NpcCommand {
 pub enum NpcTalkResult {
     ShopOpened,
     VaultReserved(VaultOpeningReservation),
+    ReputationDenied(game::ReputationService),
     Rejected,
 }
 
@@ -1041,15 +1052,15 @@ pub struct VaultOpeningReservation {
     pub(crate) token: Arc<()>,
 }
 
+pub enum VaultPublishResult {
+    Opened,
+    ReputationDenied,
+    Unavailable,
+}
+
 pub enum VaultControl {
     ReserveSelection,
     FinishSelection,
-    Publish {
-        npc_index: u16,
-        opening: Arc<()>,
-        packets: Vec<Packet>,
-        summary: VaultSummary,
-    },
     SetState {
         position: VaultPosition,
         valid: Arc<AtomicBool>,
@@ -1101,7 +1112,7 @@ pub enum VaultActionRefusal {
     Locked,
 }
 
-pub(crate) struct VaultPublication {
+pub struct VaultPublication {
     pub(crate) npc_index: u16,
     pub(crate) opening: Arc<()>,
     pub(crate) packets: Vec<Packet>,
@@ -1498,9 +1509,10 @@ impl Simulation {
                 slot,
                 reply,
             }) => self.reserve_shop((player, world), index, slot, reply),
-            message @ (ToWorld::TalkToNpc { .. } | ToWorld::VaultControl { .. } | ToWorld::VaultAction { .. }) => {
-                self.handle_vault_message(message)
-            }
+            message @ (ToWorld::TalkToNpc { .. }
+            | ToWorld::PublishVault { .. }
+            | ToWorld::VaultControl { .. }
+            | ToWorld::VaultAction { .. }) => self.handle_vault_message(message),
             message @ (ToWorld::ZenChanged { .. }
             | ToWorld::ItemLost { .. }
             | ToWorld::DeathDropUnconfirmed { .. }
@@ -1616,6 +1628,13 @@ impl Simulation {
                     reply_if_present(reply, Some(self.talk_to_npc(player, player_index, npc_index)));
                 }
             }
+            ToWorld::PublishVault {
+                actor,
+                publication,
+                reply,
+            } if !reply.is_closed() => {
+                reply_if_present(reply, Some(self.publish_vault(actor, publication)));
+            }
             ToWorld::VaultControl {
                 player,
                 player_index,
@@ -1695,6 +1714,13 @@ impl Simulation {
         {
             return NpcTalkResult::Rejected;
         }
+        let service = match &npc.kind {
+            game::NpcKind::Shop(_) => game::ReputationService::Shop,
+            game::NpcKind::Vault => game::ReputationService::Vault,
+        };
+        if self.world.reputation_blocks(player, service) {
+            return NpcTalkResult::ReputationDenied(service);
+        }
         match &npc.kind {
             game::NpcKind::Shop(shop) => {
                 let Some(stock) = self.shops.get(shop) else {
@@ -1739,19 +1765,51 @@ impl Simulation {
         NpcTalkResult::ShopOpened
     }
 
+    fn publish_vault(&mut self, actor: ConnectionIdentity, publication: VaultPublication) -> VaultPublishResult {
+        let player = actor.player;
+        let key = publication.npc_index;
+        let reachable = self.position(player).is_some_and(|position| {
+            self.world.npc_sightings(player).contains(&key)
+                && self
+                    .world
+                    .npc(key)
+                    .is_some_and(|npc| npc.kind == game::NpcKind::Vault && npc.reachable(position.map, position.cell))
+        });
+        if !reachable {
+            return VaultPublishResult::Unavailable;
+        }
+        let denied = self.world.reputation_blocks(player, game::ReputationService::Vault);
+        let Some(Client {
+            attachment: Attachment::Online(connection),
+            ..
+        }) = self.clients.get_mut(&player)
+        else {
+            return VaultPublishResult::Unavailable;
+        };
+        if connection.index != actor.index
+            || connection.outbox.is_closed()
+            || !connection
+                .interaction
+                .as_ref()
+                .is_some_and(|active| active.is_vault_opening(key, &publication.opening))
+        {
+            return VaultPublishResult::Unavailable;
+        }
+        if denied {
+            connection.interaction = None;
+            return VaultPublishResult::ReputationDenied;
+        }
+        if connection.publish_vault(key, &publication.opening, publication.summary, publication.packets) {
+            VaultPublishResult::Opened
+        } else {
+            VaultPublishResult::Unavailable
+        }
+    }
+
     fn vault_control(&mut self, player: PlayerId, index: u16, control: VaultControl) -> bool {
         if matches!(&control, VaultControl::ReserveSelection) && self.occupied(player) {
             return false;
         }
-        let reachable_vault = match &control {
-            VaultControl::Publish { npc_index, .. } => self.position(player).is_some_and(|position| {
-                self.world.npc_sightings(player).contains(npc_index)
-                    && self.world.npc(*npc_index).is_some_and(|npc| {
-                        npc.kind == game::NpcKind::Vault && npc.reachable(position.map, position.cell)
-                    })
-            }),
-            _ => false,
-        };
         let Some(Client {
             attachment: Attachment::Online(connection),
             ..
@@ -1775,12 +1833,6 @@ impl Simulation {
                 connection.vault_selecting = false;
                 reserved
             }
-            VaultControl::Publish {
-                npc_index,
-                opening,
-                packets,
-                summary,
-            } => reachable_vault && connection.publish_vault(npc_index, &opening, summary, packets),
             VaultControl::CancelOpen { npc_index, opening } => {
                 if connection
                     .interaction

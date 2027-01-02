@@ -149,6 +149,7 @@ fn populated_world(config: &Config, generation: &mut Generation, dice: &mut Syst
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     world.set_kill_rates(rates);
     world.set_versus_rules(generation.game_rules().versus.filter(|_| config.world.pvp));
+    world.set_reputation_enforcement(generation.game_rules().reputation_enforcement.clone(), config.world.pvp);
     set_progression(&mut world, config, generation);
     let omitted = world
         .set_monsters(

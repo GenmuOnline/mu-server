@@ -115,6 +115,15 @@ impl ReputationLedger {
         self.pending().confirmed
     }
 
+    pub(crate) fn effective_rank(&self, stored: &str) -> Reputation {
+        let pending = self.pending();
+        if pending.stored.rank == stored {
+            pending.confirmed.rank
+        } else {
+            crate::death::reputation_of(stored)
+        }
+    }
+
     pub(crate) fn killed(&self, victim: Reputation, level: u16) {
         if self.queue_kill(victim, level) {
             self.arrived.notify_one();
@@ -177,6 +186,16 @@ impl ReputationLedger {
         pending.transitions.pop_front();
         pending.stored = stored;
         pending.confirmed = next;
+    }
+}
+
+pub(crate) fn service_refusal(service: game::ReputationService) -> &'static str {
+    use game::ReputationService::{Shop, Travel, Vault};
+
+    match service {
+        Shop => "Your reputation bars you from this shop.",
+        Vault => "Your reputation bars you from this vault.",
+        Travel => "Your reputation bars you from command travel.",
     }
 }
 

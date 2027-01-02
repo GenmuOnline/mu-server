@@ -302,6 +302,7 @@ impl Map {
             let Some(monster) = monsters.get_mut(self.monsters[&key].monster) else {
                 continue;
             };
+            self.stop_ineligible_guard(key, monster, facts);
             let Some(direction) = monster.routine.take_step(now, diagonal_percent) else {
                 continue;
             };

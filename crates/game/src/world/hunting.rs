@@ -214,6 +214,11 @@ impl World {
         map.players
             .get(player)
             .filter(|player| !player.fallen && !player.is_hidden())?;
+        if let Some(guard) = map.guard(monster.index, &monster.hunt.kind)
+            && !map.guard_accepts(monster.index, guard, Quarry::Player(player))
+        {
+            return None;
+        }
         let hit = resolve_monster_hit(&monster.hunt.kind, victim, self.hits, dice)?;
         facts.push(Fact::PlayerDamaged { to: player, hit });
         Some(hit)
@@ -290,7 +295,8 @@ impl Map {
             self.bring_back(key, monster, owner, turn);
             return;
         }
-        // As in 1.02i, a due message is handled before the monster's wait is looked at.
+        self.stop_ineligible_guard(key, monster, turn.facts);
+        // Due interruptions still apply to guards.
         self.answer_hits(key, monster, turn);
         self.respect_safety(key, monster, turn.facts);
         if turn.now.saturating_sub(monster.routine.acted_at) < monster.routine.wait {
@@ -304,6 +310,37 @@ impl Map {
         }
         // The turn may have found a quarry or given a route.
         self.respect_safety(key, monster, turn.facts);
+        self.track_guard_quarry(key, monster, turn.facts);
+    }
+
+    fn track_guard_quarry(&mut self, key: u16, monster: &mut Monster, facts: &mut Vec<Fact>) {
+        if self.guard(key, &monster.hunt.kind).is_none() {
+            return;
+        }
+        let quarry = monster.hunt.mind.target();
+        let previous = self.enforcement.quarries.get(&key).copied();
+        if previous.is_some_and(|player| quarry != Some(Quarry::Player(player))) {
+            self.halt(key, monster, facts);
+        }
+        if let Some(Quarry::Player(player)) = quarry {
+            self.enforcement.quarries.insert(key, player);
+        } else {
+            self.enforcement.quarries.remove(&key);
+        }
+    }
+
+    pub(super) fn stop_ineligible_guard(&mut self, key: u16, monster: &mut Monster, facts: &mut Vec<Fact>) {
+        let Some(guard) = self.guard(key, &monster.hunt.kind) else {
+            return;
+        };
+        let quarry = self.enforcement.quarries.get(&key).copied().map(Quarry::Player);
+        let pursuing =
+            quarry == monster.hunt.mind.target() && quarry.is_some_and(|quarry| self.guard_accepts(key, guard, quarry));
+        if !pursuing {
+            self.enforcement.quarries.remove(&key);
+            monster.hunt.mind.lose_target();
+            self.halt(key, monster, facts);
+        }
     }
 
     fn decision(&self, key: u16, monster: &mut Monster, rules: MonsterRules) -> Decision {
@@ -323,6 +360,9 @@ impl Map {
             seen.extend(target.and_then(|quarry| self.candidate(quarry)));
         }
         seen.retain(|candidate| !monster.hunt.refuge.shelters(candidate.quarry));
+        if let Some(guard) = self.guard(key, &monster.hunt.kind) {
+            seen.retain(|candidate| self.guard_accepts(key, guard, candidate.quarry));
+        }
         if rules.hunt_game_masters {
             for candidate in seen
                 .iter_mut()
@@ -432,6 +472,8 @@ impl Map {
     fn idle_turn(&mut self, key: u16, monster: &mut Monster, turn: &mut Turn<'_>) {
         if let Some(&owner) = self.summons.get(&key) {
             self.follow(key, monster, owner, turn);
+        } else if self.guard(key, &monster.hunt.kind).is_some() {
+            monster.routine.wait = Duration::ZERO;
         } else if self.watched.contains_key(&key) {
             // Only a connected screen makes an idle monster roam.
             self.roam(key, &mut monster.routine, turn);
@@ -484,7 +526,7 @@ impl Map {
 
     /// The way to the quarry failed: roam instead, dropping the quarry if that finds somewhere to go.
     fn detour(&mut self, key: u16, monster: &mut Monster, emotion: Emotion, turn: &mut Turn<'_>) {
-        if monster.routine.roaming.move_range == 0 {
+        if monster.routine.roaming.move_range == 0 || self.guard(key, &monster.hunt.kind).is_some() {
             return;
         }
         let draw = Draw {
@@ -506,6 +548,10 @@ impl Map {
     /// Drops the route and tells the watchers where the monster stands.
     fn halt(&mut self, key: u16, monster: &mut Monster, facts: &mut Vec<Fact>) {
         monster.routine.path.clear();
+        self.stop_monster_route(key, facts);
+    }
+
+    pub(super) fn stop_monster_route(&mut self, key: u16, facts: &mut Vec<Fact>) {
         if !self.walking.remove(&key) {
             return;
         }

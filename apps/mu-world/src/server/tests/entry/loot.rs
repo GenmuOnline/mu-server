@@ -1909,7 +1909,11 @@ async fn reputation_recovery_fixture(pool: &PgPool) -> TestResult<(GenerationCop
 }
 
 fn reputation_recovery_config(points_per_second: u32) -> TestResult<(GenerationCopy, Config)> {
-    let generation = GenerationCopy::of_the_packaged("reputation-recovery")?;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT_COPY: AtomicUsize = AtomicUsize::new(0);
+    let copy = NEXT_COPY.fetch_add(1, Ordering::Relaxed);
+    let generation = GenerationCopy::of_the_packaged(&format!("reputation-recovery-{copy}"))?;
     let mut config = example()?;
     config.world.generation.clone_from(&generation.0);
     let profile = generation.0.join("profiles/repack-1.02i.toml");

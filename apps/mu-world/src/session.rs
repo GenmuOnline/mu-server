@@ -270,18 +270,19 @@ impl Services {
     ) -> Self {
         Self {
             accepting: tokio_util::sync::CancellationToken::new(),
-            game,
             presence: Presence::new(
                 database.clone(),
                 (
                     storage::WorldId::new(config.world.id),
                     run,
                     config.world.required_vip.clone(),
+                    Arc::clone(&game.playing.travel_denied_ranks),
                 ),
                 world,
                 config.into(),
                 registry.subscribe(),
             ),
+            game,
             registry,
             duplicate_notice: Notice {
                 text: config.presence.duplicate_notice.clone(),
@@ -1219,6 +1220,9 @@ impl GameSession {
                     .playing
                     .open_vault(presence, playing, index, opening)
                     .await
+            }
+            crate::world_thread::NpcTalkResult::ReputationDenied(service) => {
+                self.notice(crate::reputation::service_refusal(service))
             }
             crate::world_thread::NpcTalkResult::Rejected => Flow::Ignore,
         }

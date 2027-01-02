@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT save_version, zen, map_number, position_x, position_y, facing_direction\n         FROM characters\n         WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL\n         FOR UPDATE",
+  "query": "SELECT save_version, zen, map_number, position_x, position_y, facing_direction, reputation\n         FROM characters\n         WHERE id = $1 AND account_id = $2 AND deleted_at IS NULL\n         FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "facing_direction"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "reputation",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "characters",
+            "name": "reputation"
+          }
+        }
       }
     ],
     "parameters": {
@@ -82,8 +93,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "4319cb4b18d0cd2c1a572e1fcb57c5f1ef6ef6d82dc954e3d16ff508b7cd62eb"
+  "hash": "2036737bf0c5b4d54e078b200f1012c547c6ea076066d321d523dfb28cf18b7d"
 }

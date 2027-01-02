@@ -87,6 +87,8 @@ pub struct GameRules {
     pub self_defense: Option<game::SelfDefenseRules>,
     /// Absent when no layer declares `[versus.reputation_recovery]`.
     pub reputation_recovery: Option<game::ReputationRecovery>,
+    /// Absent when no layer declares `[versus.reputation_enforcement]`.
+    pub reputation_enforcement: Option<game::ReputationEnforcement>,
     /// Absent when no layer declares `[recovery]`.
     pub recovery: Option<RecoveryRules>,
     /// Absent when no layer declares `[death]`; the world decides whether it can run without it.
@@ -583,6 +585,7 @@ impl GameRuleLayers {
             recovery: self.recovery.resolve(profile)?,
             death,
             reputation_recovery,
+            reputation_enforcement: self.versus.reputation_enforcement.clone(),
             progression: self.progression.resolve(profile, classes)?,
         })
     }

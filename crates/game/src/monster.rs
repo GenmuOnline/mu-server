@@ -1,4 +1,5 @@
 mod contributions;
+mod guard;
 mod life;
 
 use std::num::{NonZeroU8, NonZeroU16, NonZeroU32};
@@ -13,6 +14,7 @@ pub(crate) use behavior::within_leash;
 pub use behavior::{Emotion, MonsterRules, SummonRules, accepts_destination};
 pub use contributions::Contribution;
 pub(crate) use contributions::{Contributions, Moment};
+pub use guard::{ReputationEnforcement, ReputationService};
 pub(crate) use life::Life;
 pub use life::LifecycleRules;
 

@@ -9,6 +9,7 @@ mod area;
 mod cast;
 mod combat;
 mod experience;
+mod guard;
 mod held;
 mod hunting;
 mod kills;
@@ -402,6 +403,9 @@ impl World {
             unreachable!("validated destination map must still exist");
         };
         map.enter(player, character, facts);
+        if local.is_some() {
+            map.check_relocated_guard_views(player, facts);
+        }
         *map_number = destination.map;
         self.follow_owner(player, facts);
         Ok(())
@@ -737,6 +741,7 @@ impl Player {
 struct Map {
     number: MapNumber,
     rules: MapRules,
+    enforcement: guard::Enforcement,
     players: SparseSecondaryMap<PlayerId, Player, BuildHasherDefault<DefaultHasher>>,
     grid: Grid<PlayerId>,
     monster_grid: Grid<u16>,
@@ -759,6 +764,7 @@ impl Map {
         Self {
             number,
             rules,
+            enforcement: guard::Enforcement::default(),
             players: SparseSecondaryMap::default(),
             grid: Grid::default(),
             monster_grid: Grid::default(),
@@ -801,8 +807,7 @@ impl Map {
             self.due.remove(&(due, id));
         }
         self.grid.remove(player.cell, id);
-        let watched_monsters = player.watches_monsters();
-        self.release_view(id, std::mem::take(&mut player.view), watched_monsters);
+        self.release_view(id, &mut player, local, facts);
         for observer in self.nearby_players(id, player.cell) {
             if !self.players[observer].view.contains(Subject::Player(id)) {
                 continue;

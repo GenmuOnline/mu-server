@@ -1088,13 +1088,13 @@ En el piso −3, el grado 3 sale antes de recalcular y el grado 2 todavía puede
 
 ### 34. Poner guardias y límites a forajidos y asesinos
 
-**Archivos.** `crates/game/src/monster/guard.rs`. `generations/season-1/content/{monsters.toml,spawns.toml}`. `apps/mu-world/src/move_command/`.
+**Perfil.** `[versus.reputation_enforcement]` define por separado las claves de especie (`guard_species`), los grados de presa (`guard_targets`) y los grados rechazados por tienda (`deny_shop`), baúl (`deny_vault`) y traslado por comando (`deny_travel`). Cada lista se hereda del nivel anterior y una lista vacía desactiva esa regla. La distribución conserva la población y los accesos vigentes. El fixture agrega un centinela con datos propios y verifica su anuncio al entrar en vista. Quedan pendientes los valores de jugabilidad y las ubicaciones de la distribución.
 
-**Interfaz.** Un guardia es un monstruo fijo que no elige a jugadores comunes. Busca al forajido o asesino más cercano a su vista y fuera de zona segura.
+**Interfaz.** Un guardia nace en su puesto y no vaga en reposo. Elige la presa elegible más cercana a su vista. Suelta al perseguido cuando entra en zona segura, cambia a un grado permitido o deja de ser visible. Al perderlo de vista, detiene la ruta aunque la presa vuelva antes del siguiente pulso. Los golpes recibidos no amplían los grados elegibles. En un mundo sin PvP queda pasivo y los grados no restringen los servicios. El traslado ordinario, incluso gratuito, consulta el grado al guardar el destino bajo el bloqueo de la fila. Mientras un guardado de reputación siga incierto, el traslado se rechaza sin debitar ni guardar el destino. El baúl vuelve a comprobar el grado al publicar la apertura y, si la deniega, suelta solo esa reserva. El traslado de un jugador por el comando de un miembro del personal conserva sus permisos propios.
 
-- [ ] Los ocho guardias de Lorencia cargan en sus celdas. Un guardia ataca a un forajido a su vista, lo deja al entrar a zona segura e ignora a un advertido.
-- [ ] Un asesino no abre una tienda ni el baúl y recibe el aviso de la evidencia, que también fija cuándo se rechaza a un forajido. El traslado por comando rechaza al asesino.
-- [ ] En un mundo sin PvP los guardias no persiguen a nadie y el asesino usa los NPC. La diferencia queda en `differences.md`.
+- [ ] El centinela del fixture persigue a forajidos y asesinos, pasa por alto a comunes y advertidos, y abandona una ruta cuando la presa entra en zona segura.
+- [ ] La tienda, el baúl y el traslado por comando rechazan los grados fijados en el perfil con avisos propios. Cada servicio usa su lista.
+- [ ] En un mundo sin PvP el centinela no persigue a nadie y los servicios siguen disponibles.
 
 ## I. Cierre
 

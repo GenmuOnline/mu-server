@@ -993,3 +993,46 @@ fn reputation_recovery_needs_death_rules() {
         .to_string();
     assert!(error.contains("versus.reputation_recovery requires [death]"), "{error}");
 }
+
+#[test]
+fn reputation_enforcement_is_opt_in_and_inherits_each_list() {
+    let scratch = Scratch::new("reputation-enforcement-layers");
+    let world = generation_copy(&scratch);
+    let loaded = world.load_generation().unwrap();
+    assert!(loaded.game_rules().reputation_enforcement.is_none());
+
+    let profile = std::fs::read_to_string(scratch.0.join(PROFILE)).unwrap();
+    scratch.write(
+        PROFILE,
+        &format!("{profile}\n[versus.reputation_enforcement]\nguard_targets = ['outlaw']\ndeny_shop = ['murderer']\n"),
+    );
+    let world = with_settings(
+        world,
+        &scratch,
+        "[versus.reputation_enforcement]\ndeny_shop = []\ndeny_travel = ['murderer']",
+    );
+    let loaded = world.load_generation().unwrap();
+    let rules = loaded.game_rules().reputation_enforcement.as_ref().unwrap();
+    assert_eq!(rules.guard_targets, [game::Reputation::Outlaw]);
+    assert!(rules.deny_shop.is_empty());
+    assert_eq!(rules.deny_travel, [game::Reputation::Murderer]);
+}
+
+#[test]
+fn reputation_enforcement_reports_unknown_grades_in_the_declaring_layer() {
+    let scratch = Scratch::new("reputation-enforcement-unknown-rank");
+    let world = generation_copy(&scratch);
+    let profile = std::fs::read_to_string(scratch.0.join(PROFILE)).unwrap();
+    scratch.write(
+        PROFILE,
+        &format!("{profile}\n[versus.reputation_enforcement]\ndeny_vault = ['wanted']\n"),
+    );
+    let error = world
+        .load_generation()
+        .expect_err("unknown reputation grade")
+        .to_string();
+    assert!(
+        error.contains(PROFILE) && error.contains("deny_vault") && error.contains("wanted"),
+        "{error}"
+    );
+}

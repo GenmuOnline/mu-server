@@ -133,6 +133,7 @@ struct WorldPresence {
     world_id: WorldId,
     run: RunId,
     required_vip: Option<String>,
+    travel_denied_ranks: Arc<[game::Reputation]>,
     world: WorldHandle,
     limits: PresenceLimits,
     registry: watch::Receiver<RegistryPresence>,
@@ -154,7 +155,7 @@ pub(crate) struct Presence(Arc<WorldPresence>);
 impl Presence {
     pub(crate) fn new(
         database: Database,
-        (world_id, run, required_vip): (WorldId, RunId, Option<String>),
+        (world_id, run, required_vip, travel_denied_ranks): (WorldId, RunId, Option<String>, Arc<[game::Reputation]>),
         world: WorldHandle,
         limits: PresenceLimits,
         registry: watch::Receiver<RegistryPresence>,
@@ -169,6 +170,7 @@ impl Presence {
             world_id,
             run,
             required_vip,
+            travel_denied_ranks,
             world,
             limits,
             registry,

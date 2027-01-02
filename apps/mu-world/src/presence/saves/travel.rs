@@ -32,6 +32,8 @@ pub(crate) enum TravelError {
     Unavailable,
     #[error("The player.move permission is required.")]
     Forbidden,
+    #[error("The character's reputation prevents travel")]
+    ReputationDenied,
 }
 
 struct TravelSession {
@@ -242,17 +244,50 @@ impl TravelSession {
         expected_zen: u64,
     ) -> Result<Option<SaveVersion>, TravelError> {
         let inner = &self.presence.0;
-        match database_deadline(
+        let ranks = &inner.travel_denied_ranks;
+        let ledger = played.reputation_ledger().filter(|_| !ranks.is_empty());
+        let _writer = match ledger {
+            Some(ledger) => {
+                let writer = timeout(inner.limits.database_timeout, ledger.writing.lock())
+                    .await
+                    .map_err(|_| TravelError::Unavailable)?;
+                if writer.uncertain.is_some() {
+                    return Err(TravelError::Unavailable);
+                }
+                Some(writer)
+            }
+            None => None,
+        };
+        let may_debit = || self.presence.economy_open();
+        let may_travel = |stored: &str| {
+            ranks.is_empty()
+                || !ranks.contains(&ledger.map_or_else(
+                    || crate::death::reputation_of(stored),
+                    |ledger| ledger.effective_rank(stored),
+                ))
+        };
+        let result = database_deadline(
             inner.limits.database_timeout,
             "pay for travel",
             inner
                 .database
-                .pay_for_travel(inner.run, self.token, travel, || self.presence.economy_open()),
+                .pay_for_travel_if(inner.run, self.token, travel, (may_debit, may_travel)),
         )
-        .await
-        {
+        .await;
+        self.resolve_payment(played, travel, expected_zen, result).await
+    }
+
+    async fn resolve_payment(
+        &self,
+        played: &Played,
+        travel: PaidTravel,
+        expected_zen: u64,
+        result: Result<TravelResult, storage::StorageError>,
+    ) -> Result<Option<SaveVersion>, TravelError> {
+        match result {
             Ok(TravelResult::Paid { version, zen }) if zen == expected_zen => Ok(Some(version)),
             Ok(TravelResult::InsufficientFunds) => Err(TravelError::Funds),
+            Ok(TravelResult::ReputationDenied) => Err(TravelError::ReputationDenied),
             Ok(TravelResult::AdmissionClosed) => Err(TravelError::Unavailable),
             Ok(TravelResult::Paid { .. } | TravelResult::Stale | TravelResult::NotPlaying) => {
                 self.invalidate_travel(played);

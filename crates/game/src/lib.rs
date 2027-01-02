@@ -54,8 +54,8 @@ pub use experience_proposal::{ExperienceProposal, ExperienceShare};
 pub use ground::{GroundClaim, GroundIdentity, GroundIndex, LootPriority};
 pub use inventory::{CharacterSlot, Grid, Inventory, InventoryError, Position, Size};
 pub use monster::{
-    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterLimits, MonsterRules, Spawn, SpawnFacing,
-    SummonRules, accepts_destination, path,
+    Attribute, Contribution, Emotion, LifecycleRules, MonsterKind, MonsterLimits, MonsterRules, ReputationEnforcement,
+    ReputationService, Spawn, SpawnFacing, SummonRules, accepts_destination, path,
 };
 pub use npc::{Npc, NpcKind};
 pub use progression::{LevelPoints, PointTier, ProgressionRules};

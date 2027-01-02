@@ -2,7 +2,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 
 use protocol::profiles::custom_1_02_09::game::{
-    EnterWorld, Notice, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear,
+    EnterWorld, Notice, NpcsAppear, ObjectsDisappear, ObjectsDisappearObject, PlayersAppear,
 };
 use protocol::{Packet, TextEncoding};
 use sqlx::{PgPool, Postgres, Transaction};
@@ -12,10 +12,7 @@ use tokio::time::timeout;
 use super::reconcile::wait_for_session_lock;
 use super::reentry::{enter, expect_lumen, select_knight, walk_east};
 use super::wire::Wire;
-use super::{
-    Presence, Server, Simulation, WAIT, example, login, receive, receive_code, send, start_with_admission,
-    start_with_config,
-};
+use super::{Presence, Server, Simulation, WAIT, example, login, receive, receive_code, send, start_with_config};
 use crate::config::{Config, MoveConfig};
 
 const GM_REQUIRED: &str = "The player.move permission is required.";
@@ -545,7 +542,16 @@ async fn start_revocation_race(pool: &PgPool) -> TestResult<(Server, Simulation,
 async fn start_moves_with_config(
     pool: &PgPool,
     registry: watch::Sender<Presence>,
+    config: Config,
+) -> TestResult<(Server, Simulation, SocketAddr)> {
+    start_moves_arranged(pool, registry, config, |_| {}).await
+}
+
+async fn start_moves_arranged(
+    pool: &PgPool,
+    registry: watch::Sender<Presence>,
     mut config: Config,
+    arrange: impl FnOnce(&mut content::Generation),
 ) -> TestResult<(Server, Simulation, SocketAddr)> {
     super::delay_resource_updates(&mut config);
     config.client.text_encoding = TextEncoding::Utf8;
@@ -570,7 +576,8 @@ enabled = true
     movement.module = config.world.generation.join(movement.module);
     movement.staff.roles = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config/roles.example.toml"));
     config.commands.movement = Some(movement);
-    let (server, simulation, address, _) = start_with_admission(pool.clone(), 65_536, config, registry).await?;
+    let (server, simulation, address, _) =
+        super::start_arranged(pool.clone(), 65_536, config, registry, arrange).await?;
     Ok((server, simulation, address))
 }
 
@@ -851,6 +858,298 @@ async fn a_staff_move_to_a_target_whose_outbox_fills_answers_as_if_it_had_hidden
     drop(batch);
     assert_eq!(saved_character(&pool, "Second").await?, (0, 133, 127, 0));
     drop((staff, target));
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_profile_denies_service_access_and_travel_before_payment(pool: PgPool) -> TestResult<()> {
+    let (_fixture, config) = reputation_service_config("reputation-denied", true)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "murderer", 3, (116, 141)).await?;
+
+    talk_at(&mut knight, 1).await?;
+    expect_notice(&mut knight, "Your reputation bars you from this shop.").await?;
+    talk_at(&mut knight, 2).await?;
+    expect_notice(&mut knight, "Your reputation bars you from this vault.").await?;
+    command(&mut knight, KNIGHT_SENDER, "/move noria").await?;
+    expect_notice(&mut knight, "Your reputation bars you from command travel.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 116, 141, 5000));
+
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn reputation_profile_can_deny_the_vault_without_denying_the_shop(pool: PgPool) -> TestResult<()> {
+    let (_fixture, config) = reputation_service_config("reputation-separate", true)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "outlaw", 2, (116, 141)).await?;
+
+    talk_at(&mut knight, 2).await?;
+    expect_notice(&mut knight, "Your reputation bars you from this vault.").await?;
+    talk_at(&mut knight, 1).await?;
+    assert_eq!(receive_code(&mut knight, 0x30).await.as_bytes()[3], 0);
+
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_world_without_pvp_keeps_reputation_services_available(pool: PgPool) -> TestResult<()> {
+    let (_fixture, config) = reputation_service_config("reputation-peaceful", false)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "murderer", 3, (116, 141)).await?;
+
+    talk_at(&mut knight, 1).await?;
+    assert_eq!(receive_code(&mut knight, 0x30).await.as_bytes()[3], 0);
+    receive_code(&mut knight, 0x31).await;
+    send(&mut knight, Packet::short(0x31, &[])?).await;
+    talk_at(&mut knight, 2).await?;
+    assert_eq!(receive_code(&mut knight, 0x30).await.as_bytes()[3], 2);
+    receive_code(&mut knight, 0x83).await;
+    send(&mut knight, Packet::short(0x82, &[])?).await;
+    command(&mut knight, KNIGHT_SENDER, "/move noria").await?;
+    assert_eq!(receive_code(&mut knight, 0x1c).await.as_bytes(), NORIA_MOVE);
+    assert_eq!(saved_character(&pool, "Knight").await?, (3, 175, 112, 3000));
+
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn the_reputation_fixture_announces_the_sentinel_at_its_post(pool: PgPool) -> TestResult<()> {
+    let (_fixture, config) = reputation_service_config("reputation-post", false)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (knight, appearance) = enter_for_reputation_services(&pool, address, "commoner", 0, (179, 116)).await?;
+    let npcs = NpcsAppear::read(&appearance)?.ok_or("expected the sentinel")?.npcs;
+    let sentinel = npcs.iter().find(|npc| npc.class == 400).ok_or("sentinel absent")?;
+    assert_eq!(
+        (sentinel.x, sentinel.y, sentinel.target_x, sentinel.target_y),
+        (180, 116, 180, 116)
+    );
+
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn start_reputation_moves(pool: &PgPool, config: Config) -> TestResult<(Server, Simulation, SocketAddr)> {
+    let mut population = config.load_generation()?;
+    population.spawns.retain(|spawn| spawn.monster == "waypost_sentinel");
+    assert_eq!(population.spawns.len(), 1);
+    start_moves_arranged(pool, open_registry(), config, |generation| {
+        generation.monsters = population.monsters;
+        generation.spawns = population.spawns;
+    })
+    .await
+}
+
+fn reputation_service_config(label: &str, pvp: bool) -> TestResult<(super::death::GenerationCopy, Config)> {
+    let fixture = super::death::GenerationCopy::of_the_packaged(label)?;
+    for (file, addition) in [
+        (
+            "profiles/repack-1.02i.toml",
+            include_str!("fixtures/reputation/profile.toml"),
+        ),
+        (
+            "content/monsters.toml",
+            include_str!("fixtures/reputation/monsters.toml"),
+        ),
+        ("content/spawns.toml", include_str!("fixtures/reputation/spawns.toml")),
+    ] {
+        let path = fixture.0.join(file);
+        let original = std::fs::read_to_string(&path)?;
+        std::fs::write(path, format!("{original}\n{addition}"))?;
+    }
+    let npcs = fixture.0.join("content/npcs.toml");
+    let text = std::fs::read_to_string(&npcs)?;
+    std::fs::write(npcs, text.replace("x = 147, y = 145", "x = 116, y = 141"))?;
+    let mut config = example()?;
+    config.world.generation.clone_from(&fixture.0);
+    config.world.pvp = pvp;
+    Ok((fixture, config))
+}
+
+async fn enter_for_reputation_services(
+    pool: &PgPool,
+    address: SocketAddr,
+    rank: &str,
+    murders: i32,
+    cell: (i16, i16),
+) -> TestResult<(Wire, Packet)> {
+    let mut knight = login(address, "Player", 1).await;
+    send(&mut knight, Packet::short(0xf3, b"\x01Knight\0\0\0\0\x10")?).await;
+    assert_eq!(&receive(&mut knight).await.as_bytes()[2..5], &[0xf3, 1, 1]);
+    qualify_for_travel(pool, 5000).await?;
+    sqlx::query(
+        "UPDATE characters SET position_x = $3, position_y = $4, reputation = $1, murder_count = $2 WHERE name = 'Knight'",
+    )
+    .bind(rank)
+    .bind(murders)
+    .bind(cell.0)
+    .bind(cell.1)
+    .execute(pool)
+    .await?;
+    select_knight(&mut knight).await?;
+    let appearance = receive_code(&mut knight, 0x13).await;
+    Ok((knight, appearance))
+}
+
+async fn talk_at(knight: &mut Wire, npc: u16) -> TestResult<()> {
+    send(knight, Packet::encrypted_short(0x30, &npc.to_be_bytes())?).await;
+    Ok(())
+}
+
+#[sqlx::test]
+async fn paid_travel_uses_the_reputation_locked_with_the_character(pool: PgPool) -> TestResult<()> {
+    travel_checks_reputation_after_waiting_for_the_row(pool, false).await
+}
+
+#[sqlx::test]
+async fn free_travel_uses_the_reputation_locked_with_the_character(pool: PgPool) -> TestResult<()> {
+    travel_checks_reputation_after_waiting_for_the_row(pool, true).await
+}
+
+async fn travel_checks_reputation_after_waiting_for_the_row(pool: PgPool, free: bool) -> TestResult<()> {
+    let label = if free { "free-travel-rank" } else { "paid-travel-rank" };
+    let (fixture, mut config) = reputation_service_config(label, true)?;
+    config.database.acquire_seconds = (3 * WAIT.as_secs()).try_into()?;
+    configure_free_travel(&fixture, free)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "commoner", 0, (116, 141)).await?;
+    verify_travel_denial_keeps_the_saved_character(&pool, &mut knight).await?;
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+async fn verify_travel_denial_keeps_the_saved_character(pool: &PgPool, knight: &mut Wire) -> TestResult<()> {
+    let version: i64 = sqlx::query_scalar("SELECT save_version FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await?;
+    change_rank_while_travel_waits(pool, knight).await?;
+    expect_notice(knight, "Your reputation bars you from command travel.").await?;
+    assert_eq!(saved_character(pool, "Knight").await?, (0, 116, 141, 5000));
+    let after: i64 = sqlx::query_scalar("SELECT save_version FROM characters WHERE name = 'Knight'")
+        .fetch_one(pool)
+        .await?;
+    assert_eq!(after, version);
+    Ok(())
+}
+
+fn configure_free_travel(fixture: &super::death::GenerationCopy, free: bool) -> TestResult<()> {
+    if free {
+        let script = fixture.0.join("scripts/move.luau");
+        let text = std::fs::read_to_string(&script)?;
+        std::fs::write(script, text.replace("zen = 2000", "zen = 0"))?;
+    }
+    Ok(())
+}
+
+async fn change_rank_while_travel_waits(pool: &PgPool, knight: &mut Wire) -> TestResult<()> {
+    let (mut lock, blocker) = lock_traveler(pool).await?;
+    command(knight, KNIGHT_SENDER, "/move noria").await?;
+    wait_for_session_lock(pool, blocker).await;
+    sqlx::query("UPDATE characters SET reputation = 'murderer', murder_count = 3 WHERE name = 'Knight'")
+        .execute(&mut *lock)
+        .await?;
+    lock.commit().await?;
+
+    Ok(())
+}
+
+#[sqlx::test]
+async fn a_rank_confirmed_during_vault_opening_refuses_publication_and_releases_the_reservation(
+    pool: PgPool,
+) -> TestResult<()> {
+    use crate::world_thread::ToWorld;
+
+    let (_fixture, mut config) = reputation_service_config("vault-opening-rank", true)?;
+    config.database.acquire_seconds = (3 * WAIT.as_secs()).try_into()?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "commoner", 0, (116, 141)).await?;
+    let (player, _, _) = server
+        .presence
+        .trade_connection_for_test("Knight")
+        .await
+        .ok_or("not playing")?;
+    let mut lock = pool.begin().await?;
+    let blocker: i32 = sqlx::query_scalar("SELECT pg_backend_pid() FROM account_sessions FOR UPDATE")
+        .fetch_one(&mut *lock)
+        .await?;
+    talk_at(&mut knight, 2).await?;
+    wait_for_session_lock(&pool, blocker).await;
+    simulation.handle.send(ToWorld::ReputationConfirmed {
+        player,
+        rank: game::Reputation::Outlaw,
+    })?;
+    simulation.handle.position(player).await.ok_or("not in world")?;
+    lock.commit().await?;
+
+    check_notice(
+        &receive_code(&mut knight, 0x0d).await,
+        "Your reputation bars you from this vault.",
+    )?;
+    simulation.handle.send(ToWorld::ReputationConfirmed {
+        player,
+        rank: game::Reputation::Warned,
+    })?;
+    simulation.handle.position(player).await.ok_or("not in world")?;
+    talk_at(&mut knight, 2).await?;
+    assert_eq!(receive_code(&mut knight, 0x30).await.as_bytes()[3], 2);
+
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn travel_restricts_the_effective_rank_after_entry_normalization(pool: PgPool) -> TestResult<()> {
+    let (fixture, config) = reputation_service_config("travel-normalized-rank", true)?;
+    let profile = fixture.0.join("profiles/repack-1.02i.toml");
+    let text = std::fs::read_to_string(&profile)?;
+    std::fs::write(
+        profile,
+        text.replace("deny_travel = [\"murderer\"]", "deny_travel = [\"hero\"]"),
+    )?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "commoner", 0, (116, 141)).await?;
+    command(&mut knight, KNIGHT_SENDER, "/move noria").await?;
+    expect_notice(&mut knight, "Your reputation bars you from command travel.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 116, 141, 5000));
+    drop(knight);
+    server.stop(WAIT).await;
+    assert!(simulation.stop().await);
+    Ok(())
+}
+
+#[sqlx::test]
+async fn an_uncertain_reputation_write_cannot_authorize_travel(pool: PgPool) -> TestResult<()> {
+    let (_fixture, config) = reputation_service_config("travel-uncertain-rank", true)?;
+    let (server, simulation, address) = start_reputation_moves(&pool, config).await?;
+    let (mut knight, _) = enter_for_reputation_services(&pool, address, "outlaw", 2, (116, 141)).await?;
+    let ledger = server.presence.reputation_for_test("Knight").await;
+    ledger.writing.lock().await.uncertain = Some(storage::StoredReputation {
+        rank: "murderer".into(),
+        murders: 3,
+        progress: 0,
+    });
+    command(&mut knight, KNIGHT_SENDER, "/move noria").await?;
+    expect_notice(&mut knight, "The move could not be confirmed.").await?;
+    assert_eq!(saved_character(&pool, "Knight").await?, (0, 116, 141, 5000));
+    ledger.writing.lock().await.uncertain = None;
+    drop(knight);
     server.stop(WAIT).await;
     assert!(simulation.stop().await);
     Ok(())
