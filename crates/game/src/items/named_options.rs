@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use super::{CatalogError, EquipKind, ItemDefinition, ItemInstance, ItemProblem, OptionKind};
+use super::{CatalogError, EquipKind, ItemDefinition, ItemInstance, OptionKind};
 
 const WEAPON: [&str; 6] = [
     "excellent_mana_per_kill",
@@ -22,6 +22,7 @@ const ARMOR: [&str; 6] = [
 
 const WINGS: [&str; 3] = ["wing_maximum_life", "wing_maximum_mana", "wing_ignore_defense"];
 const WING_DAMAGE: u8 = 0x20;
+const WING_DAMAGE_SELECTION: &str = "wing_additional_damage_selected";
 
 /// A persisted option cannot be interpreted for its item's definition.
 #[derive(Debug, thiserror::Error)]
@@ -35,7 +36,7 @@ impl ItemDefinition {
         let mut rows = Vec::new();
         let wing = item.options.get(&OptionKind::WingSpecial).copied().unwrap_or_default();
         if wing & WING_DAMAGE != 0 && !item.options.contains_key(&OptionKind::Additional) {
-            return Err(self.error(ItemProblem::InvalidOption(OptionKind::WingSpecial)));
+            rows.push((WING_DAMAGE_SELECTION, 1));
         }
         for (&kind, &rank) in &item.options {
             match kind {
@@ -69,7 +70,17 @@ impl ItemDefinition {
                 self.add_flag(options, OptionKind::WingSpecial, WING_DAMAGE)?;
                 (OptionKind::Additional, rank)
             }
-            additional if additional == self.additional_name(0) => (OptionKind::Additional, rank),
+            WING_DAMAGE_SELECTION if rank == 1 && !options.contains_key(&OptionKind::Additional) => {
+                return self.add_flag(options, OptionKind::WingSpecial, WING_DAMAGE);
+            }
+            additional
+                if additional == self.additional_name(0)
+                    && options
+                        .get(&OptionKind::WingSpecial)
+                        .is_none_or(|mask| mask & WING_DAMAGE == 0) =>
+            {
+                (OptionKind::Additional, rank)
+            }
             flag if rank == 1 => {
                 if let Some(bit) = flag_mask(&WINGS, flag) {
                     return self.add_flag(options, OptionKind::WingSpecial, bit);

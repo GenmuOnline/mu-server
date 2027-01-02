@@ -18,14 +18,11 @@ BEGIN
     WHERE NOT (
         i.definition IN ('kris', 'small_axe', 'short_bow', 'short_sword', 'small_shield', 'wings_of_dragon')
         AND CASE o.definition
-            WHEN 'skill' THEN o.rank = 1
+            WHEN 'skill' THEN i.definition = 'short_bow' AND o.rank = 1
             WHEN 'luck' THEN o.rank = 1
             WHEN 'additional' THEN o.rank BETWEEN 1 AND 7
             WHEN 'excellent' THEN i.definition <> 'wings_of_dragon' AND o.rank BETWEEN 1 AND 63
             WHEN 'wing_special' THEN i.definition = 'wings_of_dragon' AND (o.rank & ~39) = 0
-                AND ((o.rank & 32) = 0 OR EXISTS (
-                    SELECT FROM item_options a WHERE a.item_id = i.id AND a.definition = 'additional'
-                ))
             ELSE false
         END
     )
@@ -75,6 +72,13 @@ FROM legacy o
 JOIN items i ON i.id = o.item_id
 JOIN bits b ON (o.rank & b.mask) <> 0
 WHERE o.definition IN ('excellent', 'wing_special')
-    AND (o.definition <> 'wing_special' OR b.wing IS NOT NULL);
+    AND (o.definition <> 'wing_special' OR b.wing IS NOT NULL)
+UNION ALL
+SELECT w.item_id, 'wing_additional_damage_selected', 1
+FROM legacy w
+WHERE w.definition = 'wing_special' AND (w.rank & 32) <> 0
+    AND NOT EXISTS (
+        SELECT FROM legacy a WHERE a.item_id = w.item_id AND a.definition = 'additional'
+    );
 
 ALTER TABLE item_options VALIDATE CONSTRAINT item_options_named_rank_check;

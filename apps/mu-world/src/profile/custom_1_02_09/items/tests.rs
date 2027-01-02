@@ -282,6 +282,13 @@ async fn named_item_options_preserve_migrated_attributes_and_inventory_bytes(poo
     let migrations = sqlx::migrate!("../../crates/storage/migrations");
     migrations.run_to(13, &pool).await.unwrap();
     seed_named_option_upgrade(&pool).await;
+    sqlx::raw_sql("
+        INSERT INTO items (character_id, location, slot, definition, level, durability)
+        SELECT id, 'inventory', seed.slot, 'wings_of_dragon', 0, 20 FROM characters
+        CROSS JOIN (VALUES (8), (9)) AS seed(slot);
+        INSERT INTO item_options (item_id, definition, rank)
+        SELECT items.id, 'wing_special', seed.rank FROM items JOIN (VALUES (8, 32), (9, 39)) AS seed(slot, rank) USING (slot);
+    ").execute(&pool).await.unwrap();
     migrations.run(&pool).await.unwrap();
 
     let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
@@ -317,6 +324,8 @@ async fn named_item_options_preserve_migrated_attributes_and_inventory_bytes(poo
             "wings_of_dragon",
             &[(OptionKind::Additional, 1), (OptionKind::WingSpecial, 0x20)][..],
         ),
+        ("wings_of_dragon", &[(OptionKind::WingSpecial, 0x20)][..]),
+        ("wings_of_dragon", &[(OptionKind::WingSpecial, 0x27)][..]),
     ];
     for (slot, (key, old_options)) in (0_i16..).zip(cases) {
         assert_migrated_option(&pool, catalog, slot, key, old_options).await;
@@ -383,28 +392,46 @@ async fn assert_migrated_option(
 
 #[sqlx::test(migrations = false)]
 async fn named_item_options_roll_back_when_a_legacy_row_is_unrecognized(pool: sqlx::PgPool) {
+    assert_option_upgrade_rollback(&pool, 3, "short_sword", "wing_special", 8).await;
+}
+
+#[sqlx::test(migrations = false)]
+async fn named_item_options_roll_back_when_the_definition_does_not_grant_a_skill(pool: sqlx::PgPool) {
+    assert_option_upgrade_rollback(&pool, 0, "kris", "skill", 1).await;
+}
+
+async fn assert_option_upgrade_rollback(pool: &sqlx::PgPool, slot: i16, key: &str, option: &str, rank: i16) {
     let migrations = sqlx::migrate!("../../crates/storage/migrations");
-    migrations.run_to(13, &pool).await.unwrap();
-    seed_named_option_upgrade(&pool).await;
-    sqlx::query("INSERT INTO item_options SELECT id, 'wing_special', 8 FROM items WHERE slot = 3")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let before = all_upgrade_options(&pool).await;
-    let error = migrations.run(&pool).await.unwrap_err().to_string();
+    migrations.run_to(13, pool).await.unwrap();
+    seed_named_option_upgrade(pool).await;
+    let id: String = sqlx::query_scalar(
+        "INSERT INTO item_options SELECT id, $2, $3 FROM items WHERE slot = $1 RETURNING item_id::text",
+    )
+    .bind(slot)
+    .bind(option)
+    .bind(rank)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let before = all_upgrade_options(pool).await;
+    let error = migrations.run(pool).await.unwrap_err().to_string();
     assert!(
-        error.contains("short_sword") && error.contains("wing_special") && error.contains("8"),
+        error.contains(&format!("item {id} ({key}), option {option} with rank {rank}")),
         "{error}"
     );
-    assert_eq!(all_upgrade_options(&pool).await, before);
+    assert_migration_14_rolled_back(pool, &before).await;
+}
+
+async fn assert_migration_14_rolled_back(pool: &sqlx::PgPool, before: &[(i16, String, i16)]) {
+    assert_eq!(all_upgrade_options(pool).await, before);
     let installed: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
-        .fetch_one(&pool)
+        .fetch_one(pool)
         .await
         .unwrap();
     assert_eq!(installed, Some(13));
     let constraint_left_behind: bool =
         sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_constraint WHERE conname = 'item_options_named_rank_check')")
-            .fetch_one(&pool)
+            .fetch_one(pool)
             .await
             .unwrap();
     assert!(!constraint_left_behind);
@@ -419,6 +446,10 @@ fn named_item_options_reject_conflicting_families() {
     for options in [
         [("additional_damage", 2), ("additional_life_recovery", 3)],
         [("excellent_rate", 1), ("wing_maximum_life", 1)],
+        [("wing_additional_damage_selected", 1), ("additional_damage", 2)],
+        [("wing_additional_damage_selected", 1), ("additional_life_recovery", 2)],
+        [("additional_damage", 2), ("wing_additional_damage_selected", 1)],
+        [("additional_life_recovery", 2), ("wing_additional_damage_selected", 1)],
     ] {
         let item = storage::StoredItem {
             id: storage::ItemId::from_u128(1),
@@ -437,6 +468,32 @@ fn named_item_options_reject_conflicting_families() {
             .unwrap_err()
             .to_string();
         assert!(error.contains("incompatible"), "{error}");
+    }
+}
+
+#[test]
+fn named_item_options_write_an_ungraded_wing_selector_without_inventing_a_grade() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .unwrap()
+        .generation;
+    let definition = generation.items().get("wings_of_dragon").unwrap();
+    for mask in [0x20, 0x27] {
+        let instance = example_instance(definition, 0, 20, &[(OptionKind::WingSpecial, mask)]);
+        let rows = crate::character_inventory::stored_options(definition, &instance).unwrap();
+        assert_eq!(rows.len(), if mask == 0x20 { 1 } else { 4 });
+        assert!(
+            rows.iter()
+                .any(|row| row.definition == "wing_additional_damage_selected" && row.rank == 1)
+        );
+        assert_eq!(
+            &inventory_bytes(Item {
+                definition,
+                instance: &instance
+            })
+            .unwrap(),
+            &[5, 0, 20, mask, 0, 0xc0, 0]
+        );
     }
 }
 

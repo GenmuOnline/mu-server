@@ -607,3 +607,42 @@ async fn purchased_potions_keep_the_displayed_level_and_count_after_reentry(pool
     .unwrap();
     assert_eq!(saved, (8800, 255));
 }
+
+#[sqlx::test]
+async fn buying_wings_with_an_ungraded_selector_saves_the_selector_only(pool: PgPool) {
+    seed(&pool, "Player", "Knight", [116, 141]).await;
+    sqlx::query("UPDATE characters SET zen = 1000 WHERE name = 'Knight'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let generation = crate::characters::Generation::copy("shop-wing-selector");
+    let stock = include_str!("../../../../generations/season-1/content/shops.toml").replace(
+        r#"{ slot = 0, item = "kris", raw_price = 245 }"#,
+        r#"{ slot = 0, item = "wings_of_dragon", raw_price = 245, durability = 20, options = { wing_special = 32 } }"#,
+    ).replace("{ slot = 1, item = \"small_axe\"", "{ slot = 3, item = \"small_axe\"");
+    generation.write("content/shops.toml", &stock);
+    generation.write(
+        "content/npcs.toml",
+        include_str!("../../../../generations/season-1/content/npcs.toml"),
+    );
+    let world = start(&pool, "shop-wing-selector", "", |config| generation.apply(config)).await;
+    let mut player = Player::login(&world, "Player", false).await;
+    player.enter("Knight", [116, 141]).await;
+    assert_eq!(player.client.receive().await.code(), 0x13);
+    talk(&mut player, 1).await;
+    shop_window(&mut player).await;
+    assert_eq!(player.client.receive().await.code(), 0x31);
+
+    player.client.send(Packet::encrypted_short(0x32, &[0]).unwrap()).await;
+    assert_eq!(player.client.receive().await.code(), 0x22);
+    let purchase = player.client.receive().await;
+    assert_eq!(purchase.as_bytes(), [0xc1, 11, 0x32, 12, 5, 0, 20, 0x20, 0, 0xc0, 0]);
+    let options: Vec<(String, i16)> = sqlx::query_as(
+        "SELECT o.definition, o.rank FROM item_options o JOIN items i ON i.id = o.item_id
+         WHERE i.definition = 'wings_of_dragon'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(options, [("wing_additional_damage_selected".into(), 1)]);
+}
