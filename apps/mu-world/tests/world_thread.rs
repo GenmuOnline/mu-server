@@ -1840,3 +1840,92 @@ async fn cancelling_a_queued_return_releases_the_session_even_if_the_world_is_st
     }
     server.stop().await;
 }
+
+async fn walk_at_view_boundary(received: Duration) -> (Server, PlayerId, TcpStream, TcpStream) {
+    let mut world = open_world();
+    world.set_walk_arrival_margin(Duration::from_millis(50));
+    let mut server = Server::start_with_world(world, TextEncoding::Windows1252, service()).await;
+    let (player, walker) = server.enter("Walker", 1).await;
+    let mut observer = arrival("Observer");
+    observer.cell.x = 157;
+    let (socket, outbox) = server.connect().await;
+    let (entered, present) = oneshot::channel();
+    server
+        .world
+        .send(ToWorld::Enter {
+            arrival: observer,
+            player_index: 2,
+            outbox,
+            entered,
+        })
+        .unwrap_or_else(|error| panic!("send observer arrival: {error}"));
+    timeout(WAIT, present)
+        .await
+        .unwrap_or_else(|error| panic!("wait for observer: {error}"))
+        .unwrap_or_else(|error| panic!("world dropped observer reply: {error}"))
+        .unwrap_or_else(|error| panic!("world rejected observer: {error}"));
+    server
+        .world
+        .send(ToWorld::Walk {
+            player,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                steps: vec![Direction::East],
+                facing: Direction::South,
+            },
+        })
+        .unwrap_or_else(|error| panic!("send initial walk: {error}"));
+    server
+        .world
+        .send(ToWorld::Time(Duration::from_millis(33)))
+        .unwrap_or_else(|error| panic!("send initial turn: {error}"));
+    server
+        .world
+        .send(ToWorld::WalkFrom {
+            player,
+            player_index: 1,
+            received,
+            path: Path {
+                from: Cell { x: 142, y: 74 },
+                steps: vec![Direction::North],
+                facing: Direction::West,
+            },
+        })
+        .unwrap_or_else(|error| panic!("send replacement walk: {error}"));
+    server
+        .world
+        .send(ToWorld::Time(Duration::from_millis(350)))
+        .unwrap_or_else(|error| panic!("send replacement turn: {error}"));
+    (server, player, walker, socket)
+}
+
+#[tokio::test]
+async fn a_late_turn_announces_the_preserved_step_with_the_new_walk() {
+    let (server, player, _walker, mut observer) = walk_at_view_boundary(Duration::from_millis(320)).await;
+    let appearance = read_bytes(&mut observer, 49).await;
+    assert_eq!(&appearance[3..9], &[0x12, 1, 0, 1, 142, 74]);
+    assert_eq!(&appearance[43..45], &[142, 73]);
+    assert_eq!(appearance[45] >> 4, 3);
+
+    server.world.send(ToWorld::Time(Duration::from_millis(650))).unwrap();
+    assert_eq!(
+        server.world.position(player).await,
+        Some(PlayerPosition {
+            map: MapNumber(0),
+            cell: Cell { x: 142, y: 73 },
+            facing: Direction::West,
+        })
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_late_turn_keeps_the_first_appearance_when_the_walk_is_refused() {
+    let (server, player, _walker, mut observer) = walk_at_view_boundary(Duration::from_millis(250)).await;
+    let appearance = read_bytes(&mut observer, 49).await;
+    assert_eq!(&appearance[3..9], &[0x12, 1, 0, 1, 142, 74]);
+    assert_eq!(&appearance[43..45], &[142, 74]);
+    assert_eq!(appearance[45] >> 4, 5);
+    assert_eq!(server.world.position(player).await.unwrap().facing, Direction::South);
+    server.stop().await;
+}

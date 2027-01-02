@@ -155,6 +155,26 @@ impl Walk {
         })
     }
 
+    pub(crate) fn arrival_with_replacement(
+        &self,
+        path: &Path,
+        rules: &MapRules,
+        (received, now, margin): (Duration, Duration, Duration),
+    ) -> Option<(Cell, Cell, Direction)> {
+        let step = self.steps.front()?;
+        let margin = margin.min(rules.step / 3);
+        if self.steps.len() != 1
+            || path.from != step.cell
+            || !(received < step.due && step.due <= now)
+            || step.due - received > margin
+            || path.steps.len() > usize::from(rules.longest_path_steps)
+        {
+            return None;
+        }
+        let target = Self::plan(step.cell, &path.steps, path.facing, rules, now)?.target()?;
+        Some((step.cell, target, step.facing))
+    }
+
     pub(crate) fn target(&self) -> Option<Cell> {
         self.steps.back().map(|step| step.cell)
     }

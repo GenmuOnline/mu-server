@@ -2366,7 +2366,9 @@ impl Simulation {
         self.world.begin_advance(self.now, facts);
         let before_steps = facts.len();
         let mut deaths = self.confirm_deaths(experience::kills_in(facts));
+        let arrivals = movement::walk_arrivals(&self.world, &self.pending, self.now);
         self.world.finish_advance(self.now, &mut self.dice, facts);
+        movement::show_walk_arrivals(&mut facts[before_steps..], &arrivals);
         deaths.extend(self.confirm_deaths(experience::kills_in(&facts[before_steps..])));
         deaths
     }

@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use game::{Direction, Fact, Path, PlayerId, World};
+use game::{Cell, Direction, Fact, Path, PlayerId, World};
 use runtime::Outbox;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -147,6 +147,41 @@ fn undelivered(inbox: &UnboundedSender<ToWorld>, message: ToWorld) -> Result<(),
             .send(ToWorld::EquipmentChanged { player, change })
             .map_err(|_| WorldGone),
         _ => Ok(()),
+    }
+}
+
+pub(super) fn walk_arrivals(
+    world: &World,
+    pending: &BTreeMap<PlayerId, VecDeque<Movement>>,
+    now: Duration,
+) -> BTreeMap<PlayerId, (Cell, Cell, Direction)> {
+    pending
+        .iter()
+        .filter_map(|(&player, queued)| {
+            let Movement::Walk(path, Some(received)) = queued.front()? else {
+                return None;
+            };
+            Some((player, world.arrival_with_replacement(player, path, (*received, now))?))
+        })
+        .collect()
+}
+
+pub(super) fn show_walk_arrivals(facts: &mut [Fact], arrivals: &BTreeMap<PlayerId, (Cell, Cell, Direction)>) {
+    if arrivals.is_empty() {
+        return;
+    }
+    for fact in facts {
+        let Fact::Appeared { who, .. } = fact else {
+            continue;
+        };
+        for sighting in who {
+            if let Some(&(cell, target, heading)) = arrivals.get(&sighting.player)
+                && sighting.cell == cell
+            {
+                sighting.target = target;
+                sighting.facing = heading;
+            }
+        }
     }
 }
 
