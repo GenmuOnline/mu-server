@@ -51,38 +51,62 @@ para mantenerlos peleando durante la ventana. El par de observadores publica
 la misma población y mide cuántos monstruos distintos vio circular el lector.
 Los casos grandes tienen una ventana de 32 segundos después del ingreso.
 
-Con `DATABASE_URL` apuntando al PostgreSQL descartable del laboratorio y
-cargando el entorno de compilación desde el worktree, compilar antes de
-reservar la máquina.
+### Ejecución desde el repositorio
+
+En Linux, exportar `DATABASE_URL` con la conexión al PostgreSQL local
+descartable. El banco de combate comprueba el destino antes de que SQLx cree
+la base de cada caso. Desde la raíz del repositorio, el caso pequeño se
+ejecuta en la suite ordinaria y también se puede seleccionar así.
+
+```sh
+cargo test --locked -p mu-world --test load \
+  combat::two_readers_fight_synthetic_monsters_and_report_world_turns -- --exact
+```
+
+Para medir, compilar fuera de la ventana y usar como `LOAD_BIN` la ruta del
+ejecutable `load` que imprimió Cargo. Reservar el laboratorio durante cada
+corrida y ejecutar un selector por llamada.
+
+```sh
+cargo test --release --locked -p mu-world --test load --no-run
+"$LOAD_BIN" combat::pve_800_in_lorencia --ignored --exact --nocapture
+```
+
+### Cola compartida del host de laboratorio
+
+El host de la etapa 4 provee `/tmp/opencode/mu-stage-4/env.sh` y define
+`compilar`, `compilar_largo` y `exclusivo`. Aplicar esas órdenes en ese host
+para coordinar con los demás trabajos. `exclusivo` reserva todos los cupos
+de la cola mientras ejecuta el binario ya compilado.
 
 ```sh
 . /tmp/opencode/mu-stage-4/env.sh
 compilar_largo cargo test --release --locked -p mu-world --test load --no-run
-```
-
-Usar como `LOAD_BIN` la ruta del ejecutable `load` que imprimió Cargo.
-Ejecutar un caso por llamada. El caso pequeño corre en la suite ordinaria.
-
-```sh
 compilar "$LOAD_BIN" combat::two_readers_fight_synthetic_monsters_and_report_world_turns --exact
 exclusivo "$LOAD_BIN" combat::pve_800_in_lorencia --ignored --exact --nocapture
 ```
 
-La ventana excluye la siembra, el ingreso y el vaciado. Registrar SHA,
-versión de PostgreSQL, CPU, cuota, RAM, límite de descriptores y actividad de
-CPU y disco durante la corrida. Reservar los cupos con `exclusivo` impide
-compilaciones concurrentes de la cola compartida. La ventana requiere también
-comprobar la actividad ajena a esa cola.
+### Registro de cada corrida
 
-El informe registra por separado los ataques programados, los que quedaron
-sin lector al inicio, los omitidos por despacho, los que no tenían blanco,
-los enviados, los resueltos en ventana y los que hicieron daño. Conserva los
-motivos de cierres del servidor y distingue las desconexiones antes y
-durante la ventana.
+La ventana comienza después de la siembra y del ingreso de los lectores.
+Registrar SHA, versión de PostgreSQL, CPU, afinidad y cuota efectiva, RAM,
+límite de descriptores y actividad de CPU y disco con sus tiempos de
+muestreo. Comprobar también la actividad ajena a la cola de compilación.
+
+La suma de categorías de ataque coincide con lo programado. El informe
+distingue los turnos sin lector al inicio, los perdidos por despacho, los
+intentos sin blanco, los fallos de envío, los vencimientos de envío, los
+turnos posteriores a detectar una desconexión y los envíos confirmados por
+la escritura del cliente. Los resueltos son avisos observados dentro de la
+ventana de ataques. Para contar los motivos de cierre del servidor se
+espera el apagado y se lee el registro vaciado. La marca temporal de cada
+cierre lo ubica antes, dentro o después de esa misma ventana, con el inicio
+incluido y el fin excluido.
+
 El muestreo por vuelta mide p50, p95, p99 y máximo de duración y de separación
-entre finales de vuelta, uso de un núcleo por `mu-simulation`, memoria
-residente y estadísticas de XP. Los máximos de cola y pendientes son máximos
-observados al terminar una vuelta. Las propuestas cuentan respuestas de la
+entre finales de vuelta, uso de un núcleo por `mu-simulation`, pico
+muestreado de memoria residente y estadísticas de XP. Los máximos de cola y
+pendientes se observan al terminar una vuelta. Las propuestas cuentan respuestas de la
 fórmula recibidas a tiempo. Repetir la matriz de combate con la tarea 35
 integrada y registrar el perfil efectivo. El objetivo de aceptación queda
 abierto en el plan de la etapa.
