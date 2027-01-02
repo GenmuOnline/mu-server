@@ -382,7 +382,7 @@ fn plan_item(
         _ => return None,
     };
     let item = snapshot.items.iter().find(|item| item.location == source)?;
-    let instance = vault_item_instance(item)?;
+    let instance = vault_item_instance(&service.catalog, item)?;
     let definition = service.catalog.validate_instance(&instance).ok()?;
     let bytes = inventory_bytes(Item {
         definition,

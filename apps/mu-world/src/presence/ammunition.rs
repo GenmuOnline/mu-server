@@ -257,7 +257,7 @@ impl Presence {
             weapon: state.slots.get(&weapon_slot)?.id,
             grade: stack.instance.level,
         };
-        let operation = spend_operation(id, played, stack, &unit)?;
+        let operation = spend_operation(&state.catalog, id, played, stack, &unit)?;
         state.pending = Some(operation.clone());
         Some((operation, projectile))
     }

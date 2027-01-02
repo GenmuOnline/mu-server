@@ -32,6 +32,7 @@ enum Request {
 }
 
 struct ItemPlan {
+    catalog: std::sync::Arc<game::items::ItemCatalog>,
     id: ItemId,
     instance: ItemInstance,
     bytes: [u8; 7],
@@ -434,7 +435,7 @@ impl Presence {
                         && played.inventory.state.lock().is_ok_and(|state| {
                             state.matches_items(inventory) && (item_only || state.zen == inventory.zen)
                         })
-                        && ground_matches(operation, &plan.instance, ground);
+                        && ground_matches(operation, plan, ground);
                     if current && let Some(snapshot) = snapshot {
                         *snapshot = Some(inventory.clone());
                     }
@@ -609,7 +610,7 @@ impl Presence {
             .is_some_and(|item| item.id == operation.item && item.location == operation.ground);
         let exact = item
             .as_ref()
-            .is_some_and(|item| ground_instance(item) == Some(plan.instance.clone()));
+            .is_some_and(|item| ground_instance(&plan.catalog, item).as_ref() == Some(&plan.instance));
         let inventory_matches = confirmed_inventory(&inventories, &plan, &lease);
         let projected = self.replace_inventory(played, inventories);
         let coherent = match &lease {
@@ -1049,7 +1050,8 @@ fn confirmed_inventory(inventories: &[storage::StoredInventory], plan: &ItemPlan
     match lease {
         Lease::Drop(_) => item.is_none(),
         Lease::PickUp(_) => item.is_some_and(|item| {
-            item.slot == plan.position.slot && item_instance(item.clone()).ok().as_ref() == Some(&plan.instance)
+            item.slot == plan.position.slot
+                && item_instance(&plan.catalog, item.clone()).ok().as_ref() == Some(&plan.instance)
         }),
     }
 }
@@ -1080,6 +1082,7 @@ fn drop_plan(played: &Played, slot: u8) -> Option<ItemPlan> {
         CharacterSlot::Backpack(index) => ItemSlot::Inventory(index),
     };
     Some(ItemPlan {
+        catalog: state.catalog.clone(),
         id: item.id,
         instance: item.instance.clone(),
         bytes,
@@ -1106,6 +1109,7 @@ fn pickup_plan(played: &Played, id: ItemId, instance: &ItemInstance) -> Option<I
             .is_ok_and(|position| backpack.place(id, position, Size { width, height }).is_ok())
     })?;
     Some(ItemPlan {
+        catalog: state.catalog.clone(),
         id,
         instance: instance.clone(),
         bytes,
@@ -1117,25 +1121,28 @@ fn pickup_plan(played: &Played, id: ItemId, instance: &ItemInstance) -> Option<I
     })
 }
 
-fn ground_matches(operation: &GroundOperation, expected: &ItemInstance, ground: Option<&GroundItem>) -> bool {
+fn ground_matches(operation: &GroundOperation, plan: &ItemPlan, ground: Option<&GroundItem>) -> bool {
     match operation.transfer {
         GroundTransfer::Drop(_) => ground.is_none(),
         GroundTransfer::PickUp(_) => ground.is_some_and(|item| {
             item.id == operation.item
                 && item.location == operation.ground
-                && ground_instance(item) == Some(expected.clone())
+                && ground_instance(&plan.catalog, item).as_ref() == Some(&plan.instance)
         }),
     }
 }
 
-fn ground_instance(item: &GroundItem) -> Option<ItemInstance> {
-    item_instance(StoredItem {
-        id: item.id,
-        slot: ItemSlot::Inventory(0),
-        definition: item.definition.clone(),
-        level: item.level,
-        durability: item.durability,
-        options: item.options.clone(),
-    })
+fn ground_instance(catalog: &game::items::ItemCatalog, item: &GroundItem) -> Option<ItemInstance> {
+    item_instance(
+        catalog,
+        StoredItem {
+            id: item.id,
+            slot: ItemSlot::Inventory(0),
+            definition: item.definition.clone(),
+            level: item.level,
+            durability: item.durability,
+            options: item.options.clone(),
+        },
+    )
     .ok()
 }

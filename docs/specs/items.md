@@ -197,7 +197,7 @@ La energía es la excepción: el servidor usa otra escala, `× 3 / 10` ([attribu
 
 ## Opciones
 
-A implementar (E6). Cada opción tiene una clave propia, que es lo que guarda `item_options`.
+Desde E6, `item_options` guarda una fila por nombre, con el grado de la opción adicional o 1 para las demás. El catálogo y el adaptador conservan las reglas y bytes vigentes. La configuración de efectos que sigue corresponde a la revisión publicada.
 
 ```toml
 [options.excellent_attack_speed]
@@ -635,7 +635,7 @@ La migración [0004](../../crates/storage/migrations/0004_items.sql) creó `item
 | Qué | Con el catálogo en la base |
 |---|---|
 | `items` | No cambia. La clave, el nivel y la durabilidad quedan como están |
-| `item_options` | A implementar (E6). La migración 0013 cambia el número de seis bits por una fila con nombre por opción. No crea tablas |
+| `item_options` | La migración [0014](../../crates/storage/migrations/0014_named_item_options.sql) sustituye las filas agrupadas por filas con el nombre de cada opción |
 | `inventory_catalog_layouts` | No cambia. Suma dos usos: dice qué claves ya usó algún mundo, y da el tamaño de un ítem que este mundo no conoce |
 | `item_history_entries` | No cambia. No guarda opciones |
 
@@ -652,7 +652,7 @@ La migración [0004](../../crates/storage/migrations/0004_items.sql) creó `item
 | Bit 4 | `excellent_damage_by_level` | `excellent_maximum_mana` | |
 | Bit 5 | `excellent_rate` | `excellent_maximum_life` | Elige el adicional |
 
-Si aparece una fila que esta tabla no contempla, la migración se detiene entera y no toca nada. Va antes de que los monstruos dejen Excelentes, porque después habría muchas más combinaciones guardadas. El número de la migración se asigna al integrarla: hoy la 0011 es de la tarea 20 y la 0012 de la tarea 25.
+Si aparece una fila que esta tabla no contempla, la migración se detiene entera y no toca nada. Va antes de que los monstruos dejen Excelentes, porque después habría muchas más combinaciones guardadas. Aplicá la migración con los mundos que usan la base detenidos. En unas alas, el bit 5 por sí solo no tiene fila: si aparece sin un grado adicional, se informa como dato no contemplado.
 
 ### Procedencia del ejemplar
 

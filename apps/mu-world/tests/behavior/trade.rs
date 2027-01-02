@@ -459,7 +459,7 @@ async fn seed_two_shielded_traders(pool: &PgPool) {
              SELECT id, 'equipment', 1, 'small_shield', 0, 22 FROM characters
              RETURNING id
          )
-         INSERT INTO item_options (item_id, definition, rank) SELECT id, 'excellent', 48 FROM shields",
+         INSERT INTO item_options (item_id, definition, rank) SELECT id, option, 1 FROM shields CROSS JOIN (VALUES ('excellent_maximum_mana'), ('excellent_maximum_life')) AS flags(option)",
     )
     .execute(pool)
     .await

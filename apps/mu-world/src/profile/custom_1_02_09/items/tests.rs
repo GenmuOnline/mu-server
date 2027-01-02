@@ -276,3 +276,195 @@ fn a_backpack_slot_cannot_be_shown_as_equipment() {
         Err(ItemWireError::EquipmentSlot(12))
     ));
 }
+
+#[sqlx::test(migrations = false)]
+async fn named_item_options_preserve_migrated_attributes_and_inventory_bytes(pool: sqlx::PgPool) {
+    let migrations = sqlx::migrate!("../../crates/storage/migrations");
+    migrations.run_to(13, &pool).await.unwrap();
+    seed_named_option_upgrade(&pool).await;
+    migrations.run(&pool).await.unwrap();
+
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
+    let catalog = generation.items();
+    let cases = [
+        (
+            "kris",
+            &[
+                (OptionKind::Luck, 1),
+                (OptionKind::Additional, 7),
+                (OptionKind::Excellent, 63),
+            ][..],
+        ),
+        ("small_axe", &[(OptionKind::Excellent, 6)][..]),
+        ("short_bow", &[(OptionKind::Skill, 1), (OptionKind::Excellent, 32)][..]),
+        ("short_sword", &[(OptionKind::Additional, 2)][..]),
+        (
+            "small_shield",
+            &[(OptionKind::Additional, 4), (OptionKind::Excellent, 63)][..],
+        ),
+        (
+            "wings_of_dragon",
+            &[(OptionKind::Additional, 3), (OptionKind::WingSpecial, 0x27)][..],
+        ),
+        (
+            "wings_of_dragon",
+            &[(OptionKind::Additional, 2), (OptionKind::WingSpecial, 0x01)][..],
+        ),
+        (
+            "wings_of_dragon",
+            &[(OptionKind::Additional, 1), (OptionKind::WingSpecial, 0x20)][..],
+        ),
+    ];
+    for (slot, (key, old_options)) in (0_i16..).zip(cases) {
+        assert_migrated_option(&pool, catalog, slot, key, old_options).await;
+    }
+}
+
+async fn assert_migrated_option(
+    pool: &sqlx::PgPool,
+    catalog: &game::items::ItemCatalog,
+    slot: i16,
+    key: &str,
+    old_options: &[(OptionKind, u8)],
+) {
+    let definition = catalog.get(key).unwrap();
+    let before = example_instance(definition, 0, 20, old_options);
+    let rows = migrated_options(pool, slot).await;
+    let mut named = definition.named_options(&before).unwrap();
+    named.sort_unstable();
+    assert_eq!(
+        rows.iter()
+            .map(|(name, rank)| (name.as_str(), u8::try_from(*rank).unwrap()))
+            .collect::<Vec<_>>(),
+        named,
+        "{key}"
+    );
+    let after = crate::character_inventory::item_instance(
+        catalog,
+        storage::StoredItem {
+            id: storage::ItemId::from_u128(1),
+            slot: storage::ItemSlot::Inventory(u8::try_from(slot).unwrap()),
+            definition: key.into(),
+            level: 0,
+            durability: 20,
+            options: rows
+                .into_iter()
+                .map(|(definition, rank)| storage::StoredItemOption {
+                    definition,
+                    rank: u8::try_from(rank).unwrap(),
+                })
+                .collect(),
+        },
+    )
+    .unwrap();
+    assert_eq!(after, before, "{key}");
+    assert_eq!(
+        definition.attributes(&after, catalog.durability_rules()).unwrap(),
+        definition.attributes(&before, catalog.durability_rules()).unwrap(),
+        "{key}"
+    );
+    assert_eq!(
+        inventory_bytes(Item {
+            definition,
+            instance: &after
+        })
+        .unwrap(),
+        inventory_bytes(Item {
+            definition,
+            instance: &before
+        })
+        .unwrap(),
+        "{key}"
+    );
+}
+
+#[sqlx::test(migrations = false)]
+async fn named_item_options_roll_back_when_a_legacy_row_is_unrecognized(pool: sqlx::PgPool) {
+    let migrations = sqlx::migrate!("../../crates/storage/migrations");
+    migrations.run_to(13, &pool).await.unwrap();
+    seed_named_option_upgrade(&pool).await;
+    sqlx::query("INSERT INTO item_options SELECT id, 'wing_special', 8 FROM items WHERE slot = 3")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let before = all_upgrade_options(&pool).await;
+    let error = migrations.run(&pool).await.unwrap_err().to_string();
+    assert!(
+        error.contains("short_sword") && error.contains("wing_special") && error.contains("8"),
+        "{error}"
+    );
+    assert_eq!(all_upgrade_options(&pool).await, before);
+    let installed: Option<i64> = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(installed, Some(13));
+    let constraint_left_behind: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT FROM pg_constraint WHERE conname = 'item_options_named_rank_check')")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!constraint_left_behind);
+}
+
+#[test]
+fn named_item_options_reject_conflicting_families() {
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../generations/season-1");
+    let generation = content::load_for_world(&folder, "repack-1.02i", None, None)
+        .map(|server| server.generation)
+        .unwrap();
+    for options in [
+        [("additional_damage", 2), ("additional_life_recovery", 3)],
+        [("excellent_rate", 1), ("wing_maximum_life", 1)],
+    ] {
+        let item = storage::StoredItem {
+            id: storage::ItemId::from_u128(1),
+            slot: storage::ItemSlot::Equipment(7),
+            definition: "wings_of_dragon".into(),
+            level: 0,
+            durability: 20,
+            options: options
+                .map(|(definition, rank)| storage::StoredItemOption {
+                    definition: definition.into(),
+                    rank,
+                })
+                .into(),
+        };
+        let error = crate::character_inventory::item_instance(generation.items(), item)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("incompatible"), "{error}");
+    }
+}
+
+async fn seed_named_option_upgrade(pool: &sqlx::PgPool) {
+    sqlx::raw_sql("
+        INSERT INTO accounts (login_name, password_hash, email) VALUES ('keeper', '$argon2id$fixture', 'keeper@example.test');
+        INSERT INTO characters (account_id, name, class, slot, level, experience, strength, agility, vitality, energy,
+                                map_number, position_x, position_y, facing_direction, current_health, current_mana)
+        SELECT id, 'Keeper', 'dark_knight', 0, 1, 0, 28, 20, 25, 10, 0, 125, 125, 0, 100, 20 FROM accounts;
+        INSERT INTO items (character_id, location, slot, definition, level, durability)
+        SELECT characters.id, 'inventory', seed.slot, seed.definition, 0, 20 FROM characters
+        CROSS JOIN (VALUES (0, 'kris'), (1, 'small_axe'), (2, 'short_bow'), (3, 'short_sword'),
+                           (4, 'small_shield'), (5, 'wings_of_dragon'), (6, 'wings_of_dragon'), (7, 'wings_of_dragon')) AS seed(slot, definition);
+        INSERT INTO item_options (item_id, definition, rank)
+        SELECT items.id, seed.definition, seed.rank FROM items JOIN
+        (VALUES (0, 'luck', 1), (0, 'additional', 7), (0, 'excellent', 63), (1, 'excellent', 6),
+                (2, 'skill', 1), (2, 'excellent', 32), (3, 'additional', 2), (4, 'additional', 4),
+                (4, 'excellent', 63), (5, 'additional', 3), (5, 'wing_special', 39),
+                (6, 'additional', 2), (6, 'wing_special', 1), (7, 'additional', 1), (7, 'wing_special', 32)) AS seed(slot, definition, rank) USING (slot);
+    ").execute(pool).await.unwrap();
+}
+
+async fn migrated_options(pool: &sqlx::PgPool, slot: i16) -> Vec<(String, i16)> {
+    sqlx::query_as("SELECT o.definition, o.rank FROM item_options o JOIN items i ON i.id = o.item_id WHERE i.slot = $1 ORDER BY o.definition")
+        .bind(slot).fetch_all(pool).await.unwrap()
+}
+
+async fn all_upgrade_options(pool: &sqlx::PgPool) -> Vec<(i16, String, i16)> {
+    sqlx::query_as("SELECT i.slot, o.definition, o.rank FROM item_options o JOIN items i ON i.id = o.item_id ORDER BY i.slot, o.definition")
+        .fetch_all(pool).await.unwrap()
+}

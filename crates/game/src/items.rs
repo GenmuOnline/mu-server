@@ -3,8 +3,10 @@
 mod attributes;
 #[cfg(test)]
 mod attributes_tests;
+mod named_options;
 
 pub use attributes::{ItemAttributes, ItemRequirements};
+pub use named_options::NamedOptionError;
 use std::collections::{BTreeMap, BTreeSet};
 
 use thiserror::Error;
@@ -280,6 +282,9 @@ impl ItemDefinition {
         }
         if item.level > self.max_level {
             return Err(self.error(ItemProblem::InvalidLevel));
+        }
+        if item.options.contains_key(&OptionKind::Excellent) && item.options.contains_key(&OptionKind::WingSpecial) {
+            return Err(self.error(ItemProblem::InvalidOption(OptionKind::WingSpecial)));
         }
         for (&option, &grade) in &item.options {
             if !self.options.contains(&option) || !option.valid_grade(grade) {

@@ -1,7 +1,7 @@
 use content::ClassData;
 use game::items::ItemCatalog;
 use game::skills::SkillKey;
-use storage::{CharacterSummary, ItemSlot, NewCharacter, NewItem, StoredItemOption};
+use storage::{CharacterSummary, ItemSlot, NewCharacter, NewItem};
 
 use crate::character_inventory::equipment;
 use crate::profile::class_byte;
@@ -101,23 +101,16 @@ impl CreationClass {
                     0..=11 => ItemSlot::Equipment(slot),
                     cell => ItemSlot::Inventory(cell - 12),
                 };
-                let options = item
-                    .options
-                    .iter()
-                    .map(|(kind, &rank)| StoredItemOption {
-                        definition: kind.key().to_owned(),
-                        rank,
-                    })
-                    .collect();
-                NewItem {
+                let options = crate::character_inventory::stored_options(catalog.validate_instance(item)?, item)?;
+                Ok(NewItem {
                     slot,
                     definition: item.definition.0.clone(),
                     level: item.level,
                     durability: u16::from(item.durability),
                     options,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, game::items::CatalogError>>()?;
         Ok((items, preview))
     }
 }

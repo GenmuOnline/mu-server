@@ -101,6 +101,8 @@ SELECT pg_temp.must_fail('an item without an owner', $q$UPDATE items SET charact
 SELECT pg_temp.must_fail('inserting the same item twice', $q$INSERT INTO items (id, character_id, location, slot, definition, level, durability) VALUES ('00000000-0000-7000-8000-000000000001', 1, 'inventory', 42, 'kris', 0, 1)$q$, '23505');
 SELECT pg_temp.must_fail('an item identified by UUIDv4', $q$INSERT INTO items (id, character_id, location, slot, definition, level, durability) VALUES (gen_random_uuid(), 1, 'inventory', 42, 'kris', 0, 1)$q$, '23514');
 SELECT pg_temp.must_fail('an item named by its number', $q$INSERT INTO items (character_id, location, slot, definition, level, durability) VALUES (1, 'inventory', 42, '0-3', 0, 1)$q$, '23514');
+SELECT pg_temp.must_fail('the old option mask cannot be written', $q$INSERT INTO item_options (item_id, definition, rank) VALUES ('00000000-0000-7000-8000-000000000001', 'excellent', 48)$q$, '23514');
+SELECT pg_temp.must_fail('an Excellent option represents one flag', $q$INSERT INTO item_options (item_id, definition, rank) VALUES ('00000000-0000-7000-8000-000000000001', 'excellent_rate', 2)$q$, '23514');
 SELECT pg_temp.must_fail('the same option twice', $q$INSERT INTO item_options (item_id, definition, rank) VALUES ('00000000-0000-7000-8000-000000000001', 'luck', 1)$q$, '23505');
 SELECT pg_temp.must_fail('negative zen', $q$UPDATE characters SET zen = -1 WHERE id = 1$q$, '23514');
 SELECT pg_temp.must_fail('same name with different case', $q$UPDATE characters SET name = 'ANA' WHERE id = 3$q$, '23505');

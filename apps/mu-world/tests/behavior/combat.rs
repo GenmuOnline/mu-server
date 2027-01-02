@@ -29,7 +29,7 @@ pub(super) async fn seed_shielded_knight(pool: &PgPool) {
              SELECT id, 'equipment', 1, 'small_shield', 0, 22 FROM characters WHERE name = 'Knight'
              RETURNING id
          )
-         INSERT INTO item_options (item_id, definition, rank) SELECT id, 'excellent', 48 FROM shield",
+         INSERT INTO item_options (item_id, definition, rank) SELECT id, option, 1 FROM shield CROSS JOIN (VALUES ('excellent_maximum_mana'), ('excellent_maximum_life')) AS flags(option)",
     )
     .execute(pool)
     .await

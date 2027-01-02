@@ -10,7 +10,6 @@ use runtime::{CloseReason, Flow};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
     InventoryResult, ItemAttributes, ItemModification, ItemPosition, ItemSlot, OperationId, SessionToken,
-    StoredItemOption,
 };
 use tracing::warn;
 
@@ -368,7 +367,7 @@ fn reserve_potion(
         slot,
         remaining: used.remaining,
     };
-    let operation = spend_operation(id, played, item, &unit)?;
+    let operation = spend_operation(&state.catalog, id, played, item, &unit)?;
     state.pending = Some(operation.clone());
     Some((operation, unit, used))
 }
@@ -417,6 +416,7 @@ pub(super) fn item_position(played: &Played, slot: u8) -> Option<ItemPosition> {
 }
 
 pub(super) fn spend_operation(
+    catalog: &game::items::ItemCatalog,
     id: OperationId,
     played: &Played,
     item: &CharacterItem,
@@ -430,17 +430,12 @@ pub(super) fn spend_operation(
         return Some(InventoryOperation::spend_last_unit(id, item.id, at));
     }
     let instance = &item.instance;
+    let definition = catalog.get(&instance.definition.0)?;
+    let options = crate::character_inventory::stored_options(definition, instance).ok()?;
     let attributes = |durability: u8| ItemAttributes {
         level: instance.level,
         durability: u16::from(durability),
-        options: instance
-            .options
-            .iter()
-            .map(|(option, &rank)| StoredItemOption {
-                definition: option.key().to_owned(),
-                rank,
-            })
-            .collect(),
+        options: options.clone(),
     };
     let change = InventoryChange::Modify(ItemModification {
         id: item.id,
