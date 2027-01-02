@@ -250,7 +250,7 @@ Pasa los 28 ítems a la [forma definitiva](../items.md#la-definición): los 27 d
 
 ### E6. Una fila por opción
 
-**Archivos.** La migración 0013, `crates/storage/src/items/` y `.sqlx/`, `crates/game/src/items.rs`, `apps/mu-world/src/profile/custom_1_02_09/items.rs`.
+**Archivos.** La migración 0014, `crates/storage/`, `crates/game/src/items.rs` y la carga y guardado de inventario de `apps/mu-world`.
 
 **Toca.** La 19, que cambia el mismo adaptador.
 

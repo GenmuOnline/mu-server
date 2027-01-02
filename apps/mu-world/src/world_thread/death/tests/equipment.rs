@@ -638,8 +638,8 @@ fn equip_shield_for_wear(arena: &mut Arena, mut character: StoredCharacter, vict
     shield.definition = "small_shield".into();
     shield.durability = 1;
     shield.options = vec![StoredItemOption {
-        definition: "excellent".into(),
-        rank: 0x20,
+        definition: "excellent_maximum_life".into(),
+        rank: 1,
     }];
     let state = CharacterInventory::load(Arc::new(generation.items().clone()), stored).expect("shield");
     let mut attributes = state.combat_attributes(&class, &character).expect("shield attributes");

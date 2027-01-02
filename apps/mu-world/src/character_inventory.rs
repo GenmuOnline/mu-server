@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use game::inventory::equipment::{EquipmentError, EquipmentItem, Wearer, validate_saved_equipment};
 use game::inventory::{CharacterSlot, Grid, Inventory, InventoryError, Size};
 use game::items::Requirements;
-use game::items::{CatalogError, ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use game::items::{CatalogError, ItemCatalog, ItemDefinition, ItemInstance, ItemKey, ItemProblem, NamedOptionError};
 use game::skills::{SkillKey, worn_skills};
 use game::{ClassCombat, ClassKey, CombatAttributes};
 use protocol::Packet;
@@ -13,7 +13,7 @@ use protocol::profiles::WriteError;
 use protocol::profiles::custom_1_02_09::game::{Inventory as InventoryPacket, InventoryItem};
 use storage::{
     CharacterId, InventoryOperation, ItemId, ItemSlot, OperationId, StoredCharacter, StoredInventory, StoredItem,
-    VaultOperation,
+    StoredItemOption, VaultOperation,
 };
 use thiserror::Error;
 
@@ -117,6 +117,7 @@ pub(crate) fn release(pending: &mut Option<InventoryOperation>, id: OperationId)
 
 #[derive(Clone)]
 pub(crate) struct InventorySnapshot {
+    catalog: Arc<ItemCatalog>,
     character: CharacterId,
     zen: u64,
     slots: BTreeMap<u8, (ItemId, ItemInstance)>,
@@ -132,7 +133,7 @@ impl InventorySnapshot {
                 let Some((id, instance)) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
                     return false;
                 };
-                *id == row.id && item_instance(row.clone()).is_ok_and(|actual| actual == *instance)
+                *id == row.id && item_instance(&self.catalog, row.clone()).is_ok_and(|actual| actual == *instance)
             })
     }
 }
@@ -181,8 +182,8 @@ pub(crate) enum InventoryLoadError {
     DuplicateSlot(u8),
     #[error("item {0:?} occurs more than once")]
     DuplicateItem(ItemId),
-    #[error("item {item:?} has unknown or duplicate option {option:?}")]
-    Option { item: ItemId, option: String },
+    #[error("item {item:?}: {error}")]
+    Option { item: ItemId, error: NamedOptionError },
     #[error("item {item:?} has out-of-range durability {durability}")]
     Durability { item: ItemId, durability: u16 },
     #[error("item {0:?} has no backpack position")]
@@ -228,6 +229,7 @@ impl CharacterInventory {
 
     pub(crate) fn snapshot(&self, character: CharacterId) -> InventorySnapshot {
         InventorySnapshot {
+            catalog: self.catalog.clone(),
             character,
             zen: self.zen,
             slots: self
@@ -249,7 +251,7 @@ impl CharacterInventory {
                 return Err(InventoryLoadError::DuplicateItem(id));
             }
             let index = wire_slot(item.slot)?;
-            let instance = item_instance(item)?;
+            let instance = item_instance(&catalog, item)?;
             let definition = catalog.validate_instance(&instance)?;
             if let Some(CharacterSlot::Backpack(cell)) = CharacterSlot::from_index(index) {
                 let [width, height] = definition.size;
@@ -289,7 +291,8 @@ impl CharacterInventory {
                 let Some(item) = wire_slot(row.slot).ok().and_then(|slot| self.slots.get(&slot)) else {
                     return false;
                 };
-                row.id == item.id && item_instance(row.clone()).is_ok_and(|actual| actual == item.instance)
+                row.id == item.id
+                    && item_instance(&self.catalog, row.clone()).is_ok_and(|actual| actual == item.instance)
             })
     }
 
@@ -396,17 +399,32 @@ pub(crate) fn wire_slot(slot: ItemSlot) -> Result<u8, InventoryLoadError> {
     }
 }
 
-pub(crate) fn item_instance(item: StoredItem) -> Result<ItemInstance, InventoryLoadError> {
-    let mut options = BTreeMap::new();
-    for option in item.options {
-        let name = option.definition;
-        let key = OptionKind::from_key(&name).filter(|key| !options.contains_key(key));
-        let key = key.ok_or(InventoryLoadError::Option {
-            item: item.id,
-            option: name,
-        })?;
-        options.insert(key, option.rank);
-    }
+pub(crate) fn stored_options(
+    definition: &ItemDefinition,
+    item: &ItemInstance,
+) -> Result<Vec<StoredItemOption>, CatalogError> {
+    Ok(definition
+        .named_options(item)?
+        .into_iter()
+        .map(|(name, rank)| StoredItemOption {
+            definition: name.into(),
+            rank,
+        })
+        .collect())
+}
+
+pub(crate) fn item_instance(catalog: &ItemCatalog, item: StoredItem) -> Result<ItemInstance, InventoryLoadError> {
+    let definition = catalog.get(&item.definition).ok_or_else(|| CatalogError {
+        key: ItemKey(item.definition.clone()),
+        problem: ItemProblem::UnknownDefinition,
+    })?;
+    let options = definition
+        .read_named_options(
+            item.options
+                .iter()
+                .map(|option| (option.definition.as_str(), option.rank)),
+        )
+        .map_err(|error| InventoryLoadError::Option { item: item.id, error })?;
     let durability = u8::try_from(item.durability).map_err(|_| InventoryLoadError::Durability {
         item: item.id,
         durability: item.durability,

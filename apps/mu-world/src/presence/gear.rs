@@ -7,8 +7,7 @@ use protocol::profiles::custom_1_02_09::game::RepairItem as RepairRequest;
 use runtime::{CloseReason, Flow};
 use storage::{
     DurabilityWrite, InventoryParticipant, ItemSlot, RepairCommand, RepairOwner, RepairReconciliation, RepairedItem,
-    SaveResult, SaveVersion, SessionToken, StorageError, StoredInventory, StoredItemOption, WearRecovery, WearResult,
-    WearSave,
+    SaveResult, SaveVersion, SessionToken, StorageError, StoredInventory, WearRecovery, WearResult, WearSave,
 };
 use tracing::warn;
 
@@ -623,15 +622,13 @@ fn repaired_item(state: &CharacterInventory, charge: crate::wear::Charge) -> Opt
         Some(cell) => ItemSlot::Inventory(cell),
         None => ItemSlot::Equipment(charge.slot),
     };
-    let options = item.instance.options.iter().map(|(key, rank)| StoredItemOption {
-        definition: key.key().into(),
-        rank: *rank,
-    });
+    let definition = state.catalog.get(&item.instance.definition.0)?;
+    let options = crate::character_inventory::stored_options(definition, &item.instance).ok()?;
     Some(RepairedItem {
         id: item.id,
         slot,
         level: item.instance.level,
-        options: options.collect(),
+        options,
         stored: u16::from(item.instance.durability),
         repaired: charge.durability,
         cost: charge.cost,

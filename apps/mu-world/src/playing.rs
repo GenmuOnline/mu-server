@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use content::Generation;
 use game::inventory::{Grid, Inventory, Size};
-use game::items::{ItemCatalog, ItemInstance, ItemKey, OptionKind};
+use game::items::{ItemCatalog, ItemInstance, ItemKey};
 use game::{Arrival, Cell, ClassKey, EnterError, MapNumber, Path, PlayerId};
 use game::{VaultFee, VaultTransfer, VaultTransferError};
 use muna::VaultWithdrawalKind;
@@ -981,14 +981,15 @@ fn vault_zen_reply(result: u8, vault_zen: u32, character_zen: u32) -> Flow {
     )
 }
 
-fn vault_item_instance(item: &storage::VaultItemState) -> Option<ItemInstance> {
-    let mut options = BTreeMap::new();
-    for option in &item.options {
-        let kind = OptionKind::from_key(&option.definition)?;
-        if options.insert(kind, option.rank).is_some() {
-            return None;
-        }
-    }
+fn vault_item_instance(catalog: &ItemCatalog, item: &storage::VaultItemState) -> Option<ItemInstance> {
+    let definition = catalog.get(&item.definition)?;
+    let options = definition
+        .read_named_options(
+            item.options
+                .iter()
+                .map(|option| (option.definition.as_str(), option.rank)),
+        )
+        .ok()?;
     Some(ItemInstance {
         definition: ItemKey(item.definition.clone()),
         level: item.level,
@@ -1091,7 +1092,7 @@ fn checked_vault_definition<'a>(
     catalog: &'a ItemCatalog,
     stored: &storage::VaultItemState,
 ) -> Option<(ItemInstance, &'a game::items::ItemDefinition)> {
-    let instance = vault_item_instance(stored)?;
+    let instance = vault_item_instance(catalog, stored)?;
     let definition = catalog.validate_instance(&instance).ok()?;
     (definition.size == stored.size
         && definition.client.group == stored.client_group

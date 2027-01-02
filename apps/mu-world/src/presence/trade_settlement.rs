@@ -6,8 +6,7 @@ use game::trade::TradePlan;
 use game::{Grid, Inventory, PlayerId, Size};
 use storage::{
     InventoryChange, InventoryOperation, InventoryOutcome, InventoryParticipant, InventoryReconciliation,
-    InventoryResult, ItemAttributes, ItemExpectation, ItemId, ItemMove, ItemPosition, ItemSlot, OperationId,
-    StoredItemOption, ZenChange,
+    InventoryResult, ItemAttributes, ItemExpectation, ItemId, ItemMove, ItemPosition, ItemSlot, OperationId, ZenChange,
 };
 use tokio::time::timeout;
 
@@ -590,14 +589,11 @@ fn item_expectation(
         attributes: ItemAttributes {
             level: instance.level,
             durability: u16::from(instance.durability),
-            options: instance
-                .options
-                .iter()
-                .map(|(kind, &rank)| StoredItemOption {
-                    definition: kind.key().to_owned(),
-                    rank,
-                })
-                .collect(),
+            options: crate::character_inventory::stored_options(
+                side.state.catalog.get(&instance.definition.0)?,
+                instance,
+            )
+            .ok()?,
         },
     }))
 }

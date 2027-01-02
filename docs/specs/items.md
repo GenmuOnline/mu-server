@@ -197,7 +197,7 @@ La energía es la excepción: el servidor usa otra escala, `× 3 / 10` ([attribu
 
 ## Opciones
 
-A implementar (E6). Cada opción tiene una clave propia, que es lo que guarda `item_options`.
+Desde E6, `item_options` guarda una fila por nombre, con el grado de la opción adicional o 1 para las demás. El catálogo y el adaptador conservan las reglas y bytes vigentes. La configuración de efectos que sigue corresponde a la revisión publicada.
 
 ```toml
 [options.excellent_attack_speed]
@@ -635,7 +635,7 @@ La migración [0004](../../crates/storage/migrations/0004_items.sql) creó `item
 | Qué | Con el catálogo en la base |
 |---|---|
 | `items` | No cambia. La clave, el nivel y la durabilidad quedan como están |
-| `item_options` | A implementar (E6). La migración 0013 cambia el número de seis bits por una fila con nombre por opción. No crea tablas |
+| `item_options` | La migración [0014](../../crates/storage/migrations/0014_named_item_options.sql) sustituye las filas agrupadas por filas con el nombre de cada opción |
 | `inventory_catalog_layouts` | No cambia. Suma dos usos: dice qué claves ya usó algún mundo, y da el tamaño de un ítem que este mundo no conoce |
 | `item_history_entries` | No cambia. No guarda opciones |
 
@@ -643,16 +643,17 @@ La migración [0004](../../crates/storage/migrations/0004_items.sql) creó `item
 
 | Fila de hoy | Armas y arcos | Escudo | Wings of Dragon |
 |---|---|---|---|
-| `skill` y `luck` | Igual | Igual | Igual |
+| `skill`, grado 1 | Solo Short Bow | No admitida | No admitida |
+| `luck`, grado 1 | Igual para las cuatro armas | Igual | Igual |
 | `additional`, grado n | `additional_damage`, n | `additional_blocking`, n | `additional_life_recovery`, n. Con el bit 5, `additional_damage`, n |
 | Bit 0 | `excellent_mana_per_kill` | `excellent_zen` | `wing_maximum_life` |
 | Bit 1 | `excellent_life_per_kill` | `excellent_blocking` | `wing_maximum_mana` |
 | Bit 2 | `excellent_attack_speed` | `excellent_reflect` | `wing_ignore_defense` |
 | Bit 3 | `excellent_damage_percent` | `excellent_damage_reduction` | |
 | Bit 4 | `excellent_damage_by_level` | `excellent_maximum_mana` | |
-| Bit 5 | `excellent_rate` | `excellent_maximum_life` | Elige el adicional |
+| Bit 5 | `excellent_rate` | `excellent_maximum_life` | Con grado adicional se guarda como `additional_damage`. Sin grado se guarda como `wing_additional_damage_selected`, rango 1 |
 
-Si aparece una fila que esta tabla no contempla, la migración se detiene entera y no toca nada. Va antes de que los monstruos dejen Excelentes, porque después habría muchas más combinaciones guardadas. El número de la migración se asigna al integrarla: hoy la 0011 es de la tarea 20 y la 0012 de la tarea 25.
+Si aparece una fila que esta tabla no contempla, la migración se detiene entera y no toca nada. Va antes de que los monstruos dejen Excelentes, porque después habría muchas más combinaciones guardadas. Aplicá la migración con los mundos que usan la base detenidos. La fila `wing_additional_damage_selected` conserva el bit sin agregar un grado ni un efecto. Puede coexistir con los bits 0 a 2 y se rechaza si aparece junto con una opción adicional.
 
 ### Procedencia del ejemplar
 

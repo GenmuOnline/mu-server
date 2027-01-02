@@ -1,14 +1,11 @@
 use std::sync::atomic::Ordering;
 
 use game::inventory::{Grid, Size};
-use game::items::ItemInstance;
+use game::items::{ItemDefinition, ItemInstance};
 use game::shop::{GearKind, plain_gear_price};
 use protocol::profiles::custom_1_02_09::game::{BuyItemResult, SellItemResult, ZenBalance};
 use runtime::{CloseReason, Flow};
-use storage::{
-    InventoryChange, InventoryOperation, InventoryParticipant, ItemPosition, ItemSlot, NewItem, StoredItemOption,
-    ZenChange,
-};
+use storage::{InventoryChange, InventoryOperation, InventoryParticipant, ItemPosition, ItemSlot, NewItem, ZenChange};
 use tracing::warn;
 
 use super::{Played, Playing, Presence, PresenceSession, database_deadline};
@@ -206,7 +203,9 @@ impl Presence {
         };
         let unchanged = state.matches(&stored);
         let coherent = match &outcome {
-            storage::InventoryOutcome::Applied { created } => receipt_matches(&stored, request, plan, created),
+            storage::InventoryOutcome::Applied { created } => {
+                receipt_matches(&state.catalog, &stored, request, plan, created)
+            }
             storage::InventoryOutcome::Rejected(_) => unchanged,
         };
         let Ok(mut latest) = CharacterInventory::load(state.catalog.clone(), stored) else {
@@ -306,21 +305,14 @@ pub(super) fn free_backpack_cell(state: &crate::character_inventory::CharacterIn
 }
 
 /// The row of a new item in a backpack cell.
-pub(super) fn new_item(cell: u8, instance: &ItemInstance) -> NewItem {
-    NewItem {
+pub(super) fn new_item(cell: u8, definition: &ItemDefinition, instance: &ItemInstance) -> Option<NewItem> {
+    Some(NewItem {
         slot: ItemSlot::Inventory(cell),
         definition: instance.definition.0.clone(),
         level: instance.level,
         durability: u16::from(instance.durability),
-        options: instance
-            .options
-            .iter()
-            .map(|(key, rank)| StoredItemOption {
-                definition: key.key().into(),
-                rank: *rank,
-            })
-            .collect(),
-    }
+        options: crate::character_inventory::stored_options(definition, instance).ok()?,
+    })
 }
 
 fn prepare_buy(
@@ -338,7 +330,7 @@ fn prepare_buy(
         instance: &entry.item,
     })
     .ok()?;
-    let item = new_item(cell, &entry.item);
+    let item = new_item(cell, definition, &entry.item)?;
     Some(Plan {
         changes: vec![
             InventoryChange::Create { character, item },
@@ -416,6 +408,7 @@ fn prepare_sale(
 }
 
 fn receipt_matches(
+    catalog: &game::items::ItemCatalog,
     stored: &storage::StoredInventory,
     request: ShopRequest,
     plan: &Plan,
@@ -430,7 +423,7 @@ fn receipt_matches(
             stored.items.iter().any(|item| {
                 item.id == *id
                     && item.slot == ItemSlot::Inventory(plan.slot - 12)
-                    && item_instance(item.clone()).ok().as_ref() == Some(&plan.item)
+                    && item_instance(catalog, item.clone()).ok().as_ref() == Some(&plan.item)
             })
         }
         ShopRequest::Sell(_) => {

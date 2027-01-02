@@ -300,8 +300,8 @@ fn plan(played: &Played, goods: &LootGoods, asked: &Outbox) -> Option<(Vec<Inven
     let character = played.character.id;
     match goods {
         LootGoods::Item { instance, .. } => {
-            let (cell, bytes) = item_cell(&state, instance)?;
-            let item = new_item(cell, instance);
+            let (cell, bytes, definition) = item_cell(&state, instance)?;
+            let item = new_item(cell, definition, instance)?;
             let reply = Reply::Item {
                 slot: cell + 12,
                 bytes,
@@ -325,7 +325,10 @@ fn plan(played: &Played, goods: &LootGoods, asked: &Outbox) -> Option<(Vec<Inven
 }
 
 /// Where the item would go and how the backpack shows it.
-fn item_cell(state: &CharacterInventory, instance: &ItemInstance) -> Option<(u8, [u8; 7])> {
+fn item_cell<'a>(
+    state: &'a CharacterInventory,
+    instance: &ItemInstance,
+) -> Option<(u8, [u8; 7], &'a game::items::ItemDefinition)> {
     // Nobody can ever pick up such a drop, unlike one that only finds the backpack full.
     let definition = state
         .catalog
@@ -336,7 +339,7 @@ fn item_cell(state: &CharacterInventory, instance: &ItemInstance) -> Option<(u8,
         .inspect_err(|error| warn!(%error, definition = %instance.definition.0, "loot cannot be shown"))
         .ok()?;
     let [width, height] = definition.size;
-    Some((free_backpack_cell(state, Size { width, height })?, bytes))
+    Some((free_backpack_cell(state, Size { width, height })?, bytes, definition))
 }
 
 #[cfg(test)]
