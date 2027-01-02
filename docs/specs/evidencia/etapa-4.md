@@ -873,3 +873,66 @@ El antecedente de los 50 ms (37 cargas fallidas de 2.000) se conserva como se in
 ### `finishing_damage`
 
 Se conserva íntegro, sin recortarlo a la vida que le quedaba al monstruo. Se apoya en las tres capturas de `tests/fixtures/gameserver/`: `server-experience-first-16.hex`, `server-experience-second-16.hex` y `server-experience-third-16.hex`, cuyas palabras de daño (40.752, 40.164 y 63.192) superan ampliamente los 7.000 de vida del Great Bahamut; que el original no recorta es una inferencia de ahí: supone que esas apariciones tenían esa vida máxima y que la palabra lleva el daño del golpe, y ninguna captura registra la vida previa. El código original que lo confirmaría directamente no está en disco.
+
+## Carga de combate por TCP (tarea 36, medición preliminar)
+
+**Medido el 02/01/2027, de 02:38 a 02:45 UTC**, en
+`4e955636289f15eec50aaba60081bfec679a7639`, sobre la base
+`8c59c3b05500152a96f060329f6f62f2b044771a` anterior a la integración de la
+tarea 35. Linux 6.1.0-59, cuatro vCPU Intel Xeon a 2,20 GHz, 15,63 GiB de RAM,
+Rust 1.97.1 en `release` y PostgreSQL 18.7 local con `fsync` y
+`synchronous_commit` activos y 150 conexiones máximas. Mundo, clientes y base
+compartieron la máquina. Cada caso se ejecutó bajo `exclusivo`, con los cupos
+de compilación reservados y un registro de procesos y actividad de disco antes
+y después del caso. Se tomó una ventana de 32 s por condición, después de
+admitir a los lectores. Ver [los selectores y el procedimiento reproducible](prueba-de-carga/LEEME.md#carga-de-combate-con-el-servidor-real).
+
+### Cobertura y ataques
+
+Entraron todos los lectores y cada combatiente hizo daño. Hubo cero
+desconexiones antes y durante las ventanas de esta serie. Los ataques
+resueltos son los avisos recibidos dentro de la ventana, incluidas las bajas
+del monstruo asignado. Las resoluciones de golpes recibidos se cuentan aparte.
+
+| Caso | Lectores con daño | Programados | Omitidos en despacho | Sin blanco | Enviados | Resueltos en ventana | Con daño | Bajas observadas | Golpes recibidos resueltos |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PvE, 800 en Lorencia | 800 de 800 | 25.600 | 0 | 16.017 | 9.583 | 9.579 | 9.579 | 8.216 | 3.294 |
+| PvE, 3.000 en Lorencia y Noria | 3.000 de 3.000 | 96.000 | 688 | 45.645 | 49.667 | 20.296 | 20.296 | 17.370 | 34.259 |
+| PvE, 3.000 en Lorencia | 3.000 de 3.000 | 96.000 | 0 | 71.455 | 24.545 | 11.977 | 11.977 | 10.255 | 10.092 |
+| PvP, 800 en Lorencia | 800 de 800 | 25.600 | 0 | 0 | 25.600 | 25.568 | 23.732 | 0 | 25.568 |
+
+En el ensayo de observadores se publicaron 4.000 monstruos en los dos
+arranques. El único lector vio 75 monstruos distintos y recibió movimientos
+de los 75. La comparación mide el costo del subconjunto visible para ese
+lector en esa celda.
+
+### Simulación y XP
+
+La CPU de `mu-simulation` se expresa como porcentaje de un núcleo. Los tiempos
+de vuelta se informan en ms. La separación entre finales de vuelta incluye
+la espera hasta la vuelta siguiente. Los máximos de cola y pendientes son
+muestras al finalizar cada vuelta. Una baja sin XP y una respuesta descartada
+pueden corresponder al mismo trabajo.
+
+| Caso | Vueltas | Duración p50 / p95 / p99 / máx. | Separación p99 / máx. | CPU | RSS pico (KiB) | Cola / pendientes máx. | Propuestas / bajas sin XP / respuestas descartadas |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PvE, 800 en Lorencia | 639 | 6,29 / 28,04 / 51,95 / 108,45 | 74,91 / 145,27 | 14,24 % | 1.487.920 | 44 / 56 | 8.190 / 0 / 0 |
+| PvE, 3.000 en Lorencia y Noria | 531 | 27,47 / 187,15 / 318,78 / 789,78 | 319,61 / 790,38 | 62,98 % | 2.734.776 | 223 / 365 | 16.561 / 594 / 594 |
+| PvE, 3.000 en Lorencia | 637 | 34,00 / 131,45 / 366,59 / 517,41 | 367,35 / 518,05 | 77,51 % | 2.697.000 | 155 / 269 | 10.224 / 0 / 0 |
+| PvP, 800 en Lorencia | 640 | 4,28 / 6,39 / 7,99 / 19,63 | 54,48 / 71,81 | 8,95 % | 1.462.424 | 0 / 0 | 0 / 0 / 0 |
+| 4.000 monstruos, 0 observadores | 639 | 0,03 / 0,03 / 0,08 / 0,15 | 56,60 / 99,34 | 0,23 % | 25.644 | 0 / 0 | 0 / 0 / 0 |
+| 4.000 monstruos, 1 observador | 639 | 0,03 / 0,23 / 0,28 / 0,42 | 50,65 / 188,41 | 0,31 % | 31.420 | 0 / 0 | 0 / 0 / 0 |
+
+La primera serie, en `248ba0d5674b299c29e463dd6fee2423bd33ba0f`, detectó
+698 lectores desconectados en el caso de 3.000 en Lorencia, con 67 cierres por
+inactividad registrados por el servidor dentro de la ventana. El par de
+observadores también mostró que el atributo del fixture impedía deambular.
+La serie de las tablas incorpora el keepalive de admisión del banco de
+movimiento y configura los monstruos sintéticos para actuar.
+
+La cobertura de daño por lector convivió con 29.371 envíos sin resolución
+observada en la ventana del PvE repartido y 12.568 en la del PvE en un mapa.
+La interpretación de esos resultados requiere conservar las tasas ofrecidas,
+los denominadores y la separación de las vueltas al repetir los cuatro casos
+con la tarea 35 integrada. La decisión sobre un solo hilo y el objetivo de
+tiempo siguen abiertos.
