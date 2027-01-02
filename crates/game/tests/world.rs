@@ -1983,3 +1983,107 @@ fn a_timely_predicted_origin_survives_a_queue_delay_past_its_step() {
     world.advance(turn + STEP, &mut NoRolls, &mut facts);
     assert_eq!(world.where_is(walker), Some((MAP, cell(11, 10))));
 }
+
+fn reroute_world(view_cells: u8, walls: &[(Cell, u8)]) -> (World, PlayerId) {
+    let mut map = rules(view_cells, walls);
+    map.start_tolerance_cells = 1;
+    let mut world = World::new(
+        BTreeMap::from([(MAP, map)]),
+        hit_rules::REPACK,
+        engagement_rules::engagement_rules(),
+    );
+    world.set_walk_arrival_margin(Duration::from_millis(3));
+    let walker = enter(&mut world, "Walker", cell(10, 10));
+    (world, walker)
+}
+
+#[test]
+fn rerouting_from_a_recent_cell_ignores_a_wall_on_the_discarded_route() {
+    let (mut world, walker) = reroute_world(8, &[(cell(10, 9), 4)]);
+    let mut facts = Vec::new();
+    world.walk(walker, path(cell(10, 10), [East], East), Duration::ZERO, &mut facts);
+    world.walk(walker, path(cell(10, 10), [North], North), STEP, &mut facts);
+
+    assert_eq!(world.walk_refusals(walker), 0);
+    world.advance(STEP * 2, &mut NoRolls, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 9))));
+}
+
+#[test]
+fn rerouting_from_a_recent_cell_refuses_a_wall_on_the_effective_route() {
+    let (mut world, walker) = reroute_world(8, &[(cell(11, 9), 4)]);
+    let mut facts = Vec::new();
+    world.walk(walker, path(cell(10, 10), [East], East), Duration::ZERO, &mut facts);
+    world.walk(walker, path(cell(10, 10), [North], North), STEP, &mut facts);
+
+    assert!(facts.contains(&Fact::WalkRefused {
+        player: walker,
+        at: cell(11, 10),
+    }));
+    world.advance(STEP * 2, &mut NoRolls, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 10))));
+}
+
+#[test]
+fn a_predicted_diagonal_step_is_kept_with_a_one_cell_origin_tolerance() {
+    let (mut world, walker) = reroute_world(8, &[]);
+    let mut facts = Vec::new();
+    world.walk(
+        walker,
+        path(cell(10, 10), [SouthEast], SouthEast),
+        Duration::ZERO,
+        &mut facts,
+    );
+    world.walk(
+        walker,
+        path(cell(11, 11), [North], North),
+        STEP - Duration::from_millis(2),
+        &mut facts,
+    );
+
+    assert_eq!(world.walk_refusals(walker), 0);
+    world.advance(STEP, &mut NoRolls, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 11))));
+    world.advance(STEP * 2, &mut NoRolls, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 10))));
+}
+
+#[test]
+fn a_recent_origin_does_not_repeat_the_step_already_walked() {
+    let (mut world, walker) = reroute_world(8, &[]);
+    let mut facts = Vec::new();
+    world.walk(walker, path(cell(10, 10), [East], East), Duration::ZERO, &mut facts);
+    world.walk(walker, path(cell(10, 10), [East, North], West), STEP, &mut facts);
+
+    world.advance(STEP * 2, &mut NoRolls, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 9))));
+    assert_eq!(world.facing(walker), Some(West));
+    world.advance(STEP * 3, &mut NoRolls, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 9))));
+}
+
+#[test]
+fn a_new_observer_sees_the_heading_of_the_preserved_intermediate_step() {
+    let (mut world, walker) = reroute_world(1, &[]);
+    let observer = enter(&mut world, "Observer", cell(12, 10));
+    let mut facts = Vec::new();
+    world.walk(walker, path(cell(10, 10), [East], South), Duration::ZERO, &mut facts);
+    world.walk(
+        walker,
+        path(cell(11, 10), [North], West),
+        STEP - Duration::from_millis(2),
+        &mut facts,
+    );
+
+    world.advance(STEP, &mut NoRolls, &mut facts);
+    assert!(facts.contains(&Fact::Appeared {
+        to: observer,
+        who: vec![Sighting {
+            facing: East,
+            target: cell(11, 9),
+            ..sighting(walker, "Walker", cell(11, 10))
+        }],
+    }));
+    world.advance(STEP * 2, &mut NoRolls, &mut facts);
+    assert_eq!(world.facing(walker), Some(West));
+}

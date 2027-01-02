@@ -1508,6 +1508,42 @@ const FIRST_STEP: PlayerPosition = PlayerPosition {
 };
 
 #[tokio::test]
+async fn a_walk_from_received_too_early_is_refused_on_a_later_turn() {
+    let mut server = Server::start().await;
+    let (player, _socket) = server.enter("Alice", 1).await;
+    server
+        .world
+        .send(ToWorld::Walk {
+            player,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                steps: vec![Direction::East; 2],
+                facing: Direction::East,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+
+    server
+        .world
+        .send(ToWorld::WalkFrom {
+            player,
+            player_index: 1,
+            received: Duration::from_millis(150),
+            path: Path {
+                from: FIRST_STEP.cell,
+                steps: vec![Direction::North],
+                facing: Direction::North,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(300))).unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(600))).unwrap();
+    assert_eq!(server.world.position(player).await, Some(FIRST_STEP));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn reading_the_current_position_lets_the_walk_finish() {
     let mut server = Server::start().await;
     let (player, _socket) = server.enter("Alice", 1).await;
