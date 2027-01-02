@@ -79,6 +79,7 @@ impl Map {
             self.due.remove(&(due, id));
         }
         player.walk = Walk::default();
+        player.walk_control.forget_previous_cell();
         let holders = self.player_observers(id, from);
         self.move_cell(id, from, to);
         self.update_visibility(&[(id, from)], BTreeSet::new(), facts);

@@ -1104,8 +1104,8 @@ En el piso −3, el grado 3 sale antes de recalcular y el grado 2 todavía puede
 
 - [ ] Agotados los créditos, un golpe prematuro no hace daño ni se anuncia con `limit`. Con `observe` se registra y se aplica. Los pedidos inválidos no gastan crédito.
 - [ ] Una secuencia sintética de cinco minutos con variación de latencia, a la cadencia permitida, no agota los créditos.
-- [ ] Una caminata desde un origen adelantado por más de lo que permite el tiempo del paso se corrige a la celda del servidor. Los rechazos del recorrido cuentan y se registran sin sanción automática. La primera corrección conserva la tolerancia de origen vigente.
-- [ ] Las habilidades con reloj de ataque conservan el presupuesto existente. La ventana de un anuncio de área no admite más listas ni entradas que las configuradas.
+- [ ] Una caminata desde un origen adelantado por más de lo que permite el tiempo del paso se corrige a la celda del servidor. Los rechazos del recorrido cuentan y se registran sin sanción automática. La primera corrección conserva la tolerancia de origen vigente. Para cambiar de ruta, se toma la hora de recepción. Se admite el siguiente paso ya programado con un margen de un turno (50 ms en la configuración de ejemplo), acotado a un tercio del paso para distinguir un adelanto de medio paso. Se mantiene su fecha original. Si el origen es la celda previa dentro del mismo margen, el nuevo recorrido parte de la celda actual.
+- [ ] Las habilidades con reloj de ataque conservan el presupuesto existente. Una invocación rechazada por mapa, especie o número libre no consume un crédito. La ventana de un anuncio de área no admite más listas ni entradas que las configuradas.
 
 **Pendiente.** Medir cinco minutos con un cliente real, revisar la tolerancia con clientes de más de 30 FPS y, si se eligen, fijar intervalos propios por habilidad o sanciones de caminata.
 

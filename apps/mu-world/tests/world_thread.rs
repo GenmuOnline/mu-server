@@ -1667,6 +1667,7 @@ fn return_walk(world: &WorldHandle, player: PlayerId, player_index: u16, from: C
             .send(ToWorld::WalkFrom {
                 player,
                 player_index,
+                received: Duration::from_secs(1),
                 path: Path {
                     from,
                     steps: vec![],

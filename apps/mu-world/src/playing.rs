@@ -399,6 +399,7 @@ impl PlayingService {
 
     pub(crate) async fn walk(&self, presence: &PresenceSession, playing: &Playing, index: u16, walk: Walk) -> Flow {
         tracing::trace!(character = ?playing.inventory.character, player_index = index, "received walk request");
+        let received = self.world.movement_time();
         if !presence.admit_walk(Instant::now(), self.walk_receive_interval).await {
             return Flow::Ignore;
         }
@@ -409,6 +410,7 @@ impl PlayingService {
             player: playing.player,
             player_index: index,
             path,
+            received,
         }) {
             Ok(()) => Flow::Reply(Vec::new()),
             Err(_) => Flow::Close(CloseReason::Shutdown),

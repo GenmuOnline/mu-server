@@ -17,11 +17,12 @@ pub struct Path {
 #[derive(Default)]
 pub(crate) struct WalkControl {
     last_motion: Option<Duration>,
+    previous_cell: Option<Cell>,
     pub(crate) refusals: u64,
 }
 
 impl WalkControl {
-    pub(crate) fn allows_origin(&self, from: Cell, origin: Cell, step: Duration, now: Duration) -> bool {
+    fn allows_origin(&self, from: Cell, origin: Cell, step: Duration, now: Duration) -> bool {
         let steps = from.x.abs_diff(origin.x).max(from.y.abs_diff(origin.y));
         self.last_motion
             .is_none_or(|last| now.saturating_sub(last) >= step.saturating_mul(u32::from(steps)))
@@ -29,14 +30,57 @@ impl WalkControl {
 
     pub(crate) fn begin(&mut self, now: Duration, corrected_origin: bool) {
         if corrected_origin {
-            self.stepped(now);
+            self.last_motion = Some(now);
+            self.previous_cell = None;
         } else {
             self.last_motion.get_or_insert(now);
         }
     }
 
-    pub(crate) fn stepped(&mut self, at: Duration) {
+    pub(crate) fn stepped(&mut self, from: Cell, at: Duration) {
         self.last_motion = Some(at);
+        self.previous_cell = Some(from);
+    }
+
+    pub(crate) fn forget_previous_cell(&mut self) {
+        self.previous_cell = None;
+    }
+
+    fn recent_cell(&self, origin: Cell, received: Duration, margin: Duration) -> bool {
+        self.previous_cell == Some(origin) && self.last_motion.is_some_and(|at| at.abs_diff(received) <= margin)
+    }
+
+    pub(crate) fn replan(
+        &self,
+        (path, cell): (Path, Cell),
+        previous: &Walk,
+        rules: &MapRules,
+        (received, now, margin): (Duration, Duration, Duration),
+    ) -> Option<(Cell, Walk)> {
+        let margin = margin.min(rules.step / 3);
+        let (origin, walk) = Walk::plan(&path, cell, rules, now)?;
+        if rules.step.is_zero() || path.steps.is_empty() {
+            return Some((origin, walk));
+        }
+        if origin == cell {
+            return (self.previous_cell.is_none()
+                || self.last_motion.is_none_or(|at| at.saturating_sub(received) <= margin))
+            .then_some((origin, walk));
+        }
+        if self.recent_cell(origin, received, margin) {
+            let rebased = Path { from: cell, ..path };
+            return Walk::plan(&rebased, cell, rules, now);
+        }
+        if let Some(step) = previous.steps.front().filter(|step| step.cell == origin) {
+            if step.due.saturating_sub(received) > margin {
+                return None;
+            }
+            let (_, mut replacement) = Walk::plan(&path, cell, rules, step.due)?;
+            replacement.steps.push_front(*step);
+            return Some((cell, replacement));
+        }
+        self.allows_origin(cell, origin, rules.step, received)
+            .then_some((origin, walk))
     }
 }
 
@@ -45,6 +89,7 @@ pub(crate) struct Walk {
     steps: VecDeque<Step>,
 }
 
+#[derive(Clone, Copy)]
 pub(crate) struct Step {
     due: Duration,
     pub(crate) cell: Cell,
