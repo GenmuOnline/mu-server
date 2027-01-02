@@ -303,15 +303,27 @@ async fn a_lethal_blow_in_the_same_turn_never_announces_the_removed_walk() {
     arena.sim.turn(Duration::from_millis(467));
 
     assert!(arena.sim.is_dead(player));
+    assert!(!arena.sim.pending.contains_key(&player));
+
+    let fence = 0x64;
+    super::summons::fence_summon_turn(&arena, &mut observer, fence).await;
+    check_walk_interrupted_by_death(&mut observer, fence).await;
+}
+
+async fn check_walk_interrupted_by_death(observer: &mut Hero, fence: u8) {
     let appearance = [0xc2, 0, 49, 0x12, 1, 0, 1, 142, 74];
+    let mut cursor = 0;
+    observer.expects_after(&mut cursor, &appearance).await;
     let [x, y, facing, _] = observer.field_after(&appearance, 34).await;
     assert_eq!([x, y, facing >> 4], [142, 74, 5]);
-    observer.expects(&[0xc1, 5, 0x17, 0, 1]).await;
+
+    cursor += 49 - appearance.len();
+    observer.expects_after(&mut cursor, &[0xc1, 5, 0x17, 0, 1]).await;
+    observer.expects_after(&mut cursor, &[0xc1, 4, 0xfb, fence]).await;
+    let withdrawn_walk = [0xc1, 8, 0xd3, 0, 1, 142, 73];
     assert!(
-        !observer
-            .seen
-            .windows(8)
-            .any(|bytes| bytes == [0xc1, 8, 0xd3, 0, 1, 142, 73, 0x70])
+        !observer.seen[..cursor]
+            .windows(withdrawn_walk.len())
+            .any(|bytes| bytes == withdrawn_walk)
     );
-    assert!(!arena.sim.pending.contains_key(&player));
 }
