@@ -3,9 +3,9 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use game::Cell;
-use protocol::profiles::custom_1_02_09::game::{Moved, SelectCharacter};
+use protocol::profiles::custom_1_02_09::game::{Keepalive, Moved, SelectCharacter};
 use protocol::{Packet, TextEncoding};
-use tokio::time::{Instant, timeout};
+use tokio::time::{self, Instant, Interval, timeout};
 
 use super::fixture::Character;
 use crate::credentials::PASSWORD;
@@ -114,6 +114,19 @@ impl Player {
         ))
     }
 
+    pub(super) async fn keepalive(&mut self) -> io::Result<()> {
+        let message = Keepalive {
+            tick: 0,
+            attack_speed: 0,
+            magic_speed: 0,
+        };
+        send(
+            &mut self.wire,
+            message.write().expect("write the load client keepalive"),
+        )
+        .await
+    }
+
     pub(super) async fn walk(&mut self, ordinal: usize) -> io::Result<Expected> {
         let east = ordinal.is_multiple_of(2);
         let step = if east { 3 } else { 7 };
@@ -137,6 +150,11 @@ impl Player {
             sent,
         })
     }
+}
+
+pub(super) fn admission_keepalives() -> Interval {
+    let every = Duration::from_secs(20);
+    time::interval_at(Instant::now() + every, every)
 }
 
 pub(super) struct Expected {
@@ -185,7 +203,10 @@ async fn choose_character(wire: &mut Wire, character: &Character, phase: &mut Ph
     .map_err(|_| Failure::Entry)?;
     let entry = receive(wire).await.ok_or(Failure::Entry)?;
     let cell = character.cell;
-    if !entry.as_bytes().starts_with(&[0xc3, 0x34, 0xf3, 3, cell.x, cell.y, 0]) {
+    if !entry
+        .as_bytes()
+        .starts_with(&[0xc3, 0x34, 0xf3, 3, cell.x, cell.y, character.map.0])
+    {
         return Err(Failure::Entry);
     }
     *phase = Phase::Inventory;
@@ -209,7 +230,7 @@ pub(super) async fn send(wire: &mut Wire, packet: Packet) -> io::Result<()> {
     let encoded = wire.encode(packet)?;
     timeout(WRITE_LIMIT, wire.write(encoded.as_bytes()))
         .await
-        .map_err(io::Error::other)?
+        .map_err(|error| io::Error::new(io::ErrorKind::TimedOut, error))?
 }
 
 pub(super) async fn invalid_header(address: SocketAddr) -> bool {

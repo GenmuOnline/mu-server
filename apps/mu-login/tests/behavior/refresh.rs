@@ -51,6 +51,48 @@ async fn next_list(receiver: &mut watch::Receiver<Arc<Directory>>, load: u8) -> 
     .clone()
 }
 
+async fn block_world_list_execution(pool: &PgPool) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    // A volatile gate in the fixture view waits during execution, including on a new backend.
+    sqlx::raw_sql(
+        "ALTER TABLE worlds RENAME TO world_heartbeats;
+         CREATE VIEW worlds AS SELECT * FROM world_heartbeats
+         WHERE (SELECT pg_advisory_xact_lock(1) IS NOT NULL);",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(1)")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    gate
+}
+
+async fn blocked_backend(gate: &mut sqlx::Transaction<'_, sqlx::Postgres>, blocker: i32, kind: &str) -> i32 {
+    timeout(WAIT, async {
+        loop {
+            let pid = sqlx::query_scalar(
+                "SELECT pid FROM pg_locks
+                 WHERE NOT granted AND locktype = $1 AND $2 = ANY(pg_blocking_pids(pid))
+                 AND (locktype = 'advisory' OR (relation = 'worlds'::regclass AND mode = 'AccessExclusiveLock'))",
+            )
+            .bind(kind)
+            .bind(blocker)
+            .fetch_optional(&mut **gate)
+            .await
+            .unwrap();
+            if let Some(pid) = pid {
+                return pid;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("backend {blocker} should block a {kind} lock"))
+}
+
 #[sqlx::test]
 async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(pool: PgPool) {
     let (database, run) = announce_world_0(&pool, 100).await;
@@ -60,9 +102,12 @@ async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(p
     };
     let reads = storage::Database::connect_lazy(&url_of(&pool), limits).unwrap();
     let store = Arc::new(Store::new(reads));
-    // Prepared here, the query is one statement, so the next table lock cannot enter between prepare and run.
-    store.ready().await.unwrap().list_worlds().await.unwrap();
-    let mut lock = block_the_worlds_table(&pool).await;
+    store.ready().await.unwrap();
+    let mut gate = block_world_list_execution(&pool).await;
+    let gate_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap();
     let (sender, mut receiver) = watch::channel(Arc::new(Directory::new(Vec::new())));
     let stop = CancellationToken::new();
     let rules = ListingRules {
@@ -72,14 +117,14 @@ async fn a_delayed_reply_cannot_offer_a_full_world_after_its_heartbeat_expires(p
     };
     let reader = tokio::spawn(keep_current(store, EVERY, rules, Arc::new(sender), stop.clone()));
 
-    wait_for_reader(&mut lock).await;
+    let reader_pid = blocked_backend(&mut gate, gate_pid, "advisory").await;
     let second_pool = pool.clone();
     let second = tokio::spawn(async move { block_the_worlds_table(&second_pool).await });
-    wait_for_waiters(&mut lock, 2).await;
+    blocked_backend(&mut gate, reader_pid, "relation").await;
     pause();
     advance(Duration::from_secs(31)).await;
     resume();
-    lock.commit().await.unwrap();
+    gate.commit().await.unwrap();
     let mut second = timeout(WAIT, second).await.unwrap().unwrap();
 
     timeout(WAIT, receiver.changed()).await.unwrap().unwrap();

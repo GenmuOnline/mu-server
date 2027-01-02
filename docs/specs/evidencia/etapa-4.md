@@ -873,3 +873,122 @@ El antecedente de los 50 ms (37 cargas fallidas de 2.000) se conserva como se in
 ### `finishing_damage`
 
 Se conserva íntegro, sin recortarlo a la vida que le quedaba al monstruo. Se apoya en las tres capturas de `tests/fixtures/gameserver/`: `server-experience-first-16.hex`, `server-experience-second-16.hex` y `server-experience-third-16.hex`, cuyas palabras de daño (40.752, 40.164 y 63.192) superan ampliamente los 7.000 de vida del Great Bahamut; que el original no recorta es una inferencia de ahí: supone que esas apariciones tenían esa vida máxima y que la palabra lleva el daño del golpe, y ninguna captura registra la vida previa. El código original que lo confirmaría directamente no está en disco.
+
+## Carga de combate por TCP (tarea 36, medición preliminar)
+
+**Medido el 02/01/2027, de 02:38 a 02:45 UTC**, en
+`4e955636289f15eec50aaba60081bfec679a7639`, sobre la base
+`8c59c3b05500152a96f060329f6f62f2b044771a` anterior a la integración de la
+tarea 35. Linux 6.1.0-59, cuatro vCPU Intel Xeon a 2,20 GHz, 15,63 GiB de RAM,
+Rust 1.97.1 en `release` y PostgreSQL 18.7 local con `fsync` y
+`synchronous_commit` activos y 150 conexiones máximas. Mundo, clientes y base
+compartieron la máquina. Se ejecutó cada caso con los cupos de compilación
+reservados mediante `exclusivo`. La comprobación previa del shell registró
+afinidad a las CPU 0–3, límite de 1.048.576 descriptores y `cpu.max` de
+`max 100000` en los dos cgroups padre consultados. Quedan sin relevar la cuota
+efectiva de cada proceso hijo y sus límites por corrida. La ventana nominal
+fue de 32 s por condición, después de admitir a los lectores.
+Ver [los selectores y el procedimiento reproducible](prueba-de-carga/LEEME.md#carga-de-combate-con-el-servidor-real).
+
+Los registros de host cubren el caso completo, desde antes de la preparación
+hasta después del apagado. La CPU activa se calcula con los deltas de usuario,
+sistema e interrupciones de `/proc/stat`, con la espera de E/S en una columna
+aparte. La lectura y la escritura son del dispositivo `sda`, a partir de
+los sectores de `/proc/diskstats`.
+
+| Caso completo | CPU activa del host | Espera de E/S | Lectura / escritura (MiB) |
+| --- | ---: | ---: | ---: |
+| PvE, 800 en Lorencia | 62,01 % | 1,21 % | 10,64 / 114,20 |
+| PvE, 3.000 en Lorencia y Noria | 84,18 % | 1,70 % | 98,52 / 294,41 |
+| PvE, 3.000 en Lorencia | 83,87 % | 1,63 % | 17,93 / 412,26 |
+| PvP, 800 en Lorencia | 41,04 % | 0,94 % | 2,41 / 63,50 |
+| Par de observadores | 20,70 % | 0,32 % | 11,96 / 143,26 |
+
+El control de compiladores externos a la cola se hizo en los extremos del
+caso. Las capturas también muestran `rustfmt` y `cargo-fmt` al empezar el PvE
+de 3.000 en Lorencia y al terminar el PvP. La actividad por intervalo de
+vuelta y la E/S por ventana de combate quedaron sin relevar. La causa de
+las separaciones atípicas entre vueltas, incluidas las del par de
+observadores, sigue indeterminada.
+
+### Cobertura y ataques
+
+Entraron todos los lectores. La cobertura por combatiente exige al menos
+un golpe con daño dentro de la ventana. Los lectores registraron cero
+desconexiones antes y durante las ventanas de esta serie. Los ataques
+resueltos corresponden a los avisos observados dentro de la ventana, incluidas
+las bajas del monstruo asignado. Las resoluciones de golpes recibidos se
+cuentan aparte. El residual histórico agrupa los programados que quedaron
+tras restar los envíos y los intentos sin blanco. Los registros de esta serie
+guardan ese residual sin el desglose de causas del banco corregido.
+
+| Caso | Lectores con daño | Programados | Residual sin desglosar | Sin blanco | Enviados | Resueltos en ventana | Con daño | Bajas observadas | Golpes recibidos resueltos |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PvE, 800 en Lorencia | 800 de 800 | 25.600 | 0 | 16.017 | 9.583 | 9.579 | 9.579 | 8.216 | 3.294 |
+| PvE, 3.000 en Lorencia y Noria | 3.000 de 3.000 | 96.000 | 688 | 45.645 | 49.667 | 20.296 | 20.296 | 17.370 | 34.259 |
+| PvE, 3.000 en Lorencia | 3.000 de 3.000 | 96.000 | 0 | 71.455 | 24.545 | 11.977 | 11.977 | 10.255 | 10.092 |
+| PvP, 800 en Lorencia | 800 de 800 | 25.600 | 0 | 0 | 25.600 | 25.568 | 23.732 | 0 | 25.568 |
+
+Cada tasa se obtiene dividiendo su conteo por los 32 s nominales de la
+ventana. Los dos PvE de 3.000 ofrecieron la misma tasa programada y
+entregaron tasas efectivas distintas. En el reparto hubo 1.552,09 envíos y
+542,81 bajas observadas por segundo, frente a 767,03 envíos y 320,47 bajas
+en un mapa. Esta diferencia de carga forma parte de la comparación.
+
+| Caso | Programados/s | Enviados/s | Resueltos en ventana/s | Bajas observadas/s |
+| --- | ---: | ---: | ---: | ---: |
+| PvE, 800 en Lorencia | 800,00 | 299,47 | 299,34 | 256,75 |
+| PvE, 3.000 en Lorencia y Noria | 3.000,00 | 1.552,09 | 634,25 | 542,81 |
+| PvE, 3.000 en Lorencia | 3.000,00 | 767,03 | 374,28 | 320,47 |
+| PvP, 800 en Lorencia | 800,00 | 800,00 | 799,00 | 0,00 |
+| 4.000 monstruos, 0 observadores | 0,00 | 0,00 | 0,00 | 0,00 |
+| 4.000 monstruos, 1 observador | 0,00 | 0,00 | 0,00 | 0,00 |
+
+En el ensayo de observadores se publicaron 4.000 monstruos en cada
+arranque. El lector inmóvil dispone de 75 lugares de vista. Vio 75 monstruos
+distintos y recibió movimientos de los 75. El resultado corresponde
+a la actividad visible desde esa celda y está acotado por ese límite.
+
+### Simulación y XP
+
+La CPU de `mu-simulation` se expresa como porcentaje de un núcleo. Los tiempos
+de vuelta se informan en ms. La separación entre finales de vuelta incluye
+la espera hasta la vuelta siguiente. A 50 ms por vuelta caben 640 vueltas
+nominales en 32 s. La tabla muestra las vueltas observadas y su diferencia
+con esa referencia. El RSS es el pico muestreado del proceso. Los máximos de
+cola y pendientes se muestrean al finalizar cada vuelta. Una baja sin XP y
+una respuesta descartada pueden corresponder al mismo trabajo.
+
+La marca que cierra la duración de la vuelta precede la publicación de las
+estadísticas y la emisión de la traza. La separación entre finales y la CPU
+del hilo incluyen el trabajo de registro que ocurre en ese hilo. El escritor
+asíncrono consume recursos adicionales del proceso y del host. El costo de
+la traza por separado quedó sin medir.
+
+| Caso | Vueltas (dif. de 640) | Duración p50 / p95 / p99 / máx. | Separación p99 / máx. | CPU | RSS pico muestreado (KiB) | Cola / pendientes máx. | Propuestas / bajas sin XP / respuestas descartadas |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| PvE, 800 en Lorencia | 639 (−1) | 6,29 / 28,04 / 51,95 / 108,45 | 74,91 / 145,27 | 14,24 % | 1.487.920 | 44 / 56 | 8.190 / 0 / 0 |
+| PvE, 3.000 en Lorencia y Noria | 531 (−109) | 27,47 / 187,15 / 318,78 / 789,78 | 319,61 / 790,38 | 62,98 % | 2.734.776 | 223 / 365 | 16.561 / 594 / 594 |
+| PvE, 3.000 en Lorencia | 637 (−3) | 34,00 / 131,45 / 366,59 / 517,41 | 367,35 / 518,05 | 77,51 % | 2.697.000 | 155 / 269 | 10.224 / 0 / 0 |
+| PvP, 800 en Lorencia | 640 (0) | 4,28 / 6,39 / 7,99 / 19,63 | 54,48 / 71,81 | 8,95 % | 1.462.424 | 0 / 0 | 0 / 0 / 0 |
+| 4.000 monstruos, 0 observadores | 639 (−1) | 0,03 / 0,03 / 0,08 / 0,15 | 56,60 / 99,34 | 0,23 % | 25.644 | 0 / 0 | 0 / 0 / 0 |
+| 4.000 monstruos, 1 observador | 639 (−1) | 0,03 / 0,23 / 0,28 / 0,42 | 50,65 / 188,41 | 0,31 % | 31.420 | 0 / 0 | 0 / 0 / 0 |
+
+La primera serie, en `248ba0d5674b299c29e463dd6fee2423bd33ba0f`, detectó
+698 lectores desconectados en el caso de 3.000 en Lorencia, con 67 cierres por
+inactividad registrados entre las dos lecturas del log del servidor. La
+primera lectura precedió la espera de 250 ms al inicio de los ataques y la
+segunda precedió el vaciado de la escritura asíncrona. Las fronteras
+sincronizadas y las marcas de cada cierre quedaron sin guardar para esa
+corrida, por lo que los 67 se conservan como diferencia entre lecturas. El
+par de observadores también mostró que el atributo del fixture impedía
+deambular.
+La serie de las tablas incorpora el keepalive de admisión del banco de
+movimiento y configura los monstruos sintéticos para actuar.
+
+La cobertura de daño por lector convivió con 29.371 envíos sin resolución
+observada en la ventana del PvE repartido y 12.568 en la del PvE en un mapa.
+La interpretación de esos resultados requiere conservar las tasas ofrecidas,
+los denominadores y la separación de las vueltas al repetir los cuatro casos
+con la tarea 35 integrada. La decisión sobre un solo hilo y el objetivo de
+tiempo siguen abiertos.

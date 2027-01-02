@@ -3,6 +3,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use game::{Cell, MapNumber};
+use sqlx::postgres::PgConnectOptions;
 use sqlx::{ConnectOptions, PgPool};
 use storage::{Creation, Database, NewAccount, NewCharacter, PoolLimits};
 
@@ -14,21 +15,26 @@ const CENTRAL_ROUTE: Cell = Cell { x: 133, y: 127 };
 pub(super) struct Character {
     pub(super) name: String,
     pub(super) cell: Cell,
+    pub(super) map: MapNumber,
 }
 
 pub(super) fn isolated_url(pool: &PgPool) -> String {
     let options = pool.connect_options();
-    let url = options.to_url_lossy();
+    require_local_postgres(&options);
+    assert!(options.get_database().is_some(), "SQLx isolated database is missing");
+    options.to_url_lossy().to_string()
+}
+
+pub(super) fn require_local_postgres(options: &PgConnectOptions) {
     let host_is_local = options.get_socket().is_some() || loopback(options.get_host());
     assert!(
         host_is_local
-            && url
+            && options
+                .to_url_lossy()
                 .query_pairs()
                 .all(|(key, value)| key != "hostaddr" || loopback(&value)),
         "load fixtures require local PostgreSQL"
     );
-    assert!(options.get_database().is_some(), "SQLx isolated database is missing");
-    url.to_string()
 }
 
 fn loopback(host: &str) -> bool {
@@ -62,9 +68,13 @@ pub(super) async fn seed(database: &Database, players: usize, clustered: usize) 
         } else {
             routes[index * routes.len() / players]
         };
-        let name = format!("Load{index:04}");
-        create_character(database, &name, cell).await;
-        characters.push(Character { name, cell });
+        let character = Character {
+            name: format!("Load{index:04}"),
+            cell,
+            map: MapNumber(0),
+        };
+        create_character(database, &character.defaults()).await;
+        characters.push(character);
     }
     characters
 }
@@ -82,30 +92,35 @@ fn lorencia_routes() -> Vec<Cell> {
         .collect()
 }
 
-async fn create_character(database: &Database, name: &str, cell: Cell) {
+impl Character {
+    pub(super) fn defaults(&self) -> NewCharacter {
+        NewCharacter {
+            name: self.name.clone(),
+            class: "dark_knight".to_owned(),
+            strength: 28,
+            agility: 20,
+            vitality: 25,
+            energy: 10,
+            command: 0,
+            current_health: 110.0,
+            current_mana: 20.0,
+            map_number: self.map.0,
+            position_x: self.cell.x,
+            position_y: self.cell.y,
+        }
+    }
+}
+
+pub(super) async fn create_character(database: &Database, character: &NewCharacter) {
     let NewAccount::Created(account) = database
-        .create_account(name, PASSWORD_HASH, PERSONAL_CODE_HASH)
+        .create_account(&character.name, PASSWORD_HASH, PERSONAL_CODE_HASH)
         .await
         .expect("create synthetic account")
     else {
         panic!("expected an unused account in the fixture");
     };
-    let character = NewCharacter {
-        name: name.to_owned(),
-        class: "dark_knight".to_owned(),
-        strength: 28,
-        agility: 20,
-        vitality: 25,
-        energy: 10,
-        command: 0,
-        current_health: 110.0,
-        current_mana: 20.0,
-        map_number: 0,
-        position_x: cell.x,
-        position_y: cell.y,
-    };
     let result = database
-        .create_character(account, &character, 5)
+        .create_character(account, character, 5)
         .await
         .expect("seed character");
     assert!(matches!(result, Creation::Created(_)), "{result:?}");

@@ -574,14 +574,14 @@ async fn burst(address: SocketAddr, characters: Vec<Character>) -> (Entries, Vec
     (entries, connected, started.elapsed())
 }
 
-struct Resources {
+pub(super) struct Resources {
     before: Sample,
     after: Sample,
     max_rss: u64,
 }
 
 impl Resources {
-    fn print(&self, phase: &str) {
+    pub(super) fn print(&self, phase: &str) {
         let wall = (self.after.at - self.before.at).as_secs_f64();
         let cpu = (self.after.cpu - self.before.cpu).as_secs_f64();
         println!(
@@ -595,7 +595,7 @@ impl Resources {
     }
 }
 
-async fn measure<T>(process: Proc, work: impl Future<Output = T>) -> (T, Resources) {
+pub(super) async fn measure<T>(process: Proc, work: impl Future<Output = T>) -> (T, Resources) {
     let before = process.sample();
     let mut max_rss = before.rss_kib;
     let mut samples = time::interval(Duration::from_millis(250));
@@ -611,7 +611,7 @@ async fn measure<T>(process: Proc, work: impl Future<Output = T>) -> (T, Resourc
     (result, Resources { before, after, max_rss })
 }
 
-fn print_latency(label: &str, samples: &mut [Duration]) {
+pub(super) fn print_latency(label: &str, samples: &mut [Duration]) {
     if samples.is_empty() {
         println!("{label}: 0 samples");
         return;
@@ -661,6 +661,7 @@ mod tests {
         Character {
             name: "Load0000".to_owned(),
             cell: Cell { x: 133, y: 127 },
+            map: game::MapNumber(0),
         }
     }
 

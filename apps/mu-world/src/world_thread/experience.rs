@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::num::NonZeroU16;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use content::VipCatalog;
 use game::{
@@ -482,6 +482,26 @@ impl Simulation {
             drops_lost,
             ..stats
         });
+    }
+
+    pub(super) fn trace_load_turn(&self, turn: u64, elapsed: Duration, gap: Duration, finished: Option<SystemTime>) {
+        let Some(finished) = finished else { return };
+        let finished = finished.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let stats = *self.experience_stats.borrow();
+        let pending = self.experience.as_ref().map_or(0, |worker| worker.pending.len());
+        tracing::trace!(
+            target: "mu_world::load_metrics",
+            turn,
+            finished_unix_us = finished.as_micros(),
+            elapsed_us = elapsed.as_micros(),
+            gap_us = gap.as_micros(),
+            queued = stats.queued,
+            pending,
+            proposals = stats.proposals,
+            without_experience = stats.without_experience,
+            discarded = stats.discarded,
+            "combat load turn"
+        );
     }
 
     pub(super) fn level_of(&self, player: PlayerId) -> Option<u16> {

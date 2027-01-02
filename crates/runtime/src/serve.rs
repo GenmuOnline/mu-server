@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use protocol::{ClientLayer, Packet};
 use tokio::net::{TcpListener, TcpStream};
@@ -179,7 +180,14 @@ impl<S: Session, F: Fn(SocketAddr, Outbox) -> S> Acceptor<F> {
         let served = async move {
             let reason = connection.run(&shutdown).await;
             place.close(reason);
-            debug!(reason = reason.name(), "connection closed");
+            debug!(
+                reason = reason.name(),
+                closed_unix_us = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_micros(),
+                "connection closed"
+            );
         };
         self.tracker
             .spawn(served.instrument(debug_span!("connection", %client)));

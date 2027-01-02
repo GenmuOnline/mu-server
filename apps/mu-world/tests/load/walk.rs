@@ -101,8 +101,7 @@ async fn warmup(
     mut start: watch::Receiver<Option<Instant>>,
     walks: &mut Walks,
 ) -> Option<Instant> {
-    let every = Duration::from_secs(20);
-    let mut keepalive = time::interval_at(Instant::now() + every, every);
+    let mut keepalive = super::player::admission_keepalives();
     loop {
         if let Some(start) = *start.borrow_and_update() {
             return Some(start);
@@ -110,8 +109,7 @@ async fn warmup(
         tokio::select! {
             ready = start.changed() => ready.ok()?,
             _ = keepalive.tick() => {
-                let packet = Packet::encrypted_short(0x0e, &[0; 9]).ok()?;
-                super::player::send(&mut player.wire, packet).await.ok()?;
+                player.keepalive().await.ok()?;
             }
             packet = player.wire.next() => {
                 let packet = packet.ok().flatten()?;

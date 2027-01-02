@@ -3,6 +3,7 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, SystemTime};
@@ -45,13 +46,28 @@ impl Drop for Scratch {
 
 impl Running {
     pub(super) fn start(url: &str, clients: usize, turn_budget: Option<NonZeroUsize>) -> Self {
+        Self::start_with(url, |address| {
+            config_text(address, clients, turn_budget, false, "level = \"debug\"")
+        })
+    }
+
+    pub(super) fn start_combat(url: &str, clients: usize, pvp: bool) -> Self {
+        let log = r#"level = "info"
+
+[log.targets]
+"mu_world::load_metrics" = "trace"
+"runtime::serve" = "debug""#;
+        Self::start_with(url, |address| config_text(address, clients.max(1), None, pvp, log))
+    }
+
+    fn start_with(url: &str, configure: impl FnOnce(SocketAddr) -> String) -> Self {
         let scratch = Scratch::new();
         let address = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .unwrap()
             .local_addr()
             .unwrap();
         let config = scratch.0.join("world.toml");
-        fs::write(&config, config_text(address, clients, turn_budget)).expect("write load world settings");
+        fs::write(&config, configure(address)).expect("write load world settings");
         let stderr = File::create(scratch.0.join("events.log")).expect("open temporary event log");
         let child = Command::new(env!("CARGO_BIN_EXE_mu-world"))
             .current_dir(&scratch.0)
@@ -101,11 +117,15 @@ impl Running {
         let file = File::open(self.scratch.0.join("events.log")).expect("open world events");
         let mut counts = BTreeMap::new();
         for line in BufReader::new(file).lines().map_while(Result::ok) {
-            if let Some((_, reason)) = line.split_once("connection closed reason=") {
-                *counts.entry(reason.trim_matches('"').to_owned()).or_insert(0) += 1;
+            if let Some((reason, _)) = close_fields(&line) {
+                *counts.entry(reason.to_owned()).or_default() += 1;
             }
         }
         counts
+    }
+
+    pub(super) fn events(&self) -> String {
+        fs::read_to_string(self.scratch.0.join("events.log")).expect("read world events")
     }
 
     pub(super) fn periodic_lags_ms(&self) -> Vec<f64> {
@@ -169,7 +189,7 @@ impl Drop for Running {
     }
 }
 
-fn config_text(address: SocketAddr, clients: usize, turn_budget: Option<NonZeroUsize>) -> String {
+fn config_text(address: SocketAddr, clients: usize, turn_budget: Option<NonZeroUsize>, pvp: bool, log: &str) -> String {
     let override_limit = turn_budget
         .map(|limit| format!("messages_per_player_per_turn = {limit}"))
         .unwrap_or_default();
@@ -180,7 +200,7 @@ name = "Load fixture"
 host = "127.0.0.1"
 max_players = {clients}
 listed = true
-pvp = false
+pvp = {pvp}
 generation = "{GENERATION}"
 staff_role_check_seconds = 10
 game_profile = "repack-1.02i"
@@ -204,7 +224,7 @@ url_env = "{DATABASE_VARIABLE}"
 timeout_seconds = {shutdown_timeout}
 
 [log]
-level = "debug"
+{log}
 
 [console]
 interactive = false
@@ -269,4 +289,62 @@ pub(super) struct Sample {
     pub(super) at: Instant,
     pub(super) cpu: Duration,
     pub(super) rss_kib: u64,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct ClosePhases {
+    pub(super) before: BTreeMap<String, usize>,
+    pub(super) during: BTreeMap<String, usize>,
+    pub(super) after: BTreeMap<String, usize>,
+}
+
+impl ClosePhases {
+    pub(super) fn read(events: &str, window: Range<u128>, admitted: usize) -> Result<Self, usize> {
+        let mut phases = Self::default();
+        let mut recorded = 0;
+        for (reason, timestamp) in events.lines().filter_map(close_fields) {
+            recorded += 1;
+            let closed = timestamp.parse::<u128>().expect("world close timestamp");
+            let reasons = if closed < window.start {
+                &mut phases.before
+            } else if closed < window.end {
+                &mut phases.during
+            } else {
+                &mut phases.after
+            };
+            *reasons.entry(reason.to_owned()).or_default() += 1;
+        }
+        (recorded == admitted).then_some(phases).ok_or(recorded)
+    }
+}
+
+fn close_fields(line: &str) -> Option<(&str, &str)> {
+    let (_, fields) = line.split_once("connection closed reason=")?;
+    let (reason, timestamp) = fields.split_once(" closed_unix_us=")?;
+    Some((reason.trim_matches('"'), timestamp))
+}
+
+#[test]
+fn close_reasons_use_the_event_time_on_both_window_edges() {
+    let events = r#"DEBUG runtime::serve: connection closed reason="idle" closed_unix_us=20
+DEBUG runtime::serve: connection closed reason="peer left" closed_unix_us=9
+DEBUG runtime::serve: connection closed reason="idle" closed_unix_us=19
+DEBUG runtime::serve: connection closed reason="idle" closed_unix_us=10
+DEBUG runtime::serve: connection closed reason="shutdown" closed_unix_us=25"#;
+    assert_eq!(
+        ClosePhases::read(events, 10..20, 5),
+        Ok(ClosePhases {
+            before: BTreeMap::from([("peer left".to_owned(), 1)]),
+            during: BTreeMap::from([("idle".to_owned(), 2)]),
+            after: BTreeMap::from([("idle".to_owned(), 1), ("shutdown".to_owned(), 1)]),
+        })
+    );
+}
+
+#[test]
+fn an_incomplete_close_log_cannot_validate_the_measurement() {
+    let events = r#"DEBUG runtime::serve: connection closed reason="ended" closed_unix_us=25"#;
+    assert_eq!(ClosePhases::read(events, 10..20, 2), Err(1));
+    assert_eq!(ClosePhases::read("", 10..20, 2), Err(0));
+    assert_eq!(ClosePhases::read(events, 10..20, 0), Err(1));
 }
