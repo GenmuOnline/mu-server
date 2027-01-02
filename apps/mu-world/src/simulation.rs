@@ -9,7 +9,7 @@ use content::{Generation, LootRule, VipCatalog};
 use game::loot::MonsterDropRules;
 use game::skills::AreaLimits;
 use game::{ExperienceWaiting, World};
-use tokio::time::{Instant, MissedTickBehavior, interval};
+use tokio::time::{MissedTickBehavior, interval};
 
 use crate::config::Config;
 use crate::dice::SystemDice;
@@ -42,7 +42,10 @@ impl Simulation {
         rule: Arc<MonsterExperienceRule>,
         mut dice: SystemDice,
     ) -> std::io::Result<Self> {
-        let world = populated_world(config, generation, &mut dice)?;
+        let mut world = populated_world(config, generation, &mut dice)?;
+        let turn_milliseconds = config.limits.turn_milliseconds.get();
+        let every = Duration::from_millis(turn_milliseconds);
+        world.set_walk_arrival_margin(every);
         let limits = WorldLimits {
             pending_messages_per_player: config.limits.pending_messages_per_player,
             messages_per_player_per_turn: config.limits.messages_per_player_per_turn,
@@ -76,8 +79,6 @@ impl Simulation {
             reputation_recovery: generation.game_rules().reputation_recovery,
         };
         let (handle, thread) = spawn_world_with(world, limits, dice, features)?;
-        let turn_milliseconds = config.limits.turn_milliseconds.get();
-        let every = Duration::from_millis(turn_milliseconds);
         let watchdog_seconds = config.supervision.watchdog_seconds.get();
         if every >= Duration::from_secs(watchdog_seconds) {
             tracing::warn!(
@@ -213,12 +214,11 @@ fn attack_rules(generation: &Generation) -> Option<AttackRules> {
 }
 
 async fn tick(world: WorldHandle, every: Duration) {
-    let start = Instant::now();
     let mut ticks = interval(every);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         ticks.tick().await;
-        if world.send(ToWorld::Time(start.elapsed())).is_err() {
+        if world.send(ToWorld::Time(world.movement_time())).is_err() {
             break;
         }
     }

@@ -25,7 +25,7 @@ mod wandering;
 
 use crate::party::Parties;
 use crate::view::Grid;
-use crate::walk::Walk;
+use crate::walk::{Walk, WalkControl};
 use crate::{
     Buffs, Cell, Dice, Direction, Fact, GroundClaim, GroundIdentity, GroundIndex, GroundSighting, Path, Sighting,
     Terrain, VisibilityUpdate,
@@ -347,6 +347,7 @@ impl World {
                 cell: arrival.cell,
                 facing: arrival.facing,
                 walk: Walk::default(),
+                walk_control: WalkControl::default(),
                 connected: true,
                 fallen: false,
                 life: 0,
@@ -393,6 +394,7 @@ impl World {
         character.cell = destination.cell;
         character.facing = destination.facing;
         character.walk = Walk::default();
+        character.walk_control.forget_previous_cell();
         character.area = None;
         character.held = None;
         character.held_swing = None;
@@ -413,11 +415,32 @@ impl World {
 
     /// Applies due steps on the player's map before replacing their walk.
     pub fn walk(&mut self, player: PlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>) {
+        self.walk_received(player, path, (now, now), facts);
+    }
+
+    /// Replaces a walk using the time it arrived and the current world turn.
+    pub fn walk_received(&mut self, player: PlayerId, path: Path, timing: (Duration, Duration), facts: &mut Vec<Fact>) {
         if let Some(number) = self.player_maps.get(player)
             && let Some(map) = self.maps.get_mut(number)
         {
-            map.walk(player, path, now, facts);
+            map.walk(player, path, timing, facts);
         }
+    }
+
+    /// Allows one configured simulation turn of timing variation when changing paths.
+    pub fn set_walk_arrival_margin(&mut self, margin: Duration) {
+        for map in self.maps.values_mut() {
+            map.walk_arrival_margin = margin;
+        }
+    }
+
+    /// Rejected walk requests in the current stay.
+    pub fn walk_refusals(&self, player: PlayerId) -> u64 {
+        self.player_maps
+            .get(player)
+            .and_then(|map| self.maps.get(map))
+            .and_then(|map| map.players.get(player))
+            .map_or(0, |player| player.walk_control.refusals)
     }
 
     /// Changes a standing player's facing and notifies their observers without an echo.
@@ -694,6 +717,7 @@ struct Player {
     cell: Cell,
     facing: Direction,
     walk: Walk,
+    walk_control: WalkControl,
     /// False while a character outlives its connection.
     connected: bool,
     last_swing: Option<Duration>,
@@ -757,6 +781,7 @@ struct Map {
     observers: BTreeMap<Subject, Vec<Option<PlayerId>>>,
     due: BTreeSet<(Duration, PlayerId)>,
     visibility_update: VisibilityUpdate,
+    walk_arrival_margin: Duration,
 }
 
 impl Map {
@@ -777,6 +802,7 @@ impl Map {
             observers: BTreeMap::new(),
             due: BTreeSet::new(),
             visibility_update,
+            walk_arrival_margin: Duration::ZERO,
         }
     }
 
@@ -825,14 +851,19 @@ impl Map {
         Some(player)
     }
 
-    fn walk(&mut self, id: PlayerId, path: Path, now: Duration, facts: &mut Vec<Fact>) {
+    fn walk(&mut self, id: PlayerId, path: Path, (received, now): (Duration, Duration), facts: &mut Vec<Fact>) {
         if !self.players.contains_key(id) {
             return;
         }
         self.advance(now, facts);
         let player = &mut self.players[id];
         let cell = player.cell;
-        let Some((origin, walk)) = Walk::plan(&path, cell, &self.rules, now) else {
+        let facing = path.facing;
+        let timing = (received.min(now), now, self.walk_arrival_margin);
+        let Some((origin, walk)) = player
+            .walk_control
+            .replan((path, cell), &player.walk, &self.rules, timing)
+        else {
             self.refuse_walk(id, facts);
             return;
         };
@@ -840,11 +871,12 @@ impl Map {
             self.due.remove(&(due, id));
         }
         if let Some(due) = walk.due() {
+            player.walk_control.begin(now, cell != origin);
             self.due.insert((due, id));
         }
         let target = walk.target().unwrap_or(origin);
         player.walk = walk;
-        player.facing = path.facing;
+        player.facing = facing;
         if cell != origin {
             self.move_cell(id, cell, origin);
             self.update_visibility(&[(id, cell)], BTreeSet::new(), facts);
@@ -854,7 +886,7 @@ impl Map {
                 to,
                 who: id,
                 target,
-                facing: path.facing,
+                facing,
             });
         }
         if self.rules.step.is_zero() {
@@ -877,9 +909,11 @@ impl Map {
     }
 
     fn refuse_walk(&mut self, id: PlayerId, facts: &mut Vec<Fact>) {
+        let player = &mut self.players[id];
+        player.walk_control.refusals = player.walk_control.refusals.saturating_add(1);
         facts.push(Fact::WalkRefused {
             player: id,
-            at: self.players[id].cell,
+            at: player.cell,
         });
         self.stop_walking(id, facts);
     }
@@ -943,6 +977,7 @@ impl Map {
         let player = self.players.get_mut(id)?;
         let step = player.walk.take_step()?;
         let from = player.cell;
+        player.walk_control.stepped(from, due);
         player.facing = step.facing;
         if let Some(due) = player.walk.due() {
             self.due.insert((due, id));

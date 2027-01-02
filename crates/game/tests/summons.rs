@@ -301,6 +301,15 @@ impl Arena {
     }
 
     fn cast_paced(&mut self, player: PlayerId, skill: u8, pace: Pace) -> Result<SummonOutcome, SummonRefusal> {
+        self.cast_with_pace(player, skill, &mut Timing(pace))
+    }
+
+    fn cast_with_pace(
+        &mut self,
+        player: PlayerId,
+        skill: u8,
+        pace: &mut dyn SwingPace,
+    ) -> Result<SummonOutcome, SummonRefusal> {
         let attacker = elf();
         let caster = Caster {
             attacker: &attacker,
@@ -318,7 +327,7 @@ impl Arena {
             skill: &skill,
             now: millis(self.now),
         };
-        let outcome = self.world.summon(order, &caster, &mut Timing(pace), &mut self.facts);
+        let outcome = self.world.summon(order, &caster, pace, &mut self.facts);
         if let Ok(SummonOutcome::Arrived { mana, .. }) = outcome {
             self.mana = mana.units();
         }
@@ -1637,4 +1646,73 @@ fn a_murderer_and_their_summon_can_hit_monsters_without_pvp() {
     let kill = arena.fight_to_a_death();
     assert_eq!(kill.finisher.player, arena.elf);
     assert!(kill.finisher.summoned);
+}
+
+struct OneCredit(bool);
+
+impl SwingPace for OneCredit {
+    fn admit(&mut self, _: PlayerId, _: Duration) -> Pace {
+        if std::mem::replace(&mut self.0, false) {
+            Pace::OnTime
+        } else {
+            Pace::Refused
+        }
+    }
+}
+
+#[test]
+fn a_forbidden_map_leaves_the_summon_credit_for_a_valid_map() {
+    let mut arena = Arena::empty();
+    let mut credit = OneCredit(true);
+
+    arena.place_elf(ICARUS, HOME);
+    assert_eq!(
+        arena.cast_with_pace(arena.elf, GOBLIN, &mut credit),
+        Err(SummonRefusal::ForbiddenMap)
+    );
+    arena.place_elf(MAP, HOME);
+
+    assert!(matches!(
+        arena.cast_with_pace(arena.elf, GOBLIN, &mut credit),
+        Ok(SummonOutcome::Arrived { .. })
+    ));
+}
+
+#[test]
+fn an_unknown_summon_species_leaves_the_credit_for_a_known_one() {
+    let mut arena = Arena::new(&[], &[], vec![kind(26, "summon_26", 60, 10)]);
+    let mut credit = OneCredit(true);
+
+    assert_eq!(
+        arena.cast_with_pace(arena.elf, GOBLIN + 1, &mut credit),
+        Err(SummonRefusal::UnknownMonster)
+    );
+
+    assert!(matches!(
+        arena.cast_with_pace(arena.elf, GOBLIN, &mut credit),
+        Ok(SummonOutcome::Arrived { .. })
+    ));
+}
+
+#[test]
+fn exhausted_numbers_leave_the_summon_credit_until_one_is_available() {
+    let almost_full = [Den {
+        at: cell(200, 200),
+        count: 4798,
+    }];
+    let mut arena = Arena::new(&[], &almost_full, species());
+    let other = enter(&mut arena.world, "Other Elf", MAP, HOME, &mut arena.facts);
+    let mut credit = OneCredit(true);
+
+    assert!(matches!(arena.cast(other, GOBLIN), Ok(SummonOutcome::Arrived { .. })));
+    assert_eq!(
+        arena.cast_with_pace(arena.elf, GOBLIN, &mut credit),
+        Err(SummonRefusal::NoFreeNumber)
+    );
+    assert_eq!(arena.cast(other, GOBLIN), Ok(SummonOutcome::Dismissed));
+
+    assert!(matches!(
+        arena.cast_with_pace(arena.elf, GOBLIN, &mut credit),
+        Ok(SummonOutcome::Arrived { .. })
+    ));
 }

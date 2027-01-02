@@ -701,13 +701,13 @@ fn the_pace_runs_on_the_arrival_time_and_not_on_the_turn() {
 }
 
 #[test]
-fn a_swing_that_cannot_reach_spends_no_credit() {
+fn a_limiting_world_hides_an_out_of_reach_swing_without_spending_credit() {
     let mut duel = Duel {
         attacks: Attacks::new(Some(rules(AttackSpeedMode::Limit))),
         ..duel_at(cell(102, 100))
     };
     for _ in 0..3 {
-        assert_eq!(duel.strike(0, knight(), Scripted::new([])), [duel.swung()]);
+        assert_eq!(duel.strike(0, knight(), Scripted::new([])), []);
     }
 
     let spear = CombatAttributes {
@@ -1198,5 +1198,18 @@ fn a_swing_turned_into_a_skill_wears_no_sword() {
         let (_, struck) = duel.resolve_struck(swing, Some(&combat(sword)), dice);
 
         assert_eq!(struck, expected, "roll {roll}");
+    }
+}
+
+#[test]
+fn a_limiting_world_hides_a_swing_refused_by_pvp() {
+    let mut duel = limited();
+    add_opponent(&mut duel);
+    let queued = duel.admit(OPPONENT);
+
+    assert_eq!(duel.resolve(queued, Some(&combat(knight())), Scripted::new([])), []);
+    for _ in 0..2 {
+        let facts = duel.strike(0, knight(), one_point());
+        assert_eq!(facts.last(), Some(&duel.result(1, false)));
     }
 }

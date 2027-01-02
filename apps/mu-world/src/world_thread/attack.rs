@@ -5,9 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use game::{
-    AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedRules,
-    AttackVerdict, Attacker, CombatAttributes, Combatants, CountedHands, DamageRange, Dice, Direction, Fact, Pace,
-    PhysicalDamage, PlayerId, ShareMode, SwingPace, Target, WeaponReach, World,
+    AttackBudget, AttackJudges, AttackOrder, AttackOutcome, AttackReachRules, AttackRefusal, AttackSpeedMode,
+    AttackSpeedRules, AttackVerdict, Attacker, CombatAttributes, Combatants, CountedHands, DamageRange, Dice,
+    Direction, Fact, Pace, PhysicalDamage, PlayerId, ShareMode, SwingPace, Target, WeaponReach, World,
 };
 
 use game::durability::Stroke;
@@ -335,6 +335,10 @@ pub(super) struct Paced<'a> {
 }
 
 impl SwingPace for Paced<'_> {
+    fn shows_refused(&self) -> bool {
+        self.rules.mode() == AttackSpeedMode::Observe
+    }
+
     /// The instant of the turn is ignored: several arrivals share it.
     fn admit(&mut self, player: PlayerId, _turn: Duration) -> Pace {
         self.pace.speed = Some(self.speed);

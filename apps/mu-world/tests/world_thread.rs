@@ -1508,6 +1508,42 @@ const FIRST_STEP: PlayerPosition = PlayerPosition {
 };
 
 #[tokio::test]
+async fn a_walk_from_received_too_early_is_refused_on_a_later_turn() {
+    let mut server = Server::start().await;
+    let (player, _socket) = server.enter("Alice", 1).await;
+    server
+        .world
+        .send(ToWorld::Walk {
+            player,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                steps: vec![Direction::East; 2],
+                facing: Direction::East,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::ZERO)).unwrap();
+
+    server
+        .world
+        .send(ToWorld::WalkFrom {
+            player,
+            player_index: 1,
+            received: Duration::from_millis(150),
+            path: Path {
+                from: FIRST_STEP.cell,
+                steps: vec![Direction::North],
+                facing: Direction::North,
+            },
+        })
+        .unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(300))).unwrap();
+    server.world.send(ToWorld::Time(Duration::from_millis(600))).unwrap();
+    assert_eq!(server.world.position(player).await, Some(FIRST_STEP));
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn reading_the_current_position_lets_the_walk_finish() {
     let mut server = Server::start().await;
     let (player, _socket) = server.enter("Alice", 1).await;
@@ -1667,6 +1703,7 @@ fn return_walk(world: &WorldHandle, player: PlayerId, player_index: u16, from: C
             .send(ToWorld::WalkFrom {
                 player,
                 player_index,
+                received: Duration::from_secs(1),
                 path: Path {
                     from,
                     steps: vec![],
@@ -1801,5 +1838,122 @@ async fn cancelling_a_queued_return_releases_the_session_even_if_the_world_is_st
         drop(returning);
         assert_eq!(released.try_recv(), Err(oneshot::error::TryRecvError::Closed));
     }
+    server.stop().await;
+}
+
+async fn walk_at_view_boundary(received: Duration, origin_x: u8) -> (Server, PlayerId, TcpStream, TcpStream) {
+    let mut world = open_world();
+    world.set_walk_arrival_margin(Duration::from_millis(50));
+    let mut server = Server::start_with_world(world, TextEncoding::Windows1252, service()).await;
+    let (player, walker) = server.enter("Walker", 1).await;
+    let mut observer = arrival("Observer");
+    observer.cell.x = 157;
+    let (socket, outbox) = server.connect().await;
+    let (entered, present) = oneshot::channel();
+    server
+        .world
+        .send(ToWorld::Enter {
+            arrival: observer,
+            player_index: 2,
+            outbox,
+            entered,
+        })
+        .unwrap_or_else(|error| panic!("send observer arrival: {error}"));
+    timeout(WAIT, present)
+        .await
+        .unwrap_or_else(|error| panic!("wait for observer: {error}"))
+        .unwrap_or_else(|error| panic!("world dropped observer reply: {error}"))
+        .unwrap_or_else(|error| panic!("world rejected observer: {error}"));
+    server
+        .world
+        .send(ToWorld::Walk {
+            player,
+            path: Path {
+                from: Cell { x: 141, y: 74 },
+                steps: vec![Direction::East],
+                facing: Direction::South,
+            },
+        })
+        .unwrap_or_else(|error| panic!("send initial walk: {error}"));
+    server
+        .world
+        .send(ToWorld::Time(Duration::from_millis(33)))
+        .unwrap_or_else(|error| panic!("send initial turn: {error}"));
+    server
+        .world
+        .send(ToWorld::WalkFrom {
+            player,
+            player_index: 1,
+            received,
+            path: Path {
+                from: Cell { x: origin_x, y: 74 },
+                steps: vec![Direction::North],
+                facing: Direction::West,
+            },
+        })
+        .unwrap_or_else(|error| panic!("send replacement walk: {error}"));
+    server
+        .world
+        .send(ToWorld::Time(Duration::from_millis(350)))
+        .unwrap_or_else(|error| panic!("send replacement turn: {error}"));
+    (server, player, walker, socket)
+}
+
+#[tokio::test]
+async fn a_late_turn_announces_the_completed_step_before_the_new_walk() {
+    check_late_walk(Duration::from_millis(320), 142).await;
+}
+
+#[tokio::test]
+async fn a_walk_received_at_the_step_deadline_is_applied_after_the_appearance() {
+    check_late_walk(Duration::from_millis(333), 142).await;
+}
+
+#[tokio::test]
+async fn a_walk_from_the_recent_cell_is_applied_after_the_appearance() {
+    check_late_walk(Duration::from_millis(320), 141).await;
+}
+
+async fn check_late_walk(received: Duration, origin_x: u8) {
+    let (server, player, _walker, mut observer) = walk_at_view_boundary(received, origin_x).await;
+    check_completed_step(&mut observer).await;
+    assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 1, 142, 73, 0x70]);
+
+    check_replacement_step_time(&server.world, player).await;
+    server.stop().await;
+}
+
+async fn check_replacement_step_time(world: &WorldHandle, player: PlayerId) {
+    assert!(world.send(ToWorld::Time(Duration::from_millis(649))).is_ok());
+    assert_eq!(
+        world.position(player).await.map(|p| p.cell),
+        Some(Cell { x: 142, y: 74 })
+    );
+    assert!(world.send(ToWorld::Time(Duration::from_millis(650))).is_ok());
+    assert_eq!(
+        world.position(player).await,
+        Some(PlayerPosition {
+            map: MapNumber(0),
+            cell: Cell { x: 142, y: 73 },
+            facing: Direction::West,
+        })
+    );
+}
+
+async fn check_completed_step(observer: &mut TcpStream) {
+    let appearance = read_bytes(observer, 49).await;
+    assert_eq!(&appearance[3..9], &[0x12, 1, 0, 1, 142, 74]);
+    assert_eq!(&appearance[43..45], &[142, 74]);
+    assert_eq!(appearance[45] >> 4, 5);
+}
+
+#[tokio::test]
+async fn a_late_turn_keeps_the_first_appearance_when_the_walk_is_refused() {
+    let (server, player, mut walker, mut observer) = walk_at_view_boundary(Duration::from_millis(250), 142).await;
+    check_completed_step(&mut observer).await;
+    assert_eq!(read_bytes(&mut walker, 8).await, [0xc1, 8, 0xd3, 0, 1, 142, 74, 0x50]);
+    read_bytes(&mut walker, 49).await;
+    assert_eq!(read_bytes(&mut walker, 8).await, [0xc1, 8, 0xd3, 0, 1, 142, 74, 0x50]);
+    assert_eq!(server.world.position(player).await.unwrap().facing, Direction::South);
     server.stop().await;
 }

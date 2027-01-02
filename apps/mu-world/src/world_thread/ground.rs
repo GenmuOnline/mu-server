@@ -381,7 +381,7 @@ impl Simulation {
             .partition(super::Movement::is_paid);
         let had_pending = dropped
             .iter()
-            .any(|movement| matches!(movement, super::Movement::Walk(_)));
+            .any(|movement| matches!(movement, super::Movement::Walk(..)));
         self.movements.release(player, dropped.len());
         if !paid.is_empty() {
             self.pending.insert(player, paid);

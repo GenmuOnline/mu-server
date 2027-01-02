@@ -82,6 +82,11 @@ impl AttackSpeedRules {
         })
     }
 
+    /// Whether the profile observes excess swings or limits them.
+    pub fn mode(&self) -> AttackSpeedMode {
+        self.mode
+    }
+
     /// Time that earns one swing at this speed, in whole milliseconds as the 1.02i computes it.
     pub fn interval(&self, speed: u32) -> Duration {
         let exact = self.base.saturating_sub(self.per_speed.saturating_mul(speed));

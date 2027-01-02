@@ -1776,3 +1776,43 @@ fn check_costly_targeted_refusal(
 }
 
 mod hit_rules;
+
+#[test]
+fn a_limiting_policy_hides_a_targeted_skill_refused_by_pvp_without_spending_credit() {
+    struct Limiting;
+
+    impl SwingPace for Limiting {
+        fn shows_refused(&self) -> bool {
+            false
+        }
+
+        fn admit(&mut self, _player: PlayerId, _now: Duration) -> Pace {
+            panic!("a forbidden target cannot spend an attack credit");
+        }
+    }
+
+    let (mut duel, target) = wizard_duel(game::AutomaticAreaTargets::MonstersOnly);
+    duel.world.set_versus_rules(None);
+    let skills = catalog();
+    let caster = bow_caster(&duel.attacker, &duel.book, &skills);
+    let skill = skill_key(BOW_SHOT);
+    let cast = Cast {
+        player: duel.player,
+        skill: &skill,
+        target,
+        now: Duration::ZERO,
+    };
+    let judges = AttackJudges {
+        dice: &mut Scripted::new([]),
+        pace: &mut Limiting,
+        combatants: &KnightOpponent,
+    };
+    let mut facts = Vec::new();
+
+    assert_eq!(
+        duel.world.hold_cast(cast, &caster, judges, &mut facts),
+        Err(AttackRefusal::PvpDisabled.into())
+    );
+    assert!(facts.is_empty());
+    assert_eq!(duel.world.last_swing(duel.player), None);
+}

@@ -1100,16 +1100,14 @@ En el piso −3, el grado 3 sale antes de recalcular y el grado 2 todavía puede
 
 ### 35. Controlar velocidad y alcance
 
-**Archivos.** `crates/game/src/controls.rs`. `apps/mu-world/src/config/limits.rs`. `crates/content/src/profile.rs`.
+**Reglas vigentes.** `[attack_speed]` conserva dos créditos y repone uno cada 800 ms menos 5,33 por punto de velocidad, con un mínimo de 200 ms. El perfil distribuido usa `observe` y registra los excesos. Con `limit`, un pedido prematuro se descarta sin expulsión ni reintento automático. El alcance sigue en `[attack_reach]`. En modo límite, ni un golpe ni una habilidad rechazada por alcance o por las reglas de PvP anuncia la acción. Esos rechazos no gastan crédito. Las habilidades que usan el reloj compartido conservan su cadencia y las listas de área conservan sus topes de tiempo, listas y entradas de `[skills.area]`.
 
-**Interfaz.** `GameRules.controls` lleva el límite de ataque (800 ms menos 5,33 por punto de velocidad, mínimo 200 ms), la tolerancia, las faltas permitidas y el control de caminata que dejó pendiente la etapa 2.
+- [ ] Agotados los créditos, un golpe prematuro no hace daño ni se anuncia con `limit`. Con `observe` se registra y se aplica. Los pedidos inválidos no gastan crédito.
+- [ ] Una secuencia sintética de cinco minutos con variación de latencia, a la cadencia permitida, no agota los créditos.
+- [ ] Una caminata desde un origen adelantado por más de lo que permite el tiempo del paso se corrige a la celda del servidor. Los rechazos del recorrido cuentan y se registran sin sanción automática. La primera corrección conserva la tolerancia de origen vigente. Para cambiar de ruta, se toma la hora de recepción. Se admite el siguiente paso ya programado con un margen de un turno (50 ms en la configuración de ejemplo), acotado a un tercio del paso para distinguir un adelanto de medio paso. Se mantienen su fecha y sentido de avance. La ruta nueva fija la postura final. Si el servidor ejecuta el último paso primero, la aparición muestra la celda, el destino y la postura vigentes. El aviso siguiente publica el destino y la postura nuevos si se aplica el reemplazo. Si la muerte u otro flujo retira el pedido de la cola, su destino no se anuncia. Si el origen es la celda previa dentro del mismo margen, el recorrido parte de la celda actual y omite el primer paso si ya se dio. Se comprueba el terreno del recorrido efectivo. La tolerancia geométrica y el tramo de acceso se comprueban al adoptar un origen ajeno a la ruta.
+- [ ] Las habilidades con reloj de ataque conservan el presupuesto existente. Una invocación rechazada por mapa, especie o número libre no consume un crédito. La ventana de un anuncio de área no admite más listas ni entradas que las configuradas.
 
-- [ ] Un golpe que llega antes del intervalo permitido no hace daño. A la tercera falta dentro de la ventana se corta la conexión con su motivo en el registro.
-- [ ] Un cliente con la demora normal de red no acumula faltas en una pelea de cinco minutos contra el servidor de prueba.
-- [ ] Caminar más rápido que el paso del personaje, o declarar un origen distinto de la celda actual una y otra vez, devuelve al personaje a su celda y cuenta una falta. Es el [error 21](../errores-del-1.02i.md).
-- [ ] Una habilidad no puede repetirse antes de su intervalo ni un anuncio de área aceptar más listas o entradas que las del perfil.
-
-**Pendiente de esta tarea.** Un golpe o una habilidad rechazada por las reglas de PvP puede mostrar su animación antes del control de velocidad. Un cliente modificado puede repetir el aviso sin respetar el intervalo. El golpe contra un monstruo fuera de alcance también se muestra antes de ese control.
+**Pendiente.** Medir cinco minutos con un cliente real y revisar la tolerancia a la latencia y al retraso de los turnos con clientes de más de 30 FPS y, si se eligen, fijar intervalos propios por habilidad o sanciones de caminata.
 
 ### 36. Medir la carga con monstruos
 

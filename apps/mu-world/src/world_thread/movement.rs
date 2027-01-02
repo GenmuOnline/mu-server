@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use game::{Direction, Fact, Path, PlayerId, World};
 use runtime::Outbox;
@@ -12,7 +13,7 @@ use super::arming::LooseRequest;
 use super::attack::{self, Actor, AttackRequest, Swing};
 use super::cast::{self, CastRequest, QueuedCast};
 use super::teleport::Jump;
-use super::{ToWorld, WorldGone};
+use super::{ToWorld, WorldGone, WorldHandle};
 
 struct Available {
     index: u16,
@@ -21,7 +22,7 @@ struct Available {
 }
 
 pub(super) enum Movement {
-    Walk(Path),
+    Walk(Path, Option<Duration>),
     Turn(Direction),
     Attack(Swing),
     Teleport(Jump),
@@ -46,12 +47,31 @@ impl Movement {
 }
 
 /// A movement request occupies a slot until the world takes it for a turn.
-#[derive(Default)]
-pub(super) struct MovementSlots(Mutex<BTreeMap<PlayerId, Available>>);
+pub(super) struct MovementSlots {
+    players: Mutex<BTreeMap<PlayerId, Available>>,
+    started: tokio::time::Instant,
+}
+
+impl Default for MovementSlots {
+    fn default() -> Self {
+        Self {
+            players: Mutex::default(),
+            started: tokio::time::Instant::now(),
+        }
+    }
+}
+
+impl WorldHandle {
+    pub(crate) fn movement_time(&self) -> Duration {
+        self.movements
+            .upgrade()
+            .map_or(Duration::ZERO, |slots| slots.started.elapsed())
+    }
+}
 
 impl MovementSlots {
     fn players(&self) -> MutexGuard<'_, BTreeMap<PlayerId, Available>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.players.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(super) fn connect(&self, player: PlayerId, index: u16, outbox: &Outbox, limit: NonZeroUsize) {
@@ -133,14 +153,21 @@ fn undelivered(inbox: &UnboundedSender<ToWorld>, message: ToWorld) -> Result<(),
 pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, facts: &mut Vec<Fact>) -> bool {
     let (player, now) = (actor.player, actor.now);
     match movement {
-        Movement::Walk(path) => {
+        Movement::Walk(path, received) => {
             let from = world.where_is(player);
             let has_steps = !path.steps.is_empty();
-            world.walk(player, path, now, facts);
-            (has_steps || from != world.where_is(player))
-                && !facts
-                    .iter()
-                    .any(|fact| matches!(fact, Fact::WalkRefused { player: refused, .. } if *refused == player))
+            let first_fact = facts.len();
+            world.walk_received(player, path, (received.unwrap_or(now), now), facts);
+            let refused = facts[first_fact..]
+                .iter()
+                .any(|fact| matches!(fact, Fact::WalkRefused { player: refused, .. } if *refused == player));
+            if refused {
+                let refusals = world.walk_refusals(player);
+                if refusals.is_power_of_two() {
+                    tracing::info!(?player, refusals, "walk requests refused");
+                }
+            }
+            !refused && (has_steps || from != world.where_is(player))
         }
         Movement::Turn(facing) => {
             world.turn(player, facing, facts);

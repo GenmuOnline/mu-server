@@ -16,8 +16,8 @@ use super::{CastRefusal, Caster, MapNumber, MonsterId, MonsterTarget, PlayerId, 
 use crate::engagement;
 use crate::engagement::Quarry;
 use crate::monster::SUMMON;
-use crate::recovery::{Amount, Vitals};
-use crate::skills::{SkillAction, SkillKey};
+use crate::recovery::Amount;
+use crate::skills::{SkillAction, SkillKey, SkillKind};
 use crate::{
     AttackRefusal, Cell, Dice, Fact, Hit, MonsterKind, Spawn, SpawnFacing, Victim, provokes, resolve_monster_hit,
 };
@@ -141,12 +141,6 @@ impl Summoning {
     }
 }
 
-/// A summon request that passed every check of a skill and can be paid.
-struct Admitted<'a> {
-    monster: &'a str,
-    paid: Vitals,
-}
-
 /// Everything settled about a summon before it is placed.
 struct Arrival {
     owner: PlayerId,
@@ -165,20 +159,41 @@ impl World {
         pace: &mut dyn SwingPace,
         facts: &mut Vec<Fact>,
     ) -> Result<SummonOutcome, SummonRefusal> {
-        let Admitted { monster, paid } = self.admit_summon(order, caster, pace)?;
+        let (skill, monster) = self.summon_skill(order, caster)?;
+        let arrival = self.prepare_summon(order.player, monster)?;
+        let (_, map) = self.map_of_player(order.player).map_err(CastRefusal::from)?;
+        let turn = Turn {
+            player: order.player,
+            now: order.now,
+            pace,
+        };
+        let paid = map.charge(turn, skill, caster)?.paid;
+        let Some(arrival) = arrival else {
+            self.dismiss(order.player, facts);
+            return Ok(SummonOutcome::Dismissed);
+        };
+        let summon = self.arrive(arrival, facts);
+        Ok(SummonOutcome::Arrived {
+            summon,
+            mana: paid.mana,
+            ag: paid.ag,
+        })
+    }
+
+    fn prepare_summon(&self, owner: PlayerId, monster: &str) -> Result<Option<Arrival>, SummonRefusal> {
         let (map, at) = self
-            .where_is(order.player)
+            .where_is(owner)
             .ok_or(CastRefusal::Attack(AttackRefusal::AttackerDead))?;
         if map == FORBIDDEN_MAP {
             return Err(SummonRefusal::ForbiddenMap);
         }
-        if self.dismiss(order.player, facts) {
-            return Ok(SummonOutcome::Dismissed);
+        if self.summon_of(owner).is_some() {
+            return Ok(None);
         }
         let kind = self.summoning.kinds.get(monster).ok_or(SummonRefusal::UnknownMonster)?;
         let rules = self.wandering.as_ref().map(Wandering::summon);
-        let arrival = Arrival {
-            owner: order.player,
+        Ok(Some(Arrival {
+            owner,
             map,
             cell: Cell {
                 x: at.x.saturating_sub(1),
@@ -194,22 +209,14 @@ impl World {
                 move_interval: rules.map_or(kind.move_interval, |rules| rules.step),
                 ..MonsterKind::clone(kind)
             }),
-        };
-        let summon = self.arrive(arrival, facts);
-        Ok(SummonOutcome::Arrived {
-            summon,
-            mana: paid.mana,
-            ag: paid.ag,
-        })
+        }))
     }
 
-    /// Checks skill, class, speed and resources in the order of the original.
-    fn admit_summon<'a>(
+    fn summon_skill<'a>(
         &mut self,
         order: SummonOrder<'_>,
         caster: &Caster<'a>,
-        pace: &mut dyn SwingPace,
-    ) -> Result<Admitted<'a>, SummonRefusal> {
+    ) -> Result<(&'a SkillKind, &'a str), SummonRefusal> {
         if !caster.attacker.alive {
             return Err(CastRefusal::Attack(AttackRefusal::AttackerDead).into());
         }
@@ -222,13 +229,7 @@ impl World {
         };
         let (_, map) = self.map_of_player(order.player).map_err(CastRefusal::from)?;
         map.class_for(order.player, skill)?;
-        let turn = Turn {
-            player: order.player,
-            now: order.now,
-            pace,
-        };
-        let paid = map.charge(turn, skill, caster)?.paid;
-        Ok(Admitted { monster, paid })
+        Ok((skill, monster))
     }
 
     fn arrive(&mut self, arrival: Arrival, facts: &mut Vec<Fact>) -> MonsterId {

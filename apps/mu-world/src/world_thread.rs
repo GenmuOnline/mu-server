@@ -242,6 +242,7 @@ pub enum ToWorld {
         player: PlayerId,
         player_index: u16,
         path: Path,
+        received: Duration,
     },
     TurnFrom {
         player: PlayerId,
@@ -1593,12 +1594,13 @@ impl Simulation {
 
     fn handle_movement_message(&mut self, message: ToWorld) {
         let (player, movement, index) = match message {
-            ToWorld::Walk { player, path } => (player, Movement::Walk(path), None),
+            ToWorld::Walk { player, path } => (player, Movement::Walk(path, None), None),
             ToWorld::WalkFrom {
                 player,
                 player_index,
                 path,
-            } => (player, Movement::Walk(path), Some(player_index)),
+                received,
+            } => (player, Movement::Walk(path, Some(received)), Some(player_index)),
             ToWorld::TurnFrom {
                 player,
                 player_index,
@@ -1961,7 +1963,7 @@ impl Simulation {
             return;
         }
         match movement {
-            Movement::Walk(_) => {
+            Movement::Walk(..) => {
                 if let Some(position) = self.position(player) {
                     let at = position.cell;
                     self.send_facts(vec![Fact::WalkRefused { player, at }], None);
