@@ -166,7 +166,11 @@ starter_items = []
     let root = TestDirectory::new().unwrap();
     let path = root.path().join("items.toml");
     let catalog = fs::read_to_string(Path::new(SEASON).join("content/items.toml")).unwrap();
-    fs::write(&path, catalog.replacen("strength = 39", "strength = 999", 1)).unwrap();
+    fs::write(
+        &path,
+        catalog.replacen("strength_factor = 39", "strength_factor = 999", 1),
+    )
+    .unwrap();
     assert!(world.reload_items(&path).is_err());
     assert_eq!(
         class(&world, "magic_gladiator").unwrap().starter_items[&0].definition.0,
@@ -350,7 +354,11 @@ fn catalog_reloads_recheck_additions_and_keep_explicit_durability() {
     let active = class(&base, "magic_gladiator").unwrap().starter_items.clone();
     assert_eq!(active[&0].durability, 23);
     assert_eq!(active[&12].durability, 9);
-    fs::write(&path, changed.replacen("strength = 39", "strength = 999", 1)).unwrap();
+    fs::write(
+        &path,
+        changed.replacen("strength_factor = 39", "strength_factor = 999", 1),
+    )
+    .unwrap();
     let error = base.reload_items(&path).unwrap_err().to_string();
     assert!(
         error.contains("welcome.luau:7:") && error.contains("requirements"),

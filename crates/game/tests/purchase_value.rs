@@ -42,6 +42,7 @@ fn definition(
         blocking: 0,
         resistance: [0; 4],
         max_level: 13,
+        upgrade_profile: None,
         options: BTreeSet::from([Skill, Luck, Additional, Excellent, WingSpecial]),
         skill: None,
     }

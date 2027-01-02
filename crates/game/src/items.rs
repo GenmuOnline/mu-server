@@ -42,7 +42,7 @@ pub enum EquipKind {
     Bolt,
     /// Off-hand shield.
     Shield,
-    /// Second-generation wings.
+    /// Wings or a cape worn in the wing slot.
     Wings,
     /// Dark Lord's off-hand companion.
     Raven,
@@ -109,6 +109,21 @@ pub struct DurabilityRules {
     pub excellent_bonus: u8,
 }
 
+/// Attribute increments selected by an item's upgrade profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UpgradeProfile {
+    /// Character levels added per upgrade when the item has a level requirement.
+    pub required_levels_per_upgrade: u8,
+    /// Base defense added per upgrade.
+    pub defense_per_upgrade: u8,
+    /// Extra durability for excellent items.
+    pub excellent_durability_bonus: u8,
+    /// Percentage points of wing damage added per upgrade.
+    pub damage_increase_percent: u8,
+    /// Percentage points of wing absorption added per upgrade.
+    pub damage_absorb_percent: u8,
+}
+
 /// What an item is, before applying instance values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemDefinition {
@@ -136,6 +151,8 @@ pub struct ItemDefinition {
     pub blocking: u16,
     /// Highest permitted upgrade.
     pub max_level: u8,
+    /// Upgrade increments configured for this item.
+    pub upgrade_profile: Option<UpgradeProfile>,
     /// Allowed options for an instance of this definition.
     pub options: BTreeSet<OptionKind>,
     /// Ice, poison, lightning and fire resistance per upgrade level.

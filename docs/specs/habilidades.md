@@ -8,7 +8,7 @@
 
 ## Qué funciona hoy y qué falta
 
-En el punto de partida, `e42459b`, todavía no había habilidades. El [catálogo actual](../../generations/season-1/content/skills.toml) incluye 41. En la generación incluida, el Dark Wizard empieza con [Energy Ball](../../generations/season-1/content/classes.toml#L4). El equipo otorga [Triple Shot](../../generations/season-1/content/items.toml#L88) y el pergamino enseña [Fire Ball](../../generations/season-1/content/items.toml#L255).
+En el punto de partida, `e42459b`, todavía no había habilidades. El [catálogo actual](../../generations/season-1/content/skills.toml) incluye 41. En la generación incluida, el Dark Wizard empieza con [Energy Ball](../../generations/season-1/content/classes.toml#L4). El equipo otorga [Triple Shot](../../generations/season-1/content/items.toml#L72) y el pergamino enseña [Fire Ball](../../generations/season-1/content/items.toml#L214).
 
 | Pieza | Qué traen las ramas | A implementar |
 |---|---|---|

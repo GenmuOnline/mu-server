@@ -479,9 +479,9 @@ async fn a_saved_skill_survives_a_new_client_number(pool: PgPool) {
 }
 
 pub(crate) fn items_without_the_scroll() -> String {
-    let start = ITEMS.find("[[item]]\nkey = \"scroll_of_fire_ball\"").unwrap();
+    let start = ITEMS.find("[items.scroll_of_fire_ball]").unwrap();
     let rest = &ITEMS[start + 1..];
-    let end = rest.find("[[item]]").map_or(ITEMS.len(), |next| start + 1 + next);
+    let end = rest.find("[items.").map_or(ITEMS.len(), |next| start + 1 + next);
     format!("{}{}", &ITEMS[..start], &ITEMS[end..])
 }
 

@@ -249,7 +249,7 @@ Los números salen de la [evidencia de la etapa 4](evidencia/etapa-4.md). En las
 
 ## Perfiles de mejora
 
-A implementar (E4). Un perfil dice cuánto agrega cada nivel. Hoy hay una sola tabla y las excepciones están en las cuentas.
+Un perfil en `upgrades.toml` dice cuánto agrega cada nivel.
 
 | Perfil | Quién lo usa | Niveles de personaje que suma cada mejora | Extra de durabilidad si es Excelente | Daño y absorción por mejora |
 |---|---|---:|---:|---|
@@ -259,8 +259,8 @@ A implementar (E4). Un perfil dice cuánto agrega cada nivel. Hoy hay una sola t
 | `cape` | Cape of Lord (13,30) | 4 | 0 | +1 % y +2 % |
 
 - La durabilidad que suma cada nivel es la misma en todos: 0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 17, 21, 26, 32, 38 y 44.
-- **Las segundas alas son las únicas que suben 5 niveles por mejora.** Lo dicen F118 y el cliente (MuRet `e4b5ed16`, `Client/src/game/Kernel/ItemState.cpp:235–240`). También son las únicas que suman 2 de defensa por mejora. Las otras suman 3, como una armadura (F119). Hoy el servidor aplica los números de las segundas a todas ([attributes.rs](../../crates/game/src/items/attributes.rs#L108), [línea 163](../../crates/game/src/items/attributes.rs#L163)). La única publicada es una segunda ala, así que ningún jugador ve un cambio.
-- El daño y la absorción salen de F109. `cape` tiene fila propia porque combina el requisito de unas alas con el efecto de las otras.
+- **Las segundas alas son las únicas que suben 5 niveles por mejora.** Lo dicen F118 y el cliente (MuRet `e4b5ed16`, `Client/src/game/Kernel/ItemState.cpp:235–240`). `defense_per_upgrade` suma 2 de defensa por mejora para las segundas alas y 3 para las primeras alas, la capa y las armaduras (F119). Los escudos conservan su regla de 1 de defensa por mejora.
+- Los incrementos de daño y absorción salen de F109. Su aplicación queda para E11. `cape` tiene fila propia porque combina el requisito de unas alas con el efecto de las otras.
 
 ## El adaptador de cada cliente
 

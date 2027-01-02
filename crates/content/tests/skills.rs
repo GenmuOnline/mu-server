@@ -385,7 +385,10 @@ fn a_repeated_starting_skill_is_named_as_repeated() {
 #[test]
 fn an_item_with_the_skill_option_must_name_its_skill() {
     let error = error_after("items.toml", |text| {
-        text.replace("grants_skill = \"triple_shot\"\n", "")
+        text.replace("grants_skill = \"triple_shot\"\n", "").replace(
+            "options = [\"luck\", \"additional_damage\", \"excellent_weapon\"]\n\n[items.short_sword]",
+            "options = [\"skill\", \"luck\", \"additional_damage\", \"excellent_weapon\"]\n\n[items.short_sword]",
+        )
     })
     .unwrap();
     assert!(
@@ -395,12 +398,10 @@ fn an_item_with_the_skill_option_must_name_its_skill() {
 }
 
 #[test]
-fn an_item_that_names_a_skill_must_offer_the_option() {
-    let error = error_after("items.toml", |text| text.replace("\"skill\", \"luck\"", "\"luck\"")).unwrap();
-    assert!(
-        error.contains("items.toml:") && error.contains("skill option and a skill"),
-        "{error}"
-    );
+fn the_granted_skill_enables_the_skill_option() {
+    let season = season().unwrap();
+    let bow = season.items().get("short_bow").unwrap();
+    assert!(bow.options.contains(&game::items::OptionKind::Skill));
 }
 
 #[test]
@@ -455,13 +456,13 @@ fn a_scroll_cannot_carry_requirements_of_its_own() {
     let error = error_after("items.toml", |text| {
         text.replacen(
             "teaches_skill = \"fire_ball\"",
-            "teaches_skill = \"fire_ball\"\nrequirements = { energy = 100 }",
+            "teaches_skill = \"fire_ball\"\nrequires = { energy_factor = 100 }",
             1,
         )
     })
     .unwrap();
     assert!(
-        error.contains("items.toml:") && error.contains("\"scroll_of_fire_ball\"") && error.contains("requirements"),
+        error.contains("items.toml:") && error.contains("\"scroll_of_fire_ball\"") && error.contains("requires"),
         "{error}"
     );
 }
@@ -483,8 +484,8 @@ fn a_scroll_can_teach_a_skill_that_asks_for_the_evolution() {
 fn a_scroll_needs_a_class_its_skill_admits() {
     let error = error_after("items.toml", |text| {
         text.replace(
-            "classes = [{ key = \"dark_wizard\" }, { key = \"magic_gladiator\" }]\nteaches_skill = \"fire_ball\"",
-            "classes = [{ key = \"dark_knight\" }]\nteaches_skill = \"fire_ball\"",
+            "classes = [\"dark_wizard\", \"magic_gladiator\"]\nteaches_skill = \"fire_ball\"",
+            "classes = [\"dark_knight\"]\nteaches_skill = \"fire_ball\"",
         )
     })
     .unwrap();
@@ -498,8 +499,8 @@ fn a_scroll_needs_a_class_its_skill_admits() {
 fn a_potion_cannot_also_teach() {
     let error = error_after("items.toml", |text| {
         text.replace(
-            "key = \"apple\"\nclient = { group = 14, number = 0 }",
-            "key = \"apple\"\nteaches_skill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+            "[items.apple]\nclient = { group = 14, number = 0 }",
+            "[items.apple]\nteaches_skill = \"fire_ball\"\nclasses = [\"dark_wizard\"]\nclient = { group = 14, number = 0 }",
         )
     })
     .unwrap();
@@ -510,8 +511,8 @@ fn a_potion_cannot_also_teach() {
 fn a_reload_cannot_make_a_potion_teach() {
     let directory = changed("items.toml", |text| {
         text.replace(
-            "key = \"apple\"\nclient = { group = 14, number = 0 }",
-            "key = \"apple\"\nteaches_skill = \"fire_ball\"\nclasses = [{ key = \"dark_wizard\" }]\nclient = { group = 14, number = 0 }",
+            "[items.apple]\nclient = { group = 14, number = 0 }",
+            "[items.apple]\nteaches_skill = \"fire_ball\"\nclasses = [\"dark_wizard\"]\nclient = { group = 14, number = 0 }",
         )
     })
     .unwrap();

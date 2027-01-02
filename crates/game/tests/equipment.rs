@@ -30,6 +30,7 @@ fn item(key: &str, kind: EquipKind, class: &ClassKey) -> (ItemDefinition, ItemIn
         defense: None,
         blocking: 0,
         max_level: 15,
+        upgrade_profile: None,
         options: Default::default(),
         resistance: [0; 4],
         skill: None,

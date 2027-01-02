@@ -44,6 +44,7 @@ pub struct Generation {
     /// Enabled classes and their starting data.
     pub classes: Vec<ClassData>,
     items: ItemCatalog,
+    item_upgrades: Option<Source>,
     skills: SkillCatalog,
     skill_places: u8,
     /// Validated stationary actors.
@@ -192,7 +193,7 @@ pub fn load_for_reload(
     let skills = skills::load(&mut files, &content, &classes)?;
     class_content.assign_starting_skills(&mut classes, (&skills.catalog, skills.places))?;
     let items_file = content.join("items.toml");
-    let items = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
+    let (items, item_upgrades) = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
     let shops = shops::load(&mut files, &content, &items, &npcs)?;
     let rules = generation_rules(&source, manifest, (&items, &classes))?;
     let catalogs = (&items, classes.as_slice());
@@ -207,6 +208,7 @@ pub fn load_for_reload(
         walk_receive_interval,
         classes,
         items,
+        item_upgrades,
         skills: skills.catalog,
         skill_places: skills.places,
         npcs,
@@ -403,10 +405,15 @@ impl Generation {
         Ok(classes)
     }
 
-    /// Publish the replacement only if its potions, starter kits and newly available loot variants are valid.
+    /// Publish a valid catalog replacement. When the upgrade file is absent, retain the active profiles.
     pub fn reload_items(&mut self, file: &Path) -> Result<(), ContentError> {
         let mut files = Reader::default();
-        let items = items::load(&mut files, file, (&self.classes, &self.skills), Some(&self.items))?;
+        let (items, item_upgrades) = items::load(
+            &mut files,
+            file,
+            (&self.classes, &self.skills),
+            Some((&self.items, self.item_upgrades.as_ref())),
+        )?;
         self.game_rules
             .check_potions(&items)
             .map_err(|reason| ContentError::unlocated(file, reason))?;
@@ -415,6 +422,7 @@ impl Generation {
         self.game_rules.loot.reload_items(&items)?;
         self.classes = classes;
         self.items = items;
+        self.item_upgrades = item_upgrades;
         Ok(())
     }
 
@@ -477,7 +485,7 @@ fn season_one_has_neutral_rates_and_group_loot_before_any_overrides() -> Result<
     let classes = ClassContent::load(&mut files, &content)?.data(&maps.maps)?;
     let skills = skills::load(&mut files, &content, &classes)?;
     let items_file = content.join("items.toml");
-    let catalog = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
+    let (catalog, _) = items::load(&mut files, &items_file, (&classes, &skills.catalog), None)?;
     let mut layers = GameRuleLayers::default();
     layers.apply(&source, manifest.rewards, manifest.loot, &catalog)?;
     layers.apply_combat(&source, manifest.combat)?;

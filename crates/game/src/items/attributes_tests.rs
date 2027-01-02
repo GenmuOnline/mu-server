@@ -35,6 +35,7 @@ fn kris() -> ItemDefinition {
         defense: None,
         blocking: 0,
         max_level: 13,
+        upgrade_profile: None,
         options: [OptionKind::Luck, OptionKind::Excellent, OptionKind::Additional].into(),
         resistance: [0; 4],
         skill: None,
@@ -172,7 +173,12 @@ fn calculated_durability(class: &str, base: u8, level: u8, excellent: bool) -> u
     if class == "fixed" {
         return 128;
     }
-    durability_with_bonus(&REPACK, base, level, excellent && class != "wings").unwrap()
+    let bonus = if excellent && class != "wings" {
+        REPACK.excellent_bonus
+    } else {
+        0
+    };
+    durability_with_bonus(&REPACK, base, level, bonus).unwrap()
 }
 
 fn parse_durability_matrix() -> BTreeMap<(&'static str, u8), Vec<u16>> {
