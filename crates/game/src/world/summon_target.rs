@@ -83,14 +83,16 @@ impl World {
         );
         let (_, map) = self.map_of_player(order.player)?;
         let aim = aim.inspect_err(|refusal| {
-            if matches!(
-                refusal,
-                AttackRefusal::SafeZone
-                    | AttackRefusal::OutOfRange
-                    | AttackRefusal::PvpDisabled
-                    | AttackRefusal::LevelTooLow
-                    | AttackRefusal::SameParty
-            ) {
+            if judges.pace.shows_refused()
+                && matches!(
+                    refusal,
+                    AttackRefusal::SafeZone
+                        | AttackRefusal::OutOfRange
+                        | AttackRefusal::PvpDisabled
+                        | AttackRefusal::LevelTooLow
+                        | AttackRefusal::SameParty
+                )
+            {
                 map.swing(order, facts);
             }
         })?;

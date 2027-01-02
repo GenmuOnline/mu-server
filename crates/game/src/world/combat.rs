@@ -56,6 +56,11 @@ pub struct AttackOrder {
 
 /// The timing policy, which the caller owns together with its per player state.
 pub trait SwingPace {
+    /// Whether an otherwise refused action still plays the legacy observer animation.
+    fn shows_refused(&self) -> bool {
+        true
+    }
+
     /// Counts one swing admitted at `now` and says whether it came too fast.
     fn admit(&mut self, player: PlayerId, now: Duration) -> Pace;
 }
@@ -112,7 +117,7 @@ pub enum AttackRefusal {
 }
 
 impl World {
-    /// Shows a basic swing even if out of reach, but hides invalid targets and swings denied by the timing rule.
+    /// Judges a basic swing, then publishes the animation allowed by the timing policy.
     pub fn attack(
         &mut self,
         order: AttackOrder,
@@ -175,7 +180,7 @@ impl World {
         );
         let (_, map) = self.map_of_player(order.player)?;
         let aim = aim.inspect_err(|refusal| {
-            if *refusal != AttackRefusal::TargetDead {
+            if judges.pace.shows_refused() && *refusal != AttackRefusal::TargetDead {
                 map.swing(order, facts);
             }
         })?;
@@ -310,7 +315,9 @@ impl World {
         let (number, map) = self.map_of_player(order.player)?;
         let reached = map.check_aim(number == at, order.player, aim, attacker.reach);
         if let Err(refusal) = reached {
-            map.swing(order, facts);
+            if pace.shows_refused() {
+                map.swing(order, facts);
+            }
             return Err(refusal);
         }
         // Asked only for a swing that can reach, so that no other refusal spends the player's credit.

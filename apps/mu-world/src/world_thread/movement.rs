@@ -136,11 +136,18 @@ pub(super) fn apply(world: &mut World, actor: Actor<'_>, movement: Movement, fac
         Movement::Walk(path) => {
             let from = world.where_is(player);
             let has_steps = !path.steps.is_empty();
+            let first_fact = facts.len();
             world.walk(player, path, now, facts);
-            (has_steps || from != world.where_is(player))
-                && !facts
-                    .iter()
-                    .any(|fact| matches!(fact, Fact::WalkRefused { player: refused, .. } if *refused == player))
+            let refused = facts[first_fact..]
+                .iter()
+                .any(|fact| matches!(fact, Fact::WalkRefused { player: refused, .. } if *refused == player));
+            if refused {
+                let refusals = world.walk_refusals(player);
+                if refusals.is_power_of_two() {
+                    tracing::info!(?player, refusals, "walk requests refused");
+                }
+            }
+            !refused && (has_steps || from != world.where_is(player))
         }
         Movement::Turn(facing) => {
             world.turn(player, facing, facts);

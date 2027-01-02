@@ -208,3 +208,17 @@ fn rules_that_cannot_work_are_refused() {
         Err(AttackSpeedError::BaseTooLong(Duration::MAX))
     );
 }
+
+#[test]
+fn five_minutes_at_the_allowed_rate_tolerate_variable_arrival_delay() {
+    let mut budget = AttackBudget::default();
+    let delays = [65, 28, 51, 92, 39, 72, 44, 56];
+    for (index, sent) in (0..300_000).step_by(528).enumerate() {
+        let arrival = sent + delays[index % delays.len()];
+        assert_eq!(
+            budget.swing(&limit(), KRIS, ms(arrival)),
+            AttackVerdict::Paid,
+            "arrival {arrival}"
+        );
+    }
+}

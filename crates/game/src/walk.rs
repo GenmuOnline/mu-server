@@ -15,6 +15,32 @@ pub struct Path {
 }
 
 #[derive(Default)]
+pub(crate) struct WalkControl {
+    last_motion: Option<Duration>,
+    pub(crate) refusals: u64,
+}
+
+impl WalkControl {
+    pub(crate) fn allows_origin(&self, from: Cell, origin: Cell, step: Duration, now: Duration) -> bool {
+        let steps = from.x.abs_diff(origin.x).max(from.y.abs_diff(origin.y));
+        self.last_motion
+            .is_none_or(|last| now.saturating_sub(last) >= step.saturating_mul(u32::from(steps)))
+    }
+
+    pub(crate) fn begin(&mut self, now: Duration, corrected_origin: bool) {
+        if corrected_origin {
+            self.stepped(now);
+        } else {
+            self.last_motion.get_or_insert(now);
+        }
+    }
+
+    pub(crate) fn stepped(&mut self, at: Duration) {
+        self.last_motion = Some(at);
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Walk {
     steps: VecDeque<Step>,
 }

@@ -1845,3 +1845,43 @@ fn a_disconnected_player_stays_hidden_until_leaving_the_world() {
 }
 
 mod hit_rules;
+
+#[test]
+fn a_walk_cannot_claim_a_step_before_it_is_due_by_reporting_a_new_origin() {
+    let from = cell(10, 10);
+    let mut world = world(5, &[]);
+    let walker = enter(&mut world, "Walker", from);
+    let observer = enter(&mut world, "Observer", cell(9, 10));
+    let mut facts = Vec::new();
+    world.walk(walker, path(from, [East; 2], East), Duration::ZERO, &mut facts);
+
+    facts.clear();
+    world.walk(walker, path(cell(11, 10), [East], East), STEP / 2, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, from)));
+    assert_eq!(
+        facts,
+        [
+            Fact::WalkRefused {
+                player: walker,
+                at: from
+            },
+            Fact::Walking {
+                to: observer,
+                who: walker,
+                target: from,
+                facing: East
+            },
+        ]
+    );
+
+    facts.clear();
+    world.walk(walker, path(cell(11, 10), [East], East), STEP, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 10))));
+    facts.clear();
+    world.walk(walker, path(cell(12, 10), [East], East), STEP + STEP / 2, &mut facts);
+    assert_eq!(world.where_is(walker), Some((MAP, cell(11, 10))));
+    assert!(facts.contains(&Fact::WalkRefused {
+        player: walker,
+        at: cell(11, 10)
+    }));
+}

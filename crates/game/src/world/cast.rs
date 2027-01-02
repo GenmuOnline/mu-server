@@ -358,10 +358,12 @@ impl World {
         let aim = self
             .aim_cast(cast, caster.attacker.level, reach, combatants)
             .inspect_err(|refusal| {
-                if matches!(
-                    refusal,
-                    AttackRefusal::PvpDisabled | AttackRefusal::LevelTooLow | AttackRefusal::SameParty
-                ) {
+                if pace.shows_refused()
+                    && matches!(
+                        refusal,
+                        AttackRefusal::PvpDisabled | AttackRefusal::LevelTooLow | AttackRefusal::SameParty
+                    )
+                {
                     let index = match cast.target {
                         Target::Summon(target) => self.monster_index(target.life).unwrap_or_default(),
                         _ => 0,
