@@ -340,6 +340,10 @@ impl Arena {
     }
 
     async fn hero_with(&mut self, name: &str, index: u16, experience: u64) -> Hero {
+        self.hero_at(name, index, experience, AT).await
+    }
+
+    async fn hero_at(&mut self, name: &str, index: u16, experience: u64, cell: Cell) -> Hero {
         let socket = TcpStream::connect(self.address).await.expect("connect");
         let outbox = self.outboxes.recv().await.expect("outbox");
         let busy = Arc::new(AtomicBool::new(false));
@@ -353,7 +357,7 @@ impl Arena {
             name: name.to_owned(),
             class: ClassKey("dark_knight".into()),
             map: MapNumber(0),
-            cell: AT,
+            cell,
             facing: Direction::NorthEast,
         };
         let (entered, mut player) = oneshot::channel();

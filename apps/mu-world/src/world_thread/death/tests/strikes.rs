@@ -254,3 +254,64 @@ fn excellent_shield() -> CombatAttributes {
     )
     .expect("worn shield")
 }
+
+#[tokio::test]
+async fn a_lethal_blow_in_the_same_turn_never_announces_the_removed_walk() {
+    use crate::world_thread::ToWorld;
+    use game::{Direction, Path};
+
+    let mut arena = with_bull_fighter().await;
+    arena.sim.world.set_monster_rules(MonsterRules {
+        decision: Duration::from_millis(150),
+        rest: Duration::from_millis(100),
+        ..rules()
+    });
+    arena.sim.world.set_walk_arrival_margin(Duration::from_millis(50));
+    let walker = arena.hero("Walker", 1).await;
+    let player = walker.player;
+    let mut observer = arena
+        .hero_at("Observer", 2, super::MIDWAY, Cell { x: 157, y: 74 })
+        .await;
+    assert!(matches!(arena.hit(player, 109), DamageOutcome::Hurt { .. }));
+    let combat = arena.sim.clients.get_mut(&player).unwrap().combat.as_mut().unwrap();
+    combat
+        .refit(CombatAttributes {
+            dodge: 0,
+            ..*combat.attributes()
+        })
+        .unwrap();
+
+    arena.sim.handle_movement_message(ToWorld::Walk {
+        player,
+        path: Path {
+            from: AT,
+            steps: vec![Direction::East],
+            facing: Direction::South,
+        },
+    });
+    arena.sim.turn(Duration::from_millis(150));
+    arena.sim.handle_movement_message(ToWorld::WalkFrom {
+        player,
+        player_index: 1,
+        received: Duration::from_millis(440),
+        path: Path {
+            from: Cell { x: 142, y: 74 },
+            steps: vec![Direction::North],
+            facing: Direction::West,
+        },
+    });
+    arena.sim.turn(Duration::from_millis(467));
+
+    assert!(arena.sim.is_dead(player));
+    let appearance = [0xc2, 0, 49, 0x12, 1, 0, 1, 142, 74];
+    let [x, y, facing, _] = observer.field_after(&appearance, 34).await;
+    assert_eq!([x, y, facing >> 4], [142, 74, 5]);
+    observer.expects(&[0xc1, 5, 0x17, 0, 1]).await;
+    assert!(
+        !observer
+            .seen
+            .windows(8)
+            .any(|bytes| bytes == [0xc1, 8, 0xd3, 0, 1, 142, 73, 0x70])
+    );
+    assert!(!arena.sim.pending.contains_key(&player));
+}

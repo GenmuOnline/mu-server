@@ -1841,7 +1841,7 @@ async fn cancelling_a_queued_return_releases_the_session_even_if_the_world_is_st
     server.stop().await;
 }
 
-async fn walk_at_view_boundary(received: Duration) -> (Server, PlayerId, TcpStream, TcpStream) {
+async fn walk_at_view_boundary(received: Duration, origin_x: u8) -> (Server, PlayerId, TcpStream, TcpStream) {
     let mut world = open_world();
     world.set_walk_arrival_margin(Duration::from_millis(50));
     let mut server = Server::start_with_world(world, TextEncoding::Windows1252, service()).await;
@@ -1886,7 +1886,7 @@ async fn walk_at_view_boundary(received: Duration) -> (Server, PlayerId, TcpStre
             player_index: 1,
             received,
             path: Path {
-                from: Cell { x: 142, y: 74 },
+                from: Cell { x: origin_x, y: 74 },
                 steps: vec![Direction::North],
                 facing: Direction::West,
             },
@@ -1900,32 +1900,60 @@ async fn walk_at_view_boundary(received: Duration) -> (Server, PlayerId, TcpStre
 }
 
 #[tokio::test]
-async fn a_late_turn_announces_the_preserved_step_with_the_new_walk() {
-    let (server, player, _walker, mut observer) = walk_at_view_boundary(Duration::from_millis(320)).await;
-    let appearance = read_bytes(&mut observer, 49).await;
-    assert_eq!(&appearance[3..9], &[0x12, 1, 0, 1, 142, 74]);
-    assert_eq!(&appearance[43..45], &[142, 73]);
-    assert_eq!(appearance[45] >> 4, 3);
+async fn a_late_turn_announces_the_completed_step_before_the_new_walk() {
+    check_late_walk(Duration::from_millis(320), 142).await;
+}
 
-    server.world.send(ToWorld::Time(Duration::from_millis(650))).unwrap();
+#[tokio::test]
+async fn a_walk_received_at_the_step_deadline_is_applied_after_the_appearance() {
+    check_late_walk(Duration::from_millis(333), 142).await;
+}
+
+#[tokio::test]
+async fn a_walk_from_the_recent_cell_is_applied_after_the_appearance() {
+    check_late_walk(Duration::from_millis(320), 141).await;
+}
+
+async fn check_late_walk(received: Duration, origin_x: u8) {
+    let (server, player, _walker, mut observer) = walk_at_view_boundary(received, origin_x).await;
+    check_completed_step(&mut observer).await;
+    assert_eq!(read_bytes(&mut observer, 8).await, [0xc1, 8, 0xd3, 0, 1, 142, 73, 0x70]);
+
+    check_replacement_step_time(&server.world, player).await;
+    server.stop().await;
+}
+
+async fn check_replacement_step_time(world: &WorldHandle, player: PlayerId) {
+    assert!(world.send(ToWorld::Time(Duration::from_millis(649))).is_ok());
     assert_eq!(
-        server.world.position(player).await,
+        world.position(player).await.map(|p| p.cell),
+        Some(Cell { x: 142, y: 74 })
+    );
+    assert!(world.send(ToWorld::Time(Duration::from_millis(650))).is_ok());
+    assert_eq!(
+        world.position(player).await,
         Some(PlayerPosition {
             map: MapNumber(0),
             cell: Cell { x: 142, y: 73 },
             facing: Direction::West,
         })
     );
-    server.stop().await;
+}
+
+async fn check_completed_step(observer: &mut TcpStream) {
+    let appearance = read_bytes(observer, 49).await;
+    assert_eq!(&appearance[3..9], &[0x12, 1, 0, 1, 142, 74]);
+    assert_eq!(&appearance[43..45], &[142, 74]);
+    assert_eq!(appearance[45] >> 4, 5);
 }
 
 #[tokio::test]
 async fn a_late_turn_keeps_the_first_appearance_when_the_walk_is_refused() {
-    let (server, player, _walker, mut observer) = walk_at_view_boundary(Duration::from_millis(250)).await;
-    let appearance = read_bytes(&mut observer, 49).await;
-    assert_eq!(&appearance[3..9], &[0x12, 1, 0, 1, 142, 74]);
-    assert_eq!(&appearance[43..45], &[142, 74]);
-    assert_eq!(appearance[45] >> 4, 5);
+    let (server, player, mut walker, mut observer) = walk_at_view_boundary(Duration::from_millis(250), 142).await;
+    check_completed_step(&mut observer).await;
+    assert_eq!(read_bytes(&mut walker, 8).await, [0xc1, 8, 0xd3, 0, 1, 142, 74, 0x50]);
+    read_bytes(&mut walker, 49).await;
+    assert_eq!(read_bytes(&mut walker, 8).await, [0xc1, 8, 0xd3, 0, 1, 142, 74, 0x50]);
     assert_eq!(server.world.position(player).await.unwrap().facing, Direction::South);
     server.stop().await;
 }

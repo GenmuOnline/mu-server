@@ -427,18 +427,6 @@ impl World {
         }
     }
 
-    /// Projects the appearance at a due final step when a timely walk continues from it.
-    pub fn arrival_with_replacement(
-        &self,
-        player: PlayerId,
-        path: &Path,
-        (received, now): (Duration, Duration),
-    ) -> Option<(Cell, Cell, Direction)> {
-        let map = self.maps.get(self.player_maps.get(player)?)?;
-        let walk = &map.players.get(player)?.walk;
-        walk.arrival_with_replacement(path, &map.rules, (received, now, map.walk_arrival_margin))
-    }
-
     /// Allows one configured simulation turn of timing variation when changing paths.
     pub fn set_walk_arrival_margin(&mut self, margin: Duration) {
         for map in self.maps.values_mut() {
