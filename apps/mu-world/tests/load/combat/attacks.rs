@@ -1,5 +1,6 @@
 use std::future::{Future, poll_fn};
 use std::io;
+use std::ops::ControlFlow;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -64,8 +65,8 @@ impl AttackCounts {
             Attempt::NoTarget => self.no_target += 1,
             Attempt::Sent => self.sent += 1,
             Attempt::SentAfterWindow => self.sent_after_window += 1,
-            Attempt::SendFailed => self.send_failed += 1,
-            Attempt::SendExpired => self.send_expired += 1,
+            Attempt::SendFailed(_) => self.send_failed += 1,
+            Attempt::WriteExpired(_) | Attempt::SendExpired => self.send_expired += 1,
         }
     }
 
@@ -85,8 +86,20 @@ pub(super) enum Attempt {
     NoTarget,
     Sent,
     SentAfterWindow,
-    SendFailed,
+    SendFailed(Instant),
+    WriteExpired(Instant),
     SendExpired,
+}
+
+impl Attempt {
+    pub(super) fn end_dispatch(self, end: Instant, accounted_at: Instant) -> ControlFlow<Option<Instant>> {
+        match self {
+            Self::SendFailed(at) | Self::WriteExpired(at) => ControlFlow::Break(Some(at)),
+            Self::SendExpired => ControlFlow::Break(None),
+            _ if accounted_at >= end => ControlFlow::Break(None),
+            _ => ControlFlow::Continue(()),
+        }
+    }
 }
 
 pub(super) async fn send_by(deadline: Instant, send: impl Future<Output = io::Result<()>>) -> Attempt {
@@ -109,8 +122,8 @@ fn send_result(result: io::Result<()>, at: Instant, deadline: Instant) -> Attemp
     match result {
         Ok(()) if at < deadline => Attempt::Sent,
         Ok(()) => Attempt::SentAfterWindow,
-        Err(error) if error.kind() != io::ErrorKind::TimedOut => Attempt::SendFailed,
-        _ => Attempt::SendExpired,
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Attempt::WriteExpired(at),
+        Err(_) => Attempt::SendFailed(at),
     }
 }
 
@@ -140,6 +153,41 @@ async fn a_failed_write_leaves_future_slots_after_disconnect() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_write_failure_accounted_after_the_window_keeps_its_observed_disconnect() {
+    let first = Instant::now();
+    let end = first + 4 * CADENCE;
+    let schedule = Schedule { first, end };
+    let mut counts = AttackCounts::default();
+    counts.record(schedule, first, Attempt::Sent);
+    let due = first + CADENCE;
+    let failed_at = due + Duration::from_millis(250);
+    time::sleep_until(due).await;
+    let failed = send_by(end, async {
+        time::sleep_until(failed_at).await;
+        Err(io::ErrorKind::BrokenPipe.into())
+    })
+    .await;
+
+    time::sleep_until(end).await;
+    counts.record(schedule, due, failed);
+    let ControlFlow::Break(Some(disconnected_at)) = failed.end_dispatch(end, Instant::now()) else {
+        panic!("the failure observed during the window must close the reader");
+    };
+    assert_eq!(disconnected_at, failed_at);
+    counts.finish(schedule, disconnected_at);
+    assert_eq!(
+        counts,
+        AttackCounts {
+            sent: 1,
+            send_failed: 1,
+            after_disconnect: 2,
+            ..AttackCounts::default()
+        }
+    );
+    assert_eq!(counts.accounted(), 4);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_window_deadline_counts_one_expired_send() {
     let first = Instant::now();
     let end = first + 3 * CADENCE;
@@ -150,6 +198,7 @@ async fn a_window_deadline_counts_one_expired_send() {
     let last = Instant::now();
     let expired = send_by(end, std::future::pending()).await;
     counts.record(schedule, last, expired);
+    assert_eq!(expired.end_dispatch(end, Instant::now()), ControlFlow::Break(None));
     counts.finish(schedule, Instant::now());
     assert_eq!(
         counts,
@@ -308,7 +357,10 @@ async fn a_write_expiry_between_ticks_leaves_later_slots_without_a_reader() {
     })
     .await;
     counts.record(schedule, due, attempt);
-    counts.finish(schedule, Instant::now());
+    let ControlFlow::Break(Some(disconnected_at)) = attempt.end_dispatch(end, Instant::now()) else {
+        panic!("the write budget expired before the window ended");
+    };
+    counts.finish(schedule, disconnected_at);
 
     assert_eq!(
         counts,

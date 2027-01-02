@@ -3,7 +3,7 @@ use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use game::{Arrival, Cell, Direction, EnterError, Fact, GroundIdentity, MapNumber, Path, PlayerId, World};
 use protocol::{Packet, TextEncoding};
@@ -2355,11 +2355,18 @@ impl Simulation {
         self.show_party_life();
         self.forget_lost_npcs(lost_npcs);
         let finished = Instant::now();
+        let finished_wall =
+            tracing::enabled!(target: "mu_world::load_metrics", tracing::Level::TRACE).then(SystemTime::now);
         let elapsed = finished - started;
         let (previous, _) = self.completion.send_replace((finished, Some(elapsed)));
         self.publish_experience();
         let turn = self.turns.fetch_add(1, Ordering::Release) + 1;
-        self.trace_load_turn(turn, elapsed, finished.saturating_duration_since(previous));
+        self.trace_load_turn(
+            turn,
+            elapsed,
+            finished.saturating_duration_since(previous),
+            finished_wall,
+        );
     }
 
     fn advance_world(&mut self, facts: &mut Vec<Fact>) -> Vec<experience::ConfirmedDeath> {

@@ -137,7 +137,8 @@ async fn combat_case(pool: PgPool, scenario: Scenario, duration: Duration, perfo
     let (mut world, fighters) = prepare_world(pool, scenario).await;
     let expected = fighters.len();
     let (start, gate) = watch::channel(None);
-    let tasks = admit(world.address, fighters, gate).await;
+    let await_first_strike = !performance;
+    let tasks = admit(world.address, fighters, gate, await_first_strike).await;
     let window = Window::new(LEAD, duration);
     start.send_replace(Some(window));
     time::sleep_until(window.start).await;
@@ -158,11 +159,7 @@ async fn combat_case(pool: PgPool, scenario: Scenario, duration: Duration, perfo
         closes.before, closes.during, closes.after
     );
     if !performance {
-        assert_eq!(
-            closes.after.values().sum::<usize>(),
-            expected,
-            "the flushed log records shutdown closes"
-        );
+        verify_smoke(expected, &counts, &closes);
     }
     let proposals = metrics::summarize(&events, window.log_range(), performance);
     verify(scenario, expected, &counts, proposals);
@@ -199,6 +196,7 @@ async fn admit(
     address: SocketAddr,
     fighters: Vec<field::Fighter>,
     gate: watch::Receiver<Option<Window>>,
+    await_first_strike: bool,
 ) -> JoinSet<Option<(Option<Player>, Counts)>> {
     let (ready, mut admissions) = mpsc::unbounded_channel();
     let permits = Arc::new(Semaphore::new(ADMISSIONS));
@@ -223,7 +221,11 @@ async fn admit(
             drop(ready);
             let index = u64::try_from(index).unwrap();
             let phase = Duration::from_millis(index % PHASES * 1000 / PHASES);
-            Some(Fighter::new(player, fighter.target).run(gate, phase).await)
+            Some(
+                Fighter::new(player, fighter.target)
+                    .run(gate, phase, await_first_strike)
+                    .await,
+            )
         });
     }
     drop(ready);
@@ -308,6 +310,18 @@ fn validate_accounting(counts: &[Counts], slots: usize) -> usize {
         unavailable += without_reader;
     }
     unavailable
+}
+
+fn verify_smoke(expected: usize, counts: &[Counts], closes: &ClosePhases) {
+    assert_eq!(
+        closes.after.values().sum::<usize>(),
+        expected,
+        "the flushed log records shutdown closes"
+    );
+    assert!(
+        counts.iter().all(|count| count.incoming_results > 0),
+        "each smoke reader must see a monster strike before attacking"
+    );
 }
 
 fn verify(scenario: Scenario, expected: usize, counts: &[Counts], proposals: u64) {

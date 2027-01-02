@@ -93,9 +93,10 @@ impl Fighter {
         mut self,
         mut start: watch::Receiver<Option<Window>>,
         phase: Duration,
+        await_first_strike: bool,
     ) -> (Option<Player>, Counts) {
         match self.wait_to_start(&mut start).await {
-            Ok(window) => self.active(window, phase).await,
+            Ok(window) => self.active(window, phase, await_first_strike).await,
             Err(at) => self.finish_before_dispatch(*start.borrow(), phase, at),
         }
         (self.counts.disconnected.is_none().then_some(self.player), self.counts)
@@ -126,7 +127,7 @@ impl Fighter {
         }
     }
 
-    async fn active(&mut self, window: Window, phase: Duration) {
+    async fn active(&mut self, window: Window, phase: Duration, await_first_strike: bool) {
         let attacking = !matches!(self.target, Target::Observe);
         let schedule = window.schedule(phase);
         let mut ticks = time::interval_at(schedule.first, CADENCE);
@@ -135,7 +136,7 @@ impl Fighter {
             tokio::select! {
                 biased;
                 _ = time::sleep_until(window.end) => break None,
-                due = ticks.tick(), if attacking => {
+                due = ticks.tick(), if attacking && (!await_first_strike || self.counts.incoming_results > 0) => {
                     if let ControlFlow::Break(at) = self.dispatch_attack(schedule, due).await {
                         break at;
                     }
@@ -156,14 +157,7 @@ impl Fighter {
             return ControlFlow::Break(None);
         };
         self.counts.attacks.record(schedule, due, attempt);
-        let now = Instant::now();
-        if now >= schedule.end {
-            ControlFlow::Break(None)
-        } else if matches!(attempt, Attempt::SendFailed | Attempt::SendExpired) {
-            ControlFlow::Break(Some(now))
-        } else {
-            ControlFlow::Continue(())
-        }
+        attempt.end_dispatch(schedule.end, Instant::now())
     }
 
     fn finish(&mut self, window: Window, schedule: Schedule, disconnected: Option<Instant>) {

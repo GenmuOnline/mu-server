@@ -87,3 +87,17 @@ fn print(first: Turn, samples: &[Turn]) {
         last.discarded - first.discarded,
     );
 }
+
+#[test]
+fn proposals_include_turns_finished_at_the_start_and_exclude_the_end() {
+    let events = [(1, 9, 2), (2, 10, 7), (3, 19, 11), (4, 20, 100)]
+        .map(|(turn, finished, proposals)| {
+            format!(
+                "combat load turn turn={turn} finished_unix_us={finished} elapsed_us=1 gap_us=10 \
+             queued=0 pending=0 proposals={proposals} without_experience=0 discarded=0"
+            )
+        })
+        .join("\n");
+
+    assert_eq!(summarize(&events, 10..20, false), 9);
+}
